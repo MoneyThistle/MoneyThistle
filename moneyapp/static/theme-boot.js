@@ -2,8 +2,9 @@
 (function () {
   try {
     var ui = JSON.parse(localStorage.getItem("hl-ui") || "{}");
-    var dark = ui.theme === "dark" || (ui.theme === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    var named = ["dark", "contrast", "cb-light", "cb-dark"].indexOf(ui.theme) >= 0;
+    var dark = ui.theme === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.setAttribute("data-theme", named ? ui.theme : (dark ? "dark" : "light"));
     if (/^#[0-9a-f]{6}$/i.test(ui.accent || "")) document.documentElement.style.setProperty("--accent", ui.accent);
   } catch (e) { /* first visit: defaults */ }
 })();

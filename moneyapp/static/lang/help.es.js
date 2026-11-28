@@ -179,6 +179,8 @@ I18N.helpText({
           calendario tenga para ella ese mes. Los gastos se muestran en cada línea conforme ocurren.</li>
         <li><b>Por elementos programados:</b> para quien no lleva categorías. Cada factura, depósito y transferencia del calendario
           es una línea: lo esperado este mes y lo ya registrado.</li>
+              <li><b>Las barras:</b> la raya en cada barra marca en qué punto del mes estás. Una barra que la pasa dice <i>adelantado al ritmo</i>
+          (gastas más rápido de lo que avanza el mes); pasado el presupuesto, la barra se ve rayada y Restante queda negativo.</li>
       </ul>
       <p>Los pagos de préstamo cuentan completos (capital, intereses y depósito en garantía juntos). Los recibos de nómina cuentan
       por su sueldo neto. Algo registrado antes con fecha del mes siguiente cuenta en el mes siguiente; el presupuesto lo señala.</p>` },
@@ -190,6 +192,8 @@ I18N.helpText({
         <li><b>Lo que viene:</b> el saldo de cada cuenta día a día desde hoy, usando tu calendario. Marca cuentas para dibujarlas;
           haz clic en un elemento programado para marcar su día.</li>
         <li><b>Impuestos:</b> ver <a href="#/help/taxes">el informe fiscal de fin de año</a>.</li>
+              <li><b>Distinguir líneas y porciones sin color:</b> cada línea de la proyección tiene su propio trazo y el nombre de su
+          cuenta al final; las porciones de un gráfico circular llevan los números de la lista de al lado.</li>
       </ul>
       <p>Se incluyen las cuentas compartidas con este entorno.</p>` },
     taxes: { title: "El informe fiscal de fin de año", body: `
@@ -371,7 +375,11 @@ I18N.helpText({
       de la cuenta Pushover del administrador, y los demás eligen <i>Usar el Pushover que compartió un administrador</i> y su propio
       dispositivo (<b>Buscar dispositivos</b> los muestra). No necesitan una cuenta Pushover propia; su propia configuración también funciona.
       Las noticias de un entorno compartido van a sus miembros que las activaron; las del entorno propio de alguien, solo a esa persona.</p>
-      <p>Marca más de un dispositivo (un teléfono y una tableta, por ejemplo) para recibir el resumen en cada uno. Si <b>Buscar dispositivos</b> no obtiene la lista, el motivo aparece junto al botón (a menudo un token o una clave mal escritos).</p>` },
+      <p>Marca más de un dispositivo (un teléfono y una tableta, por ejemplo) para recibir el resumen en cada uno. Si <b>Buscar dispositivos</b> no obtiene la lista, el motivo aparece junto al botón (a menudo un token o una clave mal escritos).</p>
+      <p><b>Logo en las notificaciones (opcional).</b> Los mensajes de prueba y el resumen diario muestran solos el logo de MoneyThistle en
+      ntfy y Gotify. Pushover y Gotify también muestran una imagen de la aplicación que se configura una vez de su lado: <a href="/brand/logo-128.png" download="moneythistle-logo.png">descarga el logo</a>,
+      luego en pushover.net abre tu aplicación (Your Applications), edítala y sube la imagen; en tu servidor Gotify, abre Apps y pon la imagen
+      de la aplicación. No hace falta nada más, y la letra que Pushover muestra si no funciona igual de bien.</p>` },
     startstop: { title: "Iniciar y detener MoneyThistle", body: `
       <p>MoneyThistle es un pequeño servidor; tu navegador solo lo muestra. <b>Cerrar la pestaña del navegador no lo detiene</b>,
       porque teléfonos y otras computadoras pueden estar usándolo. En una computadora (no Docker), un administrador elige en
@@ -412,6 +420,9 @@ I18N.helpText({
         <li><b>Dónde están las cosas:</b> los archivos de la app, la carpeta de datos, los respaldos y el registro aparecen en Configuración.</li>
         <li><b>Guardar:</b> una sección con ajustes para cambiar tiene <b>Guardar</b> y <b>Descartar cambios</b> arriba y abajo, en gris hasta que algo cambie
           (mientras tanto el nombre de la sección lleva un punto). Salir con cambios sin guardar pregunta primero. Los botones que actúan de inmediato (Agregar persona, Respaldar ahora, Enviar prueba) funcionan por su cuenta.</li>
+              <li><b>Temas:</b> Claro, Oscuro, Como este dispositivo, <b>Alto contraste</b> (negro sobre blanco, bordes en todo, contorno de
+          foco bien visible) y un par <b>apto para daltonismo</b>, claro y oscuro (azul y naranja en lugar de rojo y verde; símbolos, palabras y
+          patrones siguen iguales).</li>
       </ul>` },
     safety: { title: "Mantenerlo seguro", body: `
       <p><b>Nunca expongas MoneyThistle al internet público</b> (sin reenvío de puertos, sin proxy inverso público).

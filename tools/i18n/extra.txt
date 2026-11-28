@@ -520,3 +520,23 @@
 @Devices|Appareils|Dispositivos|Aparelhos
 @your phone's name in Pushover (several: phone,tablet)|le nom de votre téléphone dans Pushover (plusieurs : phone,tablet)|el nombre de tu teléfono en Pushover (varios: phone,tablet)|o nome do seu celular no Pushover (vários: phone,tablet)
 @Choose at least one of your devices (in the shared Pushover account)|Choisissez au moins un de vos appareils (dans le compte Pushover partagé)|Elige al menos uno de tus dispositivos (en la cuenta Pushover compartida)|Escolha pelo menos um dos seus aparelhos (na conta Pushover compartilhada)
+@Remaining|Restant|Restante|Restante
+@ahead of pace|en avance sur le rythme|adelantado al ritmo|à frente do ritmo
+@High contrast|Contraste élevé|Alto contraste|Alto contraste
+@Colorblind-safe light|Clair, adapté au daltonisme|Claro, apto para daltonismo|Claro, seguro para daltônicos
+@Colorblind-safe dark|Sombre, adapté au daltonisme|Oscuro, apto para daltonismo|Escuro, seguro para daltônicos
+@Sending…|Envoi…|Enviando…|Enviando…
+@Test sent: check {}|Test envoyé : vérifiez {}|Prueba enviada: revisa {}|Teste enviado: confira {}
+@The server rejected the token or key|Le serveur a refusé le jeton ou la clé|El servidor rechazó el token o la clave|O servidor recusou o token ou a chave
+@Nothing answers at that address (check the server address and the topic)|Rien ne répond à cette adresse (vérifiez l'adresse du serveur et le sujet)|Nada responde en esa dirección (revisa la dirección del servidor y el tema)|Nada responde nesse endereço (confira o endereço do servidor e o tópico)
+@The message was too large for the server|Le message était trop grand pour le serveur|El mensaje era demasiado grande para el servidor|A mensagem era grande demais para o servidor
+@The server says too many messages: try again later|Le serveur signale trop de messages : réessayez plus tard|El servidor indica demasiados mensajes: inténtalo más tarde|O servidor diz que há mensagens demais: tente mais tarde
+@The server answered with an error ({})|Le serveur a répondu par une erreur ({})|El servidor respondió con un error ({})|O servidor respondeu com um erro ({})
+@The server answered with an error|Le serveur a répondu par une erreur|El servidor respondió con un error|O servidor respondeu com um erro
+@The server didn't answer in time|Le serveur n'a pas répondu à temps|El servidor no respondió a tiempo|O servidor não respondeu a tempo
+@The server refused the connection (is it running, and is the address and port right?)|Le serveur a refusé la connexion (fonctionne-t-il, et l'adresse et le port sont-ils bons?)|El servidor rechazó la conexión (¿está en marcha, y la dirección y el puerto son correctos?)|O servidor recusou a conexão (ele está rodando, e o endereço e a porta estão certos?)
+@That server name couldn't be found (check the address)|Ce nom de serveur est introuvable (vérifiez l'adresse)|No se encontró ese nombre de servidor (revisa la dirección)|Esse nome de servidor não foi encontrado (confira o endereço)
+@The secure connection failed (a certificate problem on the server)|La connexion sécurisée a échoué (un problème de certificat sur le serveur)|La conexión segura falló (un problema de certificado en el servidor)|A conexão segura falhou (um problema de certificado no servidor)
+@The mail server didn't accept the user name or password|Le serveur de courriel n'a pas accepté le nom d'utilisateur ou le mot de passe|El servidor de correo no aceptó el usuario o la contraseña|O servidor de e-mail não aceitou o usuário ou a senha
+@The server couldn't be reached|Impossible de joindre le serveur|No se pudo contactar al servidor|Não foi possível falar com o servidor
+@It couldn't be sent|Il n'a pas pu être envoyé|No se pudo enviar|Não foi possível enviar

@@ -177,6 +177,8 @@ const HELP = {
           what your schedule holds for it that month. Spending shows against each line as you go.</li>
         <li><b>By scheduled items:</b> for people who don't track categories. Each bill, deposit and transfer on
           the schedule is a line: what's expected this month and what's been entered.</li>
+              <li><b>The bars:</b> the line in each bar is today's place in the month. A bar ahead of it says <i>ahead of pace</i>
+          (spending faster than the month is going); over budget, the bar is striped and Remaining turns negative.</li>
       </ul>
       <p>Loan payments count whole (principal, interest and escrow together). Paystubs count at their take-home
       pay. Something entered early with next month's date counts in next month; the budget points it out.</p>` },
@@ -188,6 +190,8 @@ const HELP = {
         <li><b>Looking ahead:</b> each account's balance day by day from today, using your schedule. Tick
           accounts to draw them; click a scheduled item to mark its day.</li>
         <li><b>Taxes:</b> see <a href="#/help/taxes">the year-end tax report</a>.</li>
+              <li><b>Telling lines and slices apart without color:</b> each forecast line has its own dash pattern and its
+          account's name at its end; the slices of a round chart carry the numbers of the list beside it.</li>
       </ul>
       <p>Accounts shared into this environment are included.</p>` },
     { id: "taxes", title: "The year-end tax report", tab: "reports", body: `
@@ -363,7 +367,11 @@ const HELP = {
       administrator's Pushover account, and everyone else chooses <i>Use the Pushover an administrator shared</i> and picks their
       own device (<b>Find devices</b> lists them). They need no Pushover account of their own; their own setup still works instead.
       News from a shared environment goes to its members who turned it on; from someone's own environment, only to them.</p>
-      <p>Tick more than one device (a phone and a tablet, say) to get the summary on each. If <b>Find devices</b> can't get the list, it says why beside the button (often a mistyped token or key).</p>` },
+      <p>Tick more than one device (a phone and a tablet, say) to get the summary on each. If <b>Find devices</b> can't get the list, it says why beside the button (often a mistyped token or key).</p>
+      <p><b>Notification branding (optional).</b> Test messages and the daily summary show the MoneyThistle logo by themselves on
+      ntfy and Gotify. Pushover and Gotify also show an app picture you set once on their side: <a href="/brand/logo-128.png" download="moneythistle-logo.png">download the logo</a>, then on
+      pushover.net open your application (Your Applications), edit it and upload the picture; on your Gotify server, open Apps and set
+      the application's image. Nothing else is needed, and the first letter Pushover shows otherwise works just as well.</p>` },
     { id: "startstop", title: "Starting and stopping MoneyThistle", tab: "settings/computer", body: `
       <p>MoneyThistle is a small server; your browser only shows it. <b>Closing the browser tab doesn't stop it</b>, because phones
       and other computers may be using it. On a computer (not Docker), an administrator chooses in <b>Settings → This computer</b>:</p>
@@ -403,6 +411,9 @@ const HELP = {
         <li><b>Where things are:</b> the app files, data folder, backups and log are listed under Settings.</li>
         <li><b>Saving:</b> a section with settings to change has <b>Save</b> and <b>Discard changes</b> at its top and bottom, greyed out until something changes
           (the section's name gets a dot meanwhile). Leaving with changes not saved asks first. Buttons that do something at once (Add person, Back up now, Send test) work on their own.</li>
+              <li><b>Themes:</b> Light, Dark, Match this device, <b>High contrast</b> (black on white, borders around everything,
+          strong focus outlines) and a <b>colorblind-safe</b> light and dark pair (blue and orange instead of red and green;
+          symbols, words and patterns stay the same).</li>
       </ul>` },
     { id: "safety", title: "Keeping it safe", tab: "settings", body: `
       <p><b>Never expose MoneyThistle to the public internet</b> (no port forwarding, no public reverse proxy).

@@ -1975,6 +1975,7 @@ DATA:OFXSGML
         nt.save({"share_pushover": True})
         pub = nt.public(tati)
         self.assertTrue(pub["shared_pushover_available"])
+        self.assertTrue(pub["pushover"]["use_shared"])   # (someone new starts on the shared one)
         with self.assertRaises(ApiError):   # the device is needed
             nt.save({"pushover": {"enabled": True, "use_shared": True, "device": ""}}, tati)
         pub = nt.save({"pushover": {"enabled": True, "use_shared": True, "device": "tati-phone"}}, tati)
@@ -1987,6 +1988,21 @@ DATA:OFXSGML
         nt.save({"pushover": {"enabled": True, "use_shared": True, "device": " tati-phone , tati-tablet ,"}}, tati)
         nt.send("T", "B", ["pushover"], who=tati)
         self.assertEqual(sent[-1]["device"], ["tati-phone,tati-tablet"])
+        # Test messages and the daily summary are dressed: the logo, facts in bold; color only
+        # for trouble. (Single alerts stay plain.)
+        nt.send("T", "Due Dec 3: City Power $94.54 (Checking)\nOVERDUE 2026-11-01: Rent $900.00 (Checking)",
+                ["pushover"], who=tati, dressed=True)
+        self.assertEqual(sent[-1]["html"], ["1"])
+        self.assertIn("<b>City Power $94.54</b>", sent[-1]["message"][0])
+        self.assertIn('<font color="#c2352b">OVERDUE', sent[-1]["message"][0])
+        self.assertTrue(sent[-1]["attachment_base64"][0] and sent[-1]["attachment_type"] == ["image/png"])
+        nt.send("T", "B", ["pushover"], who=tati)
+        self.assertNotIn("html", sent[-1])
+        # Failures say why in plain words first.
+        from moneyapp.notify import plain_error
+        import urllib.error
+        self.assertTrue(plain_error(urllib.error.URLError(ConnectionRefusedError(111, "refused"))).startswith("The server refused the connection"))
+        self.assertTrue(plain_error(urllib.error.HTTPError("u", 401, "no", {}, None)).startswith("The server rejected the token or key"))
         # Unshared again: her setup stops working until she uses her own.
         nt.save({"share_pushover": False})
         self.assertNotEqual(nt.send("T", "B", ["pushover"], who=tati)["pushover"], "ok")
@@ -2141,6 +2157,11 @@ DATA:OFXSGML
         self.assertNotIn("bills_show_auto", c.call("GET", "/api/settings"))   # (shown unless turned off)
         phone.call("PUT", "/api/settings", {"bills_show_auto": False})
         self.assertFalse(c.call("GET", "/api/settings")["bills_show_auto"])
+        # The themes: high contrast and the colorblind-safe pair are choices like dark.
+        for th in ("contrast", "cb-light", "cb-dark", "light"):
+            self.assertEqual(phone.call("PUT", "/api/settings", {"theme": th})["theme"], th)
+        with self.assertRaises(Exception):
+            phone.call("PUT", "/api/settings", {"theme": "neon"})
         # The Accounts list: favorites and order are the person's own, per environment.
         phone.call("PUT", "/api/settings", {"accts": {"1": {"fav": [3, "4"], "order": [4, 3, 7, "x"]}, "nope": {"fav": [1]}}})
         self.assertEqual(c.call("GET", "/api/settings")["accts"], {"1": {"fav": [3, 4], "order": [4, 3, 7]}})

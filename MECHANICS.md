@@ -149,6 +149,12 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   A shared Pushover lends the administrators' application token and user key; the person ticks one or more devices (sent as Pushover's comma-separated device list).
 - Home's recent transactions: one line per transaction (a paystub or split: its total; a transfer:
   the side the money leaves; between environments, once).
+- Color is never the only signal (the person's rule, from the accessibility audit): kinds carry
+  + / − / ⇄ and words; the backup dot a sign; budget bars a stripe (over) or words (ahead of pace,
+  more than 10 points ahead of the month); forecast lines a dash pattern (4 patterns, rotating
+  with the 12 colors) and their names; round-chart slices numbers. Text in the accent color is
+  mixed until it reaches 4.5:1 on the card, the page and a selected row (7:1 in High contrast).
+  Colorblind-safe themes use the blue-orange axis; their alarm colors differ in lightness.
 - Home's Looking ahead covers 30 days, always (the person's ruling); Reports → Looking ahead chooses.
 - Accounts list (the person's design): favorites and order are each person's own, per environment,
   kept with their sign-in (never on the shared account). Favorites first in their type group, then the

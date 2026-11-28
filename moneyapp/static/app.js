@@ -7,8 +7,8 @@ const STALE_MSG = "MoneyThistle was updated, but an older copy of its server is 
   "Restart MoneyThistle (or the Docker container) and reload this page.";
 const NOT_ANSWERING = "MoneyThistle isn't answering. Restart it on the computer it runs on (close it and start it again; " +
   "with Docker: docker restart moneythistle), then reload this page.";
-const PALETTE = ["#1f8a8a", "#1c4b8a", "#e08a2e", "#7b5ea7", "#c2352b", "#4c9a2a", "#d4b72c", "#5aa1d6",
-  "#a0522d", "#8f9bb3", "#e46aa0", "#2f5d50"];
+// Chart colors come from the theme (style.css --c1..--c12), so every theme reaches them.
+const PALETTE = Array.from({ length: 12 }, (_, i) => `var(--c${i + 1})`);
 
 // ---------- helpers ----------
 class NeedSignIn extends Error { }
@@ -167,13 +167,27 @@ const ACCENTS = [["Blue", "#1c4b8a"], ["Teal", "#1f8a8a"], ["Green", "#2e7d4f"],
   ["Rose", "#b03a6b"], ["Red", "#b23a2e"], ["Orange", "#c46a1a"], ["Slate", "#475569"]];
 function hexToRgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
 function mix(a, b, t) { const x = hexToRgb(a), y = hexToRgb(b); return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join(""); }
+// The themes in Settings → Look ("auto" follows the device between light and dark).
+const THEMES = ["light", "dark", "contrast", "cb-light", "cb-dark"];
+function luminance(hex) {
+  const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+function contrastRatio(a, b) { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+function readable(color, backs, toward, target) {
+  for (let t = 0; t <= 1; t += 0.05) {
+    const c = mix(color, toward, t);
+    if (backs.every(b => contrastRatio(c, b) >= (target || 4.6))) return c;
+  }
+  return toward;
+}
 function applyTheme(ui) {
   ui = ui || {};
-  const mode = ui.theme === "auto" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : (ui.theme || "light");
+  const mode = ui.theme === "auto" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : (THEMES.includes(ui.theme) ? ui.theme : "light");
   const accent = /^#[0-9a-f]{6}$/i.test(ui.accent || "") ? ui.accent : "#1c4b8a";
   const root = document.documentElement;
   root.dataset.theme = mode;
-  const dark = mode === "dark";
+  const dark = mode === "dark" || mode === "cb-dark";
   const vars = {
     "--accent": dark ? mix(accent, "#ffffff", 0.15) : accent,
     "--navy": mix(accent, "#000000", dark ? 0.45 : 0.35),
@@ -181,6 +195,11 @@ function applyTheme(ui) {
     "--sel": dark ? mix(accent, "#18222f", 0.7) : mix(accent, "#ffffff", 0.87),
     "--focus": mix(accent, dark ? "#18222f" : "#ffffff", 0.5),
   };
+  // Text in the accent color (links, pills, marks): mixed toward white (dark) or black (light)
+  // until it reads at 4.5:1 or more on the card, the page and a selected row.
+  vars["--link"] = readable(vars["--accent"], [dark ? "#18222f" : "#ffffff", dark ? "#0f1621" : "#eef2f7", vars["--sel"]], dark ? "#ffffff" : "#000000");
+  if (mode === "contrast") Object.assign(vars, { "--accent": mix(accent, "#000000", 0.35), "--link": readable(mix(accent, "#000000", 0.4), ["#ffffff", "#e8eef7"], "#000000", 7),
+    "--navy": "#000000", "--heading": "#000000", "--sel": "#e8eef7", "--focus": "#000000" });
   for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = vars["--navy"];
@@ -353,6 +372,7 @@ function drawTopBar() {
     ${S.me.user.is_admin && S.meta && S.meta.can_shutdown ? `<button class="small" id="shutDown" title="Shut down MoneyThistle on this computer (it saves and backs up first)" aria-label="Shut down MoneyThistle">⏻ Shut down</button>` : ""}`;
   if (q("#shutDown")) q("#shutDown").onclick = shutDownApp;
 
+  layoutHeader();
   q("#signOut").onclick = async () => { await api("POST", "/api/logout"); S.me = null; S.env = null; drawCoffeeNote(); location.hash = "#/home"; renderSignIn(false); };
 }
 
@@ -792,7 +812,7 @@ function donut(items, size) {
   const total = items.reduce((s, i) => s + Math.max(0, i.value), 0);
   if (!total) return `<div class="empty">Nothing to show yet</div>`;
   const r = size / 2, ir = r * 0.58;
-  let a = -Math.PI / 2, paths = "";
+  let a = -Math.PI / 2, paths = "", nums = "";
   items.forEach((it, i) => {
     const frac = Math.max(0, it.value) / total;
     if (frac <= 0) return;
@@ -800,22 +820,27 @@ function donut(items, size) {
     const large = a2 - a > Math.PI ? 1 : 0;
     const p = (ang, rad) => [r + rad * Math.cos(ang), r + rad * Math.sin(ang)];
     const [x1, y1] = p(a, r), [x2, y2] = p(a2, r), [x3, y3] = p(a2, ir), [x4, y4] = p(a, ir);
-    paths += `<path d="M${x1},${y1} A${r},${r} 0 ${large} 1 ${x2},${y2} L${x3},${y3} A${ir},${ir} 0 ${large} 0 ${x4},${y4} Z" fill="${it.color || PALETTE[i % PALETTE.length]}" data-id="${it.id || ""}"><title>${esc(it.label)}: ${fmt(it.value, true)}</title></path>`;
+    paths += `<path d="M${x1},${y1} A${r},${r} 0 ${large} 1 ${x2},${y2} L${x3},${y3} A${ir},${ir} 0 ${large} 0 ${x4},${y4} Z" style="fill:${it.color || PALETTE[i % PALETTE.length]}" data-id="${it.id || ""}"><title>${i + 1}. ${esc(it.label)}: ${fmt(it.value, true)}</title></path>`;
+    // Each slice carries its number (the legend's), where there's room for it.
+    if (frac >= 0.045) {
+      const [tx, ty] = p((a + a2) / 2, (r + ir) / 2);
+      nums += `<text x="${tx}" y="${ty + 3.5}" text-anchor="middle" font-size="10" font-weight="700" class="slice-num" aria-hidden="true">${i + 1}</text>`;
+    }
     a = a2;
   });
-  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" class="donut">${paths}
-    <text x="${r}" y="${r - 4}" text-anchor="middle" font-size="11" fill="#64748b">Total</text>
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" class="donut chart">${paths}${nums}
+    <text x="${r}" y="${r - 4}" text-anchor="middle" font-size="11">Total</text>
     <text class="total" x="${r}" y="${r + 14}" text-anchor="middle" font-size="14" font-weight="600">${fmt(total, true)}</text></svg>`;
 }
 function legend(items, max) {
   const shown = items.slice(0, max || items.length);
-  return `<ul class="legend">${shown.map((it, i) => `<li data-id="${it.id || ""}"><span class="sw" style="background:${it.color || PALETTE[i % PALETTE.length]}"></span>${esc(it.label)}<span class="num">${fmt(it.value)}</span></li>`).join("")}</ul>`;
+  return `<ul class="legend">${shown.map((it, i) => `<li data-id="${it.id || ""}"><span class="lnum" aria-hidden="true">${i + 1}</span><span class="sw" style="background:${it.color || PALETTE[i % PALETTE.length]}"></span>${esc(it.label)}<span class="num">${fmt(it.value)}</span></li>`).join("")}</ul>`;
 }
 function topItems(rows, n) {
   const items = rows.map(r => ({ id: r.id, label: r.name, value: r.total }));
   if (items.length <= n) return items;
   const rest = items.slice(n - 1).reduce((s, i) => s + i.value, 0);
-  return items.slice(0, n - 1).concat([{ label: "Everything else", value: rest, color: "#b8c3d3" }]);
+  return items.slice(0, n - 1).concat([{ label: "Everything else", value: rest, color: "var(--c-rest)" }]);
 }
 function barChart(rows, w, h) {
   w = w || 760; h = h || 240;
@@ -826,15 +851,15 @@ function barChart(rows, w, h) {
   let g = "";
   for (let i = 0; i <= 4; i++) {
     const v = max * i / 4, yy = y(v);
-    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${yy}" y2="${yy}" stroke="#e6ecf4"/><text x="${pad.l - 6}" y="${yy + 4}" font-size="10" text-anchor="end" fill="#64748b">${fmt(Math.round(v / 100) * 100, true).replace(/\.00$/, "")}</text>`;
+    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${yy}" y2="${yy}" class="grid"/><text x="${pad.l - 6}" y="${yy + 4}" font-size="10" text-anchor="end">${fmt(Math.round(v / 100) * 100, true).replace(/\.00$/, "")}</text>`;
   }
   rows.forEach((r, i) => {
     const x = pad.l + i * cw + cw / 2;
-    g += `<rect x="${x - bw - 1}" y="${y(r.income)}" width="${bw}" height="${y(0) - y(r.income)}" fill="#1f8a8a"><title>${monthName(r.month)} income ${fmt(r.income, true)}</title></rect>`;
-    g += `<rect x="${x + 1}" y="${y(r.spending)}" width="${bw}" height="${y(0) - y(r.spending)}" fill="#e08a2e"><title>${monthName(r.month)} spending ${fmt(r.spending, true)}</title></rect>`;
-    g += `<text x="${x}" y="${h - 9}" font-size="11" text-anchor="middle" fill="#64748b">${shortMonth(r.month)}</text>`;
+    g += `<rect x="${x - bw - 1}" y="${y(r.income)}" width="${bw}" height="${y(0) - y(r.income)}" style="fill:var(--c-income)"><title>${monthName(r.month)} income ${fmt(r.income, true)}</title></rect>`;
+    g += `<rect x="${x + 1}" y="${y(r.spending)}" width="${bw}" height="${y(0) - y(r.spending)}" style="fill:var(--c-spend)" class="hatch-spend"><title>${monthName(r.month)} spending ${fmt(r.spending, true)}</title></rect>`;
+    g += `<text x="${x}" y="${h - 9}" font-size="11" text-anchor="middle">${shortMonth(r.month)}</text>`;
   });
-  return `<svg viewBox="0 0 ${w} ${h}" width="100%" style="max-width:${w}px">${g}</svg>`;
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" style="max-width:${w}px" class="chart">${g}</svg>`;
 }
 function lineChart(rows, key, w, h) {
   w = w || 760; h = h || 240;
@@ -847,22 +872,22 @@ function lineChart(rows, key, w, h) {
   let g = "";
   for (let i = 0; i <= 4; i++) {
     const v = min + (max - min) * i / 4, yy = y(v);
-    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${yy}" y2="${yy}" stroke="#e6ecf4"/><text x="${pad.l - 6}" y="${yy + 4}" font-size="10" text-anchor="end" fill="#64748b">${fmt(Math.round(v / 100) * 100, true).replace(/\.00$/, "")}</text>`;
+    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${yy}" y2="${yy}" class="grid"/><text x="${pad.l - 6}" y="${yy + 4}" font-size="10" text-anchor="end">${fmt(Math.round(v / 100) * 100, true).replace(/\.00$/, "")}</text>`;
   }
   const pts = rows.map((r, i) => `${x(i)},${y(r[key])}`).join(" ");
   g += `<polyline points="${pad.l},${y(min)} ${pts} ${x(rows.length - 1)},${y(min)}" class="accent-area" stroke="none"/>`;
   g += `<polyline points="${pts}" fill="none" class="accent-line" stroke-width="2.5"/>`;
   rows.forEach((r, i) => {
     g += `<circle cx="${x(i)}" cy="${y(r[key])}" r="3.5" class="accent-fill"><title>${monthName(r.month)}: ${fmt(r[key], true)}</title></circle>`;
-    g += `<text x="${x(i)}" y="${h - 9}" font-size="11" text-anchor="middle" fill="#64748b">${shortMonth(r.month)}</text>`;
+    g += `<text x="${x(i)}" y="${h - 9}" font-size="11" text-anchor="middle">${shortMonth(r.month)}</text>`;
   });
-  return `<svg viewBox="0 0 ${w} ${h}" width="100%" style="max-width:${w}px">${g}</svg>`;
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" style="max-width:${w}px" class="chart">${g}</svg>`;
 }
 function budgetBar(actual, budget, dayFrac) {
   const pct = budget > 0 ? Math.min(100, actual / budget * 100) : (actual > 0 ? 100 : 0);
   const cls = budget > 0 && actual > budget ? "over" : (budget > 0 && dayFrac != null && actual / budget > dayFrac + 0.1 ? "warn" : "");
   const mark = dayFrac != null && dayFrac > 0 && dayFrac < 1 ? `<span class="today" style="left:${dayFrac * 100}%"></span>` : "";
-  return `<div class="bar"><div class="${cls}" style="width:${pct}%"></div>${mark}</div>`;
+  return `<div class="bar"><div class="${cls}" style="width:${pct}%"></div>${mark}</div>${cls === "warn" ? `<div class="pace small">${esc(tr("ahead of pace"))}</div>` : ""}`;
 }
 
 // ---------- header backup status ----------
@@ -872,23 +897,31 @@ async function refreshBackupState(st) {
   } catch (e) { return; }
   const el = q("#backupState");
   if (!st) { el.innerHTML = ""; return; }
-  let dot = "", text;
-  if (st.last && !st.last.ok) { dot = "bad"; text = "Last backup failed"; }
+  // The dot carries a sign as well as a color: ✓ backed up, ↻ backed up with changes waiting,
+  // ! never backed up, ✕ the last backup failed (it reads the same without color).
+  let dot = "", text, sign = "✓";
+  if (st.last && !st.last.ok) { dot = "bad"; sign = "✕"; text = "Last backup failed"; }
   else if (st.last_ok) { text = "Backed up " + new Date(st.last_ok.at).toLocaleString(LOCALE, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); }
-  else { dot = "warn"; text = "Not backed up yet"; }
-  if (st.pending_changes && dot === "") dot = "warn";
+  else { dot = "warn"; sign = "!"; text = "Not backed up yet"; }
+  if (st.pending_changes && dot === "") { dot = "warn"; sign = "↻"; }
   const tip = text + (st.pending_changes ? " · changes waiting for next backup" : "");
-  el.innerHTML = `<a href="#/${S.me && S.me.user.is_admin ? "settings/backups" : "home"}" style="color:inherit" title="${esc(tip)}"><span class="dot ${dot}"></span><span class="bk">${esc(text)}${st.pending_changes ? "<br><span class='small'>changes waiting for next backup</span>" : ""}</span></a>`;
+  el.innerHTML = `<a href="#/${S.me && S.me.user.is_admin ? "settings/backups" : "home"}" style="color:inherit" title="${esc(tip)}" aria-label="${esc(tr(text) + (st.pending_changes ? " · " + tr("changes waiting for next backup") : ""))}"><span class="dot ${dot}" aria-hidden="true">${sign}</span><span class="bk">${esc(text)}${st.pending_changes ? "<br><span class='small'>changes waiting for next backup</span>" : ""}</span></a>`;
+  layoutHeader();
 }
 
 // ---------- forecast ----------
 // A steady color per account in the forecast: by its place among all accounts listed,
 // so ticking boxes on and off doesn't repaint the others.
-const FC_COLORS = ["#1f8a8a", "#e08a2e", "#7b5ea7", "#1c74c4", "#4c9a2a", "#c2352b", "#d4a017", "#e46aa0",
-  "#2f5d50", "#8a5a2b", "#5aa1d6", "#9a4dbb"];
-function fcColor(f, id) {
-  const i = f.accounts.findIndex(a => String(a.id) === String(id));
-  return FC_COLORS[(i < 0 ? 0 : i) % FC_COLORS.length];
+// Colors from the theme (--f1..--f12); each line also has its own dash pattern, so lines are
+// told apart without color (and the confusable color pairs never share a pattern).
+const FC_COLORS = Array.from({ length: 12 }, (_, i) => `var(--f${i + 1})`);
+const FC_DASHES = ["", "9 4", "2 3", "10 3 2 3"];
+const fcIndex = (f, id) => Math.max(0, f.accounts.findIndex(a => String(a.id) === String(id)));
+function fcColor(f, id) { return FC_COLORS[fcIndex(f, id) % FC_COLORS.length]; }
+function fcDash(f, id) { return FC_DASHES[fcIndex(f, id) % FC_DASHES.length]; }
+// The key in a legend: a short stretch of the line itself (color and dash).
+function fcLineKey(f, id) {
+  return `<svg class="fc-key" width="26" height="10" aria-hidden="true"><line x1="1" x2="25" y1="5" y2="5" style="stroke:${id === "total" ? "var(--text)" : fcColor(f, id)};stroke-width:2.4;stroke-dasharray:${id === "total" ? "6 4" : fcDash(f, id) || "none"};${id === "total" ? "stroke-opacity:.6" : ""}"/></svg>`;
 }
 
 // Looking ahead: one line per chosen account (its own color) and, optionally, their
@@ -897,7 +930,8 @@ function fcColor(f, id) {
 function forecastChart(f, ids, opts) {
   opts = opts || {};
   const w = opts.w || 760, h = opts.h || 260;
-  const pad = { l: 74, r: 14, t: 12, b: 28 };
+  const labels = opts.labels !== false;
+  const pad = { l: 74, r: labels ? (w < 560 ? 84 : 116) : 14, t: 12, b: 28 };
   const accs = f.accounts.filter(a => ids.includes(String(a.id)));
   const n = f.days + 1;
   const total = Array.from({ length: n }, (_, i) => accs.reduce((s, a) => s + a.series[i], 0));
@@ -911,7 +945,7 @@ function forecastChart(f, ids, opts) {
   let g = "";
   for (let i = 0; i <= 4; i++) {
     const v = min + (max - min) * i / 4, yy = y(v);
-    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${yy}" y2="${yy}"/><text x="${pad.l - 6}" y="${yy + 4}" font-size="10" text-anchor="end">${fmt(Math.round(v / 100) * 100, true).replace(/\.00$/, "")}</text>`;
+    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${yy}" y2="${yy}" class="grid"/><text x="${pad.l - 6}" y="${yy + 4}" font-size="10" text-anchor="end">${fmt(Math.round(v / 100) * 100, true).replace(/\.00$/, "")}</text>`;
   }
   g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y(0)}" y2="${y(0)}" style="stroke:${min < 0 ? "var(--red)" : "var(--muted)"};stroke-dasharray:4 3;stroke-opacity:.8"/>`;
   const start = new Date(f.start + "T00:00:00");
@@ -927,11 +961,20 @@ function forecastChart(f, ids, opts) {
   }
   for (const a of accs) {
     const c = fcColor(f, a.id);
-    g += `<path d="${stepPath(a.series)}" fill="none" stroke="${c}" stroke-width="2.4" stroke-linejoin="round"><title>${esc(a.name)}</title></path>`;
+    g += `<path d="${stepPath(a.series)}" fill="none" style="stroke:${c};stroke-dasharray:${fcDash(f, a.id) || "none"}" stroke-width="2.4" stroke-linejoin="round"><title>${esc(a.name)}</title></path>`;
     const lo = a.series.indexOf(Math.min(...a.series));
     if (a.series[lo] < 0) {
       g += `<circle cx="${x(lo)}" cy="${y(a.series[lo])}" r="5" style="fill:var(--red);stroke:var(--card);stroke-width:1.5"><title>${esc(a.name)} goes below zero: lowest ${fmt(a.series[lo], true)}</title></circle>`;
     }
+  }
+  // Each line's name at its end (moved apart where they'd overlap).
+  if (labels) {
+    const max = w < 560 ? 11 : 16, cut = t => t.length > max ? t.slice(0, max - 1) + "…" : t;
+    const ends = accs.map(a => ({ y: y(a.series[n - 1]), t: cut(a.name), c: fcColor(f, a.id) }));
+    if (showTotal) ends.push({ y: y(total[n - 1]), t: tr("Total"), c: "var(--text)" });
+    ends.sort((p1, p2) => p1.y - p2.y);
+    for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 13) ends[i].y = ends[i - 1].y + 13;
+    for (const e of ends) g += `<text x="${w - pad.r + 5}" y="${e.y + 4}" font-size="11" class="endlabel" style="fill:${e.c}">${esc(e.t)}</text>`;
   }
   // A scheduled item picked in the list: a line on its day, a dot where it moves each
   // ticked account it touches, and its name and amount beside the line.
@@ -946,7 +989,7 @@ function forecastChart(f, ids, opts) {
     g += `<text x="${right ? xx + 7 : xx - 7}" y="${pad.t + 12}" font-size="12" text-anchor="${right ? "start" : "end"}" style="fill:var(--text);paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">${esc(m.label)}</text>`;
     if (m.note) g += `<text x="${right ? xx + 7 : xx - 7}" y="${pad.t + 27}" font-size="11" text-anchor="${right ? "start" : "end"}" style="paint-order:stroke;stroke:var(--card);stroke-width:4px">${esc(m.note)}</text>`;
   }
-  return `<svg viewBox="0 0 ${w} ${h}" width="100%" style="max-width:${w}px">${g}</svg>`;
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" style="max-width:${w}px" class="chart">${g}</svg>`;
 }
 const SPENDING_TYPES = ["Checking", "Savings", "Cash", "Credit Card", "Line of Credit"];
 
@@ -1020,7 +1063,7 @@ function homeForecast(f, H) {
     const ids = chosen.length ? chosen : allIds;
     const accs = f.accounts.filter(a => ids.includes(String(a.id)));
     inner = accs.length ? `<div id="homeFcChart" data-ids="${esc(JSON.stringify(ids))}"></div>
-      <div class="small fc-legend" style="margin-top:4px">${accs.map(a => `<span style="display:inline-block;margin-right:10px"><span class="fc-swatch" style="background:${fcColor(f, a.id)}"></span>${esc(a.name)}${a.low < 0 ? ' <span class="pill red">below 0</span>' : ""}</span>`).join("")}${accs.length > 1 && fcTotal() ? '<span style="display:inline-block"><span class="fc-swatch dashed"></span>Total</span>' : ""}</div>
+      <div class="small fc-legend" style="margin-top:4px">${accs.map(a => `<span style="display:inline-block;margin-right:10px">${fcLineKey(f, a.id)}${esc(a.name)}${a.low < 0 ? ' <span class="pill red">below 0</span>' : ""}</span>`).join("")}${accs.length > 1 && fcTotal() ? '<span style="display:inline-block">${fcLineKey(null, "total")}Total</span>' : ""}</div>
       <p class="small muted" style="margin-bottom:0">Same accounts as Reports → Looking ahead; tick others there.</p>`
       : `<div class="empty">No accounts chosen for the chart</div>`;
   } else {
@@ -1431,7 +1474,7 @@ function statementsDueNote(list) {
       <button class="small primary" data-valacct="${s.account_id}" data-valenv="${s.env_id || ""}">Update value</button>` : `
       <span>🧾 The <b>${esc(s.name)}</b>${envTag(s)} statement closed ${niceDate(s.closing_date)}: enter its balance.</span>
       <button class="small primary" data-stmt="${s.account_id}" data-stmtenv="${s.env_id || ""}">Enter statement</button>`}
-      ${/^https?:\/\//i.test(s.website || "") ? `<a class="btn small" href="${esc(s.website)}" target="_blank" rel="noopener noreferrer">See it online ↗</a>` : ""}</div>`).join("")}</div>`;
+      ${webUrl(s.website) ? `<a class="btn small" href="${esc(webUrl(s.website))}" target="_blank" rel="noopener noreferrer">See it online ↗</a>` : ""}</div>`).join("")}</div>`;
 }
 function wireStatementsDue() {
   qa("[data-valacct]").forEach(b => b.onclick = async () => {
@@ -1511,7 +1554,7 @@ function accountDetailsLine(acc) {
   if (d.statement_day) bits.push(`statement closes on ${onDay(d.statement_day)}`);
   if (d.due_day) bits.push(`payment due on ${onDay(d.due_day)}`);
   if (d.phone) bits.push(`<a href="tel:${esc(d.phone.replace(/[^\d+]/g, ""))}">${esc(d.phone)}</a>`);
-  if (/^https?:\/\//i.test(d.website || "")) bits.push(`<a href="${esc(d.website)}" target="_blank" rel="noopener noreferrer">${CARD_TYPES.includes(acc.type) ? "Pay or sign in online" : "Sign in online"} ↗</a>`);
+  if (webUrl(d.website)) bits.push(`<a href="${esc(webUrl(d.website))}" target="_blank" rel="noopener noreferrer">${CARD_TYPES.includes(acc.type) ? "Pay or sign in online" : "Sign in online"} ↗</a>`);
   return bits.length ? `<div class="toolbar small muted" style="margin-top:-6px;flex-wrap:wrap">${bits.join(" · ")}</div>` : "";
 }
 // "••••1234": enough to recognise an account number without showing it all.
@@ -1859,6 +1902,9 @@ document.addEventListener("click", async e => {
     if (mv) {
       const [id, dir] = mv.dataset.move.split(":");
       await api("POST", `/api/transactions/${id}/move`, { direction: dir });
+      await render();
+      const again = q(`[data-move="${mv.dataset.move}"]`); if (again) again.focus();   // (keep going with the keyboard)
+      return;
     } else {
       S.ui = await api("PUT", "/api/settings", { register_order: S.ui.register_order === "oldest" ? "newest" : "oldest" });
     }
@@ -2431,7 +2477,7 @@ function acctMove(id, toId, after) {
   const order = all.filter(x => !group.includes(x));
   const first = all.findIndex(x => group.includes(x));
   order.splice(first < 0 ? order.length : first, 0, ...ids);
-  acctPrefsSave(p.fav, order).then(render);
+  return acctPrefsSave(p.fav, order).then(render);
 }
 document.addEventListener("click", e => {
   const t = e.target.closest && e.target.closest(".acctlist [data-star], .acctlist #acctLock, .acctlist [data-amove]");
@@ -2448,7 +2494,7 @@ document.addEventListener("click", e => {
   const [id, dir] = t.dataset.amove.split(":").map(Number);
   const rows = [...q(`.acctlist [data-acct="${id}"]`).parentElement.querySelectorAll("[data-acct]")].map(r => +r.dataset.acct);
   const i = rows.indexOf(id), j = i + dir;
-  if (j >= 0 && j < rows.length) acctMove(id, rows[j], dir > 0);
+  if (j >= 0 && j < rows.length) Promise.resolve(acctMove(id, rows[j], dir > 0)).then(() => { const b = q(`[data-amove="${t.dataset.amove}"]`); if (b) b.focus(); });
 }, true);
 document.addEventListener("click", e => {
   const t = e.target.closest && e.target.closest(".acctlist [data-ostar]");
@@ -3856,7 +3902,7 @@ async function renderBudget() {
   const section = (kind, title) => {
     const rows = b.rows.filter(r => r.kind === kind);
     return `<div class="card flush"><div style="padding:12px 14px 4px"><h2>${title}</h2></div><table>
-      <tr><th>Category</th><th class="num">Each month</th><th class="num">Actual</th><th style="width:30%"></th><th class="num">${kind === "expense" ? "Left" : "To come"}</th><th></th></tr>
+      <tr><th>Category</th><th class="num">Each month</th><th class="num">Actual</th><th style="width:30%"></th><th class="num">${kind === "expense" ? "Remaining" : "To come"}</th><th></th></tr>
       ${rows.map(r => `<tr><td>${esc(r.name)}${r.loan ? '<div class="small muted">principal, interest and escrow together</div>' : ""}</td><td class="num">${r.loan || ro ? `<span title="${ro ? `Set in ${esc((r.envs || []).join(" and "))}` : "Set by the loan's payment schedule"}">${fmt(r.budget, true)}</span>` : `<input class="num" data-b="${r.category_id}" value="${r.typed ? dollars(r.typed) : ""}"
           placeholder="${r.scheduled ? dollars(r.scheduled) : "0.00"}" aria-label="Each month for ${esc(r.name)}"${r.scheduled ? ` title="Leave empty to expect what's scheduled: ${esc(fmt(r.scheduled, true))}"` : ""}>`}
         ${r.from_schedule ? `<div class="small muted">from schedule</div>` : (r.typed && r.scheduled ? `<div class="small muted">scheduled ${fmt(r.scheduled, true)}</div>` : "")}</td>
@@ -4110,10 +4156,10 @@ async function renderReports() {
       <div class="grid cols2" style="margin-top:16px">
         <div class="card flush"><table class="fc-accts"><tr><th class="fc-tick"><input type="checkbox" id="fAll" title="Show all or none" aria-label="Show all accounts"></th><th>Account</th><th class="num">Now</th><th class="num">Lowest</th><th class="num">In ${days} days</th></tr>
           ${shown.map(a => `<tr><td class="fc-tick"><input type="checkbox" id="fa-${a.id}" data-facct="${a.id}"></td>
-            <td><label for="fa-${a.id}"><span class="fc-swatch" style="background:${fcColor(f, a.id)}"></span>${esc(a.name)}</label>${a.low < 0 ? ' <span class="pill red" title="Goes below zero in this period">below 0</span>' : ""}</td>
+            <td><label for="fa-${a.id}">${fcLineKey(f, a.id)}${esc(a.name)}</label>${a.low < 0 ? ' <span class="pill red" title="Goes below zero in this period">below 0</span>' : ""}</td>
             <td class="num">${fmt(a.now)}</td><td class="num">${fmt(a.low)}<div class="small muted">${niceDate(a.low_date)}</div></td><td class="num">${fmt(a.end)}</td></tr>`).join("")}
           <tr class="fc-total"><td class="fc-tick"><input type="checkbox" id="fTotal" title="Show the total as a dashed line"></td>
-            <td><label for="fTotal"><span class="fc-swatch dashed"></span>Total of the ticked accounts</label></td>
+            <td><label for="fTotal">${fcLineKey(null, "total")}Total of the ticked accounts</label></td>
             <td class="num" id="fTotNow"></td><td class="num" id="fTotLow"></td><td class="num" id="fTotEnd"></td></tr></table></div>
         <div class="card flush"><div style="max-height:420px;overflow:auto"><table><tr><th>Date</th><th>What</th><th>Account</th><th class="num">Amount</th></tr>
           ${f.events.map((e, i) => `<tr class="click" data-ev="${i}" title="Click to mark this day on the chart"><td class="small">${niceDate(e.date)}${e.overdue ? ' <span class="pill red">overdue</span>' : ""}</td><td>${esc(e.payee)}</td>
@@ -4581,7 +4627,8 @@ async function notifyCard() {
       placeholder="${n[ch][k + "_set"] ? "saved (leave empty to keep)" : ""}"></div>`;
   const head = (ch, title, note) => `<div class="nch" style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label class="check" style="margin:0"><input type="checkbox" name="${ch}.enabled" ${n[ch].enabled ? "checked" : ""}> <b>${title}</b></label>
-      <span class="small muted" style="flex:1">${note}</span><button type="button" class="small" data-ntest="${ch}">Send test</button></div>`;
+      <span class="small muted" style="flex:1">${note}</span><button type="button" class="small" data-ntest="${ch}">Send test</button></div>
+      <div class="small ntest-result" data-nresult="${ch}" role="status"></div>`;
   const admin = n.is_admin_setup;
   const shared = !admin && n.shared_email_available;
   const useShared = shared && n.email.use_shared;
@@ -4683,8 +4730,16 @@ document.addEventListener("click", async e => {
       });
     } else if (t.dataset && t.dataset.ntest) {
       await api("PUT", "/api/notify", notifyForm());   // test what's on screen
+      // The outcome beside the button: plain words first, the technical detail folded away.
+      const box = q(`[data-nresult="${t.dataset.ntest}"]`);
+      if (box) { box.className = "small ntest-result muted"; box.textContent = tr("Sending…"); }
       const r = await api("POST", "/api/notify/test", { channel: t.dataset.ntest });
-      toast(r.result === "ok" ? "Test sent: check " + t.dataset.ntest : "Couldn't send: " + r.result, r.result !== "ok");
+      if (r.result === "ok") { if (box) { box.className = "small ntest-result"; box.style.color = "var(--green)"; box.textContent = "✓ " + tr("Test sent: check " + t.dataset.ntest); } }
+      else if (box) {
+        const [why, detail] = String(r.result).split(". Details: ");
+        box.className = "small ntest-result field-err"; box.style.color = "";
+        box.innerHTML = `✕ ${esc(tr(why))}${detail ? ` <details class="ntest-detail"><summary>${esc(tr("Details"))}</summary><code>${esc(detail)}</code></details>` : ""}`;
+      } else toast("Couldn't send: " + r.result, true);
     }
   } catch (err) { if (e.isTrusted) toast(err.message, true); }   // (the device list asked for by itself fails quietly)
 });
@@ -4804,7 +4859,7 @@ function renderLookTab() {
     <div class="grid" style="align-content:start">
     <div class="card" data-guard="#saveUi"><h2>Appearance</h2>
       <div class="setrow"><label>Theme</label><div class="choice" id="theme">
-        ${[["light", "Light"], ["dark", "Dark"], ["auto", "Match this device"]].map(([k, l]) =>
+        ${[["light", "Light"], ["dark", "Dark"], ["auto", "Match this device"], ["contrast", "High contrast"], ["cb-light", "Colorblind-safe light"], ["cb-dark", "Colorblind-safe dark"]].map(([k, l]) =>
           `<label class="${ui.theme === k ? "on" : ""}"><input type="radio" name="theme" value="${k}" ${ui.theme === k ? "checked" : ""}><span class="themeprev ${k}"><i></i></span>${l}</label>`).join("")}
       </div></div>
       <div class="setrow"><label>Accent color</label><div class="swatches" id="swatches">
@@ -5654,6 +5709,7 @@ async function render() {
     });
     helpLinkInTitle(tab);
     maybeStartTour(tab);
+    setTimeout(layoutHeader, 60);   // (translated tab names can change what fits)
     if (tab !== "home") refreshBackupState();
     if (tab !== "settings") updateBanner();
     if (S.stale && !q("#staleNote")) view().insertAdjacentHTML("afterbegin", `<div class="notice" id="staleNote">${esc(STALE_MSG)}</div>`);
@@ -5756,11 +5812,38 @@ window.addEventListener("hashchange", async () => {
   shownHash = location.hash;
   render();
 });
+// The header: what fits, measured from the real widths (the tabs' names change with the
+// language). Stages: one row; no coffee cup; tabs on a row of their own; the Menu button.
+function layoutHeader() {
+  const top = q("header.top"); if (!top) return;
+  const tabs = q("nav.tabs", top), brand = q(".brand", top), env = q("#envbar"), right = q("#backupState");
+  if (!tabs || !brand || !env) return;
+  top.classList.remove("nocoffee", "tworow", "menu");
+  const cs = getComputedStyle(top);
+  const W = top.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const kids = [...tabs.children];
+  const wTabs = kids.reduce((n, a) => n + a.getBoundingClientRect().width, 0) + 2 * Math.max(0, kids.length - 1);
+  const wBrand = brand.getBoundingClientRect().width, wEnv = env.scrollWidth, wRight = right ? right.getBoundingClientRect().width + 8 : 0;
+  const cup = q(".coffee", env), wCup = cup ? cup.getBoundingClientRect().width + 8 : 0;
+  const gap = parseFloat(cs.columnGap) || 24, room = 16;
+  const one = wBrand + wTabs + wEnv + wRight + gap * 3 + room;
+  let cls = [];
+  if (one > W) cls = one - wCup <= W ? ["nocoffee"]
+    : (wTabs + 4 <= W && wBrand + wEnv - wCup + wRight + 3 * 12 + room <= W ? ["nocoffee", "tworow"] : ["nocoffee", "menu"]);
+  top.classList.add(...cls);
+  if (!cls.includes("menu")) top.classList.remove("open");
+}
+let headerFrame = 0;
+window.addEventListener("resize", () => { cancelAnimationFrame(headerFrame); headerFrame = requestAnimationFrame(layoutHeader); });
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(layoutHeader);
 // Narrow screens: the tabs fold into a Menu button; picking a tab closes it again.
 (function () {
   const top = q("header.top"), btn = q("#menuBtn");
   const set = open => { top.classList.toggle("open", open); btn.setAttribute("aria-expanded", String(open)); };
-  btn.onclick = () => set(!top.classList.contains("open"));
+  btn.onclick = e => { e.stopPropagation(); set(!top.classList.contains("open")); };
+  // (a click anywhere off the open menu, or Escape, closes it)
+  document.addEventListener("click", e => { if (top.classList.contains("open") && !e.target.closest("nav.tabs, #menuBtn")) set(false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && top.classList.contains("open")) { set(false); btn.focus(); } });
   qa("#tabs a").forEach(a => a.addEventListener("click", () => set(false)));
   window.addEventListener("hashchange", () => set(false));
   // The logo goes Home; already there, it closes the menu and refreshes the page.
@@ -5855,6 +5938,13 @@ function placeName(where) {
   if (tab === "history") return "Change history";
   const a = q(`#tabs a[data-tab="${tab}"]`);
   return a ? a.textContent : tab;
+}
+// A website as a link: one kept without https:// (an older version, an import) still works;
+// anything that isn't a web address gives nothing.
+function webUrl(w) {
+  w = String(w || "").trim();
+  if (/^https?:\/\/\S+$/i.test(w)) return w;
+  return /^[\w.-]+\.[a-z]{2,}(\/\S*)?$/i.test(w) ? "https://" + w : "";
 }
 // One "?" for the pair Balance and Cleared (they only make sense together): to their guide.
 const BAL_HELP = `<a class="helplink noprint" href="#/help/balances" translate="no" title="Balance and Cleared" aria-label="Balance and Cleared">?</a>`;

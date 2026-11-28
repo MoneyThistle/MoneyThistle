@@ -3,6 +3,44 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.10 (not released yet)
+
+From the fourth team review (v1.0.9), with accessibility:
+
+- **Tab icons** draw in one color in every theme (a chart rule was recoloring their straight lines).
+  Chart gridlines and labels now take their colors from the theme on purpose (gridlines in the
+  theme's track color, labels muted), instead of by accident.
+- **Header:** the tabs stay on the header's row as long as they really fit (measured, in any
+  language); the coffee cup goes first, and stays gone; then the tabs take a second row of their
+  own; only when they can't fit that row either does the Menu button appear, and its tabs open
+  as a card under it on the right, closing with a click outside, Escape or a choice.
+- **Backup status:** the dot carries a sign as well as a color: ✓ backed up, ↻ changes waiting, !
+  never backed up, ✕ the last backup failed.
+- **Budget:** the column is called **Remaining** (French, Spanish and Portuguese had translated
+  "Left" as the direction); a bar ahead of the month's pace says *ahead of pace*, and over budget
+  the bar is striped, not only red.
+- **Charts without relying on color:** each forecast line has its own dash pattern and its
+  account's name at its end; round charts number their slices, with the same numbers in the list.
+- **Selected tabs and segments** are bold with a bar under them, not only a different color.
+- **Readable links in the dark theme:** text in the accent color (account names on Home, pills,
+  links such as More fields) is now made light enough to read (4.5:1 or more) on every surface,
+  for any accent color; buttons keep the accent itself.
+- **New themes** in Settings → Look: **High contrast** (black on white, borders around cards and
+  controls, strong focus outlines) and **Colorblind-safe light** and **dark** (blue and orange
+  instead of red and green for money in and out, amounts and charts; alarm colors differ in
+  lightness). A grayscale theme wasn't built: with the signs, words, patterns and numbers above,
+  nothing in the app depends on color any more, so it would add a theme to keep up without
+  telling anyone more.
+- **Reordering:** ▲ ▼ show on desktop too while the lock is open, so the keyboard can reorder
+  (Tab to them); dragging by the handle stays.
+- **Notifications:** someone who hasn't set up their own Pushover starts on the shared one (when an
+  administrator shares it); a failed test says why in plain words beside its button (refused,
+  not found, timed out, wrong token), with the technical detail folded away. Test messages and the
+  daily summary carry the logo (Pushover: as the picture; ntfy: as the icon on every message; Gotify:
+  as the big picture) and set the facts in bold, with color only for trouble. Help explains how to
+  give Pushover and Gotify the logo as the app's picture (optional).
+- A card's website saved without "https://" by an older version links in its register too.
+
 ## 1.0.9 (2026-11-28)
 
 From the third team review (v1.0.8):

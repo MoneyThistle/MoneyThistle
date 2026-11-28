@@ -180,6 +180,8 @@ I18N.helpText({
           votre calendrier contient pour elle ce mois-là. Les dépenses s'affichent sur chaque ligne au fur et à mesure.</li>
         <li><b>Par éléments prévus :</b> pour ceux qui ne suivent pas de catégories. Chaque facture, dépôt et transfert du
           calendrier est une ligne : ce qui est prévu ce mois-ci et ce qui a été inscrit.</li>
+              <li><b>Les barres :</b> le trait dans chaque barre marque où l'on en est dans le mois. Une barre en avance indique
+          <i>en avance sur le rythme</i> (on dépense plus vite que le mois n'avance); au-delà du budget, la barre est rayée et Restant devient négatif.</li>
       </ul>
       <p>Les paiements de prêt comptent en entier (capital, intérêts et entiercement ensemble). Les talons de paie comptent à leur
       salaire net. Quelque chose inscrit d'avance avec la date du mois prochain compte le mois prochain; le budget le signale.</p>` },
@@ -191,6 +193,8 @@ I18N.helpText({
         <li><b>Prévisions :</b> le solde de chaque compte jour par jour à partir d'aujourd'hui, selon votre calendrier. Cochez des
           comptes pour les tracer; cliquez un élément prévu pour marquer son jour.</li>
         <li><b>Impôts :</b> voir <a href="#/help/taxes">le rapport fiscal de fin d'année</a>.</li>
+              <li><b>Distinguer lignes et parts sans couleur :</b> chaque ligne des prévisions a son propre pointillé et le nom de son
+          compte au bout; les parts d'un graphique circulaire portent les numéros de la liste à côté.</li>
       </ul>
       <p>Les comptes partagés avec cet environnement sont inclus.</p>` },
     taxes: { title: "Le rapport fiscal de fin d'année", body: `
@@ -382,7 +386,11 @@ I18N.helpText({
       du compte Pushover de l'administrateur, et les autres choisissent <i>Utiliser le Pushover partagé par un administrateur</i> puis leur
       appareil (<b>Trouver les appareils</b> les liste). Ils n'ont pas besoin de leur propre compte Pushover; leur propre réglage fonctionne aussi.
       Les nouvelles d'un environnement partagé vont à ses membres qui les ont activées; celles de l'environnement personnel de quelqu'un, à lui seul.</p>
-      <p>Cochez plus d'un appareil (un téléphone et une tablette, par exemple) pour recevoir le résumé sur chacun. Si <b>Trouver les appareils</b> n'obtient pas la liste, la raison s'affiche à côté du bouton (souvent un jeton ou une clé mal tapés).</p>` },
+      <p>Cochez plus d'un appareil (un téléphone et une tablette, par exemple) pour recevoir le résumé sur chacun. Si <b>Trouver les appareils</b> n'obtient pas la liste, la raison s'affiche à côté du bouton (souvent un jeton ou une clé mal tapés).</p>
+      <p><b>Logo des notifications (facultatif).</b> Les messages de test et le résumé quotidien montrent d'eux-mêmes le logo de MoneyThistle
+      sur ntfy et Gotify. Pushover et Gotify affichent aussi une image d'application qu'on règle une fois de leur côté : <a href="/brand/logo-128.png" download="moneythistle-logo.png">téléchargez le logo</a>,
+      puis sur pushover.net ouvrez votre application (Your Applications), modifiez-la et téléversez l'image; sur votre serveur Gotify, ouvrez Apps et
+      réglez l'image de l'application. Rien d'autre n'est nécessaire, et la lettre que Pushover montre autrement convient tout aussi bien.</p>` },
     startstop: { title: "Démarrer et arrêter MoneyThistle", body: `
       <p>MoneyThistle est un petit serveur; votre navigateur ne fait que l'afficher. <b>Fermer l'onglet du navigateur ne l'arrête
       pas</b>, car des téléphones et d'autres ordinateurs peuvent l'utiliser. Sur un ordinateur (pas Docker), un administrateur
@@ -425,6 +433,9 @@ I18N.helpText({
           listés dans les Paramètres.</li>
         <li><b>Enregistrer :</b> une section avec des paramètres à changer a <b>Enregistrer</b> et <b>Annuler les changements</b> en haut et en bas, grisés tant que rien ne change
           (le nom de la section porte un point en attendant). Quitter avec des changements non enregistrés demande d'abord. Les boutons qui agissent tout de suite (Ajouter une personne, Sauvegarder maintenant, Envoyer un test) fonctionnent seuls.</li>
+              <li><b>Thèmes :</b> Clair, Sombre, Comme cet appareil, <b>Contraste élevé</b> (noir sur blanc, des bordures partout, un
+          contour de focus bien visible) et une paire <b>adaptée au daltonisme</b>, claire et sombre (bleu et orange au lieu de rouge et vert;
+          symboles, mots et motifs restent les mêmes).</li>
       </ul>` },
     safety: { title: "Le garder en sécurité", body: `
       <p><b>N'exposez jamais MoneyThistle à l'Internet public</b> (pas de redirection de port, pas de mandataire inverse public).

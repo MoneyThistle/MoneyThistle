@@ -10,6 +10,7 @@ say. Only the Python standard library is used (smtplib, urllib); services are re
 over HTTPS or TLS unless told otherwise.
 """
 
+import base64
 import datetime as dt
 import json
 import os
@@ -26,6 +27,38 @@ from email.message import EmailMessage
 from email.utils import make_msgid
 
 _BRAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "brand", "wordmark-450.png")
+
+
+_LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "brand", "logo-128.png")
+_MONEY = _re.compile(r"-?\$[\d,]+\.\d{2}")
+
+
+def _logo():
+    """The MoneyThistle logo alone (never the wordmark: at notification size it's unreadable)."""
+    try:
+        with open(_LOGO, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def dress(body, kind):
+    """The summary with its facts in bold (who and how much) and color only for trouble (late,
+    below zero, a failed backup): kind "html" (Pushover's few tags) or "md" (Markdown)."""
+    out = []
+    for line in body.split("\n"):
+        trouble = line.startswith("OVERDUE") or "below zero" in line or "backup failed" in line
+        e = _html.escape(line) if kind == "html" else line.replace("*", "\\*").replace("_", "\\_")
+        b = (lambda t: f"<b>{t}</b>") if kind == "html" else (lambda t: f"**{t}**")
+        m = _re.match(r"^(.*?: )(.+?)( -?\$[\d,]+\.\d{2})(.*)$", e)
+        if m:
+            e = m.group(1) + b(m.group(2) + m.group(3)) + m.group(4)
+        elif e.endswith(":") and not _MONEY.search(e) and e.strip():
+            e = b(e)
+        if trouble and kind == "html":
+            e = f'<font color="#c2352b">{e}</font>'
+        out.append(e)
+    return ("\n" if kind == "html" else "  \n").join(out)
 
 
 def _wordmark():
@@ -121,7 +154,44 @@ def _https_or_local(url, what):
     return url.rstrip("/")
 
 
+def plain_error(e):
+    """Why a message couldn't be sent, in plain words first; the technical detail after."""
+    import socket
+    detail = f"{type(e).__name__}: {e}"
+    reason = getattr(e, "reason", None)
+    code = getattr(e, "code", None)
+    if isinstance(e, urllib.error.HTTPError) or isinstance(code, int):
+        why = {401: "The server rejected the token or key", 403: "The server rejected the token or key",
+               404: "Nothing answers at that address (check the server address and the topic)",
+               413: "The message was too large for the server", 429: "The server says too many messages: try again later"}.get(code)
+        why = why or (f"The server answered with an error ({code})" if code else "The server answered with an error")
+    elif isinstance(e, (socket.timeout, TimeoutError)) or isinstance(reason, (socket.timeout, TimeoutError)):
+        why = "The server didn't answer in time"
+    elif isinstance(e, ConnectionRefusedError) or isinstance(reason, ConnectionRefusedError):
+        why = "The server refused the connection (is it running, and is the address and port right?)"
+    elif isinstance(e, socket.gaierror) or isinstance(reason, socket.gaierror):
+        why = "That server name couldn't be found (check the address)"
+    elif isinstance(e, ssl.SSLError) or isinstance(reason, ssl.SSLError):
+        why = "The secure connection failed (a certificate problem on the server)"
+    elif isinstance(e, smtplib.SMTPAuthenticationError):
+        why = "The mail server didn't accept the user name or password"
+    elif isinstance(e, (smtplib.SMTPException, OSError)) or isinstance(reason, OSError):
+        why = "The server couldn't be reached"
+    else:
+        why = "It couldn't be sent"
+    return f"{why}. Details: {detail}"
+
+
 class Notifier:
+    def logo_url(self):
+        """The logo as this MoneyThistle serves it, at an address other devices can open
+        (a phone on the home network or Tailscale fetches it); empty when there's none."""
+        try:
+            b = self.base_url() if callable(getattr(self, "base_url", None)) else ""
+        except Exception:
+            b = ""
+        return (b.rstrip("/") + "/brand/logo-128.png") if b else ""
+
     def __init__(self, system, data_dir=None):
         self.system = system
         self.path = os.path.join(data_dir or system.data_dir, "notify.json")
@@ -225,6 +295,11 @@ class Notifier:
         s["shared_email_available"] = who != ADMIN and self.shared_email() is not None
         s["share_pushover"] = bool(self._raw().get("share_pushover")) if who == ADMIN else None
         s["shared_pushover_available"] = who != ADMIN and self.shared_pushover() is not None
+        # Someone who hasn't set up a Pushover of their own starts on the shared one (they
+        # only choose their device); their own stays a choice.
+        p = s["pushover"]
+        if s["shared_pushover_available"] and not p.get("use_shared") and not p.get("enabled") and not p.get("app_token_set"):
+            p["use_shared"] = True
         s.pop("last_sent_at", None)
         return s
 
@@ -305,9 +380,10 @@ class Notifier:
                 raise ApiError("Gotify needs an application token")
 
     # ----- sending -----------------------------------------------------------------
-    def send(self, title, body, channels=None, settings=None, who=ADMIN):
+    def send(self, title, body, channels=None, settings=None, who=ADMIN, dressed=False):
         """Send to every enabled channel of a setup (or the ones named). Returns
-        {channel: "ok" or the error}."""
+        {channel: "ok" or the error}. dressed: the logo and bold facts (test messages and
+        the daily summary; single alerts stay plain)."""
         s = settings or self.settings(who)
         out = {}
         for ch in channels or CHANNELS:
@@ -325,12 +401,13 @@ class Notifier:
                     if not shared:
                         raise ApiError("The shared Pushover isn't shared any more")
                     c.update(shared)
+                c["_dressed"] = dressed
                 getattr(self, "_send_" + ch)(c, title, body)
                 out[ch] = "ok"
             except ApiError as e:
                 out[ch] = str(e)
             except Exception as e:   # network and server errors: reported, never raised
-                out[ch] = f"{type(e).__name__}: {e}"
+                out[ch] = plain_error(e)
         return out
 
     # ----- messages to one person (password reset) ----------------------------------
@@ -385,6 +462,12 @@ class Notifier:
         if not c.get("app_token") or not c.get("user_key"):
             raise ApiError("Pushover isn't set up")
         form = {"token": c["app_token"], "user": c["user_key"], "title": title, "message": body[:1024]}
+        if c.get("_dressed"):
+            # The logo as the message's picture, and the facts in bold (Pushover's own HTML).
+            form.update(html="1", message=dress(body, "html")[:1024])
+            logo = _logo()
+            if logo:
+                form.update(attachment_base64=base64.b64encode(logo).decode(), attachment_type="image/png")
         if c.get("device"):
             form["device"] = c["device"]
         self._post("https://api.pushover.net/1/messages.json", urllib.parse.urlencode(form).encode())
@@ -394,6 +477,14 @@ class Notifier:
             raise ApiError("ntfy isn't set up")
         server = _https_or_local(c.get("server") or "https://ntfy.sh", "The ntfy server")
         h = {"Title": title.encode("ascii", "replace").decode(), "Tags": "moneybag"}
+        icon = self.logo_url()
+        if icon:
+            h["Icon"] = icon    # (on every message: it's how ntfy shows who sent it)
+        if c.get("_dressed"):
+            h["Markdown"] = "yes"
+            body = dress(body, "md")
+            if icon:
+                h["Attach"] = icon
         if c.get("token"):
             h["Authorization"] = "Bearer " + c["token"]
         self._post(f"{server}/{urllib.parse.quote(c['topic'])}", body.encode("utf-8"), h)
@@ -402,7 +493,13 @@ class Notifier:
         if not c.get("server") or not c.get("token"):
             raise ApiError("Gotify isn't set up")
         server = _https_or_local(c["server"], "The Gotify server")
-        self._post(f"{server}/message", json.dumps({"title": title, "message": body, "priority": 5}).encode(),
+        msg = {"title": title, "message": body, "priority": 5}
+        if c.get("_dressed"):
+            msg["message"] = dress(body, "md")
+            msg["extras"] = {"client::display": {"contentType": "text/markdown"}}
+            if self.logo_url():
+                msg["extras"]["client::notification"] = {"bigImageUrl": self.logo_url()}
+        self._post(f"{server}/message", json.dumps(msg).encode(),
                    {"Content-Type": "application/json", "X-Gotify-Key": c["token"]})
 
     # ----- the daily summary -------------------------------------------------------
@@ -511,7 +608,7 @@ class Notifier:
             if who != ADMIN and not self.system.q1("SELECT 1 FROM users WHERE id=?", (int(who),)):
                 continue   # that person was removed
             text = self.summary(s, who)
-            sent[who] = self.send("MoneyThistle: today", text, settings=s) if text else {}
+            sent[who] = self.send("MoneyThistle: today", text, settings=s, dressed=True) if text else {}
             saved["last_sent"] = now.date().isoformat()
             saved["last_sent_at"] = time.time()
         if sent:

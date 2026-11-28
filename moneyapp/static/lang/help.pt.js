@@ -177,6 +177,8 @@ I18N.helpText({
           agenda tem para ela naquele mês. Os gastos aparecem em cada linha conforme acontecem.</li>
         <li><b>Por itens agendados:</b> para quem não acompanha categorias. Cada conta, depósito e transferência da agenda é uma
           linha: o que se espera neste mês e o que já foi lançado.</li>
+              <li><b>As barras:</b> o traço em cada barra marca em que ponto do mês você está. Uma barra que passa dele diz <i>à frente do ritmo</i>
+          (gastando mais rápido do que o mês avança); acima do orçamento, a barra fica listrada e Restante fica negativo.</li>
       </ul>
       <p>Pagamentos de empréstimo contam inteiros (principal, juros e caução juntos). Holerites contam pelo salário líquido.
       Algo lançado antes com a data do mês que vem conta no mês que vem; o orçamento avisa.</p>` },
@@ -188,6 +190,8 @@ I18N.helpText({
         <li><b>Previsão:</b> o saldo de cada conta dia a dia a partir de hoje, usando a sua agenda. Marque contas para
           desenhá-las; clique num item agendado para marcar o dia dele.</li>
         <li><b>Impostos:</b> veja <a href="#/help/taxes">o relatório fiscal de fim de ano</a>.</li>
+              <li><b>Diferenciar linhas e fatias sem cor:</b> cada linha da previsão tem seu próprio tracejado e o nome da conta no fim;
+          as fatias de um gráfico de pizza levam os números da lista ao lado.</li>
       </ul>
       <p>As contas compartilhadas com este ambiente estão incluídas.</p>` },
     taxes: { title: "O relatório fiscal de fim de ano", body: `
@@ -370,7 +374,11 @@ I18N.helpText({
       da conta Pushover do administrador, e os outros escolhem <i>Usar o Pushover que um administrador compartilhou</i> e o próprio
       aparelho (<b>Buscar aparelhos</b> lista todos). Não precisam de conta Pushover própria; a configuração própria também funciona.
       As notícias de um ambiente compartilhado vão para os membros que as ativaram; as do ambiente próprio de alguém, só para essa pessoa.</p>
-      <p>Marque mais de um aparelho (um celular e um tablet, por exemplo) para receber o resumo em cada um. Se <b>Buscar aparelhos</b> não conseguir a lista, o motivo aparece ao lado do botão (muitas vezes um token ou chave digitados errado).</p>` },
+      <p>Marque mais de um aparelho (um celular e um tablet, por exemplo) para receber o resumo em cada um. Se <b>Buscar aparelhos</b> não conseguir a lista, o motivo aparece ao lado do botão (muitas vezes um token ou chave digitados errado).</p>
+      <p><b>Logo nas notificações (opcional).</b> As mensagens de teste e o resumo diário mostram sozinhos o logo do MoneyThistle no ntfy e no
+      Gotify. Pushover e Gotify também mostram uma imagem do aplicativo que se define uma vez do lado deles: <a href="/brand/logo-128.png" download="moneythistle-logo.png">baixe o logo</a>, depois
+      em pushover.net abra seu aplicativo (Your Applications), edite e envie a imagem; no seu servidor Gotify, abra Apps e defina a imagem do
+      aplicativo. Não precisa de mais nada, e a letra que o Pushover mostra fora isso funciona do mesmo jeito.</p>` },
     startstop: { title: "Iniciar e parar o MoneyThistle", body: `
       <p>O MoneyThistle é um pequeno servidor; seu navegador só o mostra. <b>Fechar a aba do navegador não o para</b>, porque
       celulares e outros computadores podem estar usando. Num computador (não Docker), um administrador escolhe em
@@ -411,6 +419,9 @@ I18N.helpText({
         <li><b>Onde estão as coisas:</b> os arquivos do app, a pasta de dados, os backups e o log aparecem em Configurações.</li>
         <li><b>Salvar:</b> uma seção com configurações para mudar tem <b>Salvar</b> e <b>Descartar alterações</b> no alto e embaixo, em cinza até algo mudar
           (enquanto isso o nome da seção ganha um ponto). Sair com alterações não salvas pergunta antes. Botões que agem na hora (Adicionar pessoa, Fazer backup agora, Enviar teste) funcionam sozinhos.</li>
+              <li><b>Temas:</b> Claro, Escuro, Igual a este aparelho, <b>Alto contraste</b> (preto no branco, bordas em tudo, contorno de foco
+          bem visível) e um par <b>seguro para daltônicos</b>, claro e escuro (azul e laranja em vez de vermelho e verde; símbolos, palavras e
+          padrões continuam iguais).</li>
       </ul>` },
     safety: { title: "Mantendo seguro", body: `
       <p><b>Nunca exponha o MoneyThistle à internet pública</b> (sem redirecionamento de porta, sem proxy reverso público).
