@@ -910,7 +910,7 @@ class System:
         """Scheduled transfers out to another environment's account: when that account is a
         card, it's a card payment (however it was scheduled, through the card's details or as a
         plain transfer) and links to the card's own website."""
-        from .store import Store
+        from .store import Store, site_of
         links, cards = {}, {}
         for r in rows:
             lid = r.get("x_link_id")
@@ -926,13 +926,8 @@ class System:
                             a = self.store(end[0]).q1("SELECT type, details FROM accounts WHERE id=?", (end[1],))
                         except ApiError:
                             a = None
-                        site = ""
                         if a and a["type"] in Store.CARD_TYPES:
-                            try:
-                                site = (json.loads(a["details"] or "{}") or {}).get("website") or ""
-                            except ValueError:
-                                site = ""
-                            cards[end] = site if re.match(r"(?i)^https?://", site) else ""
+                            cards[end] = site_of(a["details"])
                         else:
                             cards[end] = None
                     links[lid] = cards[end]

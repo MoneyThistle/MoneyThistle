@@ -201,7 +201,7 @@ class Notifier:
         form = urllib.parse.urlencode({"token": c["app_token"], "user": c["user_key"]}).encode()
         req = urllib.request.Request("https://api.pushover.net/1/users/validate.json", data=form, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=20, context=ssl.create_default_context()) as r:
+            with urllib.request.urlopen(req, timeout=10, context=ssl.create_default_context()) as r:
                 data = json.loads(r.read().decode("utf-8") or "{}")
         except urllib.error.HTTPError as e:
             try:
@@ -285,11 +285,13 @@ class Notifier:
             if not 1 <= int(c["port"]) <= 65535:
                 raise ApiError("Email port must be 1-65535")
         elif ch == "pushover":
+            # One or more device names, as Pushover takes them: "phone,tablet".
+            c["device"] = ",".join(x.strip() for x in str(c.get("device") or "").split(",") if x.strip())[:250]
             if c.get("use_shared") and who != ADMIN:
                 if self.shared_pushover() is None:
                     raise ApiError("No shared Pushover: an administrator has to share theirs first")
                 if not (c.get("device") or "").strip():
-                    raise ApiError("Choose your device (your phone's name in the shared Pushover account)")
+                    raise ApiError("Choose at least one of your devices (in the shared Pushover account)")
                 return
             if not c["app_token"] or not c["user_key"]:
                 raise ApiError("Pushover needs the application token and your user key")

@@ -146,7 +146,7 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   bill's color, and links to the card's website.
 - Notifications: each person's summary covers the environments they're members of; the
   administrators' covers those an administrator is a member of (all of them before anyone signs up).
-  A shared Pushover lends the administrators' application token and user key; the person picks a device.
+  A shared Pushover lends the administrators' application token and user key; the person ticks one or more devices (sent as Pushover's comma-separated device list).
 - Home's recent transactions: one line per transaction (a paystub or split: its total; a transfer:
   the side the money leaves; between environments, once).
 - Home's Looking ahead covers 30 days, always (the person's ruling); Reports → Looking ahead chooses.

@@ -345,21 +345,55 @@ function drawTopBar() {
   const role = envRole();
   // The environment picker: hidden in Simple while there's only one environment. The coffee
   // cup before it is the first thing to go when the bar gets narrow.
-  bar.innerHTML = `${showCoffee() ? `<a class="coffee" href="${COFFEE_URL}" target="_blank" rel="noopener noreferrer" title="Buy me a coffee (optional)" aria-label="Buy me a coffee (optional)">${CUP_ICON}</a>` : ""}${S.me.envs.length > 1 || (S.me.envs.length && !simpleMode()) ? `<select id="envSel" title="Environment">${S.me.envs.map(e =>
-      `<option value="${e.id}" ${e.id === S.env ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>` : ""}
+  bar.innerHTML = `${showCoffee() ? `<a class="coffee" href="${COFFEE_URL}" target="_blank" rel="noopener noreferrer" title="Buy me a coffee (optional)" aria-label="Buy me a coffee (optional)">${CUP_ICON}</a>` : ""}${S.me.envs.length > 1 || (S.me.envs.length && !simpleMode()) ? envMenu() : ""}
     ${role === "viewer" ? '<span class="pill">view only</span>' : ""}
     <span class="who">${esc(S.me.user.display_name || S.me.user.username)}</span>
     ${S.me.approvals_waiting ? `<a href="#/settings/people" class="pill amber" title="Connection requests waiting for you">${S.me.approvals_waiting} to approve</a>` : ""}
     <button class="small" id="signOut">Sign out</button>
     ${S.me.user.is_admin && S.meta && S.meta.can_shutdown ? `<button class="small" id="shutDown" title="Shut down MoneyThistle on this computer (it saves and backs up first)" aria-label="Shut down MoneyThistle">⏻ Shut down</button>` : ""}`;
   if (q("#shutDown")) q("#shutDown").onclick = shutDownApp;
-  const sel = q("#envSel");
-  if (sel) sel.onchange = async () => {
-    S.env = +sel.value; localStorage.setItem("hl-env", S.env);
-    await loadBasics(); render();
-  };
+
   q("#signOut").onclick = async () => { await api("POST", "/api/logout"); S.me = null; S.env = null; drawCoffeeNote(); location.hash = "#/home"; renderSignIn(false); };
 }
+
+// Which environment: a button with a short list (the one you're in is ticked and starts
+// highlighted; the highlight follows the pointer and the arrow keys exactly).
+function envMenu() {
+  const cur = S.me.envs.find(e => e.id === S.env) || S.me.envs[0] || {};
+  return `<span class="envmenu"><button type="button" id="envSel" aria-haspopup="listbox" aria-expanded="false" title="Environment" translate="no">${esc(cur.name || "")} ▾</button>
+    <span class="menu" role="listbox" aria-label="Environment" hidden>${S.me.envs.map(e => `<button type="button" role="option" data-env="${e.id}" aria-selected="${e.id === S.env}" translate="no">${e.id === S.env ? "✓ " : ""}${esc(e.name)}</button>`).join("")}</span></span>`;
+}
+document.addEventListener("click", async e => {
+  if (!e.target.closest) return;
+  const btn = e.target.closest("#envSel"), item = e.target.closest(".envmenu [data-env]");
+  const menu = q(".envmenu .menu");
+  if (!menu) return;
+  if (btn) {
+    menu.hidden = !menu.hidden; btn.setAttribute("aria-expanded", String(!menu.hidden));
+    if (!menu.hidden) { const on = q("[aria-selected=true]", menu) || q("[data-env]", menu); if (on) on.focus(); }
+    return;
+  }
+  menu.hidden = true; const b = q("#envSel"); if (b) b.setAttribute("aria-expanded", "false");
+  if (!item || +item.dataset.env === S.env) return;
+  S.env = +item.dataset.env; localStorage.setItem("hl-env", S.env);
+  await loadBasics(); drawTopBar(); render();
+});
+// (one highlight only: the row under the pointer takes the keyboard's place)
+document.addEventListener("mouseover", e => {
+  const it = e.target.closest && e.target.closest(".envmenu [data-env], .newmenu [data-newkind]");
+  if (it && document.activeElement !== it) it.focus();
+});
+document.addEventListener("keydown", e => {
+  const menu = q(".envmenu .menu");
+  if (!menu || menu.hidden) return;
+  const items = qa("[data-env]", menu), i = items.indexOf(document.activeElement);
+  if (e.key === "Escape") { e.preventDefault(); menu.hidden = true; q("#envSel").focus(); }
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const j = i < 0 ? 0 : (i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+    items[j].focus();
+  }
+}, true);
 
 const TAGLINE = "A Slightly Better Money App";
 
@@ -671,7 +705,14 @@ function dialog(title, body, buttons) {
         // Saved: the dialog closes; a problem shows in it and it stays open.
         const t0 = Date.now();
         while (d.open && q("#dlgErr").hidden && Date.now() - t0 < 20000) await new Promise(r => setTimeout(r, 100));
+        if (!go || d.open) return;
+        // (saving may open what was made, like a new account's page: the tab asked for wins)
+        await new Promise(r => setTimeout(r, 300));
         then();
+        for (const until = Date.now() + 1500; Date.now() < until;) {
+          await new Promise(r => setTimeout(r, 100));
+          if (location.hash !== go) { location.hash = go; break; }
+        }
       } else if (pick === "discard") { resolve(null); d.close(); then(); }
     };
     // (the page changing under it asks the same, once: see the hashchange handler)
@@ -681,8 +722,12 @@ function dialog(title, body, buttons) {
     d.onmousedown = e => { d._downOutside = e.target === d; };
     d.onclick = e => {   // the dimmed area around the card (a tab under it opens afterwards)
       if (e.target !== d || !d._downOutside) return;
-      const under = document.elementsFromPoint(e.clientX, e.clientY).find(x => x !== d && !d.contains(x) && x.closest("a[href^='#/']"));
-      leave(under ? under.closest("a[href^='#/']").getAttribute("href") : null);
+      // (the page under a modal dialog can't be hit-tested: find the link by where it sits)
+      const under = qa("header a[href^='#/'], #tabs a[href^='#/']").find(a => {
+        const r = a.getBoundingClientRect();
+        return r.width && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      });
+      leave(under ? under.getAttribute("href") : null);
     };
     d.showModal();
     const first = q("input,select,textarea", bodyEl); if (first) first.focus();
@@ -1929,8 +1974,8 @@ function registerRows(rows) {
   return out.map(r => {
     if (r.one) {
       const t = r.one;
-      return `<tr class="click${t.date > today ? " future" : ""}"${t.date > today ? ' title="Dated after today"' : ""} data-id="${t.id}">${regUnlocked ? `<td class="gripcol">${moveBtns(t)}</td>` : ""}<td class="status ${t.status}" data-st="${t.id}" title="Click: blank → cleared → reconciled">${t.status || "·"}</td>
-        <td class="small">${niceDate(t.date)}</td><td class="small">${esc(t.number)}</td><td>${esc(t.payee)}${t.auto ? ' <span class="pill auto" title="Recorded automatically from an automatic scheduled item">⟳ auto</span>' : ""}${t.attachments ? ` <span class="clip" title="${t.attachments} receipt${t.attachments === 1 ? "" : "s"} or file${t.attachments === 1 ? "" : "s"} attached">${CLIP_ICON}${t.attachments > 1 ? t.attachments : ""}</span>` : ""}${payPills(t)}</td>
+      return `<tr class="click${t.date > today ? " future" : ""}"${t.date > today ? ' title="Dated after today"' : ""} data-id="${t.id}"><td class="gripcol">${regUnlocked ? moveBtns(t) : ""}</td><td class="status ${t.status}" data-st="${t.id}" title="Click: blank → cleared → reconciled">${t.status || "·"}</td>
+        <td class="small">${niceDate(t.date)}</td><td class="small">${esc(t.number)}</td><td>${esc(t.payee)}${t.attachments ? ` <span class="clip" title="${t.attachments} receipt${t.attachments === 1 ? "" : "s"} or file${t.attachments === 1 ? "" : "s"} attached">${CLIP_ICON}${t.attachments > 1 ? t.attachments : ""}</span>` : ""}${t.auto || payPills(t) ? `<div class="tagrow">${t.auto ? '<span class="pill auto" title="Recorded automatically from an automatic scheduled item">⟳ auto</span>' : ""}${payPills(t)}</div>` : ""}</td>
         <td class="small">${esc(t.category_label)}${otherSide(t)}</td><td class="small muted">${esc(t.memo)}</td>
         <td class="num">${t.amount < 0 ? fmt(-t.amount, true, t) : ""}</td><td class="num">${t.amount > 0 ? fmt(t.amount, true, t) : ""}</td>
         <td class="num">${t.running_balance == null ? "" : fmt(t.running_balance, false, t)}</td></tr>`;
@@ -1944,13 +1989,13 @@ function registerRows(rows) {
       : `<span class="pill">Split</span> ${g.slice().reverse().map(p => esc(label(p))).join(" · ")}`;
     // One line; its parts fold out with ▸ (and stay open while the register is used).
     const open = REG_OPEN.has(String(top.group_id));
-    return `<tr class="click${top.date > today ? " future" : ""}"${top.date > today ? ' title="Dated after today"' : ""} data-group="${top.group_id}"${stub ? ' data-paystub="1"' : ""}>${regUnlocked ? `<td class="gripcol">${moveBtns(top)}</td>` : ""}<td class="status ${top.status}" data-gst="${top.group_id}" title="Click: blank → cleared → reconciled">${top.status || "·"}</td>
-        <td class="small">${niceDate(top.date)}</td><td class="small">${esc(top.number)}</td><td>${esc(top.payee)}${top.auto ? ' <span class="pill auto" title="Recorded automatically from an automatic scheduled item">⟳ auto</span>' : ""}
-          <button type="button" class="tiny grp-tog" data-tog="${top.group_id}" aria-expanded="${open}" title="Show or hide its parts">${open ? "▾" : "▸"} ${g.length} parts</button></td>
+    return `<tr class="click${top.date > today ? " future" : ""}"${top.date > today ? ' title="Dated after today"' : ""} data-group="${top.group_id}"${stub ? ' data-paystub="1"' : ""}><td class="gripcol">${regUnlocked ? moveBtns(top) : ""}</td><td class="status ${top.status}" data-gst="${top.group_id}" title="Click: blank → cleared → reconciled">${top.status || "·"}</td>
+        <td class="small">${niceDate(top.date)}</td><td class="small">${esc(top.number)}</td><td>${esc(top.payee)}
+          <button type="button" class="tiny grp-tog" data-tog="${top.group_id}" aria-expanded="${open}" title="Show or hide its parts">${open ? "▾" : "▸"} ${g.length} parts</button>${top.auto ? '<div class="tagrow"><span class="pill auto" title="Recorded automatically from an automatic scheduled item">⟳ auto</span></div>' : ""}</td>
         <td class="small">${summary}</td><td class="small muted"></td>
         <td class="num">${sum < 0 ? fmt(-sum, true, top) : ""}</td><td class="num">${sum > 0 ? fmt(sum, true, top) : ""}</td>
         <td class="num">${top.running_balance == null ? "" : fmt(top.running_balance, false, top)}</td></tr>` +
-      g.slice().reverse().map(p => `<tr class="small muted grp-part${top.date > today ? " future" : ""}" data-part="${top.group_id}"${open ? "" : " hidden"}>${regUnlocked ? "<td></td>" : ""}<td></td><td></td><td></td><td style="padding-left:22px">↳ ${esc(label(p))}</td>
+      g.slice().reverse().map(p => `<tr class="small muted grp-part${top.date > today ? " future" : ""}" data-part="${top.group_id}"${open ? "" : " hidden"}><td class="gripcol"></td><td></td><td></td><td></td><td style="padding-left:22px">↳ ${esc(label(p))}</td>
         <td class="small">${esc(p.category_label || "(lender holds it)")}</td><td></td>
         <td class="num">${p.amount < 0 ? fmt(-p.amount, true, p) : ""}</td><td class="num">${p.amount > 0 ? fmt(p.amount, true, p) : ""}</td><td></td></tr>`).join("");
   }).join("");
@@ -2080,7 +2125,7 @@ async function paystubDialog(acc, gid, done, start) {
     ${from && !existing ? `<p class="small" style="margin:6px 0 0;color:var(--teal)">Started from your ${esc(niceDate(from.date))} paystub from ${esc(from.employer)}
       (take-home ${fmt(from.net, true)}): change only what's different this time.</p>` : ""}
     <details class="more-fold" id="stubMore" ${detailsOpen ? "open" : ""}><summary>Paystub details: gross pay and deductions <span class="muted">(optional)</span></summary><div class="more-body reorder" id="stubLines">
-      <div class="acctlock" style="margin:0">${lockButton("stubLock", false)}</div>
+      <div class="acctlock right" style="margin:0">${lockButton("stubLock", false)}</div>
       <h3 style="margin:0 0 4px">Earnings</h3>
       <div id="stubEarn"></div><button type="button" class="small" data-addline="earn">+ Add an earning</button>
       <span class="small muted" style="margin-left:6px">overtime, bonus, commission...</span>
@@ -2351,20 +2396,22 @@ document.addEventListener("keydown", e => {
 // Each person's own Accounts list, per environment: favorites (★, first in their group) and
 // the order inside each group, kept with their sign-in (S.ui.accts), never on the account,
 // which other people may share. Until someone changes it, the account's own Favorite counts.
-function acctPrefs() {
-  const p = ((S.ui && S.ui.accts) || {})[String(S.env)];
+// (env, accounts: another environment's, in the all-environments view)
+function acctPrefs(env, accounts) {
+  const p = ((S.ui && S.ui.accts) || {})[String(env || S.env)];
   return p ? { fav: new Set(p.fav.map(Number)), order: p.order.map(Number), mine: true }
-    : { fav: new Set(S.accounts.filter(a => a.favorite).map(a => a.id)), order: [], mine: false };
+    : { fav: new Set((accounts || S.accounts).filter(a => a.favorite).map(a => a.id)), order: [], mine: false };
 }
-function acctSorted(list) {
-  const p = acctPrefs(), pos = id => { const i = p.order.indexOf(id); return i < 0 ? 1e9 : i; };
+function acctSorted(list, env) {
+  const p = acctPrefs(env, env ? list : null), pos = id => { const i = p.order.indexOf(id); return i < 0 ? 1e9 : i; };
   return list.slice().sort((a, b) => (!!a.closed - !!b.closed) || (p.fav.has(b.id) - p.fav.has(a.id))
     || (pos(a.id) - pos(b.id)) || a.name.localeCompare(b.name));
 }
-async function acctPrefsSave(fav, order) {
-  const accts = Object.assign({}, (S.ui && S.ui.accts) || {}, { [String(S.env)]: { fav: [...fav], order } });
+async function acctPrefsSave(fav, order, env) {
+  const k = String(env || S.env);
+  const accts = Object.assign({}, (S.ui && S.ui.accts) || {}, { [k]: { fav: [...fav], order } });
   if (S.ui) S.ui.accts = accts;
-  try { S.ui = await api("PUT", "/api/settings", { accts: { [String(S.env)]: accts[String(S.env)] } }); }
+  try { S.ui = await api("PUT", "/api/settings", { accts: { [k]: accts[k] } }); }
   catch (e) { toast(e.message, true); }
 }
 // Reordering is locked until the lock is opened (and locks again when you leave Accounts):
@@ -2403,6 +2450,17 @@ document.addEventListener("click", e => {
   const i = rows.indexOf(id), j = i + dir;
   if (j >= 0 && j < rows.length) acctMove(id, rows[j], dir > 0);
 }, true);
+document.addEventListener("click", e => {
+  const t = e.target.closest && e.target.closest(".acctlist [data-ostar]");
+  if (!t) return;
+  e.preventDefault(); e.stopPropagation();
+  if (q(".acctlist.unlocked")) return;
+  const env = +t.dataset.oenv, id = +t.dataset.ostar;
+  const rows = [...qa(`.acctlist [data-otherenv="${env}"] [data-goacct]`)].map(r => +r.dataset.goacct);
+  const p = acctPrefs(env, rows.map(x => ({ id: x })));
+  if (p.fav.has(id)) p.fav.delete(id); else p.fav.add(id);
+  acctPrefsSave(p.fav, p.order.length ? p.order : rows, env).then(render);
+}, true);
 // Dragging (wider screens): drop an account on another in its group to put it there.
 document.addEventListener("dragstart", e => {
   const r = e.target.closest && e.target.closest(".acctlist.unlocked [data-acct]");
@@ -2437,8 +2495,14 @@ function accountsList(id, shared, activeSid, others) {
       <span class="aname">${esc(a.name)}</span><span class="num">${fmt(a.balance, false, a)}</span></a>`).join("")}</div>`).join("")
     || (shared.length ? "" : `<div class="empty">No accounts yet</div>`)}
     ${sharedGroup(shared, activeSid)}
-    ${(others || []).filter(o => o.list.length).map(({ e, list }) => `<div class="acctgroup"><div class="gname">In ${esc(e.name)}</div>
-      ${list.map(a => `<a class="acctrow" href="#/accounts/${a.id}" data-goenv="${e.id}" data-goacct="${a.id}" title="Opens it in ${esc(e.name)}"><span>${esc(a.name)}</span><span class="num">${fmt(a.balance, false, a)}</span></a>`).join("")}</div>`).join("")}
+    ${(others || []).filter(o => o.list.length).map(({ e, list }) => {
+      // Another of your environments: your favorites and order there too.
+      const ofav = acctPrefs(e.id, list).fav;
+      return `<div class="acctgroup" data-otherenv="${e.id}"><div class="gname">In ${esc(e.name)}</div>
+      ${acctSorted(list, e.id).map(a => `<a class="acctrow ${ofav.has(a.id) ? "fav" : ""}" href="#/accounts/${a.id}" data-goenv="${e.id}" data-goacct="${a.id}" title="Opens it in ${esc(e.name)}">
+        <button type="button" class="star" data-ostar="${a.id}" data-oenv="${e.id}" aria-pressed="${ofav.has(a.id)}" title="${ofav.has(a.id) ? "Favorite (click to unstar)" : "Make it a favorite"}" aria-label="${ofav.has(a.id) ? "Favorite" : "Make it a favorite"}">${ofav.has(a.id) ? "★" : "☆"}</button>
+        <span class="aname">${esc(a.name)}</span><span class="num">${fmt(a.balance, false, a)}</span></a>`).join("")}</div>`;
+    }).join("")}
     <div class="small" style="margin-top:12px"><a href="#" id="loanCalc" title="Work out a payment, or what a payment can buy, before taking a loan">Loan calculator</a></div></div>`;
 }
 
@@ -2462,8 +2526,8 @@ async function renderShared(sid) {
       ${sh.can_edit ? '<button id="recon">Balance account</button>' : ""}</div>
     <div class="toolbar small"><span>Balance <b>${fmt(acc.balance, false, acc)}</b></span><span class="muted">Cleared ${fmt(acc.cleared_balance, true, acc)}</span>${BAL_HELP}
       <span class="muted">This account lives in ${esc(sh.shared_by)}'s ${esc(sh.env_name)}; you see the same register and its categories.</span></div>
-    <div class="card flush"><div class="register reorder${regUnlocked ? " unlocked" : ""}"><table id="reg">
-      <tr>${regUnlocked ? '<th class="gripcol" aria-label="Move"></th>' : ""}<th class="status" title="Cleared / Reconciled">C</th><th>Date</th><th>Num</th><th>Payee</th><th>Category</th><th>Memo</th><th class="num">Payment</th><th class="num">Deposit</th><th class="num">Balance</th></tr>
+    <div class="card flush"><div class="register"><table id="reg" class="noreorder">
+      <tr><th class="gripcol">${lockButton("regLock", regUnlocked)}</th><th class="status" title="Cleared / Reconciled">C</th><th>Date</th><th>Num</th><th>Payee</th><th>Category</th><th>Memo</th><th class="num">Payment</th><th class="num">Deposit</th><th class="num">Balance</th></tr>
       ${registerRows(rows)}
     </table>${rows.length ? "" : `<div class="empty">No transactions yet.</div>`}</div>
     <div class="entry" id="entry"></div></div></div></div>`;
@@ -2505,7 +2569,7 @@ async function sharedBillsSection(days) {
       ${sh.can_edit ? `<button class="small" data-snew="${sh.share_id}:bill">New bill</button> <button class="small" data-snew="${sh.share_id}:deposit">New deposit</button>` : '<span class="pill">view only</span>'}</div>
     <table><tr><th>Due</th><th>Payee</th><th>How often</th><th class="num">Amount</th><th></th></tr>
     ${d.upcoming.map(u => `<tr class="${u.overdue ? "overdue " : ""}k-${kindOf(u)}"><td class="small">${niceDate(u.date)} ${u.overdue ? '<span class="pill red">Overdue</span>' : ""}</td>
-      <td>${esc(u.payee)} ${kindPill(u)}${autoPill(u)}<div class="small muted">${esc(u.category_label)}</div></td><td class="small">${esc(freqLabel(u))}</td><td class="num">${billAmount(u)}</td>
+      <td>${esc(u.payee)}<div class="tagrow">${kindPill(u)}${autoPill(u)}</div><div class="small muted">${esc(u.category_label)}</div></td><td class="small">${esc(freqLabel(u))}</td><td class="num">${billAmount(u)}</td>
       <td class="num">${u.first && sh.can_edit ? `<button class="small primary" data-senter="${sh.share_id}:${u.id}">Enter</button> <button class="small" data-sskip="${sh.share_id}:${u.id}">Skip</button> <button class="small" data-sedit="${sh.share_id}:${u.id}">Change</button>` : (u.first ? "" : "")}</td></tr>`).join("")}
     </table>${d.upcoming.length ? "" : `<div class="empty">Nothing due in the next ${days} days${d.bills.length ? "" : " (no bills or deposits scheduled for this account)"}</div>`}</div>`).join("");
   const find = v => { const [sid, id] = v.split(":"); const p = parts.find(x => x.sh.share_id == sid); return { sh: p.sh, b: p.d.bills.find(b => b.id == id), occ: p.d.upcoming.find(u => u.id == id && u.first) }; };
@@ -2551,7 +2615,7 @@ async function renderAccounts(id, sub) {
     <div class="toolbar"><h1 style="margin:0">${esc(acc.name)}</h1><span class="pill">${esc(acc.type)}</span><span class="grow"></span>
       <input id="search" placeholder="Search payee, memo…" value="${esc(search)}" style="width:200px">
       <button id="editAcct">Account details</button>${CARD_TYPES.includes(acc.type) && cardMode(acc.details) === "statement" && !acc._shared ? '<button id="stmtBtn" title="Enter the balance from this card\'s statement">Enter statement</button>' : ""}${VALUE_TYPES.includes(acc.type) && !acc._shared ? '<button id="valBtn" title="Type in what it\'s worth now, from its statement or website">Update value</button>' : ""}<button id="recon">Balance account</button>
-      <button id="import">Import file</button><a class="btn" href="/api/export.csv?account=${id}&env=${S.env}">Export CSV</a>${regOrderButton()}${lockButton("regLock", regUnlocked)}
+      <button id="import">Import file</button><a class="btn" href="/api/export.csv?account=${id}&env=${S.env}">Export CSV</a>${regOrderButton()}
       <button id="acctFiles" title="Receipts and papers kept with this account (not one entry): a purchase on a card, a warranty, a contract">${CLIP_ICON} Papers<span id="acctFilesN"></span></button></div>
     <div class="toolbar small"><span>Balance <b>${fmt(acc.balance, false, acc)}</b></span><span class="muted">Cleared ${fmt(acc.cleared_balance, true, acc)}</span>${BAL_HELP}
       ${acc.reconciled_date ? `<span class="muted">Last balanced ${niceDate(acc.reconciled_date)} at ${fmt(acc.reconciled_balance, true)}</span>` : ""}</div>
@@ -2561,7 +2625,7 @@ async function renderAccounts(id, sub) {
       Add its rate and payment to see its payment schedule, payoff date and what-if payments. Its register and balance stay as they are.</span>
       <button class="small primary" id="loanSetup">Set up loan details…</button></div>` : "")}
     <div class="card flush"><div class="register reorder${regUnlocked ? " unlocked" : ""}"><table id="reg">
-      <tr>${regUnlocked ? '<th class="gripcol" aria-label="Move"></th>' : ""}<th class="status" title="Cleared / Reconciled">C</th><th>Date</th><th>Num</th><th>Payee</th><th>Category</th><th>Memo</th><th class="num">Payment</th><th class="num">Deposit</th><th class="num">Balance</th></tr>
+      <tr><th class="gripcol">${lockButton("regLock", regUnlocked)}</th><th class="status" title="Cleared / Reconciled">C</th><th>Date</th><th>Num</th><th>Payee</th><th>Category</th><th>Memo</th><th class="num">Payment</th><th class="num">Deposit</th><th class="num">Balance</th></tr>
       ${registerRows(rows)}
     </table>${rows.length ? "" : `<div class="empty">No transactions${search ? " match" : " yet. Type one in below"}.</div>`}</div>
     <div class="entry" id="entry"></div></div></div></div>`;
@@ -2616,7 +2680,8 @@ async function renderAccounts(id, sub) {
     paystubEntryView(acc, g, () => openStub(r.dataset.group), backTo(r.dataset.group), () => renderAccounts(id, { q: search }));
   });
   // The register's lock shows only when two entries share a day (nothing else can be reordered).
-  if (q("#regLock")) q("#regLock").hidden = !Object.values(regDayCount).some(n => n > 1);
+  // (its column, headed by the lock, is there only when two entries share a day)
+  if (q("#reg")) q("#reg").classList.toggle("noreorder", !Object.values(regDayCount).some(n => n > 1));
   if (q("#loanSetup")) q("#loanSetup").onclick = async () => editLoan(acc, null, await GET(`/api/loans/${acc.id}/suggest`));
   if (loan) {
     q("#loanPay").onclick = () => payLoan(acc.id, loan.bill ? { ...loan.bill, date: loan.bill.next_date } : null);
@@ -2966,7 +3031,7 @@ function entryForm(acc, tx, done) {
       </div>${!tx ? `<div class="entry-attach small">${attachPickers("ea")}<span id="e_pending" class="muted">${pendingText()}</span></div>` : `<div class="entry-actions">${!editing
           ? `${tx.paycheck != null && canEdit() ? `<button id="e_paydet" title="Gross pay, taxes and deductions from the pay slip">Add paystub details</button>${tx.pay_flag
               ? `<button id="e_paydone" title="This paycheck won't get more detail: stop flagging it">Complete as is</button>`
-              : (tx.paycheck === 2 ? `<button id="e_paydone" data-undo="1" title="Marked complete as is: flag it again if it's missing what's usual">Flag if incomplete</button>` : "")}` : ""}<button id="e_att" title="Photos of the receipt, PDFs">${CLIP_ICON} Receipts${tx.attachments ? ` (${tx.attachments})` : ""}</button>${canEdit() && !acc._shared && !S.shareCtx && !tx.xlink_id
+              : (tx.paycheck === 2 ? `<button id="e_paydone" data-undo="1" title="Marked complete as is: flag it again if it's missing what's usual">Flag if incomplete</button>` : "")}` : ""}<button id="e_att" title="Photos of the receipt, PDFs">${CLIP_ICON} Receipts${tx.attachments ? ` (${tx.attachments})` : ""}</button>${canEdit() && !acc._shared && !S.shareCtx
             ? `<button id="e_sched" title="Make a scheduled bill, deposit or transfer from this entry (Bills &amp; Deposits)">Schedule…</button>` : ""}<button id="e_hist" title="Who entered and changed it, and when">History</button><button class="primary" id="e_edit" title="Change this transaction">✎ Edit transaction</button><button id="e_new" title="Close it and start a new transaction">Close</button>`
           : `<button class="primary" id="e_save">Save changes</button><button id="e_cancel" title="Leave it as it was (Esc)">Cancel</button>
              <button class="danger trash" id="e_del" title="Delete this transaction" aria-label="Delete this transaction">${TRASH_ICON} Delete</button>`}</div>`}<datalist id="payeeList">${S.payees.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>`;
@@ -3200,6 +3265,16 @@ function importReview(acc, filename, text, pv) {
 // entry; how often and the next date from the same payee's other entries in this account),
 // then the person checks it in the usual form.
 async function scheduleFromEntry(acc, tx) {
+  if (tx.xlink_id) {
+    // A transfer with another environment: scheduled between the same two accounts, monthly
+    // from a month later (change it before saving).
+    const d = new Date(tx.date + "T00:00:00"); d.setMonth(d.getMonth() + 1);
+    const next = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const other = (S.xlinks || []).find(l => l.link_id == tx.xlink_id);
+    return editBill(null, "transfer", { kind: "transfer", payee: tx.payee || "Transfer", account_id: acc.id, x_link_id: tx.xlink_id,
+      x_dir: tx.amount < 0 ? "out" : "in", to_account_name: other ? `${other.account_name} (${other.env_name})` : "", amount: Math.abs(tx.amount),
+      estimate: Math.abs(tx.amount), frequency: "Monthly", next_date: next, memo: tx.memo || "" });
+  }
   const g = await GET(`/api/transactions/${tx.id}/schedule-guess`);
   const a = g.already;
   if (a && !(await confirmBox(`${g.start.payee} is already scheduled (${freqLabel(a)}, next ${niceDate(a.next_date)}). Schedule another one?`))) return;
@@ -3220,7 +3295,7 @@ async function editBill(bill, kind, start) {
   // here too, and the card's details follow. It always goes to the card.
   const card = !!(bill && (bill.card_account_id || bill.x_card));
   const cardName = card ? (bill.card_account_id ? (S.accounts.find(a => a.id === bill.card_account_id) || {}).name : bill.to_account_name) || "" : "";
-  const xb = !!(bill && bill.x_link_id) && !card;   // transfer with another environment: its ends stay as they are
+  const xb = !!b.x_link_id && !card;   // transfer with another environment: its ends stay as they are
   const varies = b.amount_mode === "average";
   const est = b.estimate != null ? b.estimate : b.amount;
   const hist = b.history || [];
@@ -3270,6 +3345,7 @@ async function editBill(bill, kind, start) {
     if (!xb) f.splits = f.kind === "deposit" ? splits.filter(x => x.account_id || parseAmount(x.amount) > 0)
       .map(x => ({ id: x.id || null, account_id: +x.account_id || null, amount: x.amount, amount_mode: x.amount_mode })) : [];
     if (xb) { f.kind = "transfer"; delete f.account_id; delete f.to_account_id; }
+    if (xb && !bill) Object.assign(f, { account_id: b.account_id, x_link_id: b.x_link_id, x_dir: b.x_dir });   // (new: its two ends)
     if (card) { f.kind = "transfer"; f.splits = []; delete f.to_account_id; }
     if (f.kind !== "bill" && "pay_url" in f) f.pay_url = "";   // (only a bill is paid on a website)
     const from = String(f.account_id || ""), to = String(f.to_account_id || "");
@@ -3714,7 +3790,7 @@ function drawUpcoming(data) {
         <span style="flex:1"></span><span class="small muted">net ${fmt(total(g))}</span></div>
       <div class="scrollx"><table>${g.items.map((u, i) => `<tr class="${u.overdue ? "overdue " : ""}k-${kindOf(u)}">
         <td class="small"><span style="white-space:nowrap">${niceDate(u.date)}</span> ${u.overdue ? '<span class="pill red">Overdue</span>' : (u.date === todayISO() ? '<span class="pill amber">Today</span>' : "")}</td>
-        <td class="click" data-open="${g.items === null ? "" : i}" data-g="${esc(u._key)}">${esc(u.payee || "Transfer")} ${kindPill(u)}${autoPill(u)}
+        <td class="click" data-open="${g.items === null ? "" : i}" data-g="${esc(u._key)}">${esc(u.payee || "Transfer")}<div class="tagrow">${kindPill(u)}${autoPill(u)}</div>
           <div class="small muted">${esc(billWhat(u))}${u.frequency ? " · " + esc(freqLabel(u)) : ""}</div></td>
         <td class="num">${billAmount(u)}</td>
         <td class="num">${u.first ? billLink(u) : ""}${u.first && billEditable(u) ? `<button class="small primary" data-enter="${esc(u._key)}:${i}">Enter</button> <button class="small" data-skip="${esc(u._key)}:${i}">Skip</button>` : (u.first ? (u._sh ? '<span class="small muted" title="Recorded in its own environment">view only</span>' : "") : "")}</td></tr>`).join("")}
@@ -3753,7 +3829,7 @@ function drawAllBills(data) {
     rows.sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * s.dir);
     q("#allTable").innerHTML = `<table><tr>${cols.map(([k, l]) => `<th class="sortable ${k === "amount" ? "num" : ""}" data-sort="${k}">${l}${s.sort === k ? (s.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr>
       ${rows.map((b, i) => `<tr class="click k-${kindOf(b)}" data-row="${i}"><td>${esc(b.payee || "Transfer")}<div class="small muted">${esc(billWhat(b))}</div></td>
-        <td>${kindPill(b)}${autoPill(b)}${b.amount_mode === "average" ? ' <span class="pill" title="Amount varies: average of past payments">≈ avg</span>' : ""}</td>
+        <td><div class="tagrow">${kindPill(b)}${autoPill(b)}${b.amount_mode === "average" ? '<span class="pill" title="Amount varies: average of past payments">≈ avg</span>' : ""}</div></td>
         <td class="small">${esc(b._acct)}${b._sh ? ' <span class="pill plain">shared</span>' : ""}</td>
         <td class="small">${esc(freqLabel(b))}</td><td class="small" style="white-space:nowrap">${niceDate(b.next_date)}</td><td class="num">${billAmount(b)}</td></tr>`).join("")}</table>
       ${rows.length ? "" : `<div class="empty">${bills.length ? "Nothing matches these filters." : "No bills or deposits scheduled yet."}</div>`}
@@ -4513,9 +4589,10 @@ async function notifyCard() {
   // as a device; everyone else only picks their device (a list from Pushover itself).
   const pShared = !admin && n.shared_pushover_available;
   const usePShared = pShared && n.pushover.use_shared;
-  const device = `<div class="wide"><label>${usePShared ? "Your device" : "Device <span class=\"muted\">(optional)</span>"}</label>
-      <div style="display:flex;gap:6px"><span id="poDeviceBox" style="flex:1"><input name="pushover.device" value="${v(n.pushover, "device")}" placeholder="${usePShared ? "your phone's name in Pushover" : "every device"}"></span>
-      <button type="button" class="small" id="poFind" ${usePShared ? "data-auto=\"1\"" : ""} title="Ask Pushover for the device names">Find devices</button></div></div>`;
+  const device = `<div class="wide"><label>${usePShared ? "Your devices" : "Devices <span class=\"muted\">(optional)</span>"}</label>
+      <div style="display:flex;gap:6px"><span id="poDeviceBox" style="flex:1"><input name="pushover.device" value="${v(n.pushover, "device")}" placeholder="${usePShared ? "your phone's name in Pushover (several: phone,tablet)" : "every device"}"></span>
+      <button type="button" class="small" id="poFind" ${usePShared ? "data-auto=\"1\"" : ""} title="Ask Pushover for the device names">Find devices</button></div>
+      <div class="small" id="poStatus" role="status"></div></div>`;
   return `<div class="card" id="notifyCard" data-guard="#saveNotify"><h2>Notifications${admin ? ' <span class="pill">administrators</span>' : ""}</h2>
     <p class="small muted" style="margin-top:0">Once a day MoneyThistle sends you a short summary, but only when there's something to say. ${admin
       ? "This setup is the administrators' and covers the environments an administrator is in; everyone else sets up their own here, for the environments they're in (someone's own environment stays theirs)."
@@ -4584,13 +4661,26 @@ document.addEventListener("click", async e => {
       const pre = q("#notifyPreview"); pre.style.display = ""; pre.textContent = r.text || "Nothing to report today: no summary would be sent.";
     } else if (t.id === "poFind") {
       // Pushover's own list of devices on the account, to pick from (no typing mistakes).
+      // What happens shows beside the button: asking, the list, or why there isn't one.
       const f = notifyForm().pushover || {};
-      const r = await api("POST", "/api/notify/pushover-devices", { use_shared: !!f.use_shared, app_token: f.app_token || "", user_key: f.user_key || "" });
-      const cur = (q("#poDeviceBox [name='pushover.device']") || {}).value || "";
+      const status = q("#poStatus");
+      status.className = "small muted"; status.textContent = tr("Asking Pushover…"); t.disabled = true;
+      let r;
+      try { r = await api("POST", "/api/notify/pushover-devices", { use_shared: !!f.use_shared, app_token: f.app_token || "", user_key: f.user_key || "" }); }
+      catch (err) { status.className = "small field-err"; status.textContent = err.message; t.disabled = false; return; }
+      t.disabled = false;
+      status.className = "small muted";
+      status.textContent = r.devices.length ? tr(`${r.devices.length} device${r.devices.length === 1 ? "" : "s"} found: tick yours`) : tr("Pushover lists no devices on that account yet");
+      // One or more devices, ticked (Pushover takes them as a list); on your own Pushover,
+      // none ticked means every device.
+      const cur = ((q("#poDeviceBox [name='pushover.device']") || {}).value || "").split(",").map(x => x.trim()).filter(Boolean);
       const shared = !!f.use_shared;
-      q("#poDeviceBox").innerHTML = `<select name="pushover.device" style="width:100%">${shared ? `<option value="">(choose your device)</option>` : `<option value="">Every device</option>`}${
-        [...new Set([...r.devices, ...(cur && !r.devices.includes(cur) ? [cur] : [])])].map(d => `<option ${d === cur ? "selected" : ""} translate="no">${esc(d)}</option>`).join("")}</select>`;
-      if (!r.devices.length) toast("Pushover lists no devices on that account yet", true);
+      q("#poDeviceBox").innerHTML = `<input type="hidden" name="pushover.device" value="${esc(cur.join(","))}">
+        <div class="podevs">${[...new Set([...r.devices, ...cur])].map(d => `<label class="check" translate="no"><input type="checkbox" data-podev="${esc(d)}" ${cur.includes(d) ? "checked" : ""}> ${esc(d)}</label>`).join("")}</div>
+        ${shared ? "" : `<div class="small muted">${esc(tr("None ticked: every device"))}</div>`}`;
+      qa("[data-podev]").forEach(cb => cb.onchange = () => {
+        q("#poDeviceBox [name='pushover.device']").value = qa("[data-podev]:checked").map(x => x.dataset.podev).join(",");
+      });
     } else if (t.dataset && t.dataset.ntest) {
       await api("PUT", "/api/notify", notifyForm());   // test what's on screen
       const r = await api("POST", "/api/notify/test", { channel: t.dataset.ntest });
@@ -5837,6 +5927,10 @@ const TOUR = [
 ];
 let tourShown = false;
 function maybeStartTour(tab) {
+  // (a language chosen on the tour's first card: the page started again in it, and so does the tour)
+  let again = false;
+  try { again = sessionStorage.getItem("hl-tour-again") === "1"; sessionStorage.removeItem("hl-tour-again"); } catch (e) { }
+  if (again && S.ui && !q(".tour")) { tourShown = true; setTimeout(() => startTour(true), 400); return; }
   if (tourShown || tab === "quick" || !S.ui || S.ui.tour_done || q(".tour") || document.getElementById("dlg").open) return;
   tourShown = true;
   setTimeout(() => startTour(false), 400);
@@ -5890,10 +5984,20 @@ function startTour(replay) {
     const s = steps[i], last = i === steps.length - 1;
     box.innerHTML = `<div class="tour-step small muted">${i + 1} of ${steps.length}</div>
       <h2 id="tourTitle">${esc(s.title)}</h2><p>${esc(s.text)}</p>
+      ${i === 0 ? `<div class="tourlang"><select id="tourLang" aria-label="Language" translate="no">${LANGS.map(([k, n]) =>
+        `<option value="${k}" ${k === LANG ? "selected" : ""}>${n}</option>`).join("")}</select></div>` : ""}
       <div class="tour-btns"><button type="button" class="link" data-t="skip">${last ? "" : "Skip the tour"}</button>
         <span style="flex:1"></span>${i ? `<button type="button" data-t="back">Back</button>` : ""}
         <button type="button" class="primary" data-t="next">${last ? "Done" : i ? "Next" : "Show me around"}</button></div>`;
     q('[data-t="skip"]', box).hidden = last;
+    // The language, before the tour starts (already the one this browser asked for): kept as
+    // your language, like Settings → Look, and the tour starts again in it.
+    if (q("#tourLang", box)) q("#tourLang", box).onchange = async e => {
+      const v = e.target.value;
+      try { S.ui = await api("PUT", "/api/settings", { lang: v }); } catch (err) { toast(err.message, true); return; }
+      try { localStorage.setItem("hl-lang", v); sessionStorage.setItem("hl-tour-again", "1"); } catch (x) { }
+      location.reload();
+    };
     qa("[data-t]", box).forEach(b => b.onclick = () => {
       const t = b.dataset.t;
       if (t === "skip" || (t === "next" && last)) return finish();

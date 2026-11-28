@@ -1930,6 +1930,16 @@ DATA:OFXSGML
         save = next(b for b in c.call("GET", "/api/bills", env=1)["bills"] if b["payee"] == "Save")
         self.assertFalse(save.get("to_card"))
         self.assertIsNotNone(visa)
+        # A card website kept without https:// (older or imported details) still links.
+        st1 = self.system.store(1)
+        st1.db.execute("UPDATE accounts SET details=? WHERE id=?", (json.dumps({"website": "store.example.com/pay"}), macys))
+        st1.db.commit()
+        hb = {b["payee"]: b for b in c.call("GET", "/api/bills", env=hh)["bills"]}
+        self.assertEqual(hb["Store card"]["pay_url"], "https://store.example.com/pay")
+        # Scheduling through a connection: only one of this account's own.
+        with self.assertRaises(Exception):
+            c.call("POST", "/api/bills", {"kind": "transfer", "payee": "Nope", "account_id": pchk, "x_link_id": lid,
+                                          "x_dir": "out", "amount": "1", "frequency": "Monthly", "next_date": "2030-01-05"}, env=1)
 
     def test_recent_is_one_line_per_transaction(self):
         # Home's recent entries: a paycheck with its paystub, a split, a transfer: one line each.
@@ -1941,6 +1951,15 @@ DATA:OFXSGML
         st.save_transaction({"account_id": chk, "date": "2026-01-02", "payee": "Coffee", "amount": "-4"})
         rec = st.recent_entries(8)
         self.assertEqual([(r["payee"], r["amount"]) for r in rec], [("Move", -4000), ("Coffee", -400)])
+        # A loan payment (a split with a transfer part into the loan): one line, its total.
+        s2 = Store(os.path.join(self.dir, "loan.db"))
+        self.addCleanup(s2.close)
+        load_sample(s2)
+        rows = s2.recent_entries(30)
+        loans = [r for r in rows if r["payee"] == "Riverbank Auto Finance"]
+        self.assertTrue(loans)
+        self.assertTrue(all(r["category_label"] == "Split" for r in loans), loans)
+        self.assertFalse(any((r.get("category_label") or "").startswith("Transfer to Car Loan") for r in rows))
 
     def test_shared_pushover(self):
         # The administrators' Pushover, shared: someone else only picks their device; the
@@ -1964,6 +1983,10 @@ DATA:OFXSGML
         nt._post = lambda url, data, headers=None: sent.append(urllib.parse.parse_qs(data.decode()))
         self.assertEqual(nt.send("T", "B", ["pushover"], who=tati), {"pushover": "ok"})
         self.assertEqual((sent[0]["token"], sent[0]["user"], sent[0]["device"]), (["apptok"], ["ukey"], ["tati-phone"]))
+        # More than one device: Pushover takes them as a list.
+        nt.save({"pushover": {"enabled": True, "use_shared": True, "device": " tati-phone , tati-tablet ,"}}, tati)
+        nt.send("T", "B", ["pushover"], who=tati)
+        self.assertEqual(sent[-1]["device"], ["tati-phone,tati-tablet"])
         # Unshared again: her setup stops working until she uses her own.
         nt.save({"share_pushover": False})
         self.assertNotEqual(nt.send("T", "B", ["pushover"], who=tati)["pushover"], "ok")

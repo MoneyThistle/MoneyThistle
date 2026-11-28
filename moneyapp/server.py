@@ -384,6 +384,13 @@ class App:
                 raise ApiError("This shared account can be viewed but not changed", 403)
         elif not b.get("x_link_id"):
             self._shared_bill_body_ok(b)
+        elif not bid or (old and old.get("x_link_id") != b.get("x_link_id")):
+            # A new transfer with another environment: only through a connection of this
+            # account (the far end's name says where it goes).
+            oe, oa = self.system.link_other_side(int(b["x_link_id"]), self.env_id, int(b.get("account_id") or 0))
+            if b.get("x_dir") not in ("in", "out"):
+                raise ApiError("Say which way the money goes")
+            b["x_label"] = f"{self.system.account_name(oe, oa) or '?'} ({self.system.env_name(oe)})"
         return self.store.save_bill(b, bid)
 
     def _save_card_payment(self, old, b):

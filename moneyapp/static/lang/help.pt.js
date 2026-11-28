@@ -40,7 +40,8 @@ I18N.helpText({
           no celular.</li>
         <li><b>Ative os backups</b> (Backups): uma pasta e, de preferência, também o Nextcloud ou outro servidor WebDAV.</li>
       </ol>
-      <p>Personalize o Início com <b>Personalizar</b> na página Início. Refaça o tour quando quiser a partir desta página de Ajuda.</p>` },
+      <p>Personalize o Início com <b>Personalizar</b> na página Início. Refaça o tour quando quiser a partir desta página de Ajuda.</p>
+      <p><b>Idioma:</b> o primeiro cartão do tour mostra o idioma, já o que o seu navegador pede; escolha outro e o tour (e o MoneyThistle) mudam para ele. Configurações → Aparência muda quando quiser.</p>` },
     register: { title: "As contas e o extrato", body: `
       <p>Cada conta tem um <b>extrato</b>: todos os lançamentos com data, favorecido, categoria, valor e o saldo corrente.
       Digite um novo na linha de baixo: escolha <b>Saque</b> ou <b>Depósito</b> e preencha o favorecido; o MoneyThistle lembra a
@@ -55,7 +56,7 @@ I18N.helpText({
           adicionado sozinho à outra conta.</li>
         <li><b>Lançamentos divididos</b> (um pagamento de empréstimo, um holerite) aparecem como uma linha com as partes embaixo.</li>
         <li><b>Com data depois de hoje:</b> os lançamentos de dias que ainda vão chegar têm uma barra à esquerda e um fundo sombreado, para separar bem o passado do futuro.</li>
-        <li><b>Ordem:</b> "Mais recentes primeiro" inverte a ordem. Lançamentos do mesmo dia podem mudar de ordem: abra o 🔒 acima do extrato e arraste um lançamento pela alça (no celular, ▲ ▼).</li>
+        <li><b>Ordem:</b> "Mais recentes primeiro" inverte a ordem. Lançamentos do mesmo dia podem mudar de ordem: abra o 🔒 no topo da coluna das alças (à esquerda de C) e arraste um lançamento pela alça (no celular, ▲ ▼).</li>
         <li><b>Compensado e conciliado:</b> clique na coluna de situação para marcar um lançamento como compensado (C) ou
           conciliado (R). <b>Conciliar a conta</b> guia você para conferir um extrato do banco.</li>
         <li><b>Detalhes da conta</b> guardam o banco, o número da conta, o site, o telefone e a taxa de juros e, nos cartões, o
@@ -165,6 +166,7 @@ I18N.helpText({
           Depósitos e transferências têm <b>Ver conta ↗</b>, para o site da conta.</li>
         <li><b>Uma média:</b> clique no valor médio de um item agendado para ver os valores de onde ela vem, com as datas.</li>
               <li><b>Pagamentos de cartão</b> são transferências e contas ao mesmo tempo: levam as duas etiquetas, na cor das contas, e <b>Pagar esta conta ↗</b> abre o site do cartão, não importa como o pagamento foi agendado (pelos detalhes do cartão ou como transferência, também de outro ambiente).</li>
+              <li><b>Uma transferência com outro ambiente</b> também pode ser agendada pelo extrato: abra o lançamento e escolha <b>Agendar…</b>.</li>
       </ul>
       <p>Cores e símbolos: dinheiro que entra é verde <b>+</b>, dinheiro que sai é laranja <b>−</b>, movimentações entre suas
       próprias contas são azuis <b>⇄</b>.</p>` },
@@ -367,7 +369,8 @@ I18N.helpText({
       <p><b>Pushover para a família:</b> um administrador pode compartilhar o Pushover dele: cada celular da família entra como aparelho
       da conta Pushover do administrador, e os outros escolhem <i>Usar o Pushover que um administrador compartilhou</i> e o próprio
       aparelho (<b>Buscar aparelhos</b> lista todos). Não precisam de conta Pushover própria; a configuração própria também funciona.
-      As notícias de um ambiente compartilhado vão para os membros que as ativaram; as do ambiente próprio de alguém, só para essa pessoa.</p>` },
+      As notícias de um ambiente compartilhado vão para os membros que as ativaram; as do ambiente próprio de alguém, só para essa pessoa.</p>
+      <p>Marque mais de um aparelho (um celular e um tablet, por exemplo) para receber o resumo em cada um. Se <b>Buscar aparelhos</b> não conseguir a lista, o motivo aparece ao lado do botão (muitas vezes um token ou chave digitados errado).</p>` },
     startstop: { title: "Iniciar e parar o MoneyThistle", body: `
       <p>O MoneyThistle é um pequeno servidor; seu navegador só o mostra. <b>Fechar a aba do navegador não o para</b>, porque
       celulares e outros computadores podem estar usando. Num computador (não Docker), um administrador escolhe em

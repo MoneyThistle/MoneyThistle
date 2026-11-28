@@ -183,6 +183,17 @@ def web_address(w, field="website"):
     return w
 
 
+def site_of(details):
+    """An account's website as a link, from its details (a JSON text or a dict): saved ones
+    without https:// ("ulta.com/pay", typed before addresses were tidied, or imported) count
+    too. Empty when there's none, or it isn't a web address."""
+    try:
+        d = json.loads(details or "{}") if isinstance(details, str) else (details or {})
+        return web_address((d or {}).get("website") or "")
+    except (ValueError, ApiError, AttributeError):
+        return ""
+
+
 def parse_date(s, field="date"):
     try:
         return dt.date.fromisoformat(str(s)[:10])
@@ -1517,11 +1528,8 @@ class Store:
         for a in self.q("SELECT id, type, details FROM accounts"):
             if a["type"] in self.CARD_TYPES:
                 card_ids.add(a["id"])
-            try:
-                w = (json.loads(a["details"] or "{}") or {}).get("website") or ""
-            except ValueError:
-                w = ""
-            if re.match(r"(?i)^https?://", w):
+            w = site_of(a["details"])
+            if w:
                 sites[a["id"]] = w
         for r in rows:
             r["pay_url"] = r.get("pay_url") or (sites.get(r["loan_account_id"], "") if r["kind"] == "loan" else "")
@@ -2603,6 +2611,11 @@ class Store:
                 continue
             if other:
                 seen_tx.update((t["id"], other))
+                # (the other side of a split payment's part, like a loan's principal: the
+                # payment's own line already stands for it)
+                o = self.q1("SELECT group_id FROM transactions WHERE id=?", (other,))
+                if o and o["group_id"]:
+                    continue
                 if t["amount"] > 0:   # show the leg the money leaves, when it's here
                     leg = next((x for x in rows if x["id"] == other), None)
                     if leg:

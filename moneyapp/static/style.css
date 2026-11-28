@@ -92,6 +92,17 @@ nav.tabs a { padding-left: 12px; padding-right: 12px; white-space: nowrap; }
 @media (max-width: 1500px) { .top .right .bk { display: none; } .top .right .dot { width: 10px; height: 10px; } }
 .envbar { margin-left: auto; display: flex; gap: 8px; align-items: center; padding-bottom: 10px; white-space: nowrap; }
 .envbar select { background: rgba(255,255,255,.12); color: #fff; border-color: rgba(255,255,255,.35); font-weight: 600; max-width: 180px; }
+/* The environment picker: a button with its own short list (not the browser's pop-up) */
+.envmenu { position: relative; display: inline-block; }
+#envSel { background: rgba(255,255,255,.12); color: #fff; border: 1px solid rgba(255,255,255,.35); font-weight: 600; max-width: 200px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+#envSel:hover { background: rgba(255,255,255,.2); }
+.envmenu .menu { position: absolute; left: 0; top: calc(100% + 4px); z-index: 30; display: flex; flex-direction: column; min-width: 200px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.25); padding: 4px; }
+.envmenu .menu[hidden] { display: none; }
+.envmenu .menu button { background: none; border: none; text-align: left; padding: 8px 10px; border-radius: 6px; font-size: 14px; color: var(--text); cursor: pointer; white-space: nowrap; }
+.envmenu .menu button[aria-selected="true"] { font-weight: 600; }
+.envmenu .menu button:focus { background: var(--sel); outline: none; }
 .envbar select option { color: #1d2733; background: #fff; }
 .envbar .who { color: #dbe7f7; font-size: 13px; }
 .envbar button { background: transparent; color: #dbe7f7; border-color: rgba(255,255,255,.35); }
@@ -145,7 +156,9 @@ h2 { font-size: 15px; margin: 0 0 10px; color: var(--heading); font-weight: 600;
 /* Reordering, the same everywhere (Accounts list, a register's same-day entries, paystub
    lines): locked by default, so there's nothing to move by accident. Opened with its 🔒,
    rows get a handle to drag on wider screens, or ▲ ▼ on small and touch screens. */
-.acctlock { display: flex; justify-content: flex-end; margin: -4px 0 2px; }
+/* The lock heads the column it unlocks: the handles' column, at the left edge (a paystub's at the right). */
+.acctlock { display: flex; justify-content: flex-start; margin: -4px 0 2px 2px; }
+.acctlock.right { justify-content: flex-end; }
 .lockbtn { background: none; border: 1px solid transparent; font-size: 13px; }
 .lockbtn[aria-pressed="true"] { border-color: var(--accent); }
 .grip, .mvarrows { display: none; }
@@ -164,11 +177,13 @@ h2 { font-size: 15px; margin: 0 0 10px; color: var(--heading); font-weight: 600;
 .register.unlocked td:not(.gripcol), .acctlist.unlocked .acctrow > :not(.grip):not(.mvarrows) { pointer-events: none; }
 .register.unlocked tr.click, .acctlist.unlocked .acctrow { cursor: default; }
 .register.unlocked td.status, .acctlist.unlocked .star { opacity: .5; }
-.register .gripcol { width: 44px; text-align: center; padding: 2px 4px; white-space: nowrap; }
+.register .gripcol { width: 26px; text-align: center; padding: 2px 2px; white-space: nowrap; }
+.register.unlocked .gripcol { width: 44px; }
+#reg.noreorder .gripcol { display: none; }
 .register .gripcol .movebtns { margin: 0; }
 .register .gripcol .grip { font-size: 18px; padding: 6px 8px; cursor: grab; }
 .reorder.unlocked .stubline :is(input, select, .pick, [data-delline]), .reorder.unlocked [data-addline] { pointer-events: none; opacity: .55; }
-#regLock[hidden] { display: none; }
+
 .networth { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; display: flex; justify-content: space-between; font-weight: 600; }
 
 table { width: 100%; border-collapse: collapse; }
@@ -390,7 +405,7 @@ td.click:hover { text-decoration: underline; }
 .register { overflow-x: auto; }
 .chartwrap { flex-wrap: wrap; }
 
-@media (max-width: 1180px) {
+@media (max-width: 1320px) {
   header.top { flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 14px; }
   .brand { padding: 0; order: 1; }
   .envbar { order: 2; padding: 0; margin-left: auto; }
@@ -402,7 +417,7 @@ td.click:hover { text-decoration: underline; }
   nav.tabs a.on { background: rgba(255,255,255,.18); color: #fff; }
   main { padding: 14px 14px 32px; }
 }
-@media (min-width: 640px) and (max-width: 1180px) {
+@media (min-width: 640px) and (max-width: 1320px) {
   nav.tabs { flex-direction: row; flex-wrap: wrap; }
 }
 @media (max-width: 760px) {
@@ -599,7 +614,7 @@ th.sortable { cursor: pointer; user-select: none; }
 /* The coffee cup: a link to donate, quiet on purpose */
 .envbar .coffee { display: inline-flex; align-items: center; color: #dbe7f7; opacity: .75; padding: 2px; border-radius: 6px; }
 .envbar .coffee:hover, .envbar .coffee:focus-visible { opacity: 1; background: rgba(255,255,255,.12); }
-@media (max-width: 1180px) { .envbar .coffee { display: none; } }   /* the first thing to go when space is tight */
+@media (max-width: 1320px) { .envbar .coffee { display: none; } }   /* the first thing to go when space is tight */
 .coffee-note { text-align: center; font-size: 12px; margin: 0 auto 4px; padding: 0 12px; }
 .coffee-note a { color: var(--muted); text-decoration: none; display: inline-flex; gap: 6px; align-items: center; }
 .coffee-note a:hover span { text-decoration: underline; }
@@ -677,9 +692,23 @@ td.num, .pill, button, .btn { overflow-wrap: normal; }
   background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 4px; }
 .newmenu .menu[hidden] { display: none; }
 .newmenu .menu button { background: none; border: none; text-align: left; padding: 7px 10px; border-radius: 6px; font-size: 13px; color: var(--text); cursor: pointer; }
-.newmenu .menu button:hover, .newmenu .menu button:focus-visible { background: var(--sel); }
+.newmenu .menu button:focus { background: var(--sel); outline: none; }
 h3.envhead { margin: 12px 0 2px; font-size: 14px; color: var(--heading); border-bottom: 1px solid var(--line); padding-bottom: 3px; }
 h3.envhead:first-of-type { margin-top: 2px; }
+/* Tags (bill, transfer, automatic...) on a row of their own under the title, in the same
+   place and order on every item, whatever the title's length. */
+.tagrow { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 1px; }
+.tagrow .pill { margin: 0; }
+.podevs { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.tourlang { margin: -4px 0 12px; }
+.tourlang select { min-width: 160px; }
+/* An icon before each tab's name (the name always stays): same color as the name, text height. */
+nav.tabs a { display: inline-flex; align-items: center; gap: 6px; }
+.tabicon { width: 1.05em; height: 1.05em; flex: none; stroke-width: 2; }
+@media (min-width: 1321px) and (max-width: 1480px) {
+  nav.tabs a { padding-left: 7px; padding-right: 7px; gap: 5px; }
+  nav.tabs { gap: 0; }
+}
 button.pillbtn { border: none; cursor: pointer; font: inherit; font-size: 11px; line-height: inherit; }
 button.pillbtn:hover { text-decoration: underline; }
 .card { max-width: 100%; }

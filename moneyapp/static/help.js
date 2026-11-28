@@ -42,7 +42,8 @@ const HELP = {
           on your phone.</li>
         <li><b>Turn on backups</b> (Backups): a folder, and ideally Nextcloud or another WebDAV server too.</li>
       </ol>
-      <p>Customize Home with <b>Customize</b> on the Home page. Replay the tour any time from this Help page.</p>` },
+      <p>Customize Home with <b>Customize</b> on the Home page. Replay the tour any time from this Help page.</p>
+      <p><b>Language:</b> the tour's first card has the language, already the one your browser asks for; choose another and the tour (and MoneyThistle) switch to it. Settings → Look changes it any time.</p>` },
     { id: "register", title: "Accounts and the register", tab: "accounts", body: `
       <p>Each account has a <b>register</b>: every entry with its date, payee, category, amount and the
       running balance. Type a new one into the line at the bottom: choose <b>Withdrawal</b> or
@@ -57,7 +58,7 @@ const HELP = {
           added to the other account by itself.</li>
         <li><b>Split entries</b> (a loan payment, a paystub) show as one line with their parts beneath.</li>
         <li><b>Dated after today:</b> entries for days still to come have a bar on the left and a soft shade, so the past and the future are easy to tell apart.</li>
-        <li><b>Order:</b> "Newest first" switches the order. Entries on the same day can be put in another order: open the 🔒 above the register, then drag an entry by its handle (on a phone, ▲ ▼).</li>
+        <li><b>Order:</b> "Newest first" switches the order. Entries on the same day can be put in another order: open the 🔒 at the head of the handles' column (left of C), then drag an entry by its handle (on a phone, ▲ ▼).</li>
         <li><b>Cleared and reconciled:</b> click the status column to mark an entry cleared (C) or reconciled (R).
           <b>Balance account</b> walks you through matching a statement.</li>
         <li><b>Account details</b> keep the bank, account number, website, phone and interest rate, and for
@@ -165,6 +166,7 @@ const HELP = {
           Deposits and transfers get <b>View account ↗</b>, to the account's website.</li>
         <li><b>An average:</b> click the averaged amount in a scheduled item to see the amounts it comes from, with their dates.</li>
               <li><b>Card payments</b> are transfers and bills at once: they show both tags, in the bill's color, and <b>Pay this bill ↗</b> opens the card's website, however the payment was scheduled (by the card's details or as a transfer, from another environment too).</li>
+              <li><b>A transfer with another environment</b> can be scheduled from the register too: open the entry and choose <b>Schedule…</b>.</li>
       </ul>
       <p>Colors and symbols: money in is green <b>+</b>, money out is orange <b>−</b>, moves between your own
       accounts are blue <b>⇄</b>.</p>` },
@@ -360,7 +362,8 @@ const HELP = {
       <p><b>Pushover for the family:</b> an administrator can share their Pushover: every family phone is added as a device on the
       administrator's Pushover account, and everyone else chooses <i>Use the Pushover an administrator shared</i> and picks their
       own device (<b>Find devices</b> lists them). They need no Pushover account of their own; their own setup still works instead.
-      News from a shared environment goes to its members who turned it on; from someone's own environment, only to them.</p>` },
+      News from a shared environment goes to its members who turned it on; from someone's own environment, only to them.</p>
+      <p>Tick more than one device (a phone and a tablet, say) to get the summary on each. If <b>Find devices</b> can't get the list, it says why beside the button (often a mistyped token or key).</p>` },
     { id: "startstop", title: "Starting and stopping MoneyThistle", tab: "settings/computer", body: `
       <p>MoneyThistle is a small server; your browser only shows it. <b>Closing the browser tab doesn't stop it</b>, because phones
       and other computers may be using it. On a computer (not Docker), an administrator chooses in <b>Settings → This computer</b>:</p>

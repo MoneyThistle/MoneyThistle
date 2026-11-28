@@ -512,3 +512,11 @@
 @Pushover didn't accept them: {}|Pushover ne les a pas acceptés : {}|Pushover no los aceptó: {}|O Pushover não os aceitou: {}
 @Pushover couldn't be reached ({})|Impossible de joindre Pushover ({})|No se pudo contactar a Pushover ({})|Não foi possível falar com o Pushover ({})
 @This setup is the administrators' and covers the environments an administrator is in; everyone else sets up their own here, for the environments they're in (someone's own environment stays theirs).|Ce réglage est celui des administrateurs et couvre les environnements dont un administrateur fait partie; chacun fait le sien ici, pour ses environnements (l'environnement personnel de quelqu'un reste le sien).|Esta configuración es la de los administradores y cubre los entornos de los que forma parte un administrador; cada quien hace la suya aquí, para sus entornos (el entorno propio de alguien sigue siendo suyo).|Esta configuração é a dos administradores e cobre os ambientes de que um administrador participa; cada pessoa faz a sua aqui, para os seus ambientes (o ambiente próprio de alguém continua sendo dele).
+@Asking Pushover…|Demande à Pushover…|Consultando a Pushover…|Consultando o Pushover…
+@{} device found: tick yours|{} appareil trouvé : cochez le vôtre|{} dispositivo encontrado: marca el tuyo|{} aparelho encontrado: marque o seu
+@{} devices found: tick yours|{} appareils trouvés : cochez les vôtres|{} dispositivos encontrados: marca los tuyos|{} aparelhos encontrados: marque os seus
+@None ticked: every device|Aucun coché : tous les appareils|Ninguno marcado: todos los dispositivos|Nenhum marcado: todos os aparelhos
+@Your devices|Vos appareils|Tus dispositivos|Seus aparelhos
+@Devices|Appareils|Dispositivos|Aparelhos
+@your phone's name in Pushover (several: phone,tablet)|le nom de votre téléphone dans Pushover (plusieurs : phone,tablet)|el nombre de tu teléfono en Pushover (varios: phone,tablet)|o nome do seu celular no Pushover (vários: phone,tablet)
+@Choose at least one of your devices (in the shared Pushover account)|Choisissez au moins un de vos appareils (dans le compte Pushover partagé)|Elige al menos uno de tus dispositivos (en la cuenta Pushover compartida)|Escolha pelo menos um dos seus aparelhos (na conta Pushover compartilhada)

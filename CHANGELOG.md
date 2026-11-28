@@ -3,6 +3,33 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.9 (2026-11-28)
+
+From the third team review (v1.0.8):
+
+- **Leaving a dialog by clicking a tab** now always goes on to that tab: after Don't save, after
+  Save (even when saving opens what was made, like a new account) and when nothing had changed.
+- **Card payments from another environment** link to the card's website even when it was saved
+  without "https://"; and a transfer with another environment can now be scheduled from its
+  register entry (**Schedule…**), like any other entry.
+- **Home, Recent transactions:** a loan payment (a split) is one line, without its principal leg.
+- **Accounts, all environments:** each environment's accounts show your stars and your order there,
+  not only the environment you're in; stars there can be changed too.
+- **Environment picker:** a short list of its own (the one you're in ticked); the highlight is
+  always on the row the pointer or arrow keys are on.
+- **Tags on a row of their own:** in Bills & Deposits (Coming up and All scheduled items) and in
+  registers, an item's tags sit on one line under its title, in the same order on every item.
+- **The reorder lock heads its column:** in a register it sits at the head of the handles' column
+  (left of C), a narrow column there only when two entries share a day; in the Accounts list at
+  the top left, over the handles.
+- **Pushover:** tick more than one device (phone and tablet); **Find devices** says what happened
+  beside the button (asking, how many it found, or why it couldn't: wrong keys, no connection).
+- **Language on the tour's first card:** already the browser's; choose another and the tour runs
+  in it (it's also kept as your language). Settings → Look still changes it.
+- **Icons beside the tab names** (home, bank, calendar, calculator, chart, folder, gear, question
+  mark), in the tab's own color; the names stay. On screens narrower than about 1320 pixels the tabs
+  fold under the Menu button, so nothing runs off the right edge.
+
 ## 1.0.8 (2026-11-28)
 
 From the second team review (v1.0.7):

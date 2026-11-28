@@ -41,7 +41,8 @@ I18N.helpText({
           en tu teléfono.</li>
         <li><b>Activa los respaldos</b> (Respaldos): una carpeta y, de preferencia, también Nextcloud u otro servidor WebDAV.</li>
       </ol>
-      <p>Personaliza el Inicio con <b>Personalizar</b> en la página de Inicio. Repite el recorrido cuando quieras desde esta página de Ayuda.</p>` },
+      <p>Personaliza el Inicio con <b>Personalizar</b> en la página de Inicio. Repite el recorrido cuando quieras desde esta página de Ayuda.</p>
+      <p><b>Idioma:</b> la primera tarjeta del recorrido muestra el idioma, ya el que pide tu navegador; elige otro y el recorrido (y MoneyThistle) cambian a ese. Configuración → Apariencia lo cambia cuando quieras.</p>` },
     register: { title: "Las cuentas y el registro", body: `
       <p>Cada cuenta tiene un <b>registro</b>: cada movimiento con su fecha, beneficiario, categoría, monto y el saldo acumulado.
       Escribe uno nuevo en la línea de abajo: elige <b>Retiro</b> o <b>Depósito</b> y llena el beneficiario; MoneyThistle recuerda
@@ -56,7 +57,7 @@ I18N.helpText({
           solo a la otra cuenta.</li>
         <li><b>Movimientos divididos</b> (un pago de préstamo, un recibo de nómina) aparecen como una línea con sus partes abajo.</li>
         <li><b>Con fecha posterior a hoy:</b> los movimientos de días por venir tienen una barra a la izquierda y un fondo sombreado, para distinguir bien el pasado del futuro.</li>
-        <li><b>Orden:</b> "Más recientes primero" cambia el orden. Los movimientos del mismo día pueden cambiar de orden: abre el 🔒 sobre el registro y arrastra un movimiento por su asa (en el teléfono, ▲ ▼).</li>
+        <li><b>Orden:</b> "Más recientes primero" cambia el orden. Los movimientos del mismo día pueden cambiar de orden: abre el 🔒 al principio de la columna de asas (a la izquierda de C) y arrastra un movimiento por su asa (en el teléfono, ▲ ▼).</li>
         <li><b>Conciliado y verificado:</b> haz clic en la columna de estado para marcar un movimiento como conciliado (C) o
           verificado (R). <b>Conciliar la cuenta</b> te guía para cuadrar un estado de cuenta.</li>
         <li><b>Detalles de la cuenta</b> guardan el banco, el número de cuenta, el sitio web, el teléfono y la tasa de interés y,
@@ -167,6 +168,7 @@ I18N.helpText({
           Los depósitos y transferencias tienen <b>Ver cuenta ↗</b>, al sitio de la cuenta.</li>
         <li><b>Un promedio:</b> haz clic en el monto promedio de un elemento programado para ver los montos de los que sale, con sus fechas.</li>
               <li><b>Los pagos de tarjeta</b> son transferencias y facturas a la vez: llevan las dos etiquetas, en el color de las facturas, y <b>Pagar esta factura ↗</b> abre el sitio de la tarjeta, sin importar cómo se programó el pago (por los detalles de la tarjeta o como transferencia, también desde otro entorno).</li>
+              <li><b>Una transferencia con otro entorno</b> también se puede programar desde el registro: abre el movimiento y elige <b>Programar…</b>.</li>
       </ul>
       <p>Colores y símbolos: el dinero que entra es verde <b>+</b>, el que sale es naranja <b>−</b>, los movimientos entre tus
       propias cuentas son azules <b>⇄</b>.</p>` },
@@ -368,7 +370,8 @@ I18N.helpText({
       <p><b>Pushover para la familia:</b> un administrador puede compartir su Pushover: cada teléfono de la familia se agrega como dispositivo
       de la cuenta Pushover del administrador, y los demás eligen <i>Usar el Pushover que compartió un administrador</i> y su propio
       dispositivo (<b>Buscar dispositivos</b> los muestra). No necesitan una cuenta Pushover propia; su propia configuración también funciona.
-      Las noticias de un entorno compartido van a sus miembros que las activaron; las del entorno propio de alguien, solo a esa persona.</p>` },
+      Las noticias de un entorno compartido van a sus miembros que las activaron; las del entorno propio de alguien, solo a esa persona.</p>
+      <p>Marca más de un dispositivo (un teléfono y una tableta, por ejemplo) para recibir el resumen en cada uno. Si <b>Buscar dispositivos</b> no obtiene la lista, el motivo aparece junto al botón (a menudo un token o una clave mal escritos).</p>` },
     startstop: { title: "Iniciar y detener MoneyThistle", body: `
       <p>MoneyThistle es un pequeño servidor; tu navegador solo lo muestra. <b>Cerrar la pestaña del navegador no lo detiene</b>,
       porque teléfonos y otras computadoras pueden estar usándolo. En una computadora (no Docker), un administrador elige en

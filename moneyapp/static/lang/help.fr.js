@@ -42,7 +42,8 @@ I18N.helpText({
           sur votre téléphone.</li>
         <li><b>Activez les sauvegardes</b> (Sauvegardes) : un dossier et, idéalement, Nextcloud ou un autre serveur WebDAV aussi.</li>
       </ol>
-      <p>Personnalisez l'accueil avec <b>Personnaliser</b> sur la page d'accueil. Refaites la visite quand vous voulez à partir de cette page d'aide.</p>` },
+      <p>Personnalisez l'accueil avec <b>Personnaliser</b> sur la page d'accueil. Refaites la visite quand vous voulez à partir de cette page d'aide.</p>
+      <p><b>Langue :</b> la première carte de la visite indique la langue, déjà celle demandée par votre navigateur; choisissez-en une autre et la visite (et MoneyThistle) passent à celle-ci. Paramètres → Apparence la change en tout temps.</p>` },
     register: { title: "Les comptes et le registre", body: `
       <p>Chaque compte a un <b>registre</b> : chaque écriture avec sa date, son bénéficiaire, sa catégorie, son montant et le solde
       courant. Tapez-en une nouvelle sur la ligne du bas : choisissez <b>Retrait</b> ou <b>Dépôt</b>, puis le bénéficiaire;
@@ -57,7 +58,7 @@ I18N.helpText({
           ajoutée toute seule à l'autre compte.</li>
         <li><b>Écritures ventilées</b> (un paiement de prêt, un talon de paie) s'affichent comme une ligne avec leurs parties dessous.</li>
         <li><b>Datées après aujourd'hui :</b> les écritures des jours à venir ont une barre à gauche et un fond teinté, pour bien séparer le passé de l'avenir.</li>
-        <li><b>Ordre :</b> « Plus récentes d'abord » inverse l'ordre. Les écritures d'une même journée peuvent changer d'ordre : ouvrez le 🔒 au-dessus du registre, puis faites glisser une écriture par sa poignée (sur un téléphone, ▲ ▼).</li>
+        <li><b>Ordre :</b> « Plus récentes d'abord » inverse l'ordre. Les écritures d'une même journée peuvent changer d'ordre : ouvrez le 🔒 en tête de la colonne des poignées (à gauche de C), puis faites glisser une écriture par sa poignée (sur un téléphone, ▲ ▼).</li>
         <li><b>Compensé et rapproché :</b> cliquez la colonne d'état pour marquer une écriture compensée (C) ou rapprochée (R).
           <b>Concilier le compte</b> vous guide pour faire correspondre un relevé.</li>
         <li><b>Détails du compte</b> gardent la banque, le numéro de compte, le site Web, le téléphone et le taux d'intérêt et, pour
@@ -168,6 +169,7 @@ I18N.helpText({
           Les dépôts et virements ont <b>Voir le compte ↗</b>, vers le site du compte.</li>
         <li><b>Une moyenne :</b> cliquez sur le montant moyen d'un élément prévu pour voir les montants d'où elle vient, avec leurs dates.</li>
               <li><b>Les paiements de carte</b> sont à la fois des virements et des factures : ils portent les deux étiquettes, dans la couleur des factures, et <b>Payer cette facture ↗</b> ouvre le site de la carte, peu importe comment le paiement a été prévu (par les détails de la carte ou comme virement, aussi depuis un autre environnement).</li>
+              <li><b>Un virement avec un autre environnement</b> se prévoit aussi depuis le registre : ouvrez l'opération et choisissez <b>Planifier…</b>.</li>
       </ul>
       <p>Couleurs et symboles : l'argent qui entre est vert <b>+</b>, l'argent qui sort est orange <b>−</b>, les déplacements entre
       vos propres comptes sont bleus <b>⇄</b>.</p>` },
@@ -379,7 +381,8 @@ I18N.helpText({
       <p><b>Pushover pour la famille :</b> un administrateur peut partager son Pushover : chaque téléphone de la famille est ajouté comme appareil
       du compte Pushover de l'administrateur, et les autres choisissent <i>Utiliser le Pushover partagé par un administrateur</i> puis leur
       appareil (<b>Trouver les appareils</b> les liste). Ils n'ont pas besoin de leur propre compte Pushover; leur propre réglage fonctionne aussi.
-      Les nouvelles d'un environnement partagé vont à ses membres qui les ont activées; celles de l'environnement personnel de quelqu'un, à lui seul.</p>` },
+      Les nouvelles d'un environnement partagé vont à ses membres qui les ont activées; celles de l'environnement personnel de quelqu'un, à lui seul.</p>
+      <p>Cochez plus d'un appareil (un téléphone et une tablette, par exemple) pour recevoir le résumé sur chacun. Si <b>Trouver les appareils</b> n'obtient pas la liste, la raison s'affiche à côté du bouton (souvent un jeton ou une clé mal tapés).</p>` },
     startstop: { title: "Démarrer et arrêter MoneyThistle", body: `
       <p>MoneyThistle est un petit serveur; votre navigateur ne fait que l'afficher. <b>Fermer l'onglet du navigateur ne l'arrête
       pas</b>, car des téléphones et d'autres ordinateurs peuvent l'utiliser. Sur un ordinateur (pas Docker), un administrateur
