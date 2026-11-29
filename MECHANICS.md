@@ -136,8 +136,10 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   opening balance + entries marked C or R.
 - Coming up (the person's design): every occurrence in the chosen days is listed; only an item's earliest
   can be entered or skipped. Account cards are ordered by how many items they show (then by name) and
-  fill at most two columns, each half the content width up to 832px; a column under 520px gives one
-  column instead (832px wide until the page is narrower, then the page's width). A lone card takes one
+  fill at most two columns, each half the content width up to 832px. A column's minimum is what its
+  cards need without scrolling sideways (measured), and never under 520px; when the even split starves
+  one, it keeps its minimum and the other takes the rest; when no split fits both, one column (832px
+  wide until the page is narrower, then the page's width). A lone card takes one
   standard column. Cards stay whole and keep their order, split where the two columns come out most
   even. Under each item: what it is, then how often, on a line of its own. "Show automatic" (default on, kept per person) hides items marked automatic;
   its count is for the days shown.

@@ -585,6 +585,17 @@ DATA:OFXSGML
         b = self.store.budget()
         self.assertTrue(any(r["name"] == "Groceries" and r["budget"] == 52000 for r in b["rows"]))
 
+    def test_sample_pay_link_only_for_the_power_bill(self):
+        # The one sample item with a website: City Power & Light's "Pay this bill" goes to the
+        # demonstration site made for it; no other bill or account gets an invented link.
+        self.assertTrue(load_sample(self.store))
+        links = {b["payee"]: (b.get("pay_url") or "", b.get("account_url") or "") for b in self.store.bills()}
+        self.assertTrue(links["City Power & Light"][0].startswith("https://powerco.thistle.casa"))
+        self.assertEqual([p for p, (pay, acct) in links.items() if pay and p != "City Power & Light"], [])
+        self.assertEqual([p for p, (pay, acct) in links.items() if acct], [])
+        from moneyapp.store import site_of
+        self.assertFalse(any(site_of(a.get("details")) for a in self.store.accounts()))
+
     def test_budget_expects_scheduled(self):
         # A paycheck every other week whose amount varies: the budget's expected income
         # for the month is what was entered plus what's still to come, unless an

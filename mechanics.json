@@ -45,7 +45,7 @@
     {"name": "file import formats", "group": "scope", "value": "CSV, QIF", "estimated": true},
     {"name": "home looking ahead days", "group": "forecast", "value": 30, "source": "person's ruling"},
     {"name": "coming up: actionable occurrence", "group": "schedule", "value": "earliest only", "source": "person's design"},
-    {"name": "coming up: card order", "group": "schedule", "value": "most items first, then name; at most two balanced columns, each half the content width up to 832px, one column below 520px", "source": "person's design"},
+    {"name": "coming up: card order", "group": "schedule", "value": "most items first, then name; at most two balanced columns, each half the content width up to 832px, never narrower than its cards need (measured) or 520px; one column when two can't fit", "source": "person's design"},
     {"name": "show automatic items by default", "group": "schedule", "value": true, "source": "person's design"},
     {"name": "account favorites and order kept", "group": "accounts", "value": "per person, per environment", "source": "person's design"},
     {"name": "cleared balance counts", "group": "accounts", "value": "entries marked C or R", "source": "MoneyThistle register rule (store.accounts)"},

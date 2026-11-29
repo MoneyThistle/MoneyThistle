@@ -3860,7 +3860,7 @@ async function renderBills(sub) {
   const canNew = canEdit();
   view().innerHTML = `<div class="pagehead"><h1>Bills &amp; Deposits</h1>${scopeSwitch()}</div>
   ${scopeNote("new items are added to " + esc((S.me.envs.find(e => e.id === S.env) || {}).name || "this environment"))}
-  <div class="toolbar">
+  <div class="toolbar" style="justify-content:flex-end">
     <div class="subtabs"><a href="#/bills" class="${tab === "upcoming" ? "on" : ""}">Coming up</a><a href="#/bills/all" class="${tab === "all" ? "on" : ""}">All scheduled items <span class="pill">${data.bills.length}</span></a></div>
     <span class="grow"></span>
     ${canNew ? newMenu("newBill", BILL_KINDS, "primary") : ""}</div>
@@ -3919,38 +3919,67 @@ function drawUpcoming(data) {
 }
 
 // Coming up's account cards: at most two columns, each half the content width up to 832px (half
-// the widest page). A column narrower than 520px gives one column instead, held at 832px until the
-// page itself is narrower, then filling it. A lone card takes one standard column. The cards keep
-// their order (down the first column, then the second) and split where the columns come out most
-// even, never inside a card. Run again with the header layout (resize, translation, fonts).
+// the widest page). A column is never narrower than what its cards need without scrolling sideways
+// (each card's table measured at its narrowest), nor than 520px. Equal halves when both fit; in a
+// squeeze the column that needs more keeps its minimum and the other takes the rest; when no split
+// fits both, one column, 832px wide until the page is narrower (wider only if a card needs it).
+// A lone card takes one standard column. The cards keep their order (down the first column, then
+// the second), never split inside a card, choosing the split whose columns come out most even.
+// Run again with the header layout (resize, translation, fonts).
 const BILL_COL = { gap: 16, max: 832, floor: 520 };
 function layoutBillGroups() {
   const box = q(".bill-groups"); if (!box) return;
   const cards = [...box.querySelectorAll(".card[data-gi]")].sort((a, b) => a.dataset.gi - b.dataset.gi);
   if (!cards.length) return;
   const { gap, max, floor } = BILL_COL;
-  const W = box.clientWidth;
+  const W = box.clientWidth, n = cards.length;
   const half = Math.min(max, Math.floor((W - gap) / 2));
-  const two = half >= floor;
-  const colW = two ? half : Math.min(max, W);
-  const col = () => { const c = document.createElement("div"); c.className = "bcol"; c.style.width = colW + "px"; return c; };
-  const first = col();
+  const col = w => { const c = document.createElement("div"); c.className = "bcol"; c.style.width = w + "px"; return c; };
+  const place = (widths, split) => {
+    box.replaceChildren(...widths.map(col));
+    cards.forEach((c, i) => box.children[i < split ? 0 : 1].appendChild(c));
+  };
   box.classList.add("cols");
-  box.classList.toggle("narrow", colW < floor);
-  box.replaceChildren(first);
-  cards.forEach(c => first.appendChild(c));
-  if (!two || cards.length < 2) return;
-  const h = cards.map(c => c.getBoundingClientRect().height + gap);
-  const total = h.reduce((s, x) => s + x, 0);
-  let split = 1, best = Infinity, run = 0;
-  for (let k = 1; k < cards.length; k++) {
-    run += h[k - 1];
-    const tallest = Math.max(run, total - run);
-    if (tallest < best) { best = tallest; split = k; }
+  box.classList.remove("narrow");
+  // What each card needs: its table at its narrowest, plus the card's own frame.
+  place([1], n);
+  const need = cards.map(c => {
+    const s = c.querySelector(".scrollx");
+    return s ? Math.ceil(s.scrollWidth + c.offsetWidth - s.clientWidth) : 0;
+  });
+  const heights = new Map();
+  const tall = (i, w) => {
+    const k = i + ":" + w;
+    if (!heights.has(k)) { cards[i].style.width = w + "px"; heights.set(k, cards[i].getBoundingClientRect().height + gap); cards[i].style.width = ""; }
+    return heights.get(k);
+  };
+  const minOf = (a, b) => Math.max(floor, ...need.slice(a, b));
+  let best = null;
+  if (n === 1) {
+    if (half >= minOf(0, 1)) best = { widths: [half], split: 1 };
+  } else {
+    for (let k = 1; k < n; k++) {
+      const m1 = minOf(0, k), m2 = minOf(k, n);
+      let w1 = half, w2 = half;
+      if (half < m1 || half < m2) {
+        if (m1 + m2 + gap > W) continue;                       // (no room for both)
+        if (m1 > half) { w1 = m1; w2 = Math.min(max, W - gap - m1); }
+        else { w2 = m2; w1 = Math.min(max, W - gap - m2); }
+      }
+      let h1 = 0, h2 = 0;
+      for (let i = 0; i < n; i++) { if (i < k) h1 += tall(i, w1); else h2 += tall(i, w2); }
+      const height = Math.max(h1, h2);
+      if (!best || height < best.height) best = { widths: [w1, w2], split: k, height };
+    }
   }
-  const second = col();
-  box.appendChild(second);
-  cards.slice(split).forEach(c => second.appendChild(c));
+  if (best) {
+    place(best.widths, best.split);
+    // (a last check, measured as placed: no card in two columns scrolls sideways)
+    if (![...box.querySelectorAll(".scrollx")].some(s => s.scrollWidth > s.clientWidth + 1)) return;
+  }
+  const one = Math.min(W, Math.max(Math.min(max, W), ...need));
+  box.classList.toggle("narrow", one < floor);
+  place([one], n);
 }
 
 function drawAllBills(data) {
@@ -4202,7 +4231,7 @@ function envTag(x) {
   return reportScopeAll() && x && x.env_name ? ` <span class="pill plain env-tag" title="In ${esc(x.env_name)}">${esc(x.env_name)}</span>` : "";
 }
 function reportsHead(tabs, st) {
-  return `<div class="head" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h1 style="margin-right:auto">Reports</h1>${scopeSwitch()}</div>
+  return `<div class="head" style="display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap"><h1 style="margin-right:auto">Reports</h1>${scopeSwitch()}</div>
     ${scopeNote("")}
     <nav class="settabs noprint reptabs" id="repTabs" aria-label="Reports">${tabs.map(([k, l]) =>
       `<a href="#/reports" data-kind="${k}" class="${st.kind === k ? "on" : ""}" ${st.kind === k ? 'aria-current="page"' : ""}>${esc(l)}</a>`).join("")}</nav>

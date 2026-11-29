@@ -134,11 +134,13 @@ def load_sample(store, data_dir=None):
 
     store.save_bill({"kind": "bill", "payee": "Maple Court Apartments", "account_id": chk, "amount": 1450,
                      "frequency": "Monthly", "next_date": nxt(3).isoformat(), "category_id": cats["Bills : Rent"]})
-    # The electric bill varies: expect the average of the last 12, starting from 90.
+    # The electric bill varies: expect the average of the last 12, starting from 90. Its "Pay this
+    # bill" link goes to a demonstration site made for this made-up utility (nothing is sent there);
+    # no other sample item has a website, as there's no such site for them.
     power = store.save_bill({"kind": "bill", "payee": "City Power & Light", "account_id": chk, "amount": 90,
                              "frequency": "Monthly", "next_date": nxt(9).isoformat(),
                              "category_id": cats["Bills : Electricity"], "amount_mode": "average",
-                             "average_count": 12})
+                             "average_count": 12, "pay_url": "https://powerco.thistle.casa"})
     for p in store.transactions(account_id=chk, search="City Power"):
         store.db.execute("INSERT INTO bill_history(bill_id,date,amount,transaction_id) VALUES(?,?,?,?)",
                          (power, p["date"], -p["amount"], p["id"]))

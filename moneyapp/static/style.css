@@ -187,7 +187,9 @@ h1 { font-size: 22px; font-weight: 600; margin: 4px 0 14px; color: var(--heading
 h2 { font-size: 15px; margin: 0 0 10px; color: var(--heading); font-weight: 600; }
 .grid { display: grid; gap: 16px; }
 .home { grid-template-columns: var(--home-cols, 300px 1fr 1fr); }
-.pagehead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+/* A page head: the title on the left, its controls on the right. Controls that wrap to a row of
+   their own (phones, long translations) stay on the right, stacked under the ones above. */
+.pagehead { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
 .pagehead h1 { margin-right: auto; }
 .seg { display: inline-flex; }
 .seg button { border-radius: 0; margin: 0; }

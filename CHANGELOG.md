@@ -27,6 +27,19 @@ From the interface round after 1.0.11 (Mike and Nova):
 - **Register:** the entry bar's paystub button now reads **Paycheck…** (what you're entering); the
   paystub itself keeps its name.
 
+From Mike's use of that build (narrow widths):
+
+- **Coming up never cuts a card off at its edge:** each column is at least as wide as its cards
+  need (measured from their content, never under 520 pixels). Equal halves when both fit; in a
+  squeeze the column that needs more keeps its width and the other takes the rest; when no two
+  columns fit, one column. Bank links, Enter and Skip stay in view.
+- **Page heads on a phone:** controls that wrap to a row of their own stay on the right (Budget's
+  Scheduled items / Categories switch sits under the environments button); Bills & Deposits'
+  New ▾ does the same.
+- **Sample data:** City Power & Light's bill now has a **Pay this bill ↗** link, to a demonstration
+  site made for that made-up utility (nothing typed there is sent anywhere). No other sample bill or
+  account has a website.
+
 ## 1.0.11 (2026-11-29)
 
 - **Reports:** its six reports are sub tabs, just like Settings' sections (the current one bold and
