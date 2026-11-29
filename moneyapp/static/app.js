@@ -927,10 +927,19 @@ const FC_COLORS = Array.from({ length: 12 }, (_, i) => `var(--f${i + 1})`);
 const FC_DASHES = ["", "14 5", "2 4", "10 4 2 4", "7 4", "10 3 2 3 2 3", "3 3", "18 4 4 4"];
 const fcIndex = (f, id) => Math.max(0, f.accounts.findIndex(a => String(a.id) === String(id)));
 function fcColor(f, id) { return FC_COLORS[fcIndex(f, id) % FC_COLORS.length]; }
-function fcDash(f, id) { return FC_DASHES[fcIndex(f, id) % FC_DASHES.length]; }
+// The pattern goes by the line's place among the accounts charted (f._charted, set when the
+// chart is drawn), so charted lines never share one whichever accounts are left out; accounts
+// not charted follow them (for the keys in the list).
+function fcCharted(f, ids) { f._charted = f.accounts.map(a => String(a.id)).filter(id => ids.map(String).includes(id)); }
+function fcDash(f, id) {
+  const ch = f._charted || [];
+  let i = ch.indexOf(String(id));
+  if (i < 0) i = ch.length + f.accounts.map(a => String(a.id)).filter(x => !ch.includes(x)).indexOf(String(id));
+  return FC_DASHES[Math.max(0, i) % FC_DASHES.length];
+}
 // The key in a legend: a short stretch of the line itself (color and dash).
 function fcLineKey(f, id) {
-  return `<svg class="fc-key" width="26" height="10" aria-hidden="true"><line x1="1" x2="25" y1="5" y2="5" style="stroke:${id === "total" ? "var(--text)" : fcColor(f, id)};stroke-width:2.4;stroke-dasharray:${id === "total" ? "6 4" : fcDash(f, id) || "none"};${id === "total" ? "stroke-opacity:.6" : ""}"/></svg>`;
+  return `<svg class="fc-key" width="26" height="10" aria-hidden="true" data-fkey="${esc(String(id))}"><line x1="1" x2="25" y1="5" y2="5" style="stroke:${id === "total" ? "var(--text)" : fcColor(f, id)};stroke-width:2.4;stroke-dasharray:${id === "total" ? "6 4" : fcDash(f, id) || "none"};${id === "total" ? "stroke-opacity:.6" : ""}"/></svg>`;
 }
 
 // Looking ahead: one line per chosen account (its own color) and, optionally, their
@@ -938,6 +947,7 @@ function fcLineKey(f, id) {
 // lowest point; hovering any line shows its name.
 function forecastChart(f, ids, opts) {
   opts = opts || {};
+  fcCharted(f, ids);
   const w = opts.w || 760, h = opts.h || 260;
   const labels = opts.labels !== false;
   // The names at the lines' ends get a gutter of their own at the right, as wide as the longest
@@ -1078,6 +1088,7 @@ function homeForecast(f, H) {
   if (chart) {
     const { chosen, allIds } = forecastChoice(f);
     const ids = chosen.length ? chosen : allIds;
+    fcCharted(f, ids);
     const accs = f.accounts.filter(a => ids.includes(String(a.id)));
     inner = accs.length ? `<div id="homeFcChart" data-ids="${esc(JSON.stringify(ids))}"></div>
       <div class="small fc-legend" style="margin-top:4px">${accs.map(a => `<span style="display:inline-block;margin-right:10px">${fcLineKey(f, a.id)}${esc(a.name)}${a.low < 0 ? ' <span class="pill red">below 0</span>' : ""}</span>`).join("")}${accs.length > 1 && fcTotal() ? `<span style="display:inline-block">${fcLineKey(null, "total")}Total</span>` : ""}</div>
@@ -4202,6 +4213,8 @@ async function renderReports() {
       q("#fcChart").innerHTML = chosen.length
         ? forecastChart(f, chosen, { total: showTotal, mark, w: Math.max(560, Math.min(1500, q("#fcCard").clientWidth - 32)) })
         : `<div class="empty">Tick an account in the list below to see its forecast.</div>`;
+      fcCharted(f, chosen);
+      qa(".fc-accts [data-fkey]").forEach(k => { if (k.dataset.fkey !== "total") k.outerHTML = fcLineKey(f, k.dataset.fkey); });
       const accs = f.accounts.filter(a => chosen.includes(String(a.id)));
       const tot = Array.from({ length: f.days + 1 }, (_, i) => accs.reduce((s, a) => s + a.series[i], 0));
       const nowTot = accs.reduce((s, a) => s + a.now, 0);
