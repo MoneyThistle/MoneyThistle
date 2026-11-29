@@ -287,10 +287,16 @@ DATA:OFXSGML
 
         class FakeNtfy(BaseHTTPRequestHandler):
             def do_POST(self):
+                # (like ntfy: text in the body, or a file uploaded with PUT and the text in ?message=)
+                import urllib.parse as up
                 n = int(self.headers.get("Content-Length") or 0)
-                got.append((self.path, self.headers.get("Title"), self.headers.get("Authorization"),
-                            self.rfile.read(n).decode()))
+                path, _, query = self.path.partition("?")
+                body = self.rfile.read(n)
+                msg = up.parse_qs(query).get("message", [None])[0]
+                got.append((path, self.headers.get("Title"), self.headers.get("Authorization"),
+                            msg if msg is not None else body.decode(), self.command, body[:8]))
                 self.send_response(200); self.end_headers()
+            do_PUT = do_POST
 
             def log_message(self, *a):
                 pass
@@ -331,6 +337,8 @@ DATA:OFXSGML
         self.assertEqual(got[0][0], "/ledger-x7")
         self.assertEqual((got[0][1], got[0][2]), ("MoneyThistle: today", "Bearer tok123"))
         self.assertIn("Rent", got[0][3])
+        # (the daily summary carries the logo itself, uploaded: never an address)
+        self.assertEqual((got[0][4], got[0][5][:4]), ("PUT", b"\x89PNG"))
         self.assertEqual(nt.tick(dt.datetime.combine(dt.date.today(), dt.time(10, 0))), {})   # not twice a day
         # Someone else: their own setup, for their own environments. The admin shares the
         # email server; they only give their address (and never see the password).
@@ -1998,6 +2006,30 @@ DATA:OFXSGML
         self.assertTrue(sent[-1]["attachment_base64"][0] and sent[-1]["attachment_type"] == ["image/png"])
         nt.send("T", "B", ["pushover"], who=tati)
         self.assertNotIn("html", sent[-1])
+        # ntfy and Gotify: no picture or app address in any message (the person's ruling); ntfy's
+        # dressed messages upload the logo itself, Gotify relies on its own app image.
+        posts = []
+        nt._post = lambda url, data, headers=None, method="POST": posts.append((url, data, headers or {}, method))
+        chans = {"ntfy": {"enabled": True, "server": "https://ntfy.example.com", "topic": "mt-x7"},
+                 "gotify": {"enabled": True, "server": "https://gotify.example.com", "token": "gtok"}}
+        nt.save(chans, tati)
+        for dressed in (True, False):
+            posts.clear()
+            self.assertEqual(nt.send("T", "Due Dec 3: City Power $94.54 (Checking)", ["ntfy", "gotify"], who=tati, dressed=dressed),
+                             {"ntfy": "ok", "gotify": "ok"})
+            for url, data, headers, method in posts:
+                self.assertFalse(any(k.lower() in ("icon", "attach", "x-icon", "x-attach") for k in headers))
+                text = urllib.parse.unquote(url) + " " + (data.decode("utf-8", "replace") if not data.startswith(b"\x89PNG") else "")
+                self.assertNotIn("bigImageUrl", text)
+                self.assertNotIn("/brand/", text)
+                self.assertNotIn(".png", text.replace("filename=moneythistle.png", ""))
+        ntfy_put = [p for p in posts if "ntfy" in p[0]]
+        self.assertEqual(ntfy_put[0][3], "POST")      # (plain alerts: text only)
+        posts.clear()
+        nt.send("T", "B", ["ntfy"], who=tati, dressed=True)
+        self.assertEqual(posts[0][3], "PUT")           # (dressed: the logo uploaded as a file)
+        self.assertTrue(posts[0][1].startswith(b"\x89PNG"))
+        self.assertIn("markdown=yes", posts[0][0])
         # Failures say why in plain words first.
         from moneyapp.notify import plain_error
         import urllib.error

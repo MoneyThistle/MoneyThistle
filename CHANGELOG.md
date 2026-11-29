@@ -36,8 +36,9 @@ From the fourth team review (v1.0.9), with accessibility:
 - **Notifications:** someone who hasn't set up their own Pushover starts on the shared one (when an
   administrator shares it); a failed test says why in plain words beside its button (refused,
   not found, timed out, wrong token), with the technical detail folded away. Test messages and the
-  daily summary carry the logo (Pushover: as the picture; ntfy: as the icon on every message; Gotify:
-  as the big picture) and set the facts in bold, with color only for trouble. Help explains how to
+  daily summary carry the logo as an attached picture on Pushover and ntfy (the picture itself, never
+  an address: no message from MoneyThistle contains an image or app link), and set the facts in bold,
+  with color only for trouble; Gotify keeps its own app picture. Help explains how to
   give Pushover and Gotify the logo as the app's picture (optional).
 - A card's website saved without "https://" by an older version links in its register too.
 

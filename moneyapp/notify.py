@@ -183,15 +183,6 @@ def plain_error(e):
 
 
 class Notifier:
-    def logo_url(self):
-        """The logo as this MoneyThistle serves it, at an address other devices can open
-        (a phone on the home network or Tailscale fetches it); empty when there's none."""
-        try:
-            b = self.base_url() if callable(getattr(self, "base_url", None)) else ""
-        except Exception:
-            b = ""
-        return (b.rstrip("/") + "/brand/logo-128.png") if b else ""
-
     def __init__(self, system, data_dir=None):
         self.system = system
         self.path = os.path.join(data_dir or system.data_dir, "notify.json")
@@ -424,8 +415,8 @@ class Notifier:
             raise ApiError("Email isn't set up")
         self._send_email(dict(server, to=to), title, body)
 
-    def _post(self, url, data, headers=None):
-        req = urllib.request.Request(url, data=data, headers=headers or {}, method="POST")
+    def _post(self, url, data, headers=None, method="POST"):
+        req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
         with urllib.request.urlopen(req, timeout=20, context=ssl.create_default_context()) as r:
             if r.status >= 300:
                 raise ApiError(f"The service answered {r.status}")
@@ -476,18 +467,22 @@ class Notifier:
         if not c.get("topic"):
             raise ApiError("ntfy isn't set up")
         server = _https_or_local(c.get("server") or "https://ntfy.sh", "The ntfy server")
+        # No addresses in a message, ever (the person's ruling): the logo travels as bytes, an
+        # attachment uploaded with the test and the daily summary; the text then goes in the
+        # message parameter, in Markdown.
+        url = f"{server}/{urllib.parse.quote(c['topic'])}"
         h = {"Title": title.encode("ascii", "replace").decode(), "Tags": "moneybag"}
-        icon = self.logo_url()
-        if icon:
-            h["Icon"] = icon    # (on every message: it's how ntfy shows who sent it)
+        if c.get("token"):
+            h["Authorization"] = "Bearer " + c["token"]
+        logo = _logo() if c.get("_dressed") else None
+        if logo:
+            q = urllib.parse.urlencode({"message": dress(body, "md")[:3500], "markdown": "yes", "filename": "moneythistle.png"})
+            self._post(f"{url}?{q}", logo, h, method="PUT")
+            return
         if c.get("_dressed"):
             h["Markdown"] = "yes"
             body = dress(body, "md")
-            if icon:
-                h["Attach"] = icon
-        if c.get("token"):
-            h["Authorization"] = "Bearer " + c["token"]
-        self._post(f"{server}/{urllib.parse.quote(c['topic'])}", body.encode("utf-8"), h)
+        self._post(url, body.encode("utf-8"), h)
 
     def _send_gotify(self, c, title, body):
         if not c.get("server") or not c.get("token"):
@@ -496,9 +491,8 @@ class Notifier:
         msg = {"title": title, "message": body, "priority": 5}
         if c.get("_dressed"):
             msg["message"] = dress(body, "md")
+            # (no picture address: Gotify shows the application's own image, set on its server)
             msg["extras"] = {"client::display": {"contentType": "text/markdown"}}
-            if self.logo_url():
-                msg["extras"]["client::notification"] = {"bigImageUrl": self.logo_url()}
         self._post(f"{server}/message", json.dumps(msg).encode(),
                    {"Content-Type": "application/json", "X-Gotify-Key": c["token"]})
 

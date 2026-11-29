@@ -95,7 +95,6 @@ class App:
         r = self.route
         # Notifications: a daily summary by email, Pushover, ntfy or Gotify.
         self.notifier = Notifier(system)
-        self.notifier.base_url = self._reachable_base   # (the logo's address, for ntfy and Gotify)
         self._forgot = {}            # "forgot password" requests per address (a few per 15 minutes)
         try:
             attachments.tidy(system)   # receipts of entries deleted long ago, files nothing lists
@@ -874,14 +873,6 @@ class App:
     WELCOME_DAYS = 3
     ROLE_WORDS = {"owner": "owner: can see and change everything, and add people",
                   "editor": "can enter and change things", "viewer": "can look, not change"}
-
-    def _reachable_base(self):
-        """An address other devices can open this MoneyThistle at (not localhost), or ""."""
-        local = re.compile(r"^(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?$", re.I)
-        for u in self._addresses():
-            if not local.match(urllib.parse.urlparse(u).netloc):
-                return u
-        return ""
 
     def _addresses_for_others(self):
         """The addresses another device can open this MoneyThistle at (this computer's own

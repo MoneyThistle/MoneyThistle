@@ -387,8 +387,8 @@ I18N.helpText({
       appareil (<b>Trouver les appareils</b> les liste). Ils n'ont pas besoin de leur propre compte Pushover; leur propre réglage fonctionne aussi.
       Les nouvelles d'un environnement partagé vont à ses membres qui les ont activées; celles de l'environnement personnel de quelqu'un, à lui seul.</p>
       <p>Cochez plus d'un appareil (un téléphone et une tablette, par exemple) pour recevoir le résumé sur chacun. Si <b>Trouver les appareils</b> n'obtient pas la liste, la raison s'affiche à côté du bouton (souvent un jeton ou une clé mal tapés).</p>
-      <p><b>Logo des notifications (facultatif).</b> Les messages de test et le résumé quotidien montrent d'eux-mêmes le logo de MoneyThistle
-      sur ntfy et Gotify. Pushover et Gotify affichent aussi une image d'application qu'on règle une fois de leur côté : <a href="/brand/logo-128.png" download="moneythistle-logo.png">téléchargez le logo</a>,
+      <p><b>Logo des notifications (facultatif).</b> Les messages de test et le résumé quotidien portent le logo de MoneyThistle en image jointe sur Pushover et ntfy
+      (l'image voyage avec le message; aucune adresse n'est jamais envoyée). L'icône à côté des messages dans Pushover et Gotify est une image d'application qu'on règle une fois de leur côté : <a href="/brand/logo-128.png" download="moneythistle-logo.png">téléchargez le logo</a>,
       puis sur pushover.net ouvrez votre application (Your Applications), modifiez-la et téléversez l'image; sur votre serveur Gotify, ouvrez Apps et
       réglez l'image de l'application. Rien d'autre n'est nécessaire, et la lettre que Pushover montre autrement convient tout aussi bien.</p>` },
     startstop: { title: "Démarrer et arrêter MoneyThistle", body: `

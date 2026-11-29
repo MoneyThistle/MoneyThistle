@@ -368,8 +368,8 @@ const HELP = {
       own device (<b>Find devices</b> lists them). They need no Pushover account of their own; their own setup still works instead.
       News from a shared environment goes to its members who turned it on; from someone's own environment, only to them.</p>
       <p>Tick more than one device (a phone and a tablet, say) to get the summary on each. If <b>Find devices</b> can't get the list, it says why beside the button (often a mistyped token or key).</p>
-      <p><b>Notification branding (optional).</b> Test messages and the daily summary show the MoneyThistle logo by themselves on
-      ntfy and Gotify. Pushover and Gotify also show an app picture you set once on their side: <a href="/brand/logo-128.png" download="moneythistle-logo.png">download the logo</a>, then on
+      <p><b>Notification branding (optional).</b> Test messages and the daily summary carry the MoneyThistle logo as an attached picture on Pushover and ntfy
+      (the picture itself travels with the message; no address is ever sent). The icon beside messages in Pushover and Gotify is an app picture you set once on their side: <a href="/brand/logo-128.png" download="moneythistle-logo.png">download the logo</a>, then on
       pushover.net open your application (Your Applications), edit it and upload the picture; on your Gotify server, open Apps and set
       the application's image. Nothing else is needed, and the first letter Pushover shows otherwise works just as well.</p>` },
     { id: "startstop", title: "Starting and stopping MoneyThistle", tab: "settings/computer", body: `
