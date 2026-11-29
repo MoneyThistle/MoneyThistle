@@ -3,6 +3,30 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.12 (not released yet)
+
+From the interface round after 1.0.11 (Mike and Nova):
+
+- **Bills & Deposits, Coming up:** the account cards fill at most two columns, each half the page
+  up to 832 pixels, so wide screens no longer get narrow columns with empty ones beside them. Below
+  520 pixels a column there is one column (832 pixels until the page is narrower). A lone card takes
+  one standard column. Cards stay whole, in the same order, with the two columns kept even.
+- **Each item's text** is two lines: what it is, then how often it happens, on a line of its own.
+  Card payments no longer say "the card's details follow changes" on every row ("(full balance)"
+  stays); the card payment window still explains it.
+- **One New ▾ button** on Bills & Deposits (Bill, Deposit or Transfer), like Accounts, in place of
+  three buttons.
+- **Phones:** the "Showing … together" note starts below the page's buttons once they wrap, instead
+  of sliding under them. The environments list and the New ▾ list open toward the side with room
+  (on a phone they ran off the left edge).
+- **The tour on a phone on its side:** steps about a page leave the menu closed and point at the
+  Menu button; the tour's box sits in a corner away from what it points at, with its height capped,
+  so the page it describes stays in view. Portrait phones and computers are unchanged.
+- **Files:** tick any of your environments to see their files together (or All); one stays ticked.
+- **Accounts** shows the "Showing … together" note too, when several environments are shown.
+- **Register:** the entry bar's paystub button now reads **Paycheck…** (what you're entering); the
+  paystub itself keeps its name.
+
 ## 1.0.11 (2026-11-29)
 
 - **Reports:** its six reports are sub tabs, just like Settings' sections (the current one bold and

@@ -541,3 +541,9 @@
 @The server couldn't be reached|Impossible de joindre le serveur|No se pudo contactar al servidor|Não foi possível falar com o servidor
 @It couldn't be sent|Il n'a pas pu être envoyé|No se pudo enviar|Não foi possível enviar
 @Report|Rapport|Informe|Relatório
+@Paycheck…|Paie…|Pago de nómina…|Salário…
+@Schedule a bill or deposit with the New button above.|Planifiez une facture ou un dépôt avec le bouton Nouveau ci-dessus.|Programa una factura o un depósito con el botón Nuevo de arriba.|Agende uma conta ou um depósito com o botão Novo acima.
+@each account is changed in its own environment (choosing one switches there)|chaque compte se modifie dans son propre environnement (en choisir un y passe)|cada cuenta se cambia en su propio entorno (elegir una cambia a ese)|cada conta é alterada no próprio ambiente (escolher uma muda para ele)
+@Whose files: tick one environment or several|Les fichiers de qui : cochez un environnement ou plusieurs|De quién son los archivos: marca un entorno o varios|De quem são os arquivos: marque um ambiente ou vários
+@One environment always stays ticked|Un environnement reste toujours coché|Un entorno siempre queda marcado|Um ambiente sempre fica marcado
+@(here)|(ici)|(aquí)|(aqui)

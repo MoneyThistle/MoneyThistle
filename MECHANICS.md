@@ -136,7 +136,10 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   opening balance + entries marked C or R.
 - Coming up (the person's design): every occurrence in the chosen days is listed; only an item's earliest
   can be entered or skipped. Account cards are ordered by how many items they show (then by name) and
-  fill balanced columns. "Show automatic" (default on, kept per person) hides items marked automatic;
+  fill at most two columns, each half the content width up to 832px; a column under 520px gives one
+  column instead (832px wide until the page is narrower, then the page's width). A lone card takes one
+  standard column. Cards stay whole and keep their order, split where the two columns come out most
+  even. Under each item: what it is, then how often, on a line of its own. "Show automatic" (default on, kept per person) hides items marked automatic;
   its count is for the days shown.
 - Links out (the person's design): a bill links to its own "website to pay it", else (card and loan
   payments) to the card's or loan's website; deposits and transfers link to their account's website.

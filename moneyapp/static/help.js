@@ -113,11 +113,11 @@ const HELP = {
         <li>Photos are made smaller before they're sent (about 400 KB instead of several MB); a PDF can be up to 20 MB.</li>
         <li>The files are kept in the data folder and go into every backup, including Nextcloud.</li>
         <li>Deleting an entry sets its files aside for 60 days, so undoing the delete (History) brings them back.</li>
-              <li><b>Environment:</b> Files shows this environment's files; choose another of yours, or <i>All my environments</i>, to see them together.</li>
+              <li><b>Environment:</b> Files shows this environment's files; tick others of yours to see them together, or <i>All</i>. Any one alone works too; one always stays ticked.</li>
       </ul>` },
     { id: "paystubs", title: "Paychecks and paystubs", tab: "accounts", body: `
       <p>Record a paycheck with as much as you know. <b>Take-home pay</b> (what reached your bank) is enough; gross pay and
-      deductions from the pay slip can come now or later. In the account the pay goes into, choose <b>Paystub…</b> above the
+      deductions from the pay slip can come now or later. In the account the pay goes into, choose <b>Paycheck…</b> above the
       entry line. Only take-home pay is required.</p>
       <ul>
         <li><b>Other deductions:</b> once you add the gross pay, whatever isn't itemized (gross pay minus take-home pay minus
@@ -150,7 +150,8 @@ const HELP = {
     { id: "bills", title: "Bills & Deposits (the schedule)", tab: "bills", body: `
       <p>Everything that repeats: bills, paychecks, transfers to savings, loan and card payments. Each item has
       an account, an amount and how often it happens, from daily to yearly (or only once). A monthly item can
-      fall on the <b>last day of the month</b>.</p>
+      fall on the <b>last day of the month</b>. To add one, choose <b>New ▾</b> and the kind: a bill, a deposit or a transfer
+      (the kind can still be changed in the dialog).</p>
       <ul>
         <li><b>Enter</b> records the next one in the register (you can change the amount and date first);
           <b>Skip</b> moves past one that didn't happen. A receipt, statement or paystub can go with it:
@@ -160,7 +161,8 @@ const HELP = {
           <i>record it for me</i> and MoneyThistle enters each one on its date, marked ⟳ in the register.</li>
         <li>Home lists what's due soon; Reports → Looking ahead uses the schedule to forecast balances.</li>
         <li><b>Coming up</b> shows every time an item happens in the days chosen. Only the earliest can be entered or skipped; the later ones show what's coming.
-          The busiest account comes first, and the cards fill the columns so a long one leaves no gap beside it.</li>
+          The busiest account comes first. On a wide screen the cards fill two columns of even height; on a narrower one, a single column.
+          Under each item: what it is, then how often it happens.</li>
         <li><b>Show automatic</b> (ticked) lists automatic items too; untick it to see only what needs you. Your choice is remembered on every device.</li>
         <li><b>Pay this bill ↗</b> opens the website a bill is paid on: type it under <i>More options</i> (<i>Website to pay it</i>). Card and loan payments use the website in the card's or loan's details.
           Deposits and transfers get <b>View account ↗</b>, to the account's website.</li>

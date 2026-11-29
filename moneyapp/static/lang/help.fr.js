@@ -115,12 +115,12 @@ I18N.helpText({
         <li>Les photos sont réduites avant l'envoi (environ 400 Ko au lieu de plusieurs Mo); un PDF peut faire jusqu'à 20 Mo.</li>
         <li>Les fichiers sont gardés dans le dossier de données et vont dans chaque sauvegarde, y compris Nextcloud.</li>
         <li>Supprimer une écriture met ses fichiers de côté pendant 60 jours, donc annuler la suppression (Historique) les ramène.</li>
-              <li><b>Environnement :</b> Fichiers montre les fichiers de cet environnement; choisissez-en un autre, ou <i>Tous mes environnements</i>, pour les voir ensemble.</li>
+              <li><b>Environnement :</b> Fichiers montre les fichiers de cet environnement; cochez-en d'autres parmi les vôtres pour les voir ensemble, ou <i>Tous</i>. Un seul fonctionne aussi; un reste toujours coché.</li>
       </ul>` },
     paystubs: { title: "Paies et talons de paie", body: `
       <p>Inscrivez une paie avec ce que vous savez. Le <b>salaire net</b> (ce qui est arrivé à la banque) suffit; le salaire brut
       et les retenues du talon peuvent venir maintenant ou plus tard. Dans le compte où arrive la paie, choisissez
-      <b>Talon de paie…</b> au-dessus de la ligne d'inscription. Seul le salaire net est requis.</p>
+      <b>Paie…</b> au-dessus de la ligne d'inscription. Seul le salaire net est requis.</p>
       <ul>
         <li><b>Autres retenues :</b> une fois le salaire brut ajouté, ce qui n'est pas détaillé (brut moins net moins les retenues
           tapées) est affiché et enregistré comme <b>Autres retenues</b>. Détaillez autant ou aussi peu que vous voulez; à 0 tout
@@ -153,7 +153,8 @@ I18N.helpText({
     bills: { title: "Factures et dépôts (le calendrier)", body: `
       <p>Tout ce qui se répète : factures, paies, transferts vers l'épargne, paiements de prêt et de carte. Chaque élément a un
       compte, un montant et une fréquence, de quotidienne à annuelle (ou une seule fois). Un élément mensuel peut tomber le
-      <b>dernier jour du mois</b>.</p>
+      <b>dernier jour du mois</b>. Pour en ajouter un, choisissez <b>Nouveau ▾</b> et le genre : une facture, un dépôt ou un transfert
+      (le genre peut encore changer dans la fenêtre).</p>
       <ul>
         <li><b>Inscrire</b> inscrit le prochain dans le registre (vous pouvez d'abord changer le montant et la date);
           <b>Sauter</b> passe un élément qui n'a pas eu lieu. Un reçu, relevé ou talon de paie peut l'accompagner : choisissez
@@ -163,7 +164,8 @@ I18N.helpText({
           <i>l'inscrire pour moi</i> et MoneyThistle inscrit chacun à sa date, marqué ⟳ dans le registre.</li>
         <li>L'accueil liste ce qui est bientôt dû; Rapports → Prévisions utilise le calendrier pour prévoir les soldes.</li>
         <li><b>À venir</b> montre chaque fois qu'un élément revient dans les jours choisis. Seul le premier peut être inscrit ou sauté; les suivants montrent ce qui s'en vient.
-          Le compte le plus chargé vient en premier, et les cartes remplissent les colonnes pour qu'une longue ne laisse pas de vide à côté.</li>
+          Le compte le plus chargé vient en premier. Sur un écran large, les cartes remplissent deux colonnes de hauteur égale; sur un plus étroit, une seule.
+          Sous chaque élément : ce que c'est, puis à quelle fréquence.</li>
         <li><b>Afficher les automatiques</b> (coché) montre aussi les éléments automatiques; décochez pour ne voir que ce qui demande votre attention. Votre choix est retenu sur tous vos appareils.</li>
         <li><b>Payer cette facture ↗</b> ouvre le site où la facture se paie : tapez-le sous <i>Plus d'options</i> (<i>Site pour la payer</i>). Les paiements de carte et de prêt utilisent le site des détails de la carte ou du prêt.
           Les dépôts et virements ont <b>Voir le compte ↗</b>, vers le site du compte.</li>

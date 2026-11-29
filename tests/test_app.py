@@ -1028,6 +1028,22 @@ DATA:OFXSGML
         with open(os.path.join(static, "app.js"), encoding="utf-8") as f:
             self.assertNotRegex(f.read(), r"""\son(click|change|input|load|error|submit)=["']""")
 
+    def test_screen_wording_and_bills_layout(self):
+        # The UI round after 1.0.11: one New ▾ menu on Bills & Deposits (the dialog's own kinds),
+        # no constant card-payment phrase, the entry bar's paycheck button, Coming up's columns.
+        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
+        with open(os.path.join(static, "app.js"), encoding="utf-8") as f:
+            js = f.read()
+        self.assertNotIn("the card's details follow changes", js)
+        self.assertIn('newMenu("newBill", BILL_KINDS, "primary")', js)
+        self.assertNotIn('id="nb"', js)
+        self.assertIn('id="e_stub"', js)
+        self.assertRegex(js, r'id="e_stub"[^>]*>Paycheck…</button>')
+        self.assertIn("const BILL_COL = { gap: 16, max: 832, floor: 520 };", js)
+        self.assertIn('scopeNote("each account is changed in its own environment', js)
+        with open(os.path.join(static, "style.css"), encoding="utf-8") as f:
+            self.assertNotIn("columns: 460px", f.read())
+
     def test_sign_in_limit_survives_a_restart(self):
         from moneyapp import system as sysmod
         uid = self.system.create_user("alex", "correct-horse", "Alex", True)

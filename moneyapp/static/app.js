@@ -2447,25 +2447,46 @@ async function otherEnvAccounts() {
 // changed in the account's details, except a loan, which has its own terms).
 const NEW_KINDS = [["Checking", "New banking account"], ["Credit Card", "New credit card"], ["loan", "New loan"],
   ["Investment", "New investment or retirement account"], ["Asset", "New property or other asset"]];
-function newAccountMenu() {
-  return `<span class="newmenu"><button type="button" class="small primary" id="newAcct" aria-haspopup="menu" aria-expanded="false">New ▾</button>
-    <span class="menu" role="menu" hidden>${NEW_KINDS.map(([k, l]) => `<button type="button" role="menuitem" data-newkind="${k}">${l}</button>`).join("")}</span></span>`;
+// A primary "New ▾" button opening a short list of kinds (Accounts, Bills & Deposits): what a
+// pick does is in NEW_PICK under the button's id. A click elsewhere, or Escape, closes it.
+const NEW_PICK = {};
+function newMenu(id, items, cls = "small primary") {
+  return `<span class="newmenu"><button type="button" class="${cls}" id="${id}" data-newmenu aria-haspopup="menu" aria-expanded="false">New ▾</button>
+    <span class="menu" role="menu" hidden>${items.map(([k, l]) => `<button type="button" role="menuitem" data-newkind="${k}">${l}</button>`).join("")}</span></span>`;
 }
-document.addEventListener("click", async e => {
-  const open = e.target.closest && e.target.closest("#newAcct");
-  const item = e.target.closest && e.target.closest("[data-newkind]");
-  const menu = q(".newmenu .menu");
-  if (!menu) return;
-  if (open) { e.preventDefault(); menu.hidden = !menu.hidden; open.setAttribute("aria-expanded", String(!menu.hidden)); return; }
-  menu.hidden = true; const b = q("#newAcct"); if (b) b.setAttribute("aria-expanded", "false");
+function closeNewMenus() {
+  qa(".newmenu .menu").forEach(m => { m.hidden = true; });
+  qa("[data-newmenu]").forEach(b => b.setAttribute("aria-expanded", "false"));
+}
+function newAccountMenu() { return newMenu("newAcct", NEW_KINDS); }
+NEW_PICK.newAcct = async kind => {
+  if (S.shareCtx) { S.shareCtx = null; await loadBasics(); }   // (new accounts go in this environment)
+  if (kind === "loan") editLoan(null); else editAccount(null, kind);
+};
+document.addEventListener("click", e => {
+  const open = e.target.closest && e.target.closest("[data-newmenu]");
+  const item = e.target.closest && e.target.closest(".newmenu [data-newkind]");
+  if (!q(".newmenu .menu")) return;
+  if (open) {
+    e.preventDefault();
+    const m = open.nextElementSibling, show = m.hidden;
+    closeNewMenus(); m.hidden = !show; open.setAttribute("aria-expanded", String(show));
+    if (show) {   // (toward the side with room: on a phone the button can wrap to the left)
+      m.style.left = m.style.right = "";
+      const r = m.getBoundingClientRect();
+      if (r.left < 8) Object.assign(m.style, { left: "0", right: "auto" });
+    }
+    return;
+  }
+  closeNewMenus();
   if (!item) return;
   e.preventDefault();
-  if (S.shareCtx) { S.shareCtx = null; await loadBasics(); }   // (new accounts go in this environment)
-  if (item.dataset.newkind === "loan") editLoan(null); else editAccount(null, item.dataset.newkind);
+  const pick = NEW_PICK[item.closest(".newmenu").querySelector("[data-newmenu]").id];
+  if (pick) pick(item.dataset.newkind);
 });
 document.addEventListener("keydown", e => {
-  const m = q(".newmenu .menu");
-  if (e.key === "Escape" && m && !m.hidden) { m.hidden = true; q("#newAcct").focus(); }
+  const m = [...qa(".newmenu .menu")].find(x => !x.hidden);
+  if (e.key === "Escape" && m) { closeNewMenus(); m.previousElementSibling.focus(); }
 });
 // Each person's own Accounts list, per environment: favorites (★, first in their group) and
 // the order inside each group, kept with their sign-in (S.ui.accts), never on the account,
@@ -2666,7 +2687,8 @@ async function renderAccounts(id, sub) {
   const shared = await GET("/api/shares/incoming").catch(() => []);
   const list = accountsList(id, shared, null, await otherEnvAccounts());
   if (!id) {
-    view().innerHTML = `<div class="pagehead"><h1>Accounts</h1>${scopeSwitch()}</div><div class="grid side">${list}<div class="card flush">
+    view().innerHTML = `<div class="pagehead"><h1>Accounts</h1>${scopeSwitch()}</div>
+    ${scopeNote("each account is changed in its own environment (choosing one switches there)")}<div class="grid side">${list}<div class="card flush">
       <table><tr><th>Account</th><th>Type</th><th class="num">Transactions</th><th class="num">Cleared</th><th class="num">Balance ${BAL_HELP}</th></tr>
       ${accs.map(a => `<tr class="click" data-id="${a.id}"><td>${esc(a.name)} ${a.closed ? '<span class="pill">closed</span>' : ""}</td><td>${esc(a.type)}</td>
       <td class="num">${a.tx_count}</td><td class="num">${fmt(a.cleared_balance, false, a)}</td><td class="num">${fmt(a.balance, false, a)}</td></tr>`).join("")}</table>
@@ -2957,14 +2979,16 @@ async function attachDialog(target, done) {
 }
 
 // ---------- Files: every receipt and paper, searchable ----------
-const filesState = { q: "", account: "", from: "", to: "", sort: "date", dir: -1, env: "" };
+const filesState = { q: "", account: "", from: "", to: "", sort: "date", dir: -1, envs: null };
 async function renderFiles() {
   const st = filesState;
   const qs = new URLSearchParams();
-  // Which environment's files: this one (the usual), another of yours, or all of them together.
+  // Which environments' files: any of yours together, ticked in a list (this one until you
+  // choose). One always stays ticked; any one alone works, this one or another.
   const envs = (S.me && S.me.envs) || [];
-  const pick = st.env === "all" ? envs.map(e => e.id) : [st.env ? +st.env : S.env];
-  const one = pick.length === 1;
+  let pick = envs.filter(e => (st.envs || [S.env]).includes(e.id)).map(e => e.id);
+  if (!pick.length) pick = [S.env];
+  const one = pick.length === 1, every = envs.length > 1 && pick.length === envs.length;
   if (st.q) qs.set("q", st.q); if (st.account && one) qs.set("account", st.account);
   if (st.from) qs.set("from", st.from); if (st.to) qs.set("to", st.to);
   const parts = await Promise.all(pick.map(e => api("GET", "/api/attachments?" + qs.toString(), undefined, { env_id: e })
@@ -2982,10 +3006,14 @@ async function renderFiles() {
     [isoDaysAgo(30), "", "Last 30 days"], [isoDaysAgo(90), "", "Last 90 days"]];
   const th = (k, l, cls) => `<th class="${cls || ""} sortable" data-sort="${k}" title="Sort">${l}${st.sort === k ? (st.dir < 0 ? " ▾" : " ▴") : ""}</th>`;
   view().innerHTML = `<div class="pagehead"><h1>Files</h1></div>
-    <p class="small muted" style="margin-top:-6px">Every receipt and paper kept in ${st.env === "all" ? esc(tr("all your environments")) : esc(nameOf(pick[0]))}: with entries, and with accounts (choose <b>Papers</b> on an account's page).</p>
+    <p class="small muted" style="margin-top:-6px">Every receipt and paper kept in ${every ? esc(tr("all your environments")) : esc(pick.map(nameOf).join(" + "))}: with entries, and with accounts (choose <b>Papers</b> on an account's page).</p>
     <div class="toolbar files-filter">
       <input id="f_q" type="search" placeholder="Search notes, keywords, payees, file names…" value="${esc(st.q)}" style="min-width:260px">
-      ${envs.length > 1 ? `<select id="f_env" aria-label="Environment"><option value="">${esc(envName())} (here)</option>${envs.filter(e => e.id !== S.env).map(e => `<option value="${e.id}" ${String(e.id) === st.env ? "selected" : ""} translate="no">${esc(e.name)}</option>`).join("")}<option value="all" ${st.env === "all" ? "selected" : ""}>All my environments</option></select>` : ""}
+      ${envs.length > 1 ? `<details class="envpick filespick" id="f_env"><summary class="btn small" title="Whose files: tick one environment or several">🗂 ${every ? "All my environments"
+        : (one ? `${esc(nameOf(pick[0]))}${pick[0] === S.env ? " (here)" : ""}` : esc(pick.map(nameOf).join(" + ")))} ▾</summary>
+        <div class="envpick-menu">${envs.map(e => `<label class="check"><input type="checkbox" data-fenv="${e.id}" ${pick.includes(e.id) ? "checked" : ""}
+          ${one && pick[0] === e.id ? 'disabled title="One environment always stays ticked"' : ""}> <span translate="no">${esc(e.name)}</span>${e.id === S.env ? ' <span class="small muted">(here)</span>' : ""}</label>`).join("")}
+        <div class="small" style="margin-top:6px"><a href="#" id="f_envall">All</a></div></div></details>` : ""}
       <select id="f_acct" ${one ? "" : "hidden"}><option value="">All accounts</option>${r.accounts.map(a => `<option value="${a.id}" ${String(a.id) === String(st.account) ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>
       <select id="f_period" aria-label="Time period">${periods.map(([f, t, l]) => `<option data-f="${f}" data-t="${t}" ${f === st.from && t === st.to ? "selected" : ""}>${l}</option>`).join("")}
         ${periods.some(([f, t]) => f === st.from && t === st.to) ? "" : `<option selected>Between these dates</option>`}</select>
@@ -3000,7 +3028,7 @@ async function renderFiles() {
         <td class="small" style="white-space:nowrap">${esc(niceDate(a.date))}</td>
         <td><div class="small att-name" title="${esc(a.name)}">${esc(a.name)}</div>
           ${mayChange && here(a) ? `<input class="att-note" data-attnote="${a.id}" value="${esc(a.note || "")}" maxlength="500" placeholder="Add a note or keywords" aria-label="Note for ${esc(a.name)}">` : `<div class="small">${esc(a.note || "")}</div>`}</td>
-        <td class="small"><a href="#/accounts/${a.account_id}"${here(a) ? "" : ` data-goenv="${a.env_id}" data-goacct="${a.account_id}"`}>${esc(a.account_name)}</a>${st.env === "all" || !here(a) ? `<div class="muted" translate="no">${esc(a.env_name)}</div>` : ""}</td>
+        <td class="small"><a href="#/accounts/${a.account_id}"${here(a) ? "" : ` data-goenv="${a.env_id}" data-goacct="${a.account_id}"`}>${esc(a.account_name)}</a>${!one || !here(a) ? `<div class="muted" translate="no">${esc(a.env_name)}</div>` : ""}</td>
         <td class="small">${a.transaction_id ? `${esc(a.payee || "")}${a.category_name ? `<div class="muted">${esc(a.category_name)}</div>` : ""}` : `<span class="muted">Kept with the account</span>`}</td>
         <td class="num small">${a.amount == null ? "" : fmt(a.amount, true)}</td>
         <td class="small" style="white-space:nowrap"><a href="${attachUrl(a.id, false, here(a) ? null : a.env_id)}" target="_blank" rel="noopener">Open</a> · <a href="${attachUrl(a.id, true, here(a) ? null : a.env_id)}">Download</a></td>
@@ -3011,7 +3039,14 @@ async function renderFiles() {
   let t = null;
   q("#f_q").oninput = e => { clearTimeout(t); t = setTimeout(() => { st.q = e.target.value.trim(); again().then(() => { const i = q("#f_q"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }); }, 350); };
   q("#f_acct").onchange = e => { st.account = e.target.value; again(); };
-  if (q("#f_env")) q("#f_env").onchange = e => { st.env = e.target.value; st.account = ""; again(); };
+  if (S.filesPickOpen) { S.filesPickOpen = false; if (q("#f_env")) q("#f_env").open = true; }
+  const setEnvs = list => { st.envs = list; st.account = ""; S.filesPickOpen = true; again(); };
+  qa("[data-fenv]").forEach(c => c.onchange = () => {
+    const list = qa("[data-fenv]").filter(x => x.checked).map(x => +x.dataset.fenv);
+    if (!list.length) { c.checked = true; return; }   // (one always stays ticked)
+    setEnvs(list);
+  });
+  if (q("#f_envall")) q("#f_envall").onclick = e => { e.preventDefault(); setEnvs(envs.map(x => x.id)); };
   q("#f_period").onchange = e => { const o = e.target.selectedOptions[0]; if (o.dataset.f === undefined) return; st.from = o.dataset.f; st.to = o.dataset.t; again(); };
   q("#f_from").onchange = e => { st.from = e.target.value; again(); };
   q("#f_to").onchange = e => { st.to = e.target.value; again(); };
@@ -3086,7 +3121,7 @@ function entryForm(acc, tx, done) {
     const amt = tx ? Math.abs(tx.amount) : "";
     el.innerHTML = `<div class="kind">${[["payment", "Withdrawal"], ["deposit", "Deposit"]].map(([k, l]) =>
       `<button type="button" data-k="${k}" class="small ${kind === k ? "on" : ""}">${l}</button>`).join("")}
-      ${!tx && !acc.liability && !acc._shared ? `<button type="button" class="small" id="e_stub" title="A paycheck in full: gross pay, each tax and deduction, and the take-home pay that reached this account">Paystub…</button>` : ""}
+      ${!tx && !acc.liability && !acc._shared ? `<button type="button" class="small" id="e_stub" title="A paycheck in full: gross pay, each tax and deduction, and the take-home pay that reached this account">Paycheck…</button>` : ""}
       <span class="small ${tx && editing ? "" : "muted"}" style="margin-left:8px;align-self:center">${!tx ? "New transaction" : editing ? "<b>Editing</b> this transaction" : "Viewing a transaction: choose <b>Edit transaction</b> to change it"}</span>
       <button type="button" class="small linkbtn" id="e_more" title="Number, memo and status"></button>
       <span class="small" id="e_hint" style="margin-left:12px;align-self:center;color:var(--teal)"></span>
@@ -3374,7 +3409,7 @@ async function editBill(bill, kind, start) {
   const est = b.estimate != null ? b.estimate : b.amount;
   const hist = b.history || [];
   const body = `<div class="form">
-    <div><label>Type</label><select name="kind" ${card ? "disabled" : ""}>${[["bill", "Bill (money out)"], ["deposit", "Deposit (money in)"], ["transfer", "Transfer"]].map(([k, l]) => `<option value="${k}" ${b.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <div><label>Type</label><select name="kind" ${card ? "disabled" : ""}>${BILL_KINDS.map(([k, l]) => `<option value="${k}" ${b.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div class="wide"><label>Pay to / receive from</label><input name="payee" value="${esc(b.payee)}" list="pl"></div>
     <div class="wide paycheckf" style="grid-column:1/-1"><label class="check"><input type="checkbox" name="paycheck" ${b.paycheck ? "checked" : ""}> This is a paycheck</label>
       <div class="small muted" style="margin-left:24px">The amount is your take-home pay (what reaches the account). When it comes in, record just that, or add the paystub too: gross pay and deductions.</div></div>
@@ -3807,11 +3842,16 @@ function billLink(u) {
   return "";
 }
 function billWhat(b) {
-  if (b.card_account_id || b.x_card) return "Card payment to " + (b.to_account_name || "") + (b.pay_full ? " (full balance)" : "") + " · the card's details follow changes";
+  if (b.card_account_id || b.x_card) return "Card payment to " + (b.to_account_name || "") + (b.pay_full ? " (full balance)" : "");
   if (b.kind === "transfer") return (b.x_dir === "in" ? "Transfer from " : "Transfer to ") + (b.to_account_name || "");
   if (b.kind === "loan") return "Loan payment: " + (b.to_account_name || "") + " (principal, interest, escrow)";
   return b.category_label || "";
 }
+
+// The kinds of scheduled item, as the schedule dialog's Type names them; the page's New ▾ menu
+// opens that dialog with the kind picked.
+const BILL_KINDS = [["bill", "Bill (money out)"], ["deposit", "Deposit (money in)"], ["transfer", "Transfer"]];
+NEW_PICK.newBill = kind => editBill(null, kind);
 
 async function renderBills(sub) {
   await loadBasics();
@@ -3823,17 +3863,12 @@ async function renderBills(sub) {
   <div class="toolbar">
     <div class="subtabs"><a href="#/bills" class="${tab === "upcoming" ? "on" : ""}">Coming up</a><a href="#/bills/all" class="${tab === "all" ? "on" : ""}">All scheduled items <span class="pill">${data.bills.length}</span></a></div>
     <span class="grow"></span>
-    ${canNew ? `<button class="primary" id="nb">New bill</button><button id="nd">New deposit</button><button id="nt">New transfer</button>` : ""}</div>
+    ${canNew ? newMenu("newBill", BILL_KINDS, "primary") : ""}</div>
   ${S.accounts.length || data.bills.length ? "" : `<div class="notice">Add an account first, then schedule bills for it.</div>`}
   ${statementsDueNote(data.statements_due)}
   ${data.bills.length ? `<div class="small muted kind-legend">${kindPill({ kind: "deposit" })} money in
     ${kindPill({ kind: "bill" })} money out ${kindPill({ kind: "transfer" })} between your accounts</div>` : ""}
   <div id="billBody"></div>`;
-  if (canNew) {
-    q("#nb").onclick = () => editBill(null, "bill");
-    q("#nd").onclick = () => editBill(null, "deposit");
-    q("#nt").onclick = () => editBill(null, "transfer");
-  }
   wireStatementsDue();
   if (tab === "upcoming") drawUpcoming(data); else drawAllBills(data);
 }
@@ -3846,7 +3881,7 @@ function drawUpcoming(data) {
   const showAuto = !(S.ui && S.ui.bills_show_auto === false);
   const shownItems = showAuto ? data.upcoming : data.upcoming.filter(u => !u.auto);
   // One card per account, in date order inside; the busiest account first (then by name).
-  // The cards fill balanced columns (CSS columns), so a long card doesn't leave a hole beside it.
+  // The cards fill at most two balanced columns (layoutBillGroups).
   const groups = new Map();
   for (const u of shownItems) {
     if (!groups.has(u._key)) groups.set(u._key, { name: u._acct, sh: u._sh, items: [] });
@@ -3858,18 +3893,18 @@ function drawUpcoming(data) {
       ${[14, 31, 60, 90].map(n => `<button class="small ${days === n ? "primary" : ""}" data-days="${n}">${n} days</button>`).join("")}
       <label class="check" style="margin:0 0 0 10px" title="Automatic items happen by themselves (autopay, direct deposit). Untick to see only what needs you.">
         <input type="checkbox" id="showAuto" ${showAuto ? "checked" : ""}> Show automatic (${autoCount})</label></div>
-    <div class="bill-groups">${order.map(g => `<div class="card flush">
+    <div class="bill-groups">${order.map((g, gi) => `<div class="card flush" data-gi="${gi}">
       <div style="padding:12px 14px 4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <h2 style="margin:0">${esc(g.name)}</h2>${g.sh ? `<span class="pill plain">shared</span>${g.sh.can_edit ? "" : '<span class="pill">view only</span>'}` : ""}
         <span style="flex:1"></span><span class="small muted">net ${fmt(total(g))}</span></div>
       <div class="scrollx"><table>${g.items.map((u, i) => `<tr class="${u.overdue ? "overdue " : ""}k-${kindOf(u)}">
         <td class="small"><span style="white-space:nowrap">${niceDate(u.date)}</span> ${u.overdue ? '<span class="pill red">Overdue</span>' : (u.date === todayISO() ? '<span class="pill amber">Today</span>' : "")}</td>
         <td class="click" data-open="${g.items === null ? "" : i}" data-g="${esc(u._key)}">${esc(u.payee || "Transfer")}<div class="tagrow">${kindPill(u)}${autoPill(u)}</div>
-          <div class="small muted">${esc(billWhat(u))}${u.frequency ? " · " + esc(freqLabel(u)) : ""}</div></td>
+          ${billWhat(u) ? `<div class="small muted">${esc(billWhat(u))}</div>` : ""}${u.frequency ? `<div class="small muted billfreq">${esc(freqLabel(u))}</div>` : ""}</td>
         <td class="num">${billAmount(u)}</td>
         <td class="num">${u.first ? billLink(u) : ""}${u.first && billEditable(u) ? `<button class="small primary" data-enter="${esc(u._key)}:${i}">Enter</button> <button class="small" data-skip="${esc(u._key)}:${i}">Skip</button>` : (u.first ? (u._sh ? '<span class="small muted" title="Recorded in its own environment">view only</span>' : "") : "")}</td></tr>`).join("")}
       </table></div></div>`).join("") || `<div class="card"><div class="empty">${!showAuto && autoCount ? `Nothing that needs you in the next ${days} days.` : `Nothing due in the next ${days} days.`}
-        ${data.bills.length ? `<a href="#/bills/all">See all scheduled items</a>` : "Schedule a bill or deposit with the buttons above."}</div></div>`}</div>`;
+        ${data.bills.length ? `<a href="#/bills/all">See all scheduled items</a>` : "Schedule a bill or deposit with the New button above."}</div></div>`}</div>`;
   const pick = v => { const [key, i] = v.split(":"); return groups.get(key).items[+i]; };
   qa("[data-days]").forEach(b => b.onclick = () => { billView.days = +b.dataset.days; localStorage.setItem("hl-bill-days", billView.days); render(); });
   q("#showAuto").onchange = e => {
@@ -3880,6 +3915,42 @@ function drawUpcoming(data) {
   qa("[data-enter]").forEach(b => b.onclick = () => billEnter(pick(b.dataset.enter)));
   qa("[data-skip]").forEach(b => b.onclick = () => billSkip(pick(b.dataset.skip)));
   qa("[data-open]").forEach(c => c.onclick = () => billOpen(groups.get(c.dataset.g).items[+c.dataset.open]));
+  layoutBillGroups();
+}
+
+// Coming up's account cards: at most two columns, each half the content width up to 832px (half
+// the widest page). A column narrower than 520px gives one column instead, held at 832px until the
+// page itself is narrower, then filling it. A lone card takes one standard column. The cards keep
+// their order (down the first column, then the second) and split where the columns come out most
+// even, never inside a card. Run again with the header layout (resize, translation, fonts).
+const BILL_COL = { gap: 16, max: 832, floor: 520 };
+function layoutBillGroups() {
+  const box = q(".bill-groups"); if (!box) return;
+  const cards = [...box.querySelectorAll(".card[data-gi]")].sort((a, b) => a.dataset.gi - b.dataset.gi);
+  if (!cards.length) return;
+  const { gap, max, floor } = BILL_COL;
+  const W = box.clientWidth;
+  const half = Math.min(max, Math.floor((W - gap) / 2));
+  const two = half >= floor;
+  const colW = two ? half : Math.min(max, W);
+  const col = () => { const c = document.createElement("div"); c.className = "bcol"; c.style.width = colW + "px"; return c; };
+  const first = col();
+  box.classList.add("cols");
+  box.classList.toggle("narrow", colW < floor);
+  box.replaceChildren(first);
+  cards.forEach(c => first.appendChild(c));
+  if (!two || cards.length < 2) return;
+  const h = cards.map(c => c.getBoundingClientRect().height + gap);
+  const total = h.reduce((s, x) => s + x, 0);
+  let split = 1, best = Infinity, run = 0;
+  for (let k = 1; k < cards.length; k++) {
+    run += h[k - 1];
+    const tallest = Math.max(run, total - run);
+    if (tallest < best) { best = tallest; split = k; }
+  }
+  const second = col();
+  box.appendChild(second);
+  cards.slice(split).forEach(c => second.appendChild(c));
 }
 
 function drawAllBills(data) {
@@ -4105,8 +4176,19 @@ function scopeSwitch() {
 }
 function scopeNote(what) {
   if (!reportScopeAll()) return "";
-  return `<p class="small muted" style="margin:-6px 0 10px">Showing ${esc(scopeNames().join(" + "))} together${what ? `: ${what}` : ""}.
+  return `<p class="small muted scopenote">Showing ${esc(scopeNames().join(" + "))} together${what ? `: ${what}` : ""}.
     Accounts shared between them count once.</p>`;
+}
+// The note tucks up under the page title; when the title's buttons wrap to a row of their own
+// (phones, long translations), it starts below them instead (measured, with the header layout).
+function fitScopeNotes() {
+  qa(".scopenote").forEach(n => {
+    const head = n.previousElementSibling;
+    const kids = head ? [...head.children].filter(k => k.getClientRects().length) : [];
+    if (!kids.length) return;
+    const bottom = kids[0].getBoundingClientRect().bottom;
+    n.classList.toggle("below", kids.some(k => k.getBoundingClientRect().top >= bottom - 2));
+  });
 }
 // Open something that lives in another of my environments: switch there first.
 async function goEnv(envId) {
@@ -4382,7 +4464,7 @@ async function renderTaxReport(el) {
     <div class="small muted">Open the entry in its register and choose <b>Add paystub details</b> (or open the paystub), or <b>Complete as is</b> when that's all it will have.</div></div>` : "";
   const pay = (r.pay && r.pay.length
     ? `<h2 class="taxhead">Pay (from paystubs)</h2>${r.pay.map(payCard).join("")}`
-    : `<div class="card small muted taxsec">Want gross vs take-home pay here? Record paychecks as paystubs: in the account the pay goes into, choose <b>Paystub…</b> above the entry line. Each one after the first starts as a copy of the last.</div>`) + paycheckCard;
+    : `<div class="card small muted taxsec">Want gross vs take-home pay here? Record paychecks as paystubs: in the account the pay goes into, choose <b>Paycheck…</b> above the entry line. Each one after the first starts as a copy of the last.</div>`) + paycheckCard;
   const over = t.room != null && t.room < 0;
   const hsa = !r.hsa.length ? (r.has_hsa_accounts ? "" : `<div class="card small muted taxsec">Have a Health Savings Account? Open it under Accounts, choose <b>Details</b> and tick <b>This is a Health Savings Account (HSA)</b>; its contributions and withdrawals then show here.</div>`)
     : `<h2 class="taxhead">Health Savings Accounts (HSA)</h2>
@@ -5758,7 +5840,8 @@ async function render() {
     });
     helpLinkInTitle(tab);
     maybeStartTour(tab);
-    setTimeout(layoutHeader, 60);   // (translated tab names can change what fits)
+    fitScopeNotes();
+    setTimeout(layoutHeader, 60);  // (translated tab names can change what fits)
     if (tab !== "home") refreshBackupState();
     if (tab !== "settings") updateBanner();
     if (S.stale && !q("#staleNote")) view().insertAdjacentHTML("afterbegin", `<div class="notice" id="staleNote">${esc(STALE_MSG)}</div>`);
@@ -5865,6 +5948,8 @@ window.addEventListener("hashchange", async () => {
 // language). Stages: one row; no coffee cup; tabs on a row of their own; the Menu button.
 function layoutHeader() {
   fitReportTabs();
+  fitScopeNotes();
+  layoutBillGroups();
   const top = q("header.top"); if (!top) return;
   const tabs = q("nav.tabs", top), brand = q(".brand", top), env = q("#envbar"), right = q("#backupState");
   if (!tabs || !brand || !env) return;
@@ -6092,7 +6177,7 @@ function startTour(replay) {
   const startHash = location.hash || "#/";
   let i = 0;
   const finish = async () => {
-    removeEventListener("resize", place); document.removeEventListener("keydown", keys, true);
+    removeEventListener("resize", onResize); document.removeEventListener("keydown", keys, true);
     wrap.remove();
     if ((location.hash || "#/") !== startHash) location.hash = startHash;
     if (narrow && !menuWasOpen) top.classList.remove("open");
@@ -6100,10 +6185,30 @@ function startTour(replay) {
       try { S.ui = await api("PUT", "/api/settings", { tour_done: true }); } catch (e) { /* asked again next time */ }
     }
   };
+  // A short screen (a phone on its side): a step about a page leaves the phone menu closed and
+  // points at the Menu button instead, and the box docks in a corner away from what it points
+  // at, its height capped (the text scrolls inside), so the page it describes stays in view.
+  const short = () => innerHeight < 520;
+  const viaMenu = s => narrow && short() && s.go && s.sel && s.sel.startsWith("#tabs");
+  const setMenu = () => { if (narrow) top.classList.toggle("open", !short()); };
+  const onResize = () => { setMenu(steps[i]); place(); };
   function place() {
-    const s = steps[i], el = s.sel ? q(s.sel) : null;
+    const s = steps[i], el = s.sel ? q(viaMenu(s) ? "#menuBtn" : s.sel) : null;
     const r = el ? el.getBoundingClientRect() : null;
-    if (r && r.width) {
+    box.style.maxHeight = short() ? innerHeight - 24 + "px" : "";
+    box.classList.toggle("dock", short()); wrap.classList.toggle("short", short());
+    if (r && r.width && short()) {
+      spot.hidden = false;
+      Object.assign(spot.style, { left: r.left - 6 + "px", top: r.top - 6 + "px", width: r.width + 12 + "px", height: r.height + 12 + "px" });
+      const w = Math.min(360, Math.max(260, innerWidth * 0.42), innerWidth - 24);
+      box.style.width = w + "px";
+      box.classList.remove("center");
+      const h = box.offsetHeight;
+      const corners = [[innerWidth - w - 12, innerHeight - h - 12], [12, innerHeight - h - 12], [innerWidth - w - 12, 12], [12, 12]];
+      const clear = ([x, y]) => x + w < r.left - 8 || x > r.right + 8 || y + h < r.top - 8 || y > r.bottom + 8;
+      const [x, y] = corners.find(clear) || corners[0];
+      Object.assign(box.style, { left: x + "px", top: Math.max(12, y) + "px" });
+    } else if (r && r.width) {
       spot.hidden = false;
       Object.assign(spot.style, { left: r.left - 6 + "px", top: r.top - 6 + "px", width: r.width + 12 + "px", height: r.height + 12 + "px" });
       const w = Math.min(360, innerWidth - 24);
@@ -6116,7 +6221,7 @@ function startTour(replay) {
       spot.hidden = true;
       box.style.width = Math.min(420, innerWidth - 24) + "px";
       box.style.left = (innerWidth - Math.min(420, innerWidth - 24)) / 2 + "px";
-      box.style.top = Math.max(24, innerHeight / 2 - 120) + "px";
+      box.style.top = (short() ? Math.max(12, (innerHeight - box.offsetHeight) / 2) : Math.max(24, innerHeight / 2 - 120)) + "px";
       box.classList.add("center");
     }
   }
@@ -6143,10 +6248,11 @@ function startTour(replay) {
       if (t === "skip" || (t === "next" && last)) return finish();
       i += t === "next" ? 1 : -1; draw();
     });
+    setMenu(s);
     place();
     if (s.go && (location.hash || "#/") !== s.go) {
       location.hash = s.go;
-      setTimeout(() => { if (narrow) top.classList.add("open"); place(); }, 400);   // (a new page closes the phone menu)
+      setTimeout(() => { setMenu(s); place(); }, 400);   // (a new page closes the phone menu)
     }
     q('[data-t="next"]', box).focus();
   }
@@ -6155,7 +6261,7 @@ function startTour(replay) {
     else if (e.key === "ArrowRight" && i < steps.length - 1) { i++; draw(); }
     else if (e.key === "ArrowLeft" && i > 0) { i--; draw(); }
   }
-  addEventListener("resize", place);
+  addEventListener("resize", onResize);
   document.addEventListener("keydown", keys, true);
   draw();
 }
@@ -6329,6 +6435,17 @@ document.addEventListener("click", e => {
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") qa("details.envpick[open]").forEach(d => { d.open = false; d.querySelector("summary").focus(); });
 });
+// Its list opens toward the side with room: on a phone the button can sit at the left of a
+// wrapped row, where a list anchored to its right edge would run off the screen.
+document.addEventListener("toggle", e => {
+  const d = e.target;
+  if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("envpick") || !d.open) return;
+  const m = d.querySelector(".envpick-menu"); if (!m) return;
+  m.style.left = m.style.right = "";
+  const r = m.getBoundingClientRect();
+  if (r.left < 8) Object.assign(m.style, { left: "0", right: "auto" });
+  else if (r.right > innerWidth - 8) Object.assign(m.style, { left: "auto", right: "0" });
+}, true);
 
 render();
 setInterval(() => refreshBackupState(), 60000);

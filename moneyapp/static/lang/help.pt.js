@@ -113,11 +113,11 @@ I18N.helpText({
         <li>As fotos são reduzidas antes de serem enviadas (cerca de 400 KB em vez de vários MB); um PDF pode ter até 20 MB.</li>
         <li>Os arquivos ficam na pasta de dados e entram em todo backup, inclusive no Nextcloud.</li>
         <li>Excluir um lançamento deixa os arquivos dele guardados por 60 dias, então desfazer a exclusão (Histórico) os traz de volta.</li>
-              <li><b>Ambiente:</b> Arquivos mostra os arquivos deste ambiente; escolha outro dos seus, ou <i>Todos os meus ambientes</i>, para vê-los juntos.</li>
+              <li><b>Ambiente:</b> Arquivos mostra os arquivos deste ambiente; marque outros dos seus para vê-los juntos, ou <i>Todos</i>. Um só também funciona; um sempre fica marcado.</li>
       </ul>` },
     paystubs: { title: "Salários e holerites", body: `
       <p>Registre um salário com o que você souber. O <b>salário líquido</b> (o que chegou no banco) é suficiente; o salário bruto
-      e os descontos do holerite podem vir agora ou depois. Na conta onde o salário cai, escolha <b>Holerite…</b> acima da linha
+      e os descontos do holerite podem vir agora ou depois. Na conta onde o salário cai, escolha <b>Salário…</b> acima da linha
       de lançamento. Só o salário líquido é obrigatório.</p>
       <ul>
         <li><b>Outros descontos:</b> quando você informa o salário bruto, o que não estiver detalhado (bruto menos líquido menos
@@ -150,7 +150,8 @@ I18N.helpText({
     bills: { title: "Contas e depósitos (a agenda)", body: `
       <p>Tudo o que se repete: contas, salários, transferências para a poupança, pagamentos de empréstimo e de cartão. Cada item
       tem uma conta, um valor e uma frequência, de diária a anual (ou só uma vez). Um item mensal pode cair no
-      <b>último dia do mês</b>.</p>
+      <b>último dia do mês</b>. Para adicionar um, escolha <b>Novo ▾</b> e o tipo: uma conta, um depósito ou uma transferência
+      (o tipo ainda pode mudar na janela).</p>
       <ul>
         <li><b>Lançar</b> registra o próximo no extrato (você pode mudar o valor e a data antes); <b>Pular</b> passa um que não
           aconteceu. Um recibo, fatura ou holerite pode ir junto: escolha <b>Adicionar um recibo ou arquivo</b> (ou
@@ -160,7 +161,8 @@ I18N.helpText({
           <i>lançar para mim</i> e o MoneyThistle registra cada um na data, marcado com ⟳ no extrato.</li>
         <li>O Início lista o que vence em breve; Relatórios → Previsão usa a agenda para prever os saldos.</li>
         <li><b>Em breve</b> mostra cada vez que um item acontece nos dias escolhidos. Só o primeiro pode ser lançado ou pulado; os seguintes mostram o que vem por aí.
-          A conta com mais itens vem primeiro, e os cartões preenchem as colunas para que um longo não deixe um vazio ao lado.</li>
+          A conta com mais itens vem primeiro. Numa tela larga os cartões preenchem duas colunas de altura parecida; numa mais estreita, uma só.
+          Abaixo de cada item: o que é, e depois com que frequência acontece.</li>
         <li><b>Mostrar automáticos</b> (marcado) inclui também os itens automáticos; desmarque para ver só o que precisa de você. Sua escolha é lembrada em todos os seus aparelhos.</li>
         <li><b>Pagar esta conta ↗</b> abre o site onde a conta é paga: digite-o em <i>Mais opções</i> (<i>Site para pagá-la</i>). Pagamentos de cartão e de empréstimo usam o site dos detalhes do cartão ou do empréstimo.
           Depósitos e transferências têm <b>Ver conta ↗</b>, para o site da conta.</li>

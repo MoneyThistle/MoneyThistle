@@ -114,11 +114,11 @@ I18N.helpText({
         <li>Las fotos se reducen antes de enviarse (unos 400 KB en lugar de varios MB); un PDF puede pesar hasta 20 MB.</li>
         <li>Los archivos se guardan en la carpeta de datos y van en cada respaldo, incluido Nextcloud.</li>
         <li>Eliminar un movimiento aparta sus archivos por 60 días, así que deshacer la eliminación (Historial) los recupera.</li>
-              <li><b>Entorno:</b> Archivos muestra los archivos de este entorno; elige otro de los tuyos, o <i>Todos mis entornos</i>, para verlos juntos.</li>
+              <li><b>Entorno:</b> Archivos muestra los archivos de este entorno; marca otros de los tuyos para verlos juntos, o <i>Todos</i>. Uno solo también sirve; uno siempre queda marcado.</li>
       </ul>` },
     paystubs: { title: "Pagos de nómina y recibos", body: `
       <p>Registra un pago de nómina con lo que sepas. El <b>sueldo neto</b> (lo que llegó a tu banco) es suficiente; el sueldo bruto
-      y las deducciones del recibo pueden venir ahora o después. En la cuenta a la que llega el pago, elige <b>Recibo de nómina…</b>
+      y las deducciones del recibo pueden venir ahora o después. En la cuenta a la que llega el pago, elige <b>Pago de nómina…</b>
       arriba de la línea de registro. Solo el sueldo neto es obligatorio.</p>
       <ul>
         <li><b>Otras deducciones:</b> cuando agregas el sueldo bruto, lo que no esté detallado (bruto menos neto menos las
@@ -152,7 +152,8 @@ I18N.helpText({
     bills: { title: "Facturas y depósitos (el calendario)", body: `
       <p>Todo lo que se repite: facturas, pagos de nómina, transferencias a ahorros, pagos de préstamo y de tarjeta. Cada elemento
       tiene una cuenta, un monto y una frecuencia, de diaria a anual (o solo una vez). Un elemento mensual puede caer el
-      <b>último día del mes</b>.</p>
+      <b>último día del mes</b>. Para agregar uno, elige <b>Nuevo ▾</b> y el tipo: una factura, un depósito o una transferencia
+      (el tipo aún se puede cambiar en la ventana).</p>
       <ul>
         <li><b>Registrar</b> anota el siguiente en el registro (puedes cambiar antes el monto y la fecha); <b>Omitir</b> se salta
           uno que no pasó. Puede ir con un recibo, estado de cuenta o recibo de nómina: elige <b>Agregar un recibo o archivo</b>
@@ -162,7 +163,8 @@ I18N.helpText({
           <i>registrarlo por mí</i> y MoneyThistle registra cada uno en su fecha, marcado con ⟳ en el registro.</li>
         <li>El Inicio lista lo que vence pronto; Informes → Lo que viene usa el calendario para pronosticar saldos.</li>
         <li><b>Próximamente</b> muestra cada vez que un elemento ocurre en los días elegidos. Solo el primero se puede registrar u omitir; los siguientes muestran lo que viene.
-          La cuenta con más movimientos va primero, y las tarjetas llenan las columnas para que una larga no deje un hueco al lado.</li>
+          La cuenta con más movimientos va primero. En una pantalla ancha las tarjetas llenan dos columnas de igual altura; en una más angosta, una sola.
+          Debajo de cada elemento: qué es, y luego cada cuánto ocurre.</li>
         <li><b>Mostrar automáticos</b> (marcado) incluye también lo automático; desmárcalo para ver solo lo que necesita tu atención. Tu elección se recuerda en todos tus dispositivos.</li>
         <li><b>Pagar esta factura ↗</b> abre el sitio donde se paga: escríbelo en <i>Más opciones</i> (<i>Sitio para pagarla</i>). Los pagos de tarjeta y de préstamo usan el sitio de los detalles de la tarjeta o del préstamo.
           Los depósitos y transferencias tienen <b>Ver cuenta ↗</b>, al sitio de la cuenta.</li>

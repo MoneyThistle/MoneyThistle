@@ -468,8 +468,18 @@ td.click { cursor: pointer; }
 td.click:hover { text-decoration: underline; }
 .scrollx { overflow-x: auto; }
 /* Coming up: account cards in balanced columns (as many as fit at 460px or more), not rows. */
-.bill-groups { columns: 460px; column-gap: 16px; }
-.bill-groups > .card { break-inside: avoid; margin: 0 0 16px; display: block; width: 100%; }
+/* Files: whose files, a list of environments to tick (opens to the right of its button). */
+.filespick .envpick-menu { right: auto; left: 0; }
+/* "Showing A + B together": tucked under the page title, or below its buttons once they wrap. */
+.scopenote { margin: -6px 0 10px; }
+.scopenote.below { margin-top: 8px; }
+/* Coming up's account cards: at most two columns, sized and filled by layoutBillGroups (app.js). */
+.bill-groups > .card { margin: 0 0 16px; max-width: 832px; }
+.bill-groups.cols { display: flex; gap: 16px; align-items: flex-start; }
+.bill-groups .bcol { flex: none; min-width: 0; max-width: 100%; }
+.bill-groups .bcol > .card { margin: 0 0 16px; }
+/* An item's frequency is a line of its own, kept whole wherever the column has room. */
+.bill-groups:not(.narrow) .billfreq { white-space: nowrap; }
 
 /* ---------- Adaptive layout: half a monitor, tablets, phones ---------- */
 .menubtn { display: none; align-items: center; gap: 8px; background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.35); padding: 6px 10px; }
@@ -624,6 +634,11 @@ dl.terms dd { margin: 2px 0 0 18px; }
   box-shadow: 0 12px 40px rgba(0,0,0,.3); border: 1px solid var(--line); }
 .tour-box h2 { margin: 2px 0 6px; font-size: 18px; }
 .tour-box p { margin: 0 0 12px; line-height: 1.5; }
+/* A short screen (a phone on its side): a compact box docked in a corner, the page less dimmed. */
+.tour-box.dock { padding: 10px 12px 10px; overflow-y: auto; }
+.tour-box.dock h2 { font-size: 16px; margin: 0 0 4px; }
+.tour-box.dock p { font-size: 13px; line-height: 1.4; margin: 0 0 8px; }
+.tour.short .tour-spot { box-shadow: 0 0 0 3px #fff, 0 0 0 9999px rgba(10, 20, 40, .25); }
 .tour-btns { display: flex; gap: 8px; align-items: center; }
 .tour-btns .link { background: none; border: none; color: var(--muted); padding: 4px 0; text-decoration: underline; cursor: pointer; }
 
