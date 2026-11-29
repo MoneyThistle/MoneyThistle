@@ -4122,7 +4122,21 @@ function envTag(x) {
 function reportsHead(tabs, st) {
   return `<div class="head" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h1 style="margin-right:auto">Reports</h1>${scopeSwitch()}</div>
     ${scopeNote("")}
-    <div class="toolbar noprint">${tabs.map(([k, l]) => `<button data-kind="${k}" class="${st.kind === k ? "primary" : ""}">${l}</button>`).join("")}</div>`;
+    <nav class="settabs noprint reptabs" id="repTabs" aria-label="Reports">${tabs.map(([k, l]) =>
+      `<a href="#/reports" data-kind="${k}" class="${st.kind === k ? "on" : ""}" ${st.kind === k ? 'aria-current="page"' : ""}>${esc(l)}</a>`).join("")}</nav>
+    <select class="reptab-select noprint" id="repSel" aria-label="Report">${tabs.map(([k, l]) => `<option value="${k}" ${st.kind === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+}
+// The Reports picker never wraps: when its row (in whatever language) wouldn't fit on one line,
+// the select with the same reports shows in its place, as in Settings. Measured, not guessed.
+function fitReportTabs() {
+  const row = q("#repTabs"), sel = q("#repSel");
+  if (!row || !sel) return;
+  // (laid out on one line at their natural widths for a moment: does that line fit?)
+  row.hidden = false; row.classList.add("measuring");
+  const tight = row.scrollWidth > row.clientWidth + 1;
+  row.classList.remove("measuring");
+  row.hidden = tight;
+  sel.style.display = tight ? "block" : "none";
 }
 async function renderReports() {
   const st = reportState;
@@ -4262,7 +4276,9 @@ async function renderReports() {
       ${rows.map((r, i) => ({ r, ch: i ? r.net_worth - rows[i - 1].net_worth : null })).reverse().map(({ r, ch }) => `<tr><td>${esc(monthName(r.month))}</td><td class="num">${fmt(r.net_worth)}</td><td class="num">${ch == null ? "" : fmt(ch)}</td></tr>`).join("")}</table></div>`;
     view().innerHTML = `${reportsHead(tabs, st)}${body}`;
   }
-  qa("[data-kind]").forEach(b => b.onclick = () => { reportState.kind = b.dataset.kind; renderReports(); });
+  qa("[data-kind]").forEach(b => b.onclick = e => { e.preventDefault(); reportState.kind = b.dataset.kind; renderReports(); });
+  if (q("#repSel")) q("#repSel").onchange = e => { reportState.kind = e.target.value; renderReports(); };
+  fitReportTabs();
   qa("[data-range]").forEach(b => b.onclick = () => { reportState.range = b.dataset.range; renderReports(); });
   helpLinkInTitle("reports");
 }
@@ -5733,6 +5749,7 @@ async function render() {
     else if (tab === "quick") await renderQuick();
     else await renderHome();
     document.body.classList.toggle("on-quick", tab === "quick");
+    document.body.dataset.page = tab;   // (data pages may use more of a wide screen: style.css)
     // Something in another of my environments (all-environments views): open it there.
     qa("[data-goenv]").forEach(a => a.onclick = async e => {
       e.preventDefault(); await goEnv(+a.dataset.goenv); location.hash = "#/accounts/" + a.dataset.goacct; render();
@@ -5845,6 +5862,7 @@ window.addEventListener("hashchange", async () => {
 // The header: what fits, measured from the real widths (the tabs' names change with the
 // language). Stages: one row; no coffee cup; tabs on a row of their own; the Menu button.
 function layoutHeader() {
+  fitReportTabs();
   const top = q("header.top"); if (!top) return;
   const tabs = q("nav.tabs", top), brand = q(".brand", top), env = q("#envbar"), right = q("#backupState");
   if (!tabs || !brand || !env) return;

@@ -1380,6 +1380,7 @@ I18N.add("pt", {
 "Rename environment": "Renomear ambiente",
 "Renamed": "Renomeado",
 "Rent": "Aluguel",
+"Report": "Relatório",
 "Reports": "Relatórios",
 "Reports →": "Relatórios →",
 "Request sent": "Pedido enviado",

@@ -3,6 +3,15 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.11 (not released yet)
+
+- **Reports:** its six reports are sub tabs, just like Settings' sections (the current one bold and
+  underlined). When the tabs wouldn't fit on one line (measured, in whatever language), a list with
+  the same reports takes their place, so the report starts right under the title on a phone.
+- **Wide screens:** Home, Accounts and registers, Bills & Deposits and Reports use up to 1720 pixels
+  (the Looking ahead chart reaches its full width; the footer follows); Help and Settings keep their
+  1400-pixel reading width. Nothing changes on screens up to 1400 pixels.
+
 ## 1.0.10 (2026-11-29)
 
 From the fourth team review (v1.0.9), with accessibility:

@@ -540,3 +540,4 @@
 @The mail server didn't accept the user name or password|Le serveur de courriel n'a pas accepté le nom d'utilisateur ou le mot de passe|El servidor de correo no aceptó el usuario o la contraseña|O servidor de e-mail não aceitou o usuário ou a senha
 @The server couldn't be reached|Impossible de joindre le serveur|No se pudo contactar al servidor|Não foi possível falar com o servidor
 @It couldn't be sent|Il n'a pas pu être envoyé|No se pudo enviar|Não foi possível enviar
+@Report|Rapport|Informe|Relatório

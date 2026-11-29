@@ -177,6 +177,12 @@ nav.tabs a { padding-left: 12px; padding-right: 12px; white-space: nowrap; }
 .top .right .dot.bad { background: #ff7a6b; color: #3a0600; }
 
 main { padding: 18px 20px 40px; max-width: 1400px; margin: 0 auto; }
+/* The data pages (Home, Accounts and registers, Bills & Deposits, Reports) use more of a wide
+   screen: up to 1720px, so the forecast reaches its full 1500px. Help and Settings keep the
+   1400px reading measure. Screens up to 1400px see no change. The footer follows its page. */
+body[data-page="home"] main, body[data-page="accounts"] main, body[data-page="bills"] main, body[data-page="reports"] main,
+body[data-page="home"] footer#where, body[data-page="accounts"] footer#where, body[data-page="bills"] footer#where,
+body[data-page="reports"] footer#where { max-width: 1720px; }
 h1 { font-size: 22px; font-weight: 600; margin: 4px 0 14px; color: var(--heading); }
 h2 { font-size: 15px; margin: 0 0 10px; color: var(--heading); font-weight: 600; }
 .grid { display: grid; gap: 16px; }
@@ -678,12 +684,16 @@ th.sortable { cursor: pointer; user-select: none; }
 .settabs a:hover { color: inherit; background: var(--hover); }
 .settabs a.on { color: var(--heading); font-weight: 600; border-bottom: 3px solid var(--accent); }   /* readable in every theme */
 .settab-select { display: none; width: 100%; margin: 0 0 14px; font-size: 16px; padding: 8px; }
+.reptab-select { display: none; width: 100%; margin: 0 0 14px; font-size: 16px; padding: 8px; }
+.reptabs[hidden] { display: none; }
+.reptabs.measuring { flex-wrap: nowrap; overflow: hidden; }
+.reptabs.measuring > a { flex: none; white-space: nowrap; }
 .subview > h1, .subview > .pagehead > h1 { display: none; }   /* the section's name is its tab */
 .subview > .pagehead { justify-content: flex-end; margin-top: 0; margin-bottom: 6px; }
 .subview > .pagehead + p { margin-top: 0 !important; }   /* (text that tucks under a page title doesn't slide under its buttons) */
 .catedit { font-weight: normal; margin-left: 4px; }
 @media (max-width: 700px) {
-  .settabs { display: none; }
+  .settabs:not(.reptabs) { display: none; }   /* (Reports measures its own: fitReportTabs) */
   .settab-select { display: block; }
 }
 
