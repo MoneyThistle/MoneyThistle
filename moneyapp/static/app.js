@@ -5724,6 +5724,9 @@ async function renderQuick() {
 async function render() {
   const parts = (location.hash || "#/home").slice(2).split("/");
   const tab = parts[0] || "home";
+  // Which page this is, before any early return (Help, History, a reset link): data pages may use
+  // more of a wide screen, the rest keep the reading width (style.css).
+  document.body.dataset.page = tab;
   S.viewTarget = null;
   // People, Categories and Backups now live under Settings: old addresses still work.
   const moved = { people: "people", categories: "categories", backup: "backups", backups: "backups" };
@@ -5749,7 +5752,6 @@ async function render() {
     else if (tab === "quick") await renderQuick();
     else await renderHome();
     document.body.classList.toggle("on-quick", tab === "quick");
-    document.body.dataset.page = tab;   // (data pages may use more of a wide screen: style.css)
     // Something in another of my environments (all-environments views): open it there.
     qa("[data-goenv]").forEach(a => a.onclick = async e => {
       e.preventDefault(); await goEnv(+a.dataset.goenv); location.hash = "#/accounts/" + a.dataset.goacct; render();
