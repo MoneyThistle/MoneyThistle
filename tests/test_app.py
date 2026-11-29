@@ -2030,6 +2030,20 @@ DATA:OFXSGML
         self.assertEqual(posts[0][3], "PUT")           # (dressed: the logo uploaded as a file)
         self.assertTrue(posts[0][1].startswith(b"\x89PNG"))
         self.assertIn("markdown=yes", posts[0][0])
+        # Find devices with keys Pushover refuses: a plain reason, whatever its answer looks like.
+        import io
+        import urllib.request as ureq
+        orig = ureq.urlopen
+        for body in (b'{"errors": ["application token is invalid"], "status": 0}', b"[1, 2]", b"<html>oops", None):
+            def refuse(*a, _b=body, **k):
+                raise urllib.error.HTTPError("https://api.pushover.net", 400, "Bad Request", {}, io.BytesIO(_b) if _b is not None else None)
+            ureq.urlopen = refuse
+            try:
+                with self.assertRaises(ApiError) as e:
+                    nt.pushover_devices(tati, {"use_shared": True})
+                self.assertTrue(str(e.exception).startswith("Pushover didn't accept them"))
+            finally:
+                ureq.urlopen = orig
         # Failures say why in plain words first.
         from moneyapp.notify import plain_error
         import urllib.error

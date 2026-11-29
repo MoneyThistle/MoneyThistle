@@ -19,8 +19,10 @@ From the fourth team review (v1.0.9), with accessibility:
 - **Budget:** the column is called **Remaining** (French, Spanish and Portuguese had translated
   "Left" as the direction); a bar ahead of the month's pace says *ahead of pace*, and over budget
   the bar is striped, not only red.
-- **Charts without relying on color:** each forecast line has its own dash pattern and its
-  account's name at its end; round charts number their slices, with the same numbers in the list.
+- **Charts without relying on color:** each forecast line has its own dash pattern (eight of them:
+  solid, long dash, dot, dash-dot, medium dash, dash-dot-dot, short dash, long dash-dot) and its
+  account's name in full at its end, in a space of its own beside the chart; round charts number
+  every slice (small ones outside, with a short line), with the same numbers in the list.
 - **Selected tabs and segments** are bold with a bar under them, not only a different color.
 - **Readable links in the dark theme:** text in the accent color (account names on Home, pills,
   links such as More fields) is now made light enough to read (4.5:1 or more) on every surface,

@@ -406,6 +406,8 @@ footer#where a { font-family: Consolas, "Courier New", monospace; background: va
 svg.chart text { fill: var(--muted); }
 svg.chart text.total { fill: var(--heading); }
 svg.chart line.grid { stroke: var(--track); }
+svg.chart line.leader { stroke: var(--muted); stroke-width: 1; }
+svg.chart text.slice-out { fill: var(--text); }
 svg.chart text.slice-num { fill: #fff; stroke: rgba(0, 0, 0, .6); stroke-width: 2.5px; paint-order: stroke; }
 svg.chart text.endlabel { paint-order: stroke; stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; font-weight: 600; }
 .legend .lnum { font-size: 11px; font-weight: 700; color: var(--muted); min-width: 14px; text-align: right; flex: none; }

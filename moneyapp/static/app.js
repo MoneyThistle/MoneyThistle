@@ -812,7 +812,7 @@ function donut(items, size) {
   const total = items.reduce((s, i) => s + Math.max(0, i.value), 0);
   if (!total) return `<div class="empty">Nothing to show yet</div>`;
   const r = size / 2, ir = r * 0.58;
-  let a = -Math.PI / 2, paths = "", nums = "";
+  let a = -Math.PI / 2, paths = "", nums = "", outside = 0;
   items.forEach((it, i) => {
     const frac = Math.max(0, it.value) / total;
     if (frac <= 0) return;
@@ -821,14 +821,21 @@ function donut(items, size) {
     const p = (ang, rad) => [r + rad * Math.cos(ang), r + rad * Math.sin(ang)];
     const [x1, y1] = p(a, r), [x2, y2] = p(a2, r), [x3, y3] = p(a2, ir), [x4, y4] = p(a, ir);
     paths += `<path d="M${x1},${y1} A${r},${r} 0 ${large} 1 ${x2},${y2} L${x3},${y3} A${ir},${ir} 0 ${large} 0 ${x4},${y4} Z" style="fill:${it.color || PALETTE[i % PALETTE.length]}" data-id="${it.id || ""}"><title>${i + 1}. ${esc(it.label)}: ${fmt(it.value, true)}</title></path>`;
-    // Each slice carries its number (the legend's), where there's room for it.
+    // Each slice carries its number (the legend's): inside where it fits; outside, at the end of
+    // a short leader line, where it doesn't (alternating distance so neighbours don't collide).
+    const mid = (a + a2) / 2;
     if (frac >= 0.045) {
-      const [tx, ty] = p((a + a2) / 2, (r + ir) / 2);
+      const [tx, ty] = p(mid, (r + ir) / 2);
       nums += `<text x="${tx}" y="${ty + 3.5}" text-anchor="middle" font-size="10" font-weight="700" class="slice-num" aria-hidden="true">${i + 1}</text>`;
+    } else {
+      const out = (outside++ % 2) ? 21 : 12;
+      const [lx1, ly1] = p(mid, r - 1), [lx2, ly2] = p(mid, r + out - 3), [tx, ty] = p(mid, r + out + 5);
+      nums += `<line x1="${lx1}" y1="${ly1}" x2="${lx2}" y2="${ly2}" class="leader"/><text x="${tx}" y="${ty + 3.5}" text-anchor="middle" font-size="10" font-weight="700" class="slice-out" aria-hidden="true">${i + 1}</text>`;
     }
     a = a2;
   });
-  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" class="donut chart">${paths}${nums}
+  const m = 30;   // (room around the ring for numbers outside it)
+  return `<svg width="${size + 2 * m}" height="${size + 2 * m}" viewBox="${-m} ${-m} ${size + 2 * m} ${size + 2 * m}" class="donut chart">${paths}${nums}
     <text x="${r}" y="${r - 4}" text-anchor="middle" font-size="11">Total</text>
     <text class="total" x="${r}" y="${r + 14}" text-anchor="middle" font-size="14" font-weight="600">${fmt(total, true)}</text></svg>`;
 }
@@ -915,7 +922,9 @@ async function refreshBackupState(st) {
 // Colors from the theme (--f1..--f12); each line also has its own dash pattern, so lines are
 // told apart without color (and the confusable color pairs never share a pattern).
 const FC_COLORS = Array.from({ length: 12 }, (_, i) => `var(--f${i + 1})`);
-const FC_DASHES = ["", "9 4", "2 3", "10 3 2 3"];
+// Solid, long dash, dot, dash-dot, medium dash, dash-dot-dot, short dash, long dash-dot: with
+// one per account in order, no two of up to eight charted accounts share a pattern.
+const FC_DASHES = ["", "14 5", "2 4", "10 4 2 4", "7 4", "10 3 2 3 2 3", "3 3", "18 4 4 4"];
 const fcIndex = (f, id) => Math.max(0, f.accounts.findIndex(a => String(a.id) === String(id)));
 function fcColor(f, id) { return FC_COLORS[fcIndex(f, id) % FC_COLORS.length]; }
 function fcDash(f, id) { return FC_DASHES[fcIndex(f, id) % FC_DASHES.length]; }
@@ -931,7 +940,12 @@ function forecastChart(f, ids, opts) {
   opts = opts || {};
   const w = opts.w || 760, h = opts.h || 260;
   const labels = opts.labels !== false;
-  const pad = { l: 74, r: labels ? (w < 560 ? 84 : 116) : 14, t: 12, b: 28 };
+  // The names at the lines' ends get a gutter of their own at the right, as wide as the longest
+  // name needs (at most 40% of the chart, so the plot keeps room).
+  const named = f.accounts.filter(a => ids.includes(String(a.id)));
+  const longest = labels ? Math.max(tr("Total").length, ...named.map(a => a.name.length)) : 0;
+  const gutter = labels ? Math.min(Math.round(w * 0.4), 16 + Math.ceil(longest * 6.8)) : 0;
+  const pad = { l: 74, r: labels ? gutter : 14, t: 12, b: 28 };
   const accs = f.accounts.filter(a => ids.includes(String(a.id)));
   const n = f.days + 1;
   const total = Array.from({ length: n }, (_, i) => accs.reduce((s, a) => s + a.series[i], 0));
@@ -969,11 +983,14 @@ function forecastChart(f, ids, opts) {
   }
   // Each line's name at its end (moved apart where they'd overlap).
   if (labels) {
-    const max = w < 560 ? 11 : 16, cut = t => t.length > max ? t.slice(0, max - 1) + "…" : t;
+    const max = Math.floor((pad.r - 16) / 6.8), cut = t => t.length > max ? t.slice(0, max - 1) + "…" : t;   // (only past 40%)
     const ends = accs.map(a => ({ y: y(a.series[n - 1]), t: cut(a.name), c: fcColor(f, a.id) }));
     if (showTotal) ends.push({ y: y(total[n - 1]), t: tr("Total"), c: "var(--text)" });
     ends.sort((p1, p2) => p1.y - p2.y);
     for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 13) ends[i].y = ends[i - 1].y + 13;
+    // (pushed below the plot: move the whole stack up, keeping the spacing)
+    const over = ends.length ? ends[ends.length - 1].y - (h - pad.b - 2) : 0;
+    if (over > 0) for (const e of ends) e.y = Math.max(pad.t + 8, e.y - over);
     for (const e of ends) g += `<text x="${w - pad.r + 5}" y="${e.y + 4}" font-size="11" class="endlabel" style="fill:${e.c}">${esc(e.t)}</text>`;
   }
   // A scheduled item picked in the list: a line on its day, a dot where it moves each
@@ -1063,7 +1080,7 @@ function homeForecast(f, H) {
     const ids = chosen.length ? chosen : allIds;
     const accs = f.accounts.filter(a => ids.includes(String(a.id)));
     inner = accs.length ? `<div id="homeFcChart" data-ids="${esc(JSON.stringify(ids))}"></div>
-      <div class="small fc-legend" style="margin-top:4px">${accs.map(a => `<span style="display:inline-block;margin-right:10px">${fcLineKey(f, a.id)}${esc(a.name)}${a.low < 0 ? ' <span class="pill red">below 0</span>' : ""}</span>`).join("")}${accs.length > 1 && fcTotal() ? '<span style="display:inline-block">${fcLineKey(null, "total")}Total</span>' : ""}</div>
+      <div class="small fc-legend" style="margin-top:4px">${accs.map(a => `<span style="display:inline-block;margin-right:10px">${fcLineKey(f, a.id)}${esc(a.name)}${a.low < 0 ? ' <span class="pill red">below 0</span>' : ""}</span>`).join("")}${accs.length > 1 && fcTotal() ? `<span style="display:inline-block">${fcLineKey(null, "total")}Total</span>` : ""}</div>
       <p class="small muted" style="margin-bottom:0">Same accounts as Reports → Looking ahead; tick others there.</p>`
       : `<div class="empty">No accounts chosen for the chart</div>`;
   } else {

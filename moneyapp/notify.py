@@ -265,14 +265,18 @@ class Notifier:
             with urllib.request.urlopen(req, timeout=10, context=ssl.create_default_context()) as r:
                 data = json.loads(r.read().decode("utf-8") or "{}")
         except urllib.error.HTTPError as e:
+            # (whatever shape the answer has, the reason comes out as words: never a crash)
             try:
-                data = json.loads(e.read().decode("utf-8") or "{}")
-            except ValueError:
+                data = json.loads(e.read().decode("utf-8", "replace") or "{}")
+            except Exception:
                 data = {}
-            raise ApiError("Pushover didn't accept them: " + "; ".join(data.get("errors") or [f"answer {e.code}"]))
+            errs = data.get("errors") if isinstance(data, dict) else None
+            errs = [str(x) for x in errs] if isinstance(errs, list) and errs else [f"answer {e.code}"]
+            raise ApiError("Pushover didn't accept them: " + "; ".join(errs)[:300])
         except OSError as e:
             raise ApiError(f"Pushover couldn't be reached ({type(e).__name__})")
-        return {"devices": [str(d) for d in (data.get("devices") or [])][:50]}
+        devs = data.get("devices") if isinstance(data, dict) else None
+        return {"devices": [str(d) for d in (devs if isinstance(devs, list) else [])][:50]}
 
     def public(self, who=ADMIN):
         """A setup for the page: secrets replaced by whether they're set."""
