@@ -1052,6 +1052,9 @@ DATA:OFXSGML
         self.assertRegex(js, r'id="e_stub"[^>]*>Paycheck…</button>')
         self.assertIn("const BILL_COL = { gap: 16, max: 832, floor: 520 };", js)
         self.assertIn('scopeNote("each account is changed in its own environment', js)
+        # A row with a bank link: the link on its own line, Enter and Skip together under it.
+        self.assertIn('<div class="billacts"><div>${link}</div>', js)
+        self.assertIn('<span class="billbtns">', js)
         with open(os.path.join(static, "style.css"), encoding="utf-8") as f:
             self.assertNotIn("columns: 460px", f.read())
 

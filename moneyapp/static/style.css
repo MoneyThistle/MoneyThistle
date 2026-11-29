@@ -480,6 +480,14 @@ td.click:hover { text-decoration: underline; }
 .bill-groups.cols { display: flex; gap: 16px; align-items: flex-start; }
 .bill-groups .bcol { flex: none; min-width: 0; max-width: 100%; }
 .bill-groups .bcol > .card { margin: 0 0 16px; }
+/* A row's actions: Enter and Skip always together; a bank link on its own line above them. */
+.billbtns, .billacts > div { white-space: nowrap; }
+.billacts > div + div { margin-top: 4px; }
+/* A row's date stays on one line, except in a phone-narrow column, where the year may drop to a
+   second line so the actions keep their arrangement and stay in view. */
+.bdate { white-space: nowrap; }
+.bill-groups.narrow .bdate { white-space: normal; }
+.bill-groups.narrow td { padding-left: 5px; padding-right: 5px; }
 /* An item's frequency is a line of its own, kept whole wherever the column has room. */
 .bill-groups:not(.narrow) .billfreq { white-space: nowrap; }
 

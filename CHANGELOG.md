@@ -3,7 +3,7 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
-## 1.0.12 (not released yet)
+## 1.0.12 (2026-11-29)
 
 From the interface round after 1.0.11 (Mike and Nova):
 
@@ -36,6 +36,9 @@ From Mike's use of that build (narrow widths):
 - **Page heads on a phone:** controls that wrap to a row of their own stay on the right (Budget's
   Scheduled items / Categories switch sits under the environments button); Bills & Deposits'
   New ▾ does the same.
+- **Coming up's buttons, the same on every row:** a row with a bank link shows the link on its own
+  line and Enter and Skip together under it; a row without one shows Enter and Skip on one line.
+  On a phone-narrow column the date's year may drop to a second line instead, to keep them in view.
 - **Sample data:** City Power & Light's bill now has a **Pay this bill ↗** link, to a demonstration
   site made for that made-up utility (nothing typed there is sent anywhere). No other sample bill or
   account has a website.

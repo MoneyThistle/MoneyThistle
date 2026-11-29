@@ -3841,6 +3841,16 @@ function billLink(u) {
   if (!out && web(u.account_url)) return `<a class="btn small" href="${esc(u.account_url)}" target="_blank" rel="noopener noreferrer">View account ↗</a> `;
   return "";
 }
+// A Coming up row's actions, the same arrangement on every row: with a link, the link on its own
+// line and Enter and Skip together on the next; without one, Enter and Skip on one line.
+function billActions(u, i) {
+  if (!u.first) return "";
+  const btns = billEditable(u)
+    ? `<span class="billbtns"><button class="small primary" data-enter="${esc(u._key)}:${i}">Enter</button> <button class="small" data-skip="${esc(u._key)}:${i}">Skip</button></span>`
+    : (u._sh ? '<span class="small muted" title="Recorded in its own environment">view only</span>' : "");
+  const link = billLink(u).trim();
+  return link ? `<div class="billacts"><div>${link}</div>${btns ? `<div>${btns}</div>` : ""}</div>` : btns;
+}
 function billWhat(b) {
   if (b.card_account_id || b.x_card) return "Card payment to " + (b.to_account_name || "") + (b.pay_full ? " (full balance)" : "");
   if (b.kind === "transfer") return (b.x_dir === "in" ? "Transfer from " : "Transfer to ") + (b.to_account_name || "");
@@ -3898,11 +3908,11 @@ function drawUpcoming(data) {
         <h2 style="margin:0">${esc(g.name)}</h2>${g.sh ? `<span class="pill plain">shared</span>${g.sh.can_edit ? "" : '<span class="pill">view only</span>'}` : ""}
         <span style="flex:1"></span><span class="small muted">net ${fmt(total(g))}</span></div>
       <div class="scrollx"><table>${g.items.map((u, i) => `<tr class="${u.overdue ? "overdue " : ""}k-${kindOf(u)}">
-        <td class="small"><span style="white-space:nowrap">${niceDate(u.date)}</span> ${u.overdue ? '<span class="pill red">Overdue</span>' : (u.date === todayISO() ? '<span class="pill amber">Today</span>' : "")}</td>
+        <td class="small"><span class="bdate">${esc(niceDate(u.date)).replace(/ (?=.* )/g, "&nbsp;")}</span> ${u.overdue ? '<span class="pill red">Overdue</span>' : (u.date === todayISO() ? '<span class="pill amber">Today</span>' : "")}</td>
         <td class="click" data-open="${g.items === null ? "" : i}" data-g="${esc(u._key)}">${esc(u.payee || "Transfer")}<div class="tagrow">${kindPill(u)}${autoPill(u)}</div>
           ${billWhat(u) ? `<div class="small muted">${esc(billWhat(u))}</div>` : ""}${u.frequency ? `<div class="small muted billfreq">${esc(freqLabel(u))}</div>` : ""}</td>
         <td class="num">${billAmount(u)}</td>
-        <td class="num">${u.first ? billLink(u) : ""}${u.first && billEditable(u) ? `<button class="small primary" data-enter="${esc(u._key)}:${i}">Enter</button> <button class="small" data-skip="${esc(u._key)}:${i}">Skip</button>` : (u.first ? (u._sh ? '<span class="small muted" title="Recorded in its own environment">view only</span>' : "") : "")}</td></tr>`).join("")}
+        <td class="num">${billActions(u, i)}</td></tr>`).join("")}
       </table></div></div>`).join("") || `<div class="card"><div class="empty">${!showAuto && autoCount ? `Nothing that needs you in the next ${days} days.` : `Nothing due in the next ${days} days.`}
         ${data.bills.length ? `<a href="#/bills/all">See all scheduled items</a>` : "Schedule a bill or deposit with the New button above."}</div></div>`}</div>`;
   const pick = v => { const [key, i] = v.split(":"); return groups.get(key).items[+i]; };
