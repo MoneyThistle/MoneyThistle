@@ -3,7 +3,7 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
-## 1.0.11 (not released yet)
+## 1.0.11 (2026-11-29)
 
 - **Reports:** its six reports are sub tabs, just like Settings' sections (the current one bold and
   underlined). When the tabs wouldn't fit on one line (measured, in whatever language), a list with
