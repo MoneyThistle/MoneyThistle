@@ -2055,6 +2055,9 @@ function registerRows(rows) {
         <td class="num">${t.running_balance == null ? "" : fmt(t.running_balance, false, t)}</td></tr>`;
     }
     const g = r.group, top = g[0], sum = g.reduce((s, t) => s + t.amount, 0);
+    // The line's balance is the one after the whole entry: its last part in date order (the
+    // last shown when the register is oldest first, the first when newest first).
+    const last = regOldestFirst ? g[g.length - 1] : g[0];
     const label = p => p.memo.split(" · ")[0] || p.category_label || "Part";
     // A paystub: gross pay and how many taxes and deductions came out of it.
     const stub = g.some(p => p.paystub);
@@ -2068,7 +2071,7 @@ function registerRows(rows) {
           <button type="button" class="tiny grp-tog" data-tog="${top.group_id}" aria-expanded="${open}" title="Show or hide its parts">${open ? "▾" : "▸"} ${g.length} parts</button>${top.auto ? '<div class="tagrow"><span class="pill auto" title="Recorded automatically from an automatic scheduled item">⟳ auto</span></div>' : ""}</td>
         <td class="small">${summary}</td><td class="small muted"></td>
         <td class="num">${sum < 0 ? fmt(-sum, true, top) : ""}</td><td class="num">${sum > 0 ? fmt(sum, true, top) : ""}</td>
-        <td class="num">${top.running_balance == null ? "" : fmt(top.running_balance, false, top)}</td></tr>` +
+        <td class="num">${last.running_balance == null ? "" : fmt(last.running_balance, false, last)}</td></tr>` +
       g.slice().reverse().map(p => `<tr class="small muted grp-part${top.date > today ? " future" : ""}" data-part="${top.group_id}"${open ? "" : " hidden"}><td class="gripcol"></td><td></td><td></td><td></td><td style="padding-left:22px">↳ ${esc(label(p))}</td>
         <td class="small">${esc(p.category_label || "(lender holds it)")}</td><td></td>
         <td class="num">${p.amount < 0 ? fmt(-p.amount, true, p) : ""}</td><td class="num">${p.amount > 0 ? fmt(p.amount, true, p) : ""}</td><td></td></tr>`).join("");

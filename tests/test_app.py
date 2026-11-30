@@ -1096,6 +1096,9 @@ DATA:OFXSGML
         # A row with a bank link: the link on its own line, Enter and Skip together under it.
         self.assertIn('<div class="billacts"><div>${link}</div>', js)
         self.assertIn('<span class="billbtns">', js)
+        # A grouped entry (paystub, split) shows the balance after the whole entry in either order.
+        self.assertIn("const last = regOldestFirst ? g[g.length - 1] : g[0];", js)
+        self.assertNotIn("top.running_balance", js)
         with open(os.path.join(static, "style.css"), encoding="utf-8") as f:
             self.assertNotIn("columns: 460px", f.read())
 
