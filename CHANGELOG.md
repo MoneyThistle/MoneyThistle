@@ -3,7 +3,7 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
-## 1.0.14 (not released yet)
+## 1.0.14 (2026-11-29)
 
 - **Fixed: a paycheck with its paystub (or any split entry) showed the wrong balance in an
   oldest-first register:** the balance after its first part (the gross pay) instead of after the
