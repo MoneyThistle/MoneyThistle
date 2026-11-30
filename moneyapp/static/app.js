@@ -4316,7 +4316,7 @@ async function renderReports() {
     const dayOf = d => Math.round((new Date(d + "T00:00:00") - fStart) / 864e5);
     let marked = f.events.find(e => evKey(e) === st.fmark) || null;
     body = `<div class="toolbar">${[30, 60, 90, 180, 365].map(n => `<button class="small ${days === n ? "primary" : ""}" data-fdays="${n}">${n} days</button>`).join("")}
-        <span class="small muted">From today's balances plus every scheduled bill, deposit, transfer and loan payment. Bills whose amount varies count at their average (≈).</span></div>
+        <span class="small muted">From today's balances, plus entries already in your registers for later dates, plus every scheduled bill, deposit, transfer and loan payment not entered yet, each on its date. Bills whose amount varies count at their average (≈).</span></div>
       <div class="card" id="fcCard"><div class="small muted" style="margin-bottom:6px">Tick accounts in the list below to show their lines. Click a scheduled item to mark its day on the chart.
           <a href="#" id="fReset" style="margin-left:10px">Reset accounts</a><a href="#" id="fUnmark" style="margin-left:10px">Clear mark</a></div>
         <div id="fcChart"></div></div>
@@ -4329,7 +4329,7 @@ async function renderReports() {
             <td><label for="fTotal">${fcLineKey(null, "total")}Total of the ticked accounts</label></td>
             <td class="num" id="fTotNow"></td><td class="num" id="fTotLow"></td><td class="num" id="fTotEnd"></td></tr></table></div>
         <div class="card flush"><div style="max-height:420px;overflow:auto"><table><tr><th>Date</th><th>What</th><th>Account</th><th class="num">Amount</th></tr>
-          ${f.events.map((e, i) => `<tr class="click" data-ev="${i}" title="Click to mark this day on the chart"><td class="small">${niceDate(e.date)}${e.overdue ? ' <span class="pill red">overdue</span>' : ""}</td><td>${esc(e.payee)}</td>
+          ${f.events.map((e, i) => `<tr class="click" data-ev="${i}" title="Click to mark this day on the chart"><td class="small">${niceDate(e.date)}${e.overdue ? ' <span class="pill red">overdue</span>' : ""}</td><td>${esc(e.payee)}${e.entered ? ' <span class="pill plain" title="Already entered in the register for this date">in register</span>' : ""}</td>
             <td class="small">${esc(e.account_name)}</td><td class="num">${e.estimated ? "≈ " : ""}${fmt(e.amount)}</td></tr>`).join("")}</table>
           ${f.events.length ? "" : `<div class="empty">Nothing scheduled. Add bills and deposits to see what's coming.</div>`}</div></div>
       </div>`;

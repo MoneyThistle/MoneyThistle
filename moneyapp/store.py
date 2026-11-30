@@ -1888,16 +1888,58 @@ class Store:
         return out
 
     def forecast(self, days=90):
-        """Each account's balance day by day for `days` ahead, from today's balance plus
-        every scheduled bill, deposit, transfer and loan payment at its expected amount
-        (bills whose amount varies use their running average). Overdue items count today."""
+        """Each account's balance day by day for `days` ahead, from its balance at the end of
+        today ("now"), plus the entries already in its register for later dates, each on its own
+        date, plus every scheduled bill, deposit, transfer and loan payment not entered yet, at
+        its expected amount (bills whose amount varies use their running average). Overdue items
+        count today. An occurrence already entered isn't counted again: entering one moves its
+        schedule on, and an occurrence whose own date is already in its history is left out."""
         days = max(7, min(366, int(days)))
         t = today()
+        ts, end = t.isoformat(), (t + dt.timedelta(days=days)).isoformat()
         accs = [a for a in self.accounts(include_closed=False)]
-        bal = {a["id"]: a["balance"] for a in accs}
+        bal = {a["id"]: self.balance_on(a["id"], ts) for a in accs}
+        now = dict(bal)
         moves = {}  # day index -> list of (account_id, cents)
         events = []
+        # (an account opened after today: its opening balance counts from its opening date)
+        for a in self.q("SELECT id, opening_balance, opening_date FROM accounts WHERE opening_date>? AND opening_date<=?",
+                        (ts, end)):
+            if a["id"] in bal and a["opening_balance"]:
+                moves.setdefault((dt.date.fromisoformat(a["opening_date"]) - t).days, []).append(
+                    (a["id"], a["opening_balance"]))
+        # Entries already in the registers, dated after today: each on its own day (a transfer
+        # moves both of its accounts, each side being an entry of its own account).
+        entered = {}   # one event per entry (a split or a paystub is one, a transfer is its paying side)
+        for x in self.q("SELECT t.id, t.account_id, t.date, t.amount, t.payee, t.group_id, t.transfer_id, "
+                        "o.account_id AS other_id FROM transactions t LEFT JOIN transactions o ON o.id=t.transfer_id "
+                        "WHERE t.date>? AND t.date<=? ORDER BY t.date, t.id", (ts, end)):
+            if x["account_id"] not in bal:
+                continue
+            i = (dt.date.fromisoformat(x["date"]) - t).days
+            moves.setdefault(i, []).append((x["account_id"], x["amount"]))
+            if x["transfer_id"] and x["amount"] > 0 and x["other_id"] in bal:
+                continue   # (shown with its paying side)
+            key = ("g", x["group_id"]) if x["group_id"] else ("t", x["id"])
+            if key in entered:
+                entered[key]["amount"] += x["amount"]
+                continue
+            to = x["other_id"] if x["transfer_id"] and x["other_id"] in bal else None
+            entered[key] = {"date": x["date"], "payee": x["payee"] or ("Transfer" if x["transfer_id"] else "Entry"),
+                            "kind": "transfer" if to else ("deposit" if x["amount"] > 0 else "bill"),
+                            "account_id": x["account_id"], "account_name": "", "to_account_id": to,
+                            "amount": x["amount"], "x_link_id": None, "x_dir": None,
+                            "estimated": False, "overdue": False, "entered": True}
+        names = {a["id"]: a["name"] for a in accs}
+        for e in entered.values():
+            e["account_name"] = names.get(e["account_id"], "")
+        events += entered.values()
+        # Occurrences already entered (by their own date), in case a schedule was set back.
+        done = {(h["bill_id"], h["date"]) for h in self.q(
+            "SELECT h.bill_id, h.date FROM bill_history h JOIN transactions x ON x.id=h.transaction_id WHERE h.date>?", (ts,))}
         for o in self.upcoming(days):
+            if (o["id"], o["date"]) in done:
+                continue
             d = max(dt.date.fromisoformat(o["date"]), t)
             i = (d - t).days
             amt = o["amount"]
@@ -1929,11 +1971,13 @@ class Store:
             s = series[a["id"]]
             low = min(range(len(s)), key=lambda k: s[k])
             # Today's balance before anything due today counts too.
-            low_val, low_day = (a["balance"], 0) if a["balance"] < s[low] else (s[low], low)
+            n = now[a["id"]]
+            low_val, low_day = (n, 0) if n < s[low] else (s[low], low)
             out.append({"id": a["id"], "name": a["name"], "type": a["type"], "liability": a["liability"],
-                        "now": a["balance"], "end": s[-1], "low": low_val,
+                        "now": n, "end": s[-1], "low": low_val,
                         "low_date": (t + dt.timedelta(days=low_day)).isoformat(), "series": s,
                         "has_activity": any(aid == a["id"] for i in moves for aid, _ in moves[i])})
+        events.sort(key=lambda e: (e["date"], not e.get("entered"), e["payee"] or ""))
         return {"start": t.isoformat(), "days": days, "accounts": out, "events": events}
 
     # ----- budget --------------------------------------------------------

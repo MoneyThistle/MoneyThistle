@@ -192,7 +192,7 @@ const HELP = {
         <li><b>Where the money goes / comes from:</b> totals by category for a period. Click one to see its entries.</li>
         <li><b>Income vs. spending:</b> month by month for the last year.</li>
         <li><b>Net worth over time:</b> everything you have less everything you owe, month by month.</li>
-        <li><b>Looking ahead:</b> each account's balance day by day from today, using your schedule. Tick
+        <li><b>Looking ahead:</b> each account's balance day by day from today's, with entries already in the register for later dates and your schedule, each on its date. Tick
           accounts to draw them; click a scheduled item to mark its day.</li>
         <li><b>Taxes:</b> see <a href="#/help/taxes">the year-end tax report</a>.</li>
               <li><b>Telling lines and slices apart without color:</b> each forecast line has its own dash pattern and its

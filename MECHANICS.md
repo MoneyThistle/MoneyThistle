@@ -169,6 +169,11 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   mixed until it reaches 4.5:1 on the card, the page and a selected row (7:1 in High contrast).
   Colorblind-safe themes use the blue-orange axis; their alarm colors differ in lightness.
 - Home's Looking ahead covers 30 days, always (the person's ruling); Reports → Looking ahead chooses.
+- Forecast (Looking ahead, Home's card, the below-zero warning): each account starts from its balance
+  at the end of today ("Now"), then entries already in its register for later dates count on their
+  own dates, and scheduled items not entered yet count on theirs (overdue ones today). An occurrence
+  already entered is counted once: entering it moves its schedule on, and one whose date is already
+  in its history is left out.
 - Accounts list (the person's design): favorites and order are each person's own, per environment,
   kept with their sign-in (never on the shared account). Favorites first in their type group, then the
   person's order, then by name. Until someone changes theirs, the account's own Favorite counts.

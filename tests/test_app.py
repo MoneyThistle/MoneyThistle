@@ -2664,16 +2664,60 @@ DATA:OFXSGML
             self.store.save_bill({"kind": "bill", "account_id": a, "amount": "", "frequency": "Monthly"})
         self.store.save_bill({"kind": "bill", "payee": "Water", "account_id": a, "amount": "",
                               "frequency": "Monthly", "amount_mode": "average"})
-        # Forecast: today's balance minus the expected bills.
+        # Forecast: today's balance, plus the payments already entered for later dates, minus
+        # the expected bills.
         f = self.store.forecast(200)
         acc = f["accounts"][0]
-        bal = self.store.account(a)["balance"]
+        self.assertEqual(acc["now"], self.store.balance_on(a, start.isoformat()))
         due = [e for e in f["events"] if e["payee"] == "Power"]
         self.assertTrue(due)
-        self.assertEqual(acc["end"], bal + sum(e["amount"] for e in f["events"] if e["account_id"] == a))
+        self.assertEqual(acc["end"], acc["now"] + sum(e["amount"] for e in f["events"] if e["account_id"] == a))
         self.assertEqual(len(acc["series"]), 201)
         # After that 5th payment the last 3 are 90, 200, 143.33: average 144.44.
         self.assertTrue(any(e["estimated"] and e["amount"] == -14444 for e in due))
+
+    def test_forecast_starts_from_today_and_counts_entries_on_their_dates(self):
+        # Mike's case (1.0.14): $6,110.05 today; -$44.48 and -$3,071.88 already in the register
+        # for later dates; the Truist mortgage, $1,373.52, scheduled but not entered.
+        st = self.store
+        t = dt.date.today()
+        day = lambda n: (t + dt.timedelta(days=n)).isoformat()
+        chk = st.save_account({"name": "Chase-Checking", "type": "Checking", "opening_balance": "6110.05",
+                               "opening_date": day(-2)})
+        st.save_transaction({"account_id": chk, "date": day(2), "payee": "Card payment", "amount": "-44.48"})
+        st.save_transaction({"account_id": chk, "date": day(24), "payee": "Transfer", "amount": "-3071.88"})
+        bid = st.save_bill({"kind": "bill", "payee": "Truist", "account_id": chk, "amount": "1373.52",
+                            "frequency": "Monthly", "next_date": day(2)})
+        f = st.forecast(30)
+        a = next(x for x in f["accounts"] if x["id"] == chk)
+        self.assertEqual(a["now"], 611005)
+        self.assertEqual(a["series"][0], 611005)
+        self.assertEqual(a["series"][1], 611005)
+        self.assertEqual(a["series"][2], 469205)                  # $44.48 and the mortgage, on their day
+        self.assertEqual(a["series"][23], 469205)
+        self.assertEqual(a["series"][24], 162017)                 # the $3,071.88 on its own day
+        self.assertEqual((a["end"], a["low"], a["low_date"]), (162017, 162017, day(24)))
+        # The 14-day below-zero warning (notify.py) reads the same series: nothing below zero.
+        w = next(x for x in st.forecast(14)["accounts"] if x["id"] == chk)
+        self.assertEqual((w["now"], w["low"]), (611005, 469205))
+        ev = [(e["date"], e["amount"], bool(e.get("entered"))) for e in f["events"]]
+        self.assertEqual(ev, [(day(2), -4448, True), (day(2), -137352, False), (day(24), -307188, True)])
+        # Entering the mortgage ahead of its date counts it once, on its date.
+        st.enter_bill(bid, {"date": day(2)})
+        a = next(x for x in st.forecast(30)["accounts"] if x["id"] == chk)
+        self.assertEqual((a["now"], a["series"][2], a["end"]), (611005, 469205, 162017))
+        # Even with its schedule set back by hand to that date, it isn't counted twice.
+        st.db.execute("UPDATE bills SET next_date=? WHERE id=?", (day(2), bid)); st.db.commit()
+        a = next(x for x in st.forecast(30)["accounts"] if x["id"] == chk)
+        self.assertEqual((a["series"][2], a["end"]), (469205, 162017))
+        # A transfer already entered for later moves both accounts on its date, shown once.
+        sav = st.save_account({"name": "Savings", "type": "Savings", "opening_balance": "100", "opening_date": day(-2)})
+        st.save_transaction({"account_id": chk, "date": day(5), "payee": "To savings", "amount": "-10",
+                             "transfer_account_id": sav})
+        f = st.forecast(30)
+        s = next(x for x in f["accounts"] if x["id"] == sav)
+        self.assertEqual((s["now"], s["series"][4], s["series"][5]), (10000, 10000, 11000))
+        self.assertEqual([e["amount"] for e in f["events"] if e["date"] == day(5)], [-1000])
 
     def test_ui_settings_per_person(self):
         app, base = self._serve()

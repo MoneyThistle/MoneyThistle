@@ -192,7 +192,7 @@ I18N.helpText({
         <li><b>Para onde vai / de onde vem o dinheiro:</b> totais por categoria num período. Clique numa para ver os lançamentos.</li>
         <li><b>Receitas x gastos:</b> mês a mês no último ano.</li>
         <li><b>Patrimônio líquido ao longo do tempo:</b> tudo o que você tem menos tudo o que deve, mês a mês.</li>
-        <li><b>Previsão:</b> o saldo de cada conta dia a dia a partir de hoje, usando a sua agenda. Marque contas para
+        <li><b>Previsão:</b> o saldo de cada conta dia a dia a partir do de hoje, com os lançamentos já feitos para datas futuras e a sua agenda, cada um na sua data. Marque contas para
           desenhá-las; clique num item agendado para marcar o dia dele.</li>
         <li><b>Impostos:</b> veja <a href="#/help/taxes">o relatório fiscal de fim de ano</a>.</li>
               <li><b>Diferenciar linhas e fatias sem cor:</b> cada linha da previsão tem seu próprio tracejado e o nome da conta no fim;

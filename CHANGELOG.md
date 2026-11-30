@@ -3,6 +3,15 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.15 (2026-11-29)
+
+- **Fixed: Looking ahead started from the wrong balance.** Entries already in a register for
+  later dates (card payments and transfers typed in ahead, say) were taken off before the forecast
+  began, so it started too low and could show an account going below zero when it won't (Home's
+  card and the below-zero warning too). It now starts from each account's balance at the end of
+  today and counts those entries on their own dates, marked "in register" in the list, along with
+  the scheduled items not entered yet. Nothing is counted twice.
+
 ## 1.0.14 (2026-11-29)
 
 - **Fixed: a paycheck with its paystub (or any split entry) showed the wrong balance in an

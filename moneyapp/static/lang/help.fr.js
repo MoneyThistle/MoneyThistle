@@ -195,7 +195,7 @@ I18N.helpText({
         <li><b>Où va / d'où vient l'argent :</b> totaux par catégorie pour une période. Cliquez-en une pour voir ses écritures.</li>
         <li><b>Revenus et dépenses :</b> mois par mois pour la dernière année.</li>
         <li><b>Valeur nette dans le temps :</b> tout ce que vous avez moins tout ce que vous devez, mois par mois.</li>
-        <li><b>Prévisions :</b> le solde de chaque compte jour par jour à partir d'aujourd'hui, selon votre calendrier. Cochez des
+        <li><b>Prévisions :</b> le solde de chaque compte jour par jour à partir de celui d'aujourd'hui, avec les écritures déjà inscrites pour des dates à venir et votre calendrier, chacune à sa date. Cochez des
           comptes pour les tracer; cliquez un élément prévu pour marquer son jour.</li>
         <li><b>Impôts :</b> voir <a href="#/help/taxes">le rapport fiscal de fin d'année</a>.</li>
               <li><b>Distinguer lignes et parts sans couleur :</b> chaque ligne des prévisions a son propre pointillé et le nom de son

@@ -194,7 +194,7 @@ I18N.helpText({
         <li><b>A dónde va / de dónde viene el dinero:</b> totales por categoría en un periodo. Haz clic en una para ver sus movimientos.</li>
         <li><b>Ingresos vs. gastos:</b> mes a mes durante el último año.</li>
         <li><b>Patrimonio neto en el tiempo:</b> todo lo que tienes menos todo lo que debes, mes a mes.</li>
-        <li><b>Lo que viene:</b> el saldo de cada cuenta día a día desde hoy, usando tu calendario. Marca cuentas para dibujarlas;
+        <li><b>Lo que viene:</b> el saldo de cada cuenta día a día desde el de hoy, con los movimientos ya registrados para fechas futuras y tu calendario, cada uno en su fecha. Marca cuentas para dibujarlas;
           haz clic en un elemento programado para marcar su día.</li>
         <li><b>Impuestos:</b> ver <a href="#/help/taxes">el informe fiscal de fin de año</a>.</li>
               <li><b>Distinguir líneas y porciones sin color:</b> cada línea de la proyección tiene su propio trazo y el nombre de su
