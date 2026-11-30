@@ -83,13 +83,16 @@ I18N.helpText({
       <p>Cada cartão é controlado de um de dois jeitos (Detalhes da conta → <i>Como você controla este cartão?</i>):</p>
       <ul>
         <li><b>Saldo da fatura:</b> uma vez por mês você lança o saldo da fatura; um lançamento leva o cartão ao que ele deve.
-          Com o dia de fechamento preenchido, o Início avisa quando uma fatura fechou.</li>
+          Com o dia de fechamento preenchido, o Início avisa quando uma fatura fechou.
+          Uma fatura diz o que o cartão devia naquele dia; não é uma compra. Uma com data anterior ao saldo inicial do cartão
+          fica guardada como a última fatura e não muda nada (o saldo inicial já cobre esse dia).</li>
         <li><b>Cada compra:</b> você lança cada compra. O orçamento por itens agendados mostra as compras do mês como pendentes,
           pagas depois pelo pagamento do cartão, para nada contar duas vezes.</li>
       </ul>
       <p><b>Pagar um cartão:</b> uma transferência da conta corrente para o cartão. Um botão oferece o saldo da última fatura
       (menos o que já foi pago desde então). Marque <i>Manter o pagamento do cartão na minha agenda</i> para ter o pagamento em
-      Contas e depósitos todo mês no dia do vencimento.</p>
+      Contas e depósitos todo mês no dia do vencimento. Lançar um pagamento agendado para um cartão controlado pelo saldo da
+      fatura (o dele, uma transferência para ele ou um pago de outro dos seus ambientes) pode incluir a fatura.</p>
       <p><b>Um cartão para um só tipo de gasto</b> (despesas elegíveis à HSA, doações, uma empresa): escolha em
       <i>Para que serve este cartão?</i>. As compras e faturas dele vão sozinhas para essa categoria.</p>
       <p><b>Último dia do mês:</b> digite 31 no dia de fechamento ou de vencimento. Meses mais curtos usam o último dia;

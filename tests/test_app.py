@@ -429,6 +429,47 @@ DATA:OFXSGML
         due = st.statement_due(card)
         self.assertEqual((due["balance"], due["paid_since"], due["left"]), (30000, 10000, 20000))
         self.assertIsNone(st.statement_due(chk))
+
+    def test_statement_or_value_before_opening_date_changes_nothing(self):
+        # Mike's case: a card set up owing 500 as of Nov 29, then the Nov 19 statement (450)
+        # entered. A statement states a balance, it isn't a charge: the card still owes 500.
+        st = self.store
+        card = st.save_account({"name": "Test Card", "type": "Credit Card", "opening_balance": "-500",
+                                "opening_date": "2026-11-29", "details": {"statement_day": "19", "card_mode": "statement"}})
+        self.assertIsNone(st.enter_statement(card, "2026-11-19", "450"))
+        self.assertEqual(st.account(card)["balance"], -50000)
+        self.assertEqual(st.account(card)["details"]["last_statement"]["balance"], 45000)
+        # The control case: opened before the statement, the card owes exactly the statement.
+        other = st.save_account({"name": "Other Card", "type": "Credit Card", "opening_balance": "-500",
+                                 "opening_date": "2026-11-01", "details": {"statement_day": "19", "card_mode": "statement"}})
+        st.enter_statement(other, "2026-11-19", "450")
+        self.assertEqual(st.account(other)["balance"], -45000)
+        # The same for an investment's value dated before it was opened.
+        inv = st.save_account({"name": "Brokerage", "type": "Investment", "opening_balance": "1000",
+                               "opening_date": "2026-11-29"})
+        st.update_value(inv, "2026-11-01", "900")
+        self.assertEqual(st.account(inv)["balance"], 100000)
+        st.update_value(inv, "2026-11-29", "900")
+        self.assertEqual(st.account(inv)["balance"], 90000)
+
+    def test_statement_with_a_plain_transfer_into_the_card(self):
+        # A scheduled transfer into a card kept by statement balance (not the card's own
+        # payment): it offers the statement too, decided by the card the money goes into.
+        st = self.store
+        chk = st.save_account({"name": "Checking", "type": "Checking", "opening_balance": "5000",
+                               "opening_date": "2030-01-01"})
+        card = st.save_account({"name": "Visa", "type": "Credit Card", "opening_date": "2030-01-01",
+                                "details": {"statement_day": "12", "card_mode": "statement"}})
+        bid = st.save_bill({"kind": "transfer", "payee": "Visa payment", "account_id": chk, "to_account_id": card,
+                            "amount": 100, "frequency": "Monthly", "next_date": "2030-03-05"})
+        row = next(b for b in st.bills() if b["id"] == bid)
+        self.assertEqual((row["card_mode"], row["statement_day"]), ("statement", 12))
+        self.assertIsNone(row.get("card_account_id"))
+        self.system.enter_scheduled(1, bid, {"statement_balance": "250", "statement_date": "2030-02-12",
+                                             "date": "2030-03-05"})
+        self.assertEqual(st.balance_on(card, "2030-02-12"), -25000)
+        self.assertEqual(st.account(card)["balance"], 0)                 # paid the statement
+        self.assertEqual(st.account(card)["details"]["last_statement"]["date"], "2030-02-12")
         # Reminder: closed but not entered.
         self.assertEqual(Store.last_closing(12, dt.date(2030, 3, 11)), dt.date(2030, 2, 12))
         self.assertEqual(Store.last_closing(31, dt.date(2030, 3, 11)), dt.date(2030, 2, 28))
@@ -2083,6 +2124,32 @@ DATA:OFXSGML
         nt.save({"share_pushover": False})
         self.assertNotEqual(nt.send("T", "B", ["pushover"], who=tati)["pushover"], "ok")
         self.assertIsNotNone(admin)
+
+    def test_statement_with_a_card_payment_from_another_environment(self):
+        # Mike's setup: the card in Personal, kept by statement balance, its payment kept in
+        # Household (where the paying account moved). Recording it offers the statement, and
+        # the statement goes in the card's own environment.
+        app, base = self._serve()
+        c = Client(base)
+        c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
+        hh = c.call("POST", "/api/envs", {"name": "Household"})["id"]
+        hchk = c.call("POST", "/api/accounts", {"name": "Joint Checking", "type": "Checking", "opening_balance": "3000"}, env=hh)["id"]
+        due = (dt.date.today() + dt.timedelta(days=5)).day
+        card = c.call("POST", "/api/accounts", {"name": "Visa", "type": "Credit Card", "opening_balance": "-500",
+                                                 "details": {"due_day": due, "statement_day": "19", "card_mode": "statement",
+                                                             "auto_pay": True, "pay_mode": "fixed", "pay_amount": "200",
+                                                             "pay_from_env_id": hh, "pay_from_account_id": hchk}}, env=1)["id"]
+        hb = next(b for b in c.call("GET", "/api/bills", env=hh)["bills"] if b["payee"] == "Visa payment")
+        self.assertIsNone(hb["card_account_id"])
+        self.assertEqual((hb["card_mode"], hb["statement_day"], hb["card_owed"]), ("statement", 19, 50000))
+        home = c.call("GET", "/api/summary?days=40", env=hh)
+        self.assertTrue(any(u["payee"] == "Visa payment" and u.get("card_mode") == "statement" for u in home["upcoming"]))
+        today = dt.date.today().isoformat()
+        c.call("POST", f"/api/bills/{hb['id']}/enter", {"statement_balance": "450", "statement_date": today}, env=hh)
+        cst = self.system.store(1)
+        self.assertEqual(cst.account(card)["details"]["last_statement"]["balance"], 45000)
+        self.assertEqual(cst.account(card)["balance"], 0)          # owed the statement's 450, then paid it
+        self.assertEqual(self.system.store(hh).account(hchk)["balance"], 300000 - 45000)
 
     def test_card_paid_from_another_environment_and_deleting(self):
         app, base = self._serve()

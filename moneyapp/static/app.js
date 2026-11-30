@@ -3661,8 +3661,9 @@ async function enterBill(id, occ) {
   if (occ.kind === "loan") return payLoan(occ.loan_account_id, occ);
   const payAcc = S.accounts.find(a => a.id == occ.account_id);
   if (occ.kind === "deposit" && occ.paycheck && payAcc && !occ._sh && !occ._env) return enterPaycheck(id, occ, payAcc);
-  // A card kept by statement balance: its statement can go in with the payment.
-  const stmt = occ.card_account_id && occ.card_mode === "statement";
+  // A payment into a card kept by statement balance (the card's own payment, a plain transfer
+  // into it, or one from another environment): its statement can go in with the payment.
+  const stmt = occ.card_mode === "statement";
   // A transfer between accounts in two currencies: what arrived this time.
   const toAcc = occ.kind === "transfer" ? S.accounts.find(a => a.id == occ.to_account_id) : null;
   const twoCur = toAcc && payAcc && toAcc.currency !== payAcc.currency;

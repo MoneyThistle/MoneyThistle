@@ -3,6 +3,20 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.13 (not released yet)
+
+From Mike's statement findings on 1.0.12 (verified by Nova):
+
+- **Fixed: a card statement dated before the card's starting balance** (a card set up owing $500
+  today, then last week's $450 statement entered) was added on top, so the card owed $950. A
+  statement states what the card owed; it isn't a charge. One dated before the starting balance is
+  now kept as the last statement and changes nothing. The same fix applies to **Update value** on
+  investment and asset accounts.
+- **Recording a card payment offers the statement whenever the money goes into a card kept by
+  statement balance:** the card's own payment as before, a plain scheduled transfer into the card,
+  and a payment kept in another environment (the paying account moved to Household, say). The
+  statement goes in the card's own environment.
+
 ## 1.0.12 (2026-11-29)
 
 From the interface round after 1.0.11 (Mike and Nova):

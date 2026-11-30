@@ -85,13 +85,16 @@ I18N.helpText({
       <p>Chaque carte est tenue de l'une de deux façons (Détails du compte → <i>Comment tenez-vous cette carte?</i>) :</p>
       <ul>
         <li><b>Solde du relevé :</b> une fois par mois, vous entrez le solde du relevé; une écriture amène la carte à ce qu'elle
-          doit. Avec le jour de fermeture rempli, l'accueil vous rappelle quand un relevé a fermé.</li>
+          doit. Avec le jour de fermeture rempli, l'accueil vous rappelle quand un relevé a fermé.
+          Un relevé dit ce que la carte devait ce jour-là; ce n'est pas un achat. Un relevé daté d'avant le solde de
+          départ de la carte est gardé comme dernier relevé et ne change rien (le solde de départ couvre déjà ce jour).</li>
         <li><b>Chaque achat :</b> vous inscrivez chaque achat. Le budget par éléments prévus montre les achats du mois en attente,
           payés plus tard par le paiement de la carte, pour que rien ne compte deux fois.</li>
       </ul>
       <p><b>Payer une carte :</b> un transfert du compte chèques vers la carte. Un bouton propose le solde du dernier relevé (moins
       ce qui a été payé depuis). Cochez <i>Garder le paiement de la carte dans mon calendrier</i> pour avoir le paiement dans
-      Factures et dépôts chaque mois le jour d'échéance.</p>
+      Factures et dépôts chaque mois le jour d'échéance. Inscrire un paiement prévu vers une carte tenue par solde de relevé
+      (le sien, un transfert vers elle, ou un paiement depuis un autre de vos environnements) peut inclure le relevé.</p>
       <p><b>Une carte pour un seul type de dépense</b> (soins admissibles HSA, dons, une entreprise) : choisissez-le sous
       <i>À quoi sert cette carte?</i>. Ses achats et relevés vont alors tout seuls dans cette catégorie.</p>
       <p><b>Dernier jour du mois :</b> entrez 31 comme jour de fermeture ou d'échéance. Les mois plus courts utilisent leur

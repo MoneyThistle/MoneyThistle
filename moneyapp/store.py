@@ -851,11 +851,19 @@ class Store:
         return start + self.q1("SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? AND date<=?",
                                (aid, date))["s"]
 
+    def before_opening(self, aid, date):
+        """Whether a date comes before the account's opening date: its opening balance (as of
+        that date) already covers everything up to then."""
+        a = self.q1("SELECT opening_date FROM accounts WHERE id=?", (aid,))
+        return bool(a and a["opening_date"] and date < a["opening_date"])
+
     def enter_statement(self, aid, date, balance, category_id=None):
         """For a card kept by statement balance: one entry on the statement date that
         makes the card owe exactly the statement balance on that day (the purchases in
         one line). Entering it again for the same date replaces it. Returns the entry
-        id (None when the card already owed exactly that)."""
+        id (None when the card already owed exactly that). A statement states a balance;
+        it isn't a charge: one dated before the card's opening date is kept as the last
+        statement but changes nothing, since the opening balance already covers that day."""
         acc = self.account(aid)
         if acc["type"] not in self.CARD_TYPES:
             raise ApiError("Statement balances are for credit cards and lines of credit")
@@ -867,7 +875,7 @@ class Store:
             if last.get("date") == d and last.get("tid") and \
                     self.q1("SELECT 1 FROM transactions WHERE id=? AND account_id=?", (last["tid"], aid)):
                 self.delete_transaction(last["tid"])
-            change = -owed - self.balance_on(aid, d)
+            change = 0 if self.before_opening(aid, d) else -owed - self.balance_on(aid, d)
             tid = None
             if change:
                 tid = self.save_transaction({"account_id": aid, "date": d, "payee": f"{acc['name']} statement",
@@ -895,7 +903,9 @@ class Store:
     def update_value(self, aid, date, value):
         """An investment, retirement or asset account is worth `value` on `date` (from its
         statement or website): one "Change in Value" entry that day makes its balance that.
-        Updating the same date again replaces it. MoneyThistle never looks values up."""
+        Updating the same date again replaces it. MoneyThistle never looks values up. A value
+        dated before the account's opening date is kept as the last value but changes nothing
+        (the opening balance already covers that day)."""
         acc = self.account(aid)
         if acc["type"] not in self.VALUE_TYPES:
             raise ApiError("Values are updated for investment, retirement and asset accounts")
@@ -909,7 +919,7 @@ class Store:
             if last.get("date") == d and last.get("tid") and \
                     self.q1("SELECT 1 FROM transactions WHERE id=? AND account_id=?", (last["tid"], aid)):
                 self.delete_transaction(last["tid"])
-            change = v - self.balance_on(aid, d)
+            change = 0 if self.before_opening(aid, d) else v - self.balance_on(aid, d)
             tid = None
             if change:
                 tid = self.save_transaction({"account_id": aid, "date": d, "payee": "", "memo": "",
@@ -1508,6 +1518,15 @@ class Store:
                         and acc in (b["account_id"], b.get("to_account_id"))), None)
         return {"start": start, "already": already}
 
+    @staticmethod
+    def card_statement_fields(card):
+        """What a payment into a card carries about it (an account row with its balance): how the
+        card is kept, its closing day, what it owes now and its last statement."""
+        cd = card["details"] or {}
+        return {"card_mode": cd.get("card_mode") or ("purchases" if cd.get("track_purchases") else "statement"),
+                "statement_day": cd.get("statement_day"), "card_owed": max(0, -card["balance"]),
+                "last_statement": cd.get("last_statement")}
+
     def bills(self):
         rows = self.q("SELECT b.*, a.name AS account_name, COALESCE(ta.name, la.name) AS to_account_name, "
                       "c.name AS category_name, p.name AS parent_category_name FROM bills b "
@@ -1524,7 +1543,7 @@ class Store:
         # links to the bank's site ("View account"); a bill links to where it's paid.
         # A payment into a card is a card payment however it was scheduled (by the card's
         # details or as a plain transfer): it's a bill too, and links to the card's website.
-        sites, card_ids = {}, set()
+        sites, card_ids, all_cards = {}, set(), None
         for a in self.q("SELECT id, type, details FROM accounts"):
             if a["type"] in self.CARD_TYPES:
                 card_ids.add(a["id"])
@@ -1547,10 +1566,14 @@ class Store:
                 cd = card["details"]
                 r["pay_url"] = r["pay_url"] or cd.get("website") or ""
                 r["pay_full"] = cd.get("pay_mode") == "full"
-                r["card_mode"] = cd.get("card_mode") or ("purchases" if cd.get("track_purchases") else "statement")
-                r["statement_day"] = cd.get("statement_day")
-                r["card_owed"] = max(0, -card["balance"])
-                r["last_statement"] = cd.get("last_statement")
+                r.update(self.card_statement_fields(card))
+            elif to_card and not r.get("card_account_id"):
+                # A plain transfer into a card here: what it pays is decided by the card the money
+                # goes into, so a statement can go in with it too.
+                if all_cards is None:
+                    all_cards = {a["id"]: a for a in self.accounts() if a["type"] in self.CARD_TYPES}
+                if to_card in all_cards:
+                    r.update(self.card_statement_fields(all_cards[to_card]))
             r["category_label"] = (f"{r['parent_category_name']} : {r['category_name']}"
                                    if r["parent_category_name"] else (r["category_name"] or ""))
             if r.get("x_link_id"):

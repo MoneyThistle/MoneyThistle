@@ -84,13 +84,16 @@ I18N.helpText({
       <p>Cada tarjeta se lleva de una de dos formas (Detalles de la cuenta → <i>¿Cómo llevas esta tarjeta?</i>):</p>
       <ul>
         <li><b>Saldo del estado de cuenta:</b> una vez al mes ingresas el saldo del estado de cuenta; un movimiento deja la tarjeta
-          en lo que debe. Con el día de corte lleno, el Inicio te recuerda cuando un estado de cuenta ha cerrado.</li>
+          en lo que debe. Con el día de corte lleno, el Inicio te recuerda cuando un estado de cuenta ha cerrado.
+          Un estado de cuenta dice lo que la tarjeta debía ese día; no es un cargo. Uno con fecha anterior al saldo inicial
+          de la tarjeta se guarda como el último estado y no cambia nada (el saldo inicial ya cubre ese día).</li>
         <li><b>Cada compra:</b> registras cada cargo. El presupuesto por elementos programados muestra los cargos del mes como
           pendientes, que se pagan después con el pago de la tarjeta, para que nada cuente dos veces.</li>
       </ul>
       <p><b>Pagar una tarjeta:</b> una transferencia de la cuenta corriente a la tarjeta. Un botón ofrece el saldo del último estado
       de cuenta (menos lo pagado desde entonces). Marca <i>Mantener el pago de la tarjeta en mi calendario</i> para tener el pago en
-      Facturas y depósitos cada mes en el día de pago.</p>
+      Facturas y depósitos cada mes en el día de pago. Registrar un pago programado a una tarjeta llevada por saldo del estado
+      (su propio pago, una transferencia a ella o uno desde otro de tus entornos) puede incluir el estado de cuenta.</p>
       <p><b>Una tarjeta para un solo tipo de gasto</b> (gastos elegibles de HSA, donativos, un negocio): elígelo en
       <i>¿Para qué se usa esta tarjeta?</i>. Sus cargos y estados de cuenta van solos a esa categoría.</p>
       <p><b>Último día del mes:</b> ingresa 31 como día de corte o de pago. Los meses más cortos usan su último día;

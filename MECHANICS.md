@@ -134,6 +134,14 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   mark unless exactly three digits follow (then it groups thousands).
 - Balance and Cleared: Balance = opening balance + every entry (any status, any date); Cleared =
   opening balance + entries marked C or R.
+- Card statements (a card kept by statement balance): a statement states what the card owed on its
+  date; one entry that day makes the card owe exactly that. A statement dated before the card's
+  opening date is kept as the last statement and adds no entry (the opening balance already covers
+  that day). "Update value" (investments, assets) follows the same rule.
+- A scheduled payment into a card kept by statement balance can carry the statement, whatever kind it
+  is: the card's own payment, a plain transfer into the card, or a payment from another environment
+  (through a connection). It's decided by the card the money goes into, and the statement goes in
+  that card's own environment, dated its closing day.
 - Coming up (the person's design): every occurrence in the chosen days is listed; only an item's earliest
   can be entered or skipped. Account cards are ordered by how many items they show (then by name) and
   fill at most two columns, each half the content width up to 832px. A column's minimum is what its

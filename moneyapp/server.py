@@ -1626,6 +1626,7 @@ class App:
         self._auto_enter()
         s = self.store.summary(int(q.get("days", 14)), recent)
         self.system.decorate(self.env_id, s["recent"])
+        self.system.mark_card_payments(self.env_id, s["upcoming"])   # (a card in another environment)
         s["backup"] = self.system.backup_status()
         # Accounts shared into this environment count in its totals too.
         shared = self._shared_in()

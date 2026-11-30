@@ -927,13 +927,20 @@ class System:
                         except ApiError:
                             a = None
                         if a and a["type"] in Store.CARD_TYPES:
-                            cards[end] = site_of(a["details"])
+                            # (and what a payment into it carries: how the card is kept, what it
+                            # owes, its last statement, read in the card's own environment)
+                            acc = next((x for x in self.store(end[0]).accounts() if x["id"] == end[1]), None)
+                            cards[end] = (site_of(a["details"]), Store.card_statement_fields(acc) if acc else {})
                         else:
                             cards[end] = None
                     links[lid] = cards[end]
             if links[lid] is not None:
+                site, fields = links[lid]
                 r["to_card"] = True
-                r["pay_url"] = r.get("pay_url") or links[lid]
+                r["pay_url"] = r.get("pay_url") or site
+                for k, v in fields.items():
+                    if r.get(k) is None:
+                        r[k] = v
         return rows
 
     def related_bills(self, uid, env_id, days=31):
@@ -1201,19 +1208,58 @@ class System:
                 bool(s["include_bills"]))
 
     # ----- transfers between environments --------------------------------------------
+    def statement_card(self, env_id, bill):
+        """The card a scheduled payment goes into, as (its environment's store, its id), decided
+        by where the money goes: the card the payment is kept for, a card here a plain transfer
+        goes into, or a card in another environment reached through a connection. For the last
+        two, only a card kept by statement balance. None when it isn't a card payment."""
+        from .store import Store
+        st = self.store(env_id)
+        if bill.get("card_account_id"):
+            return st, bill["card_account_id"]
+
+        def kept_by_statement(s, aid):
+            try:
+                a = s.account(aid)
+            except ApiError:
+                return False
+            return a["type"] in Store.CARD_TYPES and Store.card_statement_fields(
+                dict(a, balance=0))["card_mode"] == "statement"
+
+        if bill.get("x_link_id"):
+            if (bill.get("x_dir") or "out") != "out":
+                return None
+            l = self.q1("SELECT * FROM links WHERE id=?", (bill["x_link_id"],))
+            if not l:
+                return None
+            end = (l["env_b"], l["account_b"]) if l["env_a"] == env_id else (l["env_a"], l["account_a"])
+            try:
+                cst = self.store(end[0])
+            except ApiError:
+                return None
+            return (cst, end[1]) if kept_by_statement(cst, end[1]) else None
+        if bill.get("kind") == "transfer" and bill.get("to_account_id") and kept_by_statement(st, bill["to_account_id"]):
+            return st, bill["to_account_id"]
+        return None
+
     def enter_scheduled(self, env_id, bid, data=None):
         """Record one occurrence of a scheduled item in its register and move the
         schedule on. A transfer with another environment gets both sides."""
         data = dict(data or {})
         st = self.store(env_id)
         bill = st.q1("SELECT * FROM bills WHERE id=?", (bid,))
-        if bill and bill.get("card_account_id") and data.get("statement_balance") not in (None, ""):
+        card = self.statement_card(env_id, bill) if bill and data.get("statement_balance") not in (None, "") else None
+        if card:
             # A card kept by statement balance: the statement goes in first (dated its
-            # closing day), then the payment, which defaults to the statement balance.
+            # closing day), then the payment, which defaults to the statement balance. The
+            # statement goes in the card's own environment (another one, when the paying
+            # account lives there).
+            cst, cid = card
             pay_date = dt.date.fromisoformat(str(data.get("date") or bill["next_date"])[:10])
-            day = st.account(bill["card_account_id"])["details"].get("statement_day")
-            sdate = data.get("statement_date") or (st.last_closing(day, pay_date) if day else pay_date).isoformat()
-            st.enter_statement(bill["card_account_id"], sdate, data["statement_balance"], data.get("statement_category_id"))
+            day = cst.account(cid)["details"].get("statement_day")
+            sdate = data.get("statement_date") or (cst.last_closing(day, pay_date) if day else pay_date).isoformat()
+            cst.enter_statement(cid, sdate, data["statement_balance"],
+                                data.get("statement_category_id") if cst is st else None)
             if data.get("amount") in (None, ""):
                 data["amount"] = data["statement_balance"]
         if not bill or not bill.get("x_link_id"):

@@ -85,13 +85,16 @@ const HELP = {
       <p>Each card is kept one of two ways (Account details → <i>How do you keep this card?</i>):</p>
       <ul>
         <li><b>Statement balance:</b> once a month you enter the balance from the statement; one entry brings the
-          card to what it owes. With the closing day filled in, Home reminds you when a statement has closed.</li>
+          card to what it owes. With the closing day filled in, Home reminds you when a statement has closed.
+          A statement states what the card owed that day; it isn't a charge. One dated before the card's starting
+          balance is kept as the last statement and changes nothing (the starting balance already covers that day).</li>
         <li><b>Each purchase:</b> you enter every charge. The scheduled-items budget shows this month's charges
           as pending, paid later through the card payment, so nothing counts twice.</li>
       </ul>
       <p><b>Paying a card:</b> a transfer from checking to the card. A button offers the last statement's balance
       (less what's been paid since). Tick <i>Keep the card payment on my schedule</i> to have the payment on
-      Bills &amp; Deposits every month on the due day.</p>
+      Bills &amp; Deposits every month on the due day. Recording a scheduled payment into a card kept by statement
+      balance (its own, a transfer into it, or one paid from another of your environments) can take the statement with it.</p>
       <p><b>A card for one kind of spending</b> (HSA-eligible care, giving, a business): choose it under
       <i>What is this card used for?</i>. Its charges and statements then go to that category by themselves.</p>
       <p><b>Last day of the month:</b> enter 31 for the closing or due day. Shorter months use their last day;
