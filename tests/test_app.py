@@ -3654,6 +3654,28 @@ class OvernightFixTests(unittest.TestCase):
         # The register keeps the all-dates figure.
         self.assertIn('<span>Balance <b>${fmt(acc.balance, false, acc)}</b></span>', js)
 
+    def test_card_available_and_value_now_are_as_of_today(self):
+        # 1.0.17 leftovers: a card's available credit and a value account's "Balance now".
+        st = self.st
+        chk = self.acct("Checking", opening="5000")
+        card = st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "-1000",
+                                "opening_date": self.day(-30), "details": {"credit_limit": "5000"}})
+        st.save_transaction({"account_id": chk, "date": self.day(10), "payee": "Visa payment", "amount": "-400",
+                             "transfer_account_id": card})
+        a = st.account(card)
+        limit = a["details"]["credit_limit"]
+        self.assertEqual((max(0, limit + a["balance_today"]), max(0, limit + a["balance"])), (400000, 440000))
+        inv = st.save_account({"name": "Brokerage", "type": "Investment", "opening_balance": "10000",
+                               "opening_date": self.day(-30)})
+        st.update_value(inv, self.day(10), "12000")
+        a = st.account(inv)
+        self.assertEqual((a["balance_today"], a["balance"]), (1000000, 1200000))
+        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
+        with open(os.path.join(static, "app.js"), encoding="utf-8") as f:
+            js = f.read()
+        self.assertIn("fmt(Math.max(0, d.credit_limit + nowBal(acc)), true)", js)
+        self.assertIn('${esc(tr("Balance now"))}: <b>${fmt(nowBal(acc), true, acc)}</b>', js)
+
     def test_simple_entry_form_has_its_own_columns(self):
         # 1.0.17 add-on: the Simple entry row gets its own grid (above phone widths); the
         # Everything row's template is unchanged.

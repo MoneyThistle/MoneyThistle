@@ -1542,7 +1542,7 @@ function valueDialog(acc) {
     the difference as a <b>Change in value</b> entry, left out of budgets and spending reports.</p>
     <div class="form"><div><label>Date</label><input type="date" name="date" value="${todayISO()}"></div>
     <div><label class="req">Value on that date</label><input name="value" class="num" inputmode="decimal" placeholder="0.00"></div></div>
-    <p class="small muted">${esc(tr("Balance now"))}: <b>${fmt(acc.balance, true, acc)}</b>${last ? ` · ${esc(tr("last updated"))} ${niceDate(last.date)}` : ""}</p>`,
+    <p class="small muted">${esc(tr("Balance now"))}: <b>${fmt(nowBal(acc), true, acc)}</b>${last ? ` · ${esc(tr("last updated"))} ${niceDate(last.date)}` : ""}</p>`,
     [{ label: "Cancel" }, { label: "Update value", cls: "primary", action: async root => {
       const f = formData(root);
       if (!(parseAmount(f.value) >= 0)) { const e = new Error("Enter the value on that date"); e.field = "value"; throw e; }
@@ -1594,7 +1594,8 @@ function accountDetailsLine(acc) {
   if (d.institution) bits.push(esc(d.institution));
   if (d.account_number) bits.push(`<span title="Account number (last four digits)">${esc(lastFour(d.account_number))}</span>`);
   if (d.interest_rate != null) bits.push(`${esc(d.interest_rate)}% interest`);
-  if (d.credit_limit) bits.push(`limit ${fmt(d.credit_limit, true)} · <b>${fmt(Math.max(0, d.credit_limit + acc.balance), true)}</b> available`);
+  // (available as of today: a payment or charge dated ahead counts once its date comes)
+  if (d.credit_limit) bits.push(`limit ${fmt(d.credit_limit, true)} · <b>${fmt(Math.max(0, d.credit_limit + nowBal(acc)), true)}</b> available`);
   // 31 is the last day of every month (shorter months use theirs).
   const onDay = n => n >= 31 ? "the last day of the month" : `the ${ordinal(n)}`;
   if (d.statement_day) bits.push(`statement closes on ${onDay(d.statement_day)}`);
