@@ -14,6 +14,9 @@ can need you to do something when updating, MINOR adds features, PATCH fixes thi
   including those dated ahead; the old Balance), with a total for each. The Current Balance total
   is Home's net worth. Each register still shows its full balance at the top.
 - **Help** (Balance and Cleared) explains the three figures and where each one appears.
+- **The entry line in Simple view** fits again: Pay to gets a wide field, Amount keeps its fixed
+  width, and Enter sits at the right edge, spanning the whole register. More fields and phones are
+  unchanged.
 
 ## 1.0.16 (2026-12-03)
 

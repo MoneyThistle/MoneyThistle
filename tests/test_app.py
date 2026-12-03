@@ -3654,6 +3654,18 @@ class OvernightFixTests(unittest.TestCase):
         # The register keeps the all-dates figure.
         self.assertIn('<span>Balance <b>${fmt(acc.balance, false, acc)}</b></span>', js)
 
+    def test_simple_entry_form_has_its_own_columns(self):
+        # 1.0.17 add-on: the Simple entry row gets its own grid (above phone widths); the
+        # Everything row's template is unchanged.
+        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
+        with open(os.path.join(static, "style.css"), encoding="utf-8") as f:
+            css = f.read()
+        self.assertIn(".entry .row { display: grid; grid-template-columns: 130px 80px 1.4fr 1.6fr 1fr 110px 110px auto;", css)
+        block = css[css.index("@media (min-width: 761px) {\n  .entry.compact .row"):]
+        block = block[:block.index("\n}")]
+        self.assertIn(".entry.compact .row { grid-template-columns: 130px 1.6fr 1.4fr 110px auto; }", block)
+        self.assertIn("130px 1.6fr 1.4fr 110px 110px auto", block)   # (Amount received, when it shows)
+
 
 class MigrateTests(unittest.TestCase):
     """Moving in from another program: one file with every account."""

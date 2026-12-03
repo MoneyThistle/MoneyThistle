@@ -305,6 +305,14 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px
 
 .entry { background: var(--surface2); border-top: 1px solid var(--line); padding: 10px 12px; }
 .entry .row { display: grid; grid-template-columns: 130px 80px 1.4fr 1.6fr 1fr 110px 110px auto; gap: 6px; align-items: end; }
+/* Simple (compact) form: Number, Memo and Status are folded away, so its five fields get their own
+   columns (Date, Pay to the widest, Category, Amount at the same 110px, Enter at the right edge),
+   spanning the whole width; "Amount received" (two currencies) gets a 110px slot of its own when it
+   shows. Phones keep their two-column layout (below). */
+@media (min-width: 761px) {
+  .entry.compact .row { grid-template-columns: 130px 1.6fr 1.4fr 110px auto; }
+  .entry.compact .row:has(> #e_recvbox:not([style*="none"])) { grid-template-columns: 130px 1.6fr 1.4fr 110px 110px auto; }
+}
 .entry input, .entry select { width: 100%; }
 .entry .kind { display: flex; gap: 4px; margin-bottom: 8px; }
 .entry .kind button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
