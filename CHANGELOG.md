@@ -3,7 +3,7 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
-## 1.0.16 (not released yet)
+## 1.0.16 (2026-12-03)
 
 From Nova's overnight audit of 1.0.15 and Mike's field report:
 
