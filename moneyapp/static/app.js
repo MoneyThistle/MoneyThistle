@@ -2848,8 +2848,34 @@ function attachPickers(prefix) {
 function wirePickers(prefix, root, onFiles) {
   [prefix + "_cam", prefix + "_file"].forEach(i => {
     const inp = q("#" + i, root);
-    if (inp) inp.onchange = () => { const fs = [...inp.files]; inp.value = ""; if (fs.length) onFiles(fs); };
+    if (inp) inp.onchange = async () => {
+      const fs = [...inp.files]; inp.value = "";
+      const ok = await attachable(fs);
+      if (ok.length) onFiles(ok);
+    };
   });
+}
+// What can be attached, checked as soon as a file is picked (the same test the server makes,
+// from the file's first bytes, and the same 20 MB limit): anything else is turned away at once,
+// with a message, instead of being promised and then lost.
+async function fileKind(f) {
+  let b;
+  try { b = new Uint8Array(await f.slice(0, 12).arrayBuffer()); } catch (e) { return null; }
+  const at = (i, bytes) => bytes.every((v, k) => b[i + k] === v);
+  const text = (i, s) => at(i, [...s].map(c => c.charCodeAt(0)));
+  if (at(0, [0xff, 0xd8, 0xff])) return "image/jpeg";
+  if (at(0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
+  if (text(0, "GIF87a") || text(0, "GIF89a")) return "image/gif";
+  if (text(0, "%PDF-")) return "application/pdf";
+  if (text(0, "RIFF") && text(8, "WEBP")) return "image/webp";
+  if (["ftypheic", "ftypheix", "ftypmif1", "ftyphevc", "ftypmsf1"].some(s => text(4, s))) return "image/heic";
+  return null;
+}
+async function attachable(files) {
+  const ok = [], no = [];
+  for (const f of files) (f.size <= 20 * 1024 * 1024 && await fileKind(f) ? ok : no).push(f);
+  if (no.length) toast(`${no.map(f => f.name || "That file").join(", ")} can't be attached: only photos and PDFs can, up to 20 MB each.`, true);
+  return ok;
 }
 // Receipts, statements or a paystub picked in a dialog that makes an entry (recording a
 // bill or deposit, a paycheck): held until the entry exists, then attached to it.
@@ -3232,7 +3258,7 @@ function entryForm(acc, tx, done) {
           const files = pending; pending = [];
           q("#e_pending", el) && (q("#e_pending", el).textContent = "Sending receipts…");
           try { for (const f of files) await uploadAttachment(made.id, f); note += ` with ${files.length} receipt${files.length === 1 ? "" : "s"}`; }
-          catch (e) { toast(`Entered, but a receipt wasn't attached: ${e.message}. Open the entry and choose Receipts to try again.`, true); done(); return; }
+          catch (e) { await done(); toast(`Entered, but a receipt wasn't attached: ${e.message}. Open the entry and choose Receipts to try again.`, true); return; }
         }
         toast(note); done();
       } catch (e) { toast(e.message, true); }
@@ -3336,7 +3362,9 @@ function importReview(acc, filename, text, pv) {
   const desc = it => it.action === "match" ? `Match to your entry: ${niceDate(it.target.date)} ${esc(it.target.payee)} ${fmt(it.target.amount, true)}`
     : it.action === "correct" ? `Update your automatic entry ${niceDate(it.target.date)} ${esc(it.target.payee)} from ${fmt(it.target.amount, true)} to ${fmt(it.amount, true)}`
     : it.action === "add" ? "Add as a new entry" : `Skip: ${esc(it.why || "already there")}`;
-  const opts = it => it.action === "skip" ? null
+  // (a row that only looks like one already in the register can still be added: it may be
+  // another one, like a second coffee the same day)
+  const opts = it => it.action === "skip" ? (it.why === "already in the register" ? [["skip", "Skip"], ["add", "Add anyway"]] : null)
     : [[it.action, it.action === "add" ? "Add" : (it.action === "match" ? "Match" : "Update")], ...(it.action !== "add" ? [["add", "Add as new"]] : []), ["skip", "Skip"]];
   const count = a => plan.filter(p => p.action === a).length;
   const body = `<p class="small">${count("add")} new · ${count("match")} matched · ${count("correct")} automatic entr${count("correct") === 1 ? "y" : "ies"} to update · ${count("skip")} already there</p>

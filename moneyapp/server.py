@@ -1648,7 +1648,9 @@ class App:
         s["shared_upcoming"] = [u for u in self.system.incoming_bills(self.uid, self.env_id, int(q.get("days", 14)))
                                 if u["share_env_id"] not in skip]
         if shared:
-            s["money"] = self.store.totals(s["accounts"] + shared)
+            # (net worth now: each account as of today, like summary())
+            s["money"] = self.store.totals([dict(a, balance=a.get("balance_today", a["balance"]))
+                                            for a in s["accounts"] + shared])
             s["assets"], s["debts"], s["net_worth"] = s["money"]["assets"], s["money"]["debts"], s["money"]["net_worth"]
         return s
 

@@ -203,10 +203,10 @@ def save(store, data, gid=None):
                                    (ln["account_id"], t["date"], t["payee"], SPLIT_LABEL + "%"))
                     if dup:
                         old_by_acct[ln["account_id"]] = dup["id"]
-                        store.delete_transaction(dup["id"])
+                        store.delete_transaction(dup["id"], keep_history=True)
             ids = _write_lines(store, p, gid, status)
             _split_history(store, p, ids, bill_id, old_by_acct, True)
-            store.delete_transaction(t["id"])
+            store.delete_transaction(t["id"], keep_history=True)
             attachments.relink(store, t["id"], ids[0])   # its receipts and papers stay with the paycheck
             store.db.execute("INSERT INTO paystubs(group_id,account_id,employer,date,gross,net,net_category_id,lines,bill_id) "
                              "VALUES(?,?,?,?,?,?,?,?,?)",
@@ -231,7 +231,7 @@ def save(store, data, gid=None):
                 "SELECT q.id, q.account_id FROM transactions t JOIN transactions q ON q.id=t.transfer_id "
                 "WHERE t.group_id=?", (gid,))}
             for oid in old_ids:
-                store.delete_transaction(oid)
+                store.delete_transaction(oid, keep_history=True)
         else:
             gid = store.q1("SELECT COALESCE(MAX(group_id),0)+1 AS g FROM transactions")["g"]
             b = store.q1("SELECT * FROM bills WHERE id=?", (int(data.get("bill_id") or 0),))

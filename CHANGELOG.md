@@ -3,6 +3,27 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.16 (not released yet)
+
+From Nova's overnight audit of 1.0.15 and Mike's field report:
+
+- **Scheduled items follow the register.** Deleting an entry recorded from Bills & Deposits, or
+  moving it to another account, makes that occurrence due again and takes it out of the item's
+  average and the budget (Mike's interest deposit on the wrong account). Changing its amount or
+  date updates them; moving a paycheck with its paystub to another month moves it in the budget
+  too. Entries deleted on earlier versions are cleaned up the same way when MoneyThistle starts.
+- **A paid-off loan** no longer shows payments due, in Bills & Deposits or in the forecast.
+- **Card statements:** a payment dated after today no longer counts as paid until its date.
+- **Looking ahead** counts every occurrence of a frequent item (a weekly bill over a year, a
+  daily one over 90 days); it used to stop at 40.
+- **Import:** two identical charges on the same day with their own bank ids (two coffees) both
+  come in; and a row that looks like one already in the register can be added anyway.
+- **Balance account** counts only entries dated on or before the statement date, so a later
+  entry already marked reconciled no longer blocks it.
+- **Cleared** and **Home's net worth** count entries up to today (Home now matches Reports).
+- **Receipts:** a file that can't be attached (not a photo or PDF, or over 20 MB) is turned away
+  with a message as soon as it's picked, instead of being promised and then lost.
+
 ## 1.0.15 (2026-11-29)
 
 - **Fixed: Looking ahead started from the wrong balance.** Entries already in a register for

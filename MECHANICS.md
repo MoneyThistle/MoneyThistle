@@ -134,6 +134,20 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   mark unless exactly three digits follow (then it groups thousands).
 - Balance and Cleared: Balance = opening balance + every entry (any status, any date); Cleared =
   opening balance + entries marked C or R.
+- Figures for now count entries dated today or earlier: Cleared, Home's net worth (the same as
+  Reports' current month), what's left to pay on a card statement (a payment dated ahead counts
+  once its date comes). Balance is the register's: every entry, any date.
+- Reconciling a statement counts only entries dated on or before the statement's date.
+- What a scheduled item remembers as entered (its history: Bills & Deposits, the budget, averages)
+  follows the register: an entry deleted, or moved to another account, is no longer entered (and
+  that occurrence is due again when nothing was entered for it since); one edited or moved to
+  another day keeps its record with the entry's amount and date (a paystub keeps what reached
+  the account).
+- A loan that's paid off (owes nothing) has no more payments scheduled; deleting its last payment
+  brings the schedule back.
+- Import: a row with the bank's own id (FITID) not seen before is a charge of its own, even when
+  another has the same date, amount and payee; a row that only looks like a register entry can
+  be added anyway in the review.
 - Card statements (a card kept by statement balance): a statement states what the card owed on its
   date; one entry that day makes the card owe exactly that. A statement dated before the card's
   opening date is kept as the last statement and adds no entry (the opening balance already covers

@@ -217,10 +217,15 @@ def plan_import(store, account_id, rows, skip_duplicates=True):
     - correct: an automatic entry recorded at an estimate (same payee, same direction,
       within 4 days) takes the bank's real amount;
     - add: a new entry."""
+    # A row with the bank's own id (FITID) that wasn't imported before is a charge of its own,
+    # even when another one has the same date, amount and payee (two coffees at one cafe): it's
+    # only "already there" if a register entry without a bank id looks the same.
     existing, by_fitid, open_rows = {}, set(), []
     if skip_duplicates:
+        file_ids = any(r.get("fitid") for r in rows)
         for t in store.transactions(account_id=account_id, limit=100000):
-            existing.setdefault((t["date"], t["amount"], (t["payee"] or "").lower()), t)
+            if not (t.get("fitid") and file_ids):   # (one with a bank id is known by its id)
+                existing.setdefault((t["date"], t["amount"], (t["payee"] or "").lower()), t)
             if t.get("fitid"):
                 by_fitid.add(t["fitid"])
             else:
@@ -236,8 +241,8 @@ def plan_import(store, account_id, rows, skip_duplicates=True):
         key = (r["date"], r["amount"], (r.get("payee") or "").lower())
         if r["amount"] == 0 or (fitid and fitid in by_fitid):
             item.update(action="skip", why="imported before" if r["amount"] else "zero amount")
-        elif skip_duplicates and (key in existing or key in seen_keys):
-            same = existing.get(key)
+        elif skip_duplicates and (key in existing or (key in seen_keys and not fitid)):
+            same = existing.pop(key, None) if fitid else existing.get(key)
             item.update(action="skip", why="already in the register")
             if same and same in open_rows:
                 open_rows.remove(same)
@@ -261,7 +266,8 @@ def plan_import(store, account_id, rows, skip_duplicates=True):
 
 def apply_import(store, account_id, rows, plan, choices=None):
     """Carry out a plan. `choices` ({row number: action}) can turn a match or a
-    correction into "add" (it's a different entry) and anything into "skip"."""
+    correction into "add" (it's a different entry), a row that looks like one already in the
+    register into "add" (it really is another one), and anything into "skip"."""
     payees = {p["name"].lower(): p["category_id"] for p in store.payees()}
     choices = {int(k): v for k, v in (choices or {}).items()}
     counts = {"added": 0, "skipped": 0, "matched": 0, "corrected": 0}
@@ -269,7 +275,8 @@ def apply_import(store, account_id, rows, plan, choices=None):
         r = rows[item["i"]]
         action = item["action"]
         want = choices.get(item["i"])
-        if want == "skip" or (want == "add" and action in ("match", "correct")):
+        lookalike = action == "skip" and item.get("why") == "already in the register"
+        if want == "skip" or (want == "add" and (action in ("match", "correct") or lookalike)):
             action = want
         fitid = item.get("fitid") or None
         if action == "skip":

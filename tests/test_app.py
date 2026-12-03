@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from moneyapp.backup import BackupManager  # noqa: E402
 from moneyapp.demo import load_sample  # noqa: E402
 from moneyapp.server import App, make_server  # noqa: E402
-from moneyapp.store import ApiError, Store, next_occurrence  # noqa: E402
+from moneyapp.store import ApiError, Store, add_months, next_occurrence  # noqa: E402
 from moneyapp.system import System  # noqa: E402
 from moneyapp import fileio  # noqa: E402
 
@@ -421,13 +421,19 @@ DATA:OFXSGML
         self.assertEqual(st.balance_on(card, "2030-02-12"), -25000)
         self.assertEqual(st.account(card)["balance"], 0)                 # paid in full
         self.assertEqual(st.account(card)["details"]["last_statement"]["date"], "2030-02-12")
-        # What's left to pay on the last statement (for the one-tap "pay the statement").
-        due = st.statement_due(card)
-        self.assertEqual((due["date"], due["balance"], due["left"]), ("2030-02-12", 25000, 0))   # paid in full on Mar 5
-        st.enter_statement(card, "2030-03-12", "300")
-        st.save_transaction({"account_id": chk, "date": "2030-03-20", "amount": "-100", "transfer_account_id": card})
-        due = st.statement_due(card)
-        self.assertEqual((due["balance"], due["paid_since"], due["left"]), (30000, 10000, 20000))
+        # What's left to pay on the last statement (for the one-tap "pay the statement"), as of
+        # a day in 2030 (payments dated after today aren't made yet).
+        from unittest import mock
+        import moneyapp.store as store_mod
+        with mock.patch.object(store_mod, "today", lambda: dt.date(2030, 3, 25)):
+            due = st.statement_due(card)
+            self.assertEqual((due["date"], due["balance"], due["left"]), ("2030-02-12", 25000, 0))   # paid in full on Mar 5
+            st.enter_statement(card, "2030-03-12", "300")
+            st.save_transaction({"account_id": chk, "date": "2030-03-20", "amount": "-100", "transfer_account_id": card})
+            due = st.statement_due(card)
+            self.assertEqual((due["balance"], due["paid_since"], due["left"]), (30000, 10000, 20000))
+        # Today (before any of it), none of those 2030 payments has been made yet.
+        self.assertEqual(st.statement_due(card)["paid_since"], 0)
         self.assertIsNone(st.statement_due(chk))
 
     def test_statement_or_value_before_opening_date_changes_nothing(self):
@@ -3401,6 +3407,194 @@ class PaystubTests(unittest.TestCase):
         got = [ln["label"] for ln in paystubs.get(st, r["group_id"])["lines"] if ln["side"] == "deduct"]
         self.assertEqual(got, ded)
         self.assertEqual([ln["label"] for ln in paystubs.template(st, employer="Acme")["lines"] if ln["side"] == "deduct"], ded)
+
+
+class OvernightFixTests(unittest.TestCase):
+    """Nova's overnight audit of 1.0.15 (ten fixes) and Mike's field report."""
+
+    OFX = ("OFXHEADER:100\nDATA:OFXSGML\nVERSION:102\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD\n"
+           "<BANKACCTFROM><BANKID>000000000<ACCTID>0000000001<ACCTTYPE>CHECKING</BANKACCTFROM>\n<BANKTRANLIST>\n"
+           "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261110<TRNAMT>-23.40<FITID>DUP-1<NAME>CORNER CAFE<MEMO>first coffee</STMTTRN>\n"
+           "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261110<TRNAMT>-23.40<FITID>DUP-2<NAME>CORNER CAFE<MEMO>second coffee</STMTTRN>\n"
+           "</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>\n")
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.system = System(self.dir)
+        self.st = self.system.store(1)
+        self.t = dt.date.today()
+
+    def tearDown(self):
+        self.system.close()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def day(self, n):
+        return (self.t + dt.timedelta(days=n)).isoformat()
+
+    def cat(self, full):
+        return next(c["id"] for c in self.st.categories() if c["full_name"] == full)
+
+    def acct(self, name, typ="Checking", opening="1000"):
+        return self.st.save_account({"name": name, "type": typ, "opening_balance": opening, "opening_date": self.day(-60)})
+
+    def bill(self, bid):
+        return next((b for b in self.st.bills() if b["id"] == bid), None)
+
+    def history(self, bid):
+        return self.st.q("SELECT date, amount, transaction_id FROM bill_history WHERE bill_id=?", (bid,))
+
+    def test_entered_occurrence_follows_its_entry(self):
+        # Items 1 and 2's seam, with Mike's field report: an averaged deposit entered, then
+        # (a) deleted, (b) edited, (c) moved to another account.
+        st = self.st
+        chk, sav = self.acct("Checking"), self.acct("Savings", "Savings")
+        due = self.day(5)
+        bid = st.save_bill({"kind": "deposit", "payee": "Interest", "account_id": chk, "amount": "90", "frequency": "Monthly",
+                            "next_date": due, "amount_mode": "average", "average_count": 12,
+                            "category_id": self.cat("Investment Income : Interest")})
+        self.assertEqual(self.bill(bid)["amount"], 9000)
+        entry = lambda tid, **k: dict({"account_id": chk, "date": due, "payee": "Interest", "amount": "100",
+                                       "category_id": self.cat("Investment Income : Interest")}, **k)
+        tid = st.enter_bill(bid, {"amount": "100"})
+        self.assertEqual((self.bill(bid)["amount"], len(self.history(bid))), (10000, 1))
+        self.assertNotEqual(self.bill(bid)["next_date"], due)
+        # (a) Deleted: back to the estimate, and the occurrence is due again (enterable, skippable).
+        st.delete_transaction(tid)
+        self.assertEqual((self.bill(bid)["amount"], self.history(bid), self.bill(bid)["next_date"]), (9000, [], due))
+        self.assertTrue(any(u["id"] == bid and u["date"] == due for u in st.upcoming(31)))
+        # (b) Entered again and its amount edited: the average follows (and its date too).
+        tid = st.enter_bill(bid, {"amount": "100"})
+        st.save_transaction(entry(tid, amount="120", date=self.day(6)), tid)
+        self.assertEqual(self.bill(bid)["amount"], 12000)
+        self.assertEqual([(h["date"], h["amount"]) for h in self.history(bid)], [(self.day(6), 12000)])
+        # (c) Moved to another account: not entered here any more, no phantom in the average.
+        st.save_transaction(entry(tid, account_id=sav, amount="120"), tid)
+        self.assertEqual((self.bill(bid)["amount"], self.history(bid), self.bill(bid)["next_date"]), (9000, [], due))
+
+    def test_history_left_behind_by_older_versions_is_cleared(self):
+        # Mike's data: an entry deleted on 1.0.15 left its row (and no occurrence date) behind.
+        st = self.st
+        chk = self.acct("Checking")
+        bid = st.save_bill({"kind": "deposit", "payee": "Interest", "account_id": chk, "amount": "5",
+                            "frequency": "Monthly", "next_date": self.day(-1), "amount_mode": "average"})
+        tid = st.enter_bill(bid, {"amount": "7"})
+        st.db.execute("UPDATE bill_history SET occurrence=NULL")
+        st.db.execute("DELETE FROM transactions WHERE id=?", (tid,))   # (as 1.0.15 deleted it)
+        st.db.commit()
+        st._migrate(); st.db.commit()                                    # (opening the money file)
+        self.assertEqual((self.history(bid), self.bill(bid)["next_date"], self.bill(bid)["amount"]),
+                         ([], self.day(-1), 500))
+
+    def test_moving_a_grouped_entry_moves_its_history(self):
+        # Item 2: a paycheck entered as a paystub, moved to the month before.
+        from moneyapp import paystubs
+        st = self.st
+        chk = self.acct("Checking")
+        bid = st.save_bill({"kind": "deposit", "payee": "Honeywell", "account_id": chk, "amount": "800",
+                            "frequency": "Monthly", "next_date": "2026-12-01", "paycheck": True,
+                            "category_id": self.cat("Wages & Salary : Net Pay")})
+        r = paystubs.save(st, {"account_id": chk, "date": "2026-12-01", "employer": "Honeywell", "bill_id": bid, "lines": [
+            {"side": "earn", "label": "Gross pay", "amount": "1000", "category_id": self.cat("Wages & Salary : Gross Pay")},
+            {"side": "deduct", "label": "Tax", "amount": "200", "category_id": self.cat("Taxes : Federal Income Tax")}]})
+        st.set_group_date(r["group_id"], "2026-11-27")
+        self.assertEqual([(h["date"], h["amount"]) for h in self.history(bid)], [("2026-11-27", 80000)])
+        dec = {l["payee"]: l for l in st.schedule_lines("2026-12")}
+        self.assertEqual(dec.get("Honeywell", {}).get("actual", 0), 0)
+        self.assertEqual(st.entered_ahead("2026-11"), [])
+        # Deleting the paystub (all its lines) unrecords it too.
+        paystubs.delete(st, r["group_id"])
+        self.assertEqual(self.history(bid), [])
+
+    def test_paid_off_loan_has_no_more_payments(self):
+        # Item 3: $100 at 0%, two $60 payments; after the second, nothing more is scheduled.
+        from moneyapp import loans
+        st = self.st
+        chk = self.acct("Checking", opening="1000")
+        first = (self.t.replace(day=1) + dt.timedelta(days=32)).replace(day=1)
+        loans.save(st, {"name": "Tiny Loan", "payee": "TinyLender", "original_amount": "100", "apr": "0",
+                        "payments_per_year": 12, "num_payments": 2, "first_payment": first.isoformat(),
+                        "payment_mode": "fixed", "payment": "60", "escrow": "0", "pay_from_account_id": chk})
+        lb = next(b for b in st.bills() if b["kind"] == "loan")
+        st.enter_bill(lb["id"], {"date": first.isoformat()})
+        self.assertTrue(any(b["kind"] == "loan" for b in st.bills()))   # one payment left
+        st.enter_bill(lb["id"], {"date": add_months(first, 1).isoformat()})
+        self.assertFalse(any(b["kind"] == "loan" for b in st.bills()))
+        f = st.forecast(365)
+        self.assertFalse([e for e in f["events"] if e["payee"] == "TinyLender" and not e.get("entered")])
+
+    def test_card_left_to_pay_ignores_future_payments(self):
+        # Item 4: a $450 statement; a payment dated weeks ahead isn't paid yet.
+        st = self.st
+        chk = self.acct("Checking", opening="2000")
+        card = self.acct("Card", "Credit Card", opening="0")
+        st.save_transaction({"account_id": card, "date": self.day(-20), "payee": "Store", "amount": "-450"})
+        st.enter_statement(card, self.day(-10), "450")
+        st.save_transaction({"account_id": chk, "date": self.day(20), "payee": "Card payment", "amount": "-450",
+                             "transfer_account_id": card})
+        due = st.statement_due(card)
+        self.assertEqual((due["paid_since"], due["left"]), (0, 45000))
+        st.save_transaction({"account_id": chk, "date": self.day(0), "payee": "Card payment", "amount": "-100",
+                             "transfer_account_id": card})
+        self.assertEqual(st.statement_due(card)["left"], 35000)   # paid today: counts now
+
+    def test_forecast_counts_every_occurrence(self):
+        # Item 5: no 40-occurrence cut-off.
+        st = self.st
+        chk = self.acct("Checking", opening="10000")
+        st.save_bill({"kind": "bill", "payee": "Weekly", "account_id": chk, "amount": "10", "frequency": "Weekly",
+                      "next_date": self.day(2)})
+        f = st.forecast(365)
+        n = len([e for e in f["events"] if e["payee"] == "Weekly"])
+        self.assertEqual(n, len([d for d in range(2, 366, 7)]))
+        a = next(x for x in f["accounts"] if x["id"] == chk)
+        self.assertEqual(a["end"], 1000000 - n * 1000)
+        st.save_bill({"kind": "bill", "payee": "Daily", "account_id": chk, "amount": "1", "frequency": "Daily",
+                      "next_date": self.day(1)})
+        self.assertEqual(len([e for e in st.forecast(90)["events"] if e["payee"] == "Daily"]), 90)
+
+    def test_import_keeps_two_identical_charges_with_their_own_bank_ids(self):
+        # Item 6: two coffees, same day, same amount, different FITIDs.
+        from moneyapp import fileio
+        st = self.st
+        imp = self.acct("Import Checking")
+        rows, _info = fileio.parse_ofx(self.OFX)
+        plan = fileio.plan_import(st, imp, rows)
+        self.assertEqual([p["action"] for p in plan], ["add", "add"])
+        self.assertEqual(fileio.apply_import(st, imp, rows, plan)["added"], 2)
+        # The same file again: both skipped (by their bank ids).
+        plan = fileio.plan_import(st, imp, rows)
+        self.assertEqual([(p["action"], p["why"]) for p in plan], [("skip", "imported before")] * 2)
+        # A look-alike skipped row can still be added by choice.
+        other = self.acct("Other")
+        st.save_transaction({"account_id": other, "date": "2026-11-10", "payee": "Corner Cafe", "amount": "-23.40"})
+        csv_rows = [{"date": "2026-11-10", "amount": -2340, "payee": "Corner Cafe"}]
+        plan = fileio.plan_import(st, other, csv_rows)
+        self.assertEqual(plan[0]["why"], "already in the register")
+        self.assertEqual(fileio.apply_import(st, other, csv_rows, plan, {"0": "add"})["added"], 1)
+
+    def test_reconcile_and_cleared_stop_at_their_date(self):
+        # Items 7 and 8.
+        st = self.st
+        rec = self.acct("Rec Checking", opening="1000")
+        nov = st.save_transaction({"account_id": rec, "date": self.day(-5), "payee": "November Bill", "amount": "-100"})
+        dec = st.save_transaction({"account_id": rec, "date": self.day(20), "payee": "December Bill", "amount": "-50"})
+        st.set_status(dec, "R")
+        st.reconcile(rec, "900.00", self.day(-1), [nov])                  # the later R entry plays no part
+        self.assertEqual(st.q1("SELECT status FROM transactions WHERE id=?", (nov,))["status"], "R")
+        st.reconcile(rec, "850.00", self.day(25), [])                    # the later statement still works
+        chk = self.acct("Checking", opening="10000")
+        x = st.save_transaction({"account_id": chk, "date": self.day(20), "payee": "Bonus", "amount": "5000"})
+        st.set_status(x, "C")
+        a = st.account(chk)
+        self.assertEqual((a["cleared_balance"], a["balance"]), (1000000, 1500000))
+
+    def test_home_net_worth_is_as_of_today(self):
+        # Item 9 (Mike's ruling): Home and Reports agree on the current net worth.
+        st = self.st
+        chk = self.acct("Checking", opening="10000")
+        st.save_transaction({"account_id": chk, "date": self.day(20), "payee": "Bonus", "amount": "5000"})
+        self.assertEqual(st.summary()["net_worth"], 1000000)
+        self.assertEqual(st.net_worth_history(3)[-1]["net_worth"], 1000000)
 
 
 class MigrateTests(unittest.TestCase):

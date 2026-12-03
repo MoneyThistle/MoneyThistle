@@ -276,6 +276,24 @@ def next_occurrence(d, frequency, anchor_day):
     return None  # Only once
 
 
+def prev_occurrence(d, frequency, anchor_day):
+    """The date before d for a bill repeating at this frequency (the one next_occurrence
+    steps on from to reach d; None for a bill that happens only once)."""
+    days = {"Daily": 1, "Weekly": 7, "Every other week": 14, "Every four weeks": 28}.get(frequency)
+    if days:
+        return d - dt.timedelta(days=days)
+    if frequency == "Twice a month":
+        low, high = (anchor_day, anchor_day + 15) if anchor_day <= 15 else (anchor_day - 15, anchor_day)
+        month_len = calendar.monthrange(d.year, d.month)[1]
+        if d.day >= min(high, month_len) and d.day > low:
+            return dt.date(d.year, d.month, min(low, month_len))
+        p = add_months(dt.date(d.year, d.month, 1), -1, 1)
+        return dt.date(p.year, p.month, min(high, calendar.monthrange(p.year, p.month)[1]))
+    months = {"Monthly": 1, "Every other month": 2, "Every three months": 3, "Twice a year": 6,
+              "Yearly": 12, "Every other year": 24}.get(frequency)
+    return add_months(d, -months, anchor_day) if months else None
+
+
 def guess_frequency(dates):
     """How often something repeats, from its dates (ISO, oldest first, one per time it
     happened): the median gap of the last 12 (see MECHANICS.md, "Schedule… from a register
@@ -517,6 +535,20 @@ class Store:
         self.db.execute("CREATE TABLE IF NOT EXISTS bill_history (id INTEGER PRIMARY KEY, "
                         "bill_id INTEGER NOT NULL REFERENCES bills(id) ON DELETE CASCADE, "
                         "date TEXT NOT NULL, amount INTEGER NOT NULL, transaction_id INTEGER)")
+        # Which occurrence each entry was for (its scheduled date, as it was when entered), so
+        # deleting or moving the entry can make that occurrence due again. Every way of entering
+        # one records it before the schedule moves on, so the bill's next date is that occurrence.
+        if "occurrence" not in cols("bill_history"):
+            self.db.execute("ALTER TABLE bill_history ADD COLUMN occurrence TEXT")
+        self.db.execute("CREATE TRIGGER IF NOT EXISTS bill_history_occurrence AFTER INSERT ON bill_history "
+                        "WHEN NEW.occurrence IS NULL BEGIN UPDATE bill_history SET occurrence="
+                        "(SELECT next_date FROM bills WHERE id=NEW.bill_id) WHERE id=NEW.id; END")
+        # Entries deleted before this was kept in step leave rows behind: they go now, and the
+        # occurrence they stood for is due again when nothing was entered after it.
+        orphans = self.q("SELECT h.* FROM bill_history h LEFT JOIN transactions x ON x.id=h.transaction_id "
+                         "WHERE h.transaction_id IS NOT NULL AND x.id IS NULL")
+        if orphans:
+            self._unrecord(orphans)
 
     def close(self):
         with self.lock:
@@ -712,14 +744,19 @@ class Store:
 
     # ----- accounts -----------------------------------------------------
     def accounts(self, include_closed=True):
+        # balance: the register's (every entry, any date). cleared_balance and balance_today
+        # are figures for now: entries dated after today don't count in them yet.
+        t = today().isoformat()
         rows = self.q("SELECT a.*, "
                       "a.opening_balance + COALESCE((SELECT SUM(amount) FROM transactions t "
                       "  WHERE t.account_id=a.id),0) AS balance, "
                       "a.opening_balance + COALESCE((SELECT SUM(amount) FROM transactions t "
-                      "  WHERE t.account_id=a.id AND t.status!=''),0) AS cleared_balance, "
+                      "  WHERE t.account_id=a.id AND t.status!='' AND t.date<=?),0) AS cleared_balance, "
+                      "(CASE WHEN a.opening_date<=? THEN a.opening_balance ELSE 0 END) + COALESCE((SELECT SUM(amount) "
+                      "  FROM transactions t WHERE t.account_id=a.id AND t.date<=?),0) AS balance_today, "
                       "(SELECT COUNT(*) FROM transactions t WHERE t.account_id=a.id) AS tx_count, "
                       "EXISTS(SELECT 1 FROM loans l WHERE l.account_id=a.id) AS has_loan "
-                      "FROM accounts a ORDER BY a.closed, a.favorite DESC, a.name COLLATE NOCASE")
+                      "FROM accounts a ORDER BY a.closed, a.favorite DESC, a.name COLLATE NOCASE", (t, t, t))
         for r in rows:
             r["liability"] = r["type"] in defaults.LIABILITY_TYPES
             try:
@@ -953,8 +990,10 @@ class Store:
         last = (acc["details"] or {}).get("last_statement") if acc["type"] in self.CARD_TYPES else None
         if not last or not last.get("date"):
             return None
-        paid = self.q1("SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? AND date>? "
-                       "AND amount>0 AND (transfer_id IS NOT NULL OR xlink_id IS NOT NULL)", (aid, last["date"]))["s"]
+        # (a payment dated after today hasn't been made yet: it counts once its date comes)
+        paid = self.q1("SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? AND date>? AND date<=? "
+                       "AND amount>0 AND (transfer_id IS NOT NULL OR xlink_id IS NOT NULL)",
+                       (aid, last["date"], today().isoformat()))["s"]
         return {"account_id": aid, "name": acc["name"], "date": last["date"], "balance": last["balance"],
                 "paid_since": paid, "left": max(0, last["balance"] - paid)}
 
@@ -1272,6 +1311,8 @@ class Store:
                 self.db.execute("UPDATE transactions SET transfer_id=NULL WHERE id=?", (tid,))
             if not xfer:
                 self._remember_payee(payee, cat, amount)
+            if old:   # (an entered occurrence follows its entry: amount, date, account)
+                self._sync_history([tid, partner, old["transfer_id"]])
             self.db.commit()
             self.changed()
             # The change history: this entry, and the other side of a transfer.
@@ -1382,6 +1423,8 @@ class Store:
             self.db.execute(f"UPDATE transactions SET date=? WHERE id IN ({','.join('?' * len(ids))})",
                             [new.isoformat()] + ids)
             self.db.execute("UPDATE paystubs SET date=? WHERE group_id=?", (new.isoformat(), gid))
+            self.db.execute(f"UPDATE bill_history SET date=? WHERE transaction_id IN ({','.join('?' * len(ids))})",
+                            [new.isoformat()] + ids)   # (the schedule's record moves with it)
             self.db.commit()
             self.changed()
         return {"date": new.isoformat(), "next_date": moved_next}
@@ -1394,13 +1437,77 @@ class Store:
             self.db.execute("DELETE FROM paystubs WHERE group_id=?", (gid,))   # a paystub's record goes too
             self.db.commit()
 
-    def delete_transaction(self, tid):
+    # ----- what scheduled items remember of their entries ------------------------------
+    # bill_history is what Bills & Deposits, the budget and the averages read as "entered":
+    # it follows the register. An entry deleted, or moved off the item's account, is no longer
+    # an entered occurrence (and that occurrence is due again); one edited or moved to another
+    # day keeps its row with the entry's date and amount.
+    def _sync_history(self, tids):
+        tids = [t for t in tids if t]
+        if not tids:
+            return
+        marks = ",".join("?" * len(tids))
+        gone = []
+        for h in self.q(f"SELECT h.*, b.account_id AS bill_account FROM bill_history h JOIN bills b ON b.id=h.bill_id "
+                        f"WHERE h.transaction_id IN ({marks})", tids):
+            x = self.q1("SELECT account_id, date, amount, group_id FROM transactions WHERE id=?", (h["transaction_id"],))
+            if not x or (not x["group_id"] and x["account_id"] != h["bill_account"]):
+                gone.append(h)
+            elif x["group_id"]:   # (a paystub keeps its own figure: what reached the account)
+                self.db.execute("UPDATE bill_history SET date=? WHERE id=?", (x["date"], h["id"]))
+            else:
+                self.db.execute("UPDATE bill_history SET date=?, amount=? WHERE id=?", (x["date"], abs(x["amount"]), h["id"]))
+        if gone:
+            self._unrecord(gone)
+
+    def _unrecord(self, rows):
+        """These history rows' entries are gone: drop the rows, and step each item back to the
+        occurrence they stood for when nothing was entered for it since."""
+        self.db.execute(f"DELETE FROM bill_history WHERE id IN ({','.join('?' * len(rows))})", [r["id"] for r in rows])
+        by_bill = {}
+        for r in rows:
+            by_bill.setdefault(r["bill_id"], []).append(r)
+        for bid, removed in by_bill.items():
+            b = self.q1("SELECT * FROM bills WHERE id=?", (bid,))
+            if not b or b.get("split_of"):
+                continue   # (a deposit's other accounts move with the main one)
+            live = self.q("SELECT h.date, h.occurrence FROM bill_history h JOIN transactions x ON x.id=h.transaction_id "
+                          "WHERE h.bill_id=?", (bid,))
+            nd = dt.date.fromisoformat(b["next_date"])
+            if next_occurrence(nd, b["frequency"], b["anchor_day"]) is None:
+                # Only once: entering it ended it; with its entry gone it's due again.
+                if not b["active"] and not live:
+                    self.db.execute("UPDATE bills SET active=1 WHERE id=? OR split_of=?", (bid, bid))
+                continue
+            if not b["active"]:
+                continue
+            prev = prev_occurrence(nd, b["frequency"], b["anchor_day"])
+            if not prev:
+                continue
+            p = prev.isoformat()
+            occs = [r["occurrence"] for r in removed if r.get("occurrence")]
+            if occs:
+                back = p in occs and not any(r["occurrence"] == p for r in live)
+            else:
+                # (rows from before occurrences were kept: the entry dated nearest that occurrence,
+                # with nothing entered for it or after it)
+                latest = dt.date.fromisoformat(max(r["date"] for r in removed))
+                back = abs((latest - prev).days) <= (nd - prev).days and \
+                    all((r["occurrence"] or r["date"]) < p and r["date"] < latest.isoformat() for r in live)
+            if back:
+                self.db.execute("UPDATE bills SET next_date=? WHERE id=? OR split_of=?", (p, bid, bid))
+
+    def delete_transaction(self, tid, keep_history=False):
+        """Delete an entry (and the other side of a transfer). `keep_history`: for an entry about
+        to be replaced (a paystub edited), whose schedule history moves to the new one."""
         with self.lock:
             r = self._snap("transactions", tid)
             p = self._snap("transactions", r["transfer_id"]) if r and r["transfer_id"] else None
             if r and r["transfer_id"]:
                 self.db.execute("DELETE FROM transactions WHERE id=?", (r["transfer_id"],))
             self.db.execute("DELETE FROM transactions WHERE id=?", (tid,))
+            if not keep_history:
+                self._sync_history([tid, (p or {}).get("id")])
             self.db.commit()
             self.changed()
         self._log_row("transaction", tid, r, None)
@@ -1427,15 +1534,18 @@ class Store:
         acc = self.account(aid)
         target = to_cents(statement_balance, "statement balance")
         ids = [int(i) for i in ids or []]
+        sdate = parse_date(statement_date or today().isoformat()).isoformat()
         with self.lock:
+            # Only what's dated on or before the statement's date belongs to it (an entry already
+            # reconciled for a later statement plays no part).
             base = acc["opening_balance"] + (self.q1(
-                "SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? AND status='R'",
-                (aid,))["s"])
+                "SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? AND status='R' AND date<=?",
+                (aid, sdate))["s"])
             chosen = 0
             if ids:
                 marks = ",".join("?" * len(ids))
                 chosen = self.q1(f"SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? "
-                                 f"AND status!='R' AND id IN ({marks})", [aid] + ids)["s"]
+                                 f"AND status!='R' AND date<=? AND id IN ({marks})", [aid, sdate] + ids)["s"]
             diff = target - (base + chosen)
             if diff != 0:
                 raise ApiError(f"The statement is off by {diff / 100:.2f}. Check the marked transactions.")
@@ -1443,7 +1553,7 @@ class Store:
                 self.db.execute(f"UPDATE transactions SET status='R' WHERE account_id=? AND id IN ({marks})",
                                 [aid] + ids)
             self.db.execute("UPDATE accounts SET reconciled_balance=?, reconciled_date=? WHERE id=?",
-                            (target, parse_date(statement_date or today().isoformat()).isoformat(), aid))
+                            (target, sdate, aid))
             self.db.commit()
             self.changed()
         return {"reconciled": len(ids)}
@@ -1534,6 +1644,15 @@ class Store:
                       "LEFT JOIN accounts la ON la.id=b.loan_account_id "
                       "LEFT JOIN categories c ON c.id=b.category_id LEFT JOIN categories p ON p.id=c.parent_id "
                       "WHERE b.active=1 ORDER BY b.next_date, b.payee")
+        # A loan that's paid off has no more payments to make: its payment isn't scheduled (and
+        # comes back if its last payment is deleted).
+        loans_here = {r["loan_account_id"] for r in rows if r["kind"] == "loan" and r.get("loan_account_id")}
+        if loans_here:
+            paid_off = {a["id"] for a in self.q(
+                f"SELECT a.id, a.opening_balance + COALESCE((SELECT SUM(amount) FROM transactions t "
+                f"WHERE t.account_id=a.id),0) AS bal FROM accounts a WHERE a.id IN ({','.join('?' * len(loans_here))})",
+                list(loans_here)) if a["bal"] >= 0}
+            rows = [r for r in rows if not (r["kind"] == "loan" and r.get("loan_account_id") in paid_off)]
         t = today().isoformat()
         # Card payments kept by the card's details: "pay the full balance" expects what
         # the card owes now; each links to where the card can be paid online.
@@ -1878,8 +1997,10 @@ class Store:
         out = []
         for b in self.bills():
             d = dt.date.fromisoformat(b["next_date"])
+            # (every occurrence up to the window's end, even a daily item's: only a guard)
+            cap = max(0, (end - d).days) + 2
             n = 0
-            while d and d <= end and n < 40:
+            while d and d <= end and n < cap:
                 # Overdue is about this date, not the bill as a whole.
                 out.append({**b, "date": d.isoformat(), "first": n == 0, "overdue": d < today()})
                 d = next_occurrence(d, b["frequency"], b["anchor_day"])
@@ -2644,7 +2765,8 @@ class Store:
         accs = self.accounts(include_closed=False)
         t = today()
         mstart = t.replace(day=1).isoformat()
-        tot = self.totals(accs)
+        # Net worth now (Mike's ruling): each account as of today, as Reports' net worth has it.
+        tot = self.totals([dict(a, balance=a["balance_today"]) for a in accs])
         return {
             "today": t.isoformat(),
             "accounts": accs,
