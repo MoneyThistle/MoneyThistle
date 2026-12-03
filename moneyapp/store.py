@@ -1634,7 +1634,9 @@ class Store:
         card is kept, its closing day, what it owes now and its last statement."""
         cd = card["details"] or {}
         return {"card_mode": cd.get("card_mode") or ("purchases" if cd.get("track_purchases") else "statement"),
-                "statement_day": cd.get("statement_day"), "card_owed": max(0, -card["balance"]),
+                "statement_day": cd.get("statement_day"),
+                # (owed today: a payment dated ahead isn't made yet)
+                "card_owed": max(0, -card.get("balance_today", card["balance"])),
                 "last_statement": cd.get("last_statement")}
 
     def bills(self):
@@ -1702,7 +1704,9 @@ class Store:
                                   "ORDER BY date DESC, id DESC LIMIT ?", (r["id"], max(1, r["average_count"])))
             r["amount"] = self.expected_amount(r, r["history"])
             if card and r.get("pay_full"):
-                r["amount"] = max(0, -card["balance"])   # what the card owes now
+                # What the card owes now: as of today, so a payment dated ahead (already in the
+                # register) counts once its date comes, not before.
+                r["amount"] = max(0, -card["balance_today"])
         # A deposit into more than one account: the main one lists the others ("splits") and
         # their total with it. The others stay in the list (forecasts and budgets count them);
         # lists people read leave them out (split_of).

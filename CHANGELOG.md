@@ -13,14 +13,16 @@ From Nova's overnight audit of 1.0.15 and Mike's field report:
   date updates them; moving a paycheck with its paystub to another month moves it in the budget
   too. Entries deleted on earlier versions are cleaned up the same way when MoneyThistle starts.
 - **A paid-off loan** no longer shows payments due, in Bills & Deposits or in the forecast.
-- **Card statements:** a payment dated after today no longer counts as paid until its date.
+- **Card statements:** a payment dated after today no longer counts as paid until its date, in
+  what's left to pay and in the card's scheduled payment (pay the full balance) alike.
 - **Looking ahead** counts every occurrence of a frequent item (a weekly bill over a year, a
   daily one over 90 days); it used to stop at 40.
 - **Import:** two identical charges on the same day with their own bank ids (two coffees) both
   come in; and a row that looks like one already in the register can be added anyway.
 - **Balance account** counts only entries dated on or before the statement date, so a later
   entry already marked reconciled no longer blocks it.
-- **Cleared** and **Home's net worth** count entries up to today (Home now matches Reports).
+- **Cleared** and **Home's net worth** count entries up to today (Home now matches Reports). On
+  Home it reads **Net worth (Today)**; the account list above it keeps the registers' balances.
 - **Receipts:** a file that can't be attached (not a photo or PDF, or over 20 MB) is turned away
   with a message as soon as it's picked, instead of being promised and then lost.
 

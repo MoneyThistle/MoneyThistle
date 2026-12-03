@@ -3537,6 +3537,28 @@ class OvernightFixTests(unittest.TestCase):
                              "transfer_account_id": card})
         self.assertEqual(st.statement_due(card)["left"], 35000)   # paid today: counts now
 
+    def test_card_payment_bill_ignores_future_payments(self):
+        # Item 4, the bill half: the card's scheduled payment (pay the full balance) expects
+        # what's owed today; a payment dated ahead counts once its date comes.
+        st = self.st
+        chk = self.acct("Checking", opening="2000")
+        card = st.save_account({"name": "Due Card", "type": "Credit Card", "opening_balance": "0",
+                                "opening_date": self.day(-60),
+                                "details": {"statement_day": 19, "card_mode": "statement", "auto_pay": True,
+                                            "pay_mode": "full", "pay_from_account_id": chk,
+                                            "due_day": (self.t + dt.timedelta(days=3)).day}})
+        st.save_transaction({"account_id": card, "date": self.day(-20), "payee": "Store", "amount": "-450"})
+        st.enter_statement(card, self.day(-10), "450")
+        pay_bill = lambda: next(b for b in st.bills() if b.get("card_account_id") == card)
+        self.assertEqual((pay_bill()["amount"], pay_bill()["card_owed"]), (45000, 45000))
+        st.save_transaction({"account_id": chk, "date": self.day(20), "payee": "Due Card payment", "amount": "-450",
+                             "transfer_account_id": card})
+        self.assertEqual((pay_bill()["amount"], pay_bill()["card_owed"]), (45000, 45000))
+        self.assertEqual((st.statement_due(card)["paid_since"], st.statement_due(card)["left"]), (0, 45000))
+        st.save_transaction({"account_id": chk, "date": self.day(0), "payee": "Due Card payment", "amount": "-100",
+                             "transfer_account_id": card})
+        self.assertEqual((pay_bill()["amount"], st.statement_due(card)["left"]), (35000, 35000))
+
     def test_forecast_counts_every_occurrence(self):
         # Item 5: no 40-occurrence cut-off.
         st = self.st
@@ -3595,6 +3617,13 @@ class OvernightFixTests(unittest.TestCase):
         st.save_transaction({"account_id": chk, "date": self.day(20), "payee": "Bonus", "amount": "5000"})
         self.assertEqual(st.summary()["net_worth"], 1000000)
         self.assertEqual(st.net_worth_history(3)[-1]["net_worth"], 1000000)
+        # ...and Home says so (Mike, 2026-12-03); its account list keeps the registers' balances.
+        self.assertEqual(st.account(chk)["balance"], 1500000)
+        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
+        with open(os.path.join(static, "app.js"), encoding="utf-8") as f:
+            js = f.read()
+        self.assertEqual(js.count("<span>Net worth (Today)</span>"), 2)
+        self.assertNotIn("<span>Net worth</span>", js)
 
 
 class MigrateTests(unittest.TestCase):

@@ -120,17 +120,19 @@ function sumByCur(list) {
   return codes.map(c => fmt(by[c], false, c)).join(" · ");
 }
 // Net worth: in the main currency; with other currencies, each one's own total too, and the
-// combined figure marked approximate (rough rates) or saying which have no rate yet.
+// combined figure marked approximate (rough rates) or saying which have no rate yet. It's as of
+// today (entries dated later don't count yet), so it says so; the account list above it keeps
+// the registers' balances (Mike's ruling).
 function netWorthHtml(d) {
   const m = d.money;
-  const plain = `<div class="networth"><span>Net worth</span><span class="num">${fmt(d.net_worth)}</span></div>
+  const plain = `<div class="networth"><span>Net worth (Today)</span><span class="num">${fmt(d.net_worth)}</span></div>
       <div class="small muted" style="margin-top:4px;display:flex;justify-content:space-between"><span>Assets ${fmt(d.assets, true)}</span><span>Debts ${fmt(-d.debts, true)}</span></div>`;
   if (!m || m.currencies.length < 2) return plain;
   const rows = m.currencies.map(c => `<div class="acctrow small"><span>${esc(curName(c.currency))}</span><span class="num">${fmt(c.net_worth, false, c.currency)}</span></div>`).join("");
   const note = m.left_out.length
     ? `<a href="#/settings/look" class="small">${esc(tr("Not counted (no rough rate yet):"))} ${m.left_out.map(esc).join(", ")}</a>`
     : `<span class="small muted">${esc(tr("Approximate: other currencies at your rough rates"))}</span>`;
-  return `<div class="networth"><span>Net worth${m.approximate ? " ≈" : ""}</span><span class="num">${fmt(d.net_worth)}</span></div>
+  return `<div class="networth"><span><span>Net worth (Today)</span>${m.approximate ? " ≈" : ""}</span><span class="num">${fmt(d.net_worth)}</span></div>
       <div style="margin-top:4px">${note}</div>
       <div class="small muted" style="margin-top:4px;display:flex;justify-content:space-between"><span>Assets ${fmt(d.assets, true)}</span><span>Debts ${fmt(-d.debts, true)}</span></div>
       <details class="cur-split" open style="margin-top:6px"><summary class="small">${esc(tr("By currency"))}</summary>${rows}</details>`;

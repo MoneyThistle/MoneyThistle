@@ -1052,6 +1052,7 @@ I18N.add("es", {
 "Natural Gas/Oil": "Gas natural/Combustible",
 "Net Pay": "Sueldo neto",
 "Net worth": "Patrimonio neto",
+"Net worth (Today)": "Patrimonio neto (hoy)",
 "Net worth over time": "Patrimonio neto en el tiempo",
 "Net worth over time:": "Patrimonio neto en el tiempo:",
 "Net worth ≈": "Patrimonio neto ≈",

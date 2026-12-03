@@ -1052,6 +1052,7 @@ I18N.add("fr", {
 "Natural Gas/Oil": "Gaz naturel/Mazout",
 "Net Pay": "Salaire net",
 "Net worth": "Valeur nette",
+"Net worth (Today)": "Valeur nette (aujourd'hui)",
 "Net worth over time": "Valeur nette dans le temps",
 "Net worth over time:": "Valeur nette dans le temps :",
 "Net worth ≈": "Valeur nette ≈",

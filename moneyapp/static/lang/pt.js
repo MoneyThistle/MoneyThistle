@@ -1052,6 +1052,7 @@ I18N.add("pt", {
 "Natural Gas/Oil": "Gás natural/Óleo",
 "Net Pay": "Salário líquido",
 "Net worth": "Patrimônio líquido",
+"Net worth (Today)": "Patrimônio líquido (hoje)",
 "Net worth over time": "Patrimônio líquido ao longo do tempo",
 "Net worth over time:": "Patrimônio líquido ao longo do tempo:",
 "Net worth ≈": "Patrimônio líquido ≈",
