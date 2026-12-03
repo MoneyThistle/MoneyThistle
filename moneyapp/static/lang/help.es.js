@@ -72,11 +72,12 @@ I18N.helpText({
         <li><b>Un pago dividido</b> (capital e intereses de un préstamo, una división) se muestra en la línea de abajo como cualquier movimiento; <b>Abrir el pago</b> muestra sus partes y su fecha.</li>
       </ul>` },
     balances: { title: "Saldo y saldo compensado", body: `
-      <p>Cada cuenta muestra dos totales lado a lado.</p>
+      <p>Una cuenta tiene tres montos.</p>
       <ul>
-        <li>El <b>saldo</b> cuenta todo lo anotado en el registro: cada movimiento, compensado o no, incluso los fechados después de hoy.</li>
-        <li>El <b>saldo compensado</b> cuenta solo los movimientos marcados como compensados (C) o conciliados (R): lo que el banco ya vio. Es el que se compara con el saldo del banco.</li>
-        <li><b>Por qué difieren:</b> cheques aún no cobrados, cargos de tarjeta pendientes, depósitos aún no acreditados y movimientos con fecha futura cuentan en el saldo, pero no en el compensado.</li>
+        <li><b>Saldo compensado</b>: los movimientos marcados como compensados (C) o conciliados (R), con fecha de hoy o antes: lo que el banco ya contó. Es el que se compara con el saldo del banco. Aparece en el registro y en la página Cuentas.</li>
+        <li><b>Saldo actual</b>: todo lo que tiene fecha de hoy o antes, compensado o no. Toda lista de cuentas lo muestra (el Inicio, la página Cuentas, la lista junto a cada registro), y el patrimonio neto y Lo que viene parten de él. Por eso el Inicio dice <i>Al día de hoy</i>.</li>
+        <li><b>Saldo del registro</b>: cada movimiento del registro, incluso los fechados después de hoy (una factura anotada por adelantado, por ejemplo). Aparece arriba del registro (como <i>Saldo</i>) y en la página Cuentas.</li>
+        <li><b>Por qué difieren:</b> cheques aún no cobrados, cargos de tarjeta pendientes y depósitos aún no acreditados cuentan en el saldo actual, pero no en el compensado; los movimientos fechados después de hoy cuentan solo en el saldo del registro.</li>
         <li><b>Cuándo revisar:</b> una diferencia que va y viene es normal. Una que no deja de crecer, o movimientos de hace semanas aún sin compensar, suele indicar algo que nunca llegó al banco o que se anotó dos veces.
           <b>Conciliar la cuenta</b> recorre un estado de cuenta y marca lo que coincide. Una cuenta nunca conciliada muestra una gran diferencia solo porque aún no hay nada marcado.</li>
       </ul>` },

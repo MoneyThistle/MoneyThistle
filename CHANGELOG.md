@@ -3,6 +3,18 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.17 (not released yet)
+
+- **Account lists show balances as of today.** A bill entered ahead in a register (dated after
+  today) no longer pulls the account's figure down in the lists before its date: Home, the
+  Accounts page and the list beside each register show the **Current Balance** (entries dated today
+  or earlier), so Home's accounts now add up to its net worth. Home says **As of today** once under
+  its title, and the net worth line is plain **Net worth** again.
+- **The Accounts table** shows Cleared, **Current Balance** and **Register Balance** (every entry,
+  including those dated ahead; the old Balance), with a total for each. The Current Balance total
+  is Home's net worth. Each register still shows its full balance at the top.
+- **Help** (Balance and Cleared) explains the three figures and where each one appears.
+
 ## 1.0.16 (2026-12-03)
 
 From Nova's overnight audit of 1.0.15 and Mike's field report:

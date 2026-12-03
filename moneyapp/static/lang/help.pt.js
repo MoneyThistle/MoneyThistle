@@ -71,11 +71,12 @@ I18N.helpText({
         <li><b>Um pagamento dividido</b> (principal e juros de um empréstimo, uma divisão) aparece na linha de baixo como qualquer lançamento; <b>Abrir o pagamento</b> mostra as partes e a data.</li>
       </ul>` },
     balances: { title: "Saldo e saldo compensado", body: `
-      <p>Cada conta mostra dois totais lado a lado.</p>
+      <p>Uma conta tem três valores.</p>
       <ul>
-        <li>O <b>saldo</b> conta tudo o que está no extrato: cada lançamento, compensado ou não, inclusive os com data depois de hoje.</li>
-        <li>O <b>saldo compensado</b> conta só os lançamentos marcados como compensados (C) ou conciliados (R): o que o banco já viu. É ele que se compara com o saldo do banco.</li>
-        <li><b>Por que diferem:</b> cheques ainda não descontados, compras no cartão pendentes, depósitos ainda não lançados e lançamentos com data futura contam no saldo, mas não no compensado.</li>
+        <li><b>Saldo compensado</b>: os lançamentos marcados como compensados (C) ou conciliados (R), com data de hoje ou antes: o que o banco já contou. É ele que se compara com o saldo do banco. Aparece no extrato e na página Contas.</li>
+        <li><b>Saldo atual</b>: tudo com data de hoje ou antes, compensado ou não. Toda lista de contas mostra ele (o Início, a página Contas, a lista ao lado de cada extrato), e o patrimônio líquido e a Previsão partem dele. Por isso o Início diz <i>Na data de hoje</i>.</li>
+        <li><b>Saldo do extrato</b>: cada lançamento do extrato, inclusive os com data depois de hoje (uma conta lançada com antecedência, por exemplo). Aparece no alto do extrato (como <i>Saldo</i>) e na página Contas.</li>
+        <li><b>Por que diferem:</b> cheques ainda não descontados, compras no cartão pendentes e depósitos ainda não lançados contam no saldo atual, mas não no compensado; os lançamentos com data depois de hoje contam só no saldo do extrato.</li>
         <li><b>Quando olhar com atenção:</b> uma diferença que vai e volta é normal. Uma que só cresce, ou lançamentos de semanas atrás ainda não compensados, costuma indicar algo que nunca chegou ao banco ou foi lançado duas vezes.
           <b>Conciliar a conta</b> percorre um extrato e marca o que confere. Uma conta nunca conciliada mostra uma diferença grande só porque nada foi marcado ainda.</li>
       </ul>` },

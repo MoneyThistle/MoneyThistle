@@ -3617,13 +3617,42 @@ class OvernightFixTests(unittest.TestCase):
         st.save_transaction({"account_id": chk, "date": self.day(20), "payee": "Bonus", "amount": "5000"})
         self.assertEqual(st.summary()["net_worth"], 1000000)
         self.assertEqual(st.net_worth_history(3)[-1]["net_worth"], 1000000)
-        # ...and Home says so (Mike, 2026-12-03); its account list keeps the registers' balances.
         self.assertEqual(st.account(chk)["balance"], 1500000)
+
+    def test_lists_show_now_registers_show_everything(self):
+        # Mike's ruling (2026-12-03, after 1.0.16): account lists show the balance as of today;
+        # the register (and the Accounts table's Register Balance) every entry. The fixture:
+        # $2,000 opening on Nov 1, +$500 cleared Nov 20, -$100 Nov 28, -$1,800 dated ahead.
+        from unittest import mock
+        import moneyapp.store as store_mod
+        st = self.st
+        with mock.patch.object(store_mod, "today", lambda: dt.date(2026, 12, 3)):
+            chk = st.save_account({"name": "Checking", "type": "Checking", "opening_balance": "2000",
+                                   "opening_date": "2026-11-01"})
+            dep = st.save_transaction({"account_id": chk, "date": "2026-11-20", "payee": "Deposit", "amount": "500"})
+            st.set_status(dep, "C")
+            st.save_transaction({"account_id": chk, "date": "2026-11-28", "payee": "Store", "amount": "-100"})
+            st.save_transaction({"account_id": chk, "date": "2026-12-20", "payee": "Mortgage", "amount": "-1800"})
+            a = st.account(chk)
+            self.assertEqual((a["balance_today"], a["balance"], a["cleared_balance"]), (240000, 60000, 250000))
+            s = st.summary()
+            self.assertEqual(s["net_worth"], 240000)
+            self.assertEqual(sum(x["balance_today"] for x in s["accounts"]), s["net_worth"])   # rows foot to it
+        # The screens: lists render balance_today; Home says "As of today" once; the net worth
+        # label is plain again; the Accounts table has Current and Register Balance and totals.
         static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
         with open(os.path.join(static, "app.js"), encoding="utf-8") as f:
             js = f.read()
-        self.assertEqual(js.count("<span>Net worth (Today)</span>"), 2)
-        self.assertNotIn("<span>Net worth</span>", js)
+        self.assertEqual(js.count("<span>Net worth</span>"), 2)
+        self.assertNotIn("Net worth (Today)", js)
+        self.assertIn("As of today, ${niceDate(d.today || todayISO())}", js)
+        self.assertIn('<th class="num">Current Balance</th><th class="num">Register Balance ${BAL_HELP}</th>', js)
+        self.assertIn("homeTotal(open, nowBal)", js)
+        for row in ("${fmt(nowBal(a), false, a)}</span></a>",):          # Home, accountsList, shared, other envs
+            self.assertGreaterEqual(js.count(row), 4)
+        self.assertIn("H.hide_zero ? list.filter(a => nowBal(a) !== 0)", js)
+        # The register keeps the all-dates figure.
+        self.assertIn('<span>Balance <b>${fmt(acc.balance, false, acc)}</b></span>', js)
 
 
 class MigrateTests(unittest.TestCase):

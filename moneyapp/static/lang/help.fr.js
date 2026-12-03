@@ -73,11 +73,12 @@ I18N.helpText({
         <li><b>Un paiement réparti</b> (capital et intérêts d'un prêt, une répartition) s'affiche dans la ligne du bas comme toute opération; <b>Ouvrir le paiement</b> montre ses parties et sa date.</li>
       </ul>` },
     balances: { title: "Solde et solde compensé", body: `
-      <p>Chaque compte affiche deux totaux côte à côte.</p>
+      <p>Un compte a trois montants.</p>
       <ul>
-        <li>Le <b>solde</b> compte tout ce qui est inscrit au registre : chaque opération, compensée ou non, y compris celles datées après aujourd'hui.</li>
-        <li>Le <b>solde compensé</b> ne compte que les opérations marquées compensées (C) ou rapprochées (R) : ce que la banque a déjà vu. C'est celui à comparer au solde de la banque.</li>
-        <li><b>Pourquoi ils diffèrent :</b> les chèques pas encore encaissés, les achats par carte en attente, les dépôts pas encore inscrits et les opérations datées dans le futur comptent dans le solde, pas dans le solde compensé.</li>
+        <li><b>Solde compensé</b> : les opérations marquées compensées (C) ou rapprochées (R), datées d'aujourd'hui ou avant : ce que la banque a déjà compté. C'est celui à comparer au solde de la banque. Il paraît dans le registre et sur la page Comptes.</li>
+        <li><b>Solde actuel</b> : tout ce qui est daté d'aujourd'hui ou avant, compensé ou non. Chaque liste de comptes le montre (l'accueil, la page Comptes, la liste à côté de chaque registre), et la valeur nette et les prévisions partent de lui. C'est pourquoi l'accueil indique <i>Au jour d'aujourd'hui</i>.</li>
+        <li><b>Solde du registre</b> : chaque opération du registre, y compris celles datées après aujourd'hui (une facture inscrite d'avance, par exemple). Il paraît en haut du registre (comme <i>Solde</i>) et sur la page Comptes.</li>
+        <li><b>Pourquoi ils diffèrent :</b> les chèques pas encore encaissés, les achats par carte en attente et les dépôts pas encore inscrits comptent dans le solde actuel mais pas dans le solde compensé; les opérations datées après aujourd'hui ne comptent que dans le solde du registre.</li>
         <li><b>Quand y regarder de plus près :</b> un écart qui va et vient est normal. Un écart qui grandit sans cesse, ou des opérations vieilles de plusieurs semaines toujours pas compensées, signale souvent quelque chose qui n'est jamais arrivé à la banque ou qui a été inscrit deux fois.
           <b>Concilier le compte</b> parcourt un relevé et marque ce qui concorde. Un compte jamais rapproché montre un grand écart simplement parce que rien n'est encore marqué.</li>
       </ul>` },

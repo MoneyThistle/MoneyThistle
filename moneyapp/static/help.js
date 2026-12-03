@@ -73,11 +73,12 @@ const HELP = {
         <li><b>A split payment</b> (a loan payment's principal and interest, a split) shows in the line at the bottom like any entry; <b>Open payment</b> shows its parts and date.</li>
       </ul>` },
     { id: "balances", title: "Balance and Cleared", tab: "accounts", body: `
-      <p>Each account shows two totals side by side.</p>
+      <p>An account has three figures.</p>
       <ul>
-        <li><b>Balance</b> is everything entered in the register: every entry, cleared or not, including entries dated after today.</li>
-        <li><b>Cleared</b> counts only the entries marked cleared (C) or reconciled (R): what the bank has already seen. It's the one to compare with the bank's own balance.</li>
-        <li><b>Why they differ:</b> checks not cashed yet, card charges still pending, deposits not posted yet and entries dated in the future count in Balance but not in Cleared.</li>
+        <li><b>Cleared</b>: the entries marked cleared (C) or reconciled (R), dated today or earlier: what the bank has already counted. It's the one to compare with the bank's own balance. It's shown in the register and on the Accounts page.</li>
+        <li><b>Current Balance</b>: everything dated today or earlier, cleared or not. Every list of accounts shows it (Home, the Accounts page, the list beside each register), and net worth and Looking ahead start from it. That's why Home says <i>As of today</i>.</li>
+        <li><b>Register Balance</b>: every entry in the register, including those dated after today (a bill entered ahead, say). It's shown at the top of the register (as <i>Balance</i>) and on the Accounts page.</li>
+        <li><b>Why they differ:</b> checks not cashed yet, card charges still pending and deposits not posted yet count in the Current Balance but not in Cleared; entries dated after today count only in the Register Balance.</li>
         <li><b>When to look closer:</b> a gap that comes and goes is normal. A gap that keeps growing, or entries weeks old still not cleared, usually means something that never reached the bank or was entered twice.
           <b>Balance account</b> walks through a statement and marks what matches. An account that has never been balanced shows a big gap simply because nothing is marked yet.</li>
       </ul>` },

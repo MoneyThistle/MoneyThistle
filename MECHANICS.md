@@ -137,6 +137,12 @@ split) are used when there are at least two. Worked out by the server (`store.gu
 - Figures for now count entries dated today or earlier: Cleared, Home's net worth (the same as
   Reports' current month), what's left to pay on a card statement (a payment dated ahead counts
   once its date comes). Balance is the register's: every entry, any date.
+- Lists show now, registers show everything (Mike's ruling): every list of accounts (Home, the
+  Accounts page, the list beside each register, shared and other-environment accounts) shows the
+  Current Balance (entries dated today or earlier), so Home's rows add up to its net worth (Home
+  says "As of today" once). The register's header and running balance, and the Accounts table's
+  Register Balance column, keep every entry. The Accounts table's totals count open accounts in
+  the main currency like net worth (≈ when rough rates were used).
 - Reconciling a statement counts only entries dated on or before the statement's date.
 - What a scheduled item remembers as entered (its history: Bills & Deposits, the budget, averages)
   follows the register: an entry deleted, or moved to another account, is no longer entered (and

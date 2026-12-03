@@ -111,28 +111,43 @@ function askReceived(from, to, cents) {
     Promise.resolve(p).then(() => { if (!answered) resolve(null); });
   });
 }
+// Lists show now, registers show everything (Mike's ruling): an account in a list shows its
+// balance as of today (entries dated later, a bill entered ahead, don't count yet); its register
+// keeps every entry, any date.
+const nowBal = a => (a.balance_today != null ? a.balance_today : a.balance) || 0;
+// Accounts' total in the main currency, the way net worth counts it (Store.totals): other
+// currencies at their rough rate (then marked ≈), left out without one.
+function homeTotal(list, get) {
+  let sum = 0, approx = false;
+  for (const a of list) {
+    const c = a.currency || homeCur(), v = get(a) || 0;
+    if (c === homeCur()) { sum += v; continue; }
+    const r = parseFloat(((S.money && S.money.rates) || {})[c] || "0");
+    if (r) { sum += Math.round(v * r); approx = true; }
+  }
+  return `${approx ? "≈ " : ""}${fmt(sum)}`;
+}
 // A list of accounts' total, one amount per currency ("$1,200.00 · R$ 3.400,00").
 function sumByCur(list) {
   const by = {};
-  for (const a of list) { const c = a.currency || homeCur(); by[c] = (by[c] || 0) + (a.balance || 0); }
+  for (const a of list) { const c = a.currency || homeCur(); by[c] = (by[c] || 0) + nowBal(a); }
   const codes = Object.keys(by).sort((x, y) => (x !== homeCur()) - (y !== homeCur()) || x.localeCompare(y));
   if (!codes.length) return fmt(0);
   return codes.map(c => fmt(by[c], false, c)).join(" · ");
 }
 // Net worth: in the main currency; with other currencies, each one's own total too, and the
-// combined figure marked approximate (rough rates) or saying which have no rate yet. It's as of
-// today (entries dated later don't count yet), so it says so; the account list above it keeps
-// the registers' balances (Mike's ruling).
+// combined figure marked approximate (rough rates) or saying which have no rate yet. Like the
+// account list above it, it's as of today (Home says so once, under its title).
 function netWorthHtml(d) {
   const m = d.money;
-  const plain = `<div class="networth"><span>Net worth (Today)</span><span class="num">${fmt(d.net_worth)}</span></div>
+  const plain = `<div class="networth"><span>Net worth</span><span class="num">${fmt(d.net_worth)}</span></div>
       <div class="small muted" style="margin-top:4px;display:flex;justify-content:space-between"><span>Assets ${fmt(d.assets, true)}</span><span>Debts ${fmt(-d.debts, true)}</span></div>`;
   if (!m || m.currencies.length < 2) return plain;
   const rows = m.currencies.map(c => `<div class="acctrow small"><span>${esc(curName(c.currency))}</span><span class="num">${fmt(c.net_worth, false, c.currency)}</span></div>`).join("");
   const note = m.left_out.length
     ? `<a href="#/settings/look" class="small">${esc(tr("Not counted (no rough rate yet):"))} ${m.left_out.map(esc).join(", ")}</a>`
     : `<span class="small muted">${esc(tr("Approximate: other currencies at your rough rates"))}</span>`;
-  return `<div class="networth"><span><span>Net worth (Today)</span>${m.approximate ? " ≈" : ""}</span><span class="num">${fmt(d.net_worth)}</span></div>
+  return `<div class="networth"><span><span>Net worth</span>${m.approximate ? " ≈" : ""}</span><span class="num">${fmt(d.net_worth)}</span></div>
       <div style="margin-top:4px">${note}</div>
       <div class="small muted" style="margin-top:4px;display:flex;justify-content:space-between"><span>Assets ${fmt(d.assets, true)}</span><span>Debts ${fmt(-d.debts, true)}</span></div>
       <details class="cur-split" open style="margin-top:6px"><summary class="small">${esc(tr("By currency"))}</summary>${rows}</details>`;
@@ -1133,15 +1148,15 @@ async function renderHome() {
       const byEnv = envIds.length > 1 ? envIds.map(e => [d.accounts.find(a => a.env_id === e).env_name, d.accounts.filter(a => a.env_id === e)])
         : [["", d.accounts]];
       const block = accs => groupAccounts(accs)
-        .map(([name, list]) => [name, list, H.hide_zero ? list.filter(a => a.balance !== 0) : list])
+        .map(([name, list]) => [name, list, H.hide_zero ? list.filter(a => nowBal(a) !== 0) : list])
         .filter(([, , vis]) => vis.length)
         .map(([name, list, vis]) => `<div class="acctgroup"><div class="gname">${esc(name)}</div>
-        ${vis.map(a => `<a class="acctrow" href="#/accounts/${a.id}"${a.env_id && a.env_id !== S.env ? ` data-goenv="${a.env_id}" data-goacct="${a.id}"` : ""}><span>${esc(a.name)}</span><span class="num">${fmt(a.balance, false, a)}</span></a>`).join("")}
+        ${vis.map(a => `<a class="acctrow" href="#/accounts/${a.id}"${a.env_id && a.env_id !== S.env ? ` data-goenv="${a.env_id}" data-goacct="${a.id}"` : ""}><span>${esc(a.name)}</span><span class="num">${fmt(nowBal(a), false, a)}</span></a>`).join("")}
         <div class="acctrow small muted"><span>Total</span><span class="num">${sumByCur(list)}</span></div></div>`).join("");
       return `<div class="card" data-card="accounts">
       <div class="head"><h2>Account list</h2><a href="#/accounts" class="small">Manage</a></div>
       ${byEnv.map(([en, accs]) => (en ? `<h3 class="envhead" translate="no">${esc(en)}</h3>` : "") + block(accs)).join("")}
-      ${sharedGroup(H.hide_zero ? (d.shared_accounts || []).filter(a => a.balance !== 0) : (d.shared_accounts || []))}
+      ${sharedGroup(H.hide_zero ? (d.shared_accounts || []).filter(a => nowBal(a) !== 0) : (d.shared_accounts || []))}
       ${H.show_networth ? netWorthHtml(d) : ""}
     </div>`;
     },
@@ -1197,6 +1212,7 @@ async function renderHome() {
   <div class="pagehead"><h1>${new Date().toLocaleDateString(LOCALE, { weekday: "long", month: "long", day: "numeric" })}</h1>
     <a class="btn small primary" href="#/quick" title="Enter a purchase, deposit or transfer">+ Quick add</a>
     ${scopeSwitch()}<button class="small" id="homeCustom" title="Choose which cards show here and where">Customize</button></div>
+  <p class="small muted scopenote" title="Balances and net worth count entries dated today or earlier; each register shows every entry">As of today, ${niceDate(d.today || todayISO())}</p>
   ${scopeNote("changes are made in each item's own environment (choosing one switches there)")}
   ${updateNote(upd)}
   ${statementsDueNote(d.statements_due)}
@@ -2439,7 +2455,7 @@ function sharedGroup(shared, activeSid) {
   if (!shared.length) return "";
   return `<div class="acctgroup"><div class="gname">Shared with this environment</div>
     ${shared.map(a => `<a class="acctrow ${a.share_id == activeSid ? "on" : ""}" href="#/accounts/s${a.share_id}" title="Shared by ${esc(a.shared_by)} from their ${esc(a.env_name)}${a.can_edit ? "" : " (view only)"}">
-      <span>${esc(a.name)} <span class="small muted">· ${esc(a.shared_by || a.env_name)}</span></span><span class="num">${fmt(a.balance, false, a)}</span></a>`).join("")}</div>`;
+      <span>${esc(a.name)} <span class="small muted">· ${esc(a.shared_by || a.env_name)}</span></span><span class="num">${fmt(nowBal(a), false, a)}</span></a>`).join("")}</div>`;
 }
 
 // All my environments: the other environments' accounts, to open (which switches there).
@@ -2592,7 +2608,7 @@ function accountsList(id, shared, activeSid, others) {
     ${l.map(a => `<a class="acctrow ${a.id == id ? "on" : ""} ${a.closed ? "closed" : ""} ${fav.has(a.id) ? "fav" : ""}" href="#/accounts/${a.id}" data-acct="${a.id}" data-fav="${fav.has(a.id) ? 1 : ""}"${un ? ' draggable="true"' : ""}>
       ${un ? `<span class="grip" aria-hidden="true">⋮⋮</span><span class="mvarrows"><button type="button" class="tiny" data-amove="${a.id}:-1" aria-label="Move up">▲</button><button type="button" class="tiny" data-amove="${a.id}:1" aria-label="Move down">▼</button></span>` : ""}
       <button type="button" class="star" data-star="${a.id}" aria-pressed="${fav.has(a.id)}" title="${fav.has(a.id) ? "Favorite (click to unstar)" : "Make it a favorite"}" aria-label="${fav.has(a.id) ? "Favorite" : "Make it a favorite"}">${fav.has(a.id) ? "★" : "☆"}</button>
-      <span class="aname">${esc(a.name)}</span><span class="num">${fmt(a.balance, false, a)}</span></a>`).join("")}</div>`).join("")
+      <span class="aname">${esc(a.name)}</span><span class="num">${fmt(nowBal(a), false, a)}</span></a>`).join("")}</div>`).join("")
     || (shared.length ? "" : `<div class="empty">No accounts yet</div>`)}
     ${sharedGroup(shared, activeSid)}
     ${(others || []).filter(o => o.list.length).map(({ e, list }) => {
@@ -2601,7 +2617,7 @@ function accountsList(id, shared, activeSid, others) {
       return `<div class="acctgroup" data-otherenv="${e.id}"><div class="gname">In ${esc(e.name)}</div>
       ${acctSorted(list, e.id).map(a => `<a class="acctrow ${ofav.has(a.id) ? "fav" : ""}" href="#/accounts/${a.id}" data-goenv="${e.id}" data-goacct="${a.id}" title="Opens it in ${esc(e.name)}">
         <button type="button" class="star" data-ostar="${a.id}" data-oenv="${e.id}" aria-pressed="${ofav.has(a.id)}" title="${ofav.has(a.id) ? "Favorite (click to unstar)" : "Make it a favorite"}" aria-label="${ofav.has(a.id) ? "Favorite" : "Make it a favorite"}">${ofav.has(a.id) ? "★" : "☆"}</button>
-        <span class="aname">${esc(a.name)}</span><span class="num">${fmt(a.balance, false, a)}</span></a>`).join("")}</div>`;
+        <span class="aname">${esc(a.name)}</span><span class="num">${fmt(nowBal(a), false, a)}</span></a>`).join("")}</div>`;
     }).join("")}
     <div class="small" style="margin-top:12px"><a href="#" id="loanCalc" title="Work out a payment, or what a payment can buy, before taking a loan">Loan calculator</a></div></div>`;
 }
@@ -2694,9 +2710,16 @@ async function renderAccounts(id, sub) {
   if (!id) {
     view().innerHTML = `<div class="pagehead"><h1>Accounts</h1>${scopeSwitch()}</div>
     ${scopeNote("each account is changed in its own environment (choosing one switches there)")}<div class="grid side">${list}<div class="card flush">
-      <table><tr><th>Account</th><th>Type</th><th class="num">Transactions</th><th class="num">Cleared</th><th class="num">Balance ${BAL_HELP}</th></tr>
+      <table><tr><th>Account</th><th>Type</th><th class="num">Transactions</th><th class="num">Cleared</th><th class="num">Current Balance</th><th class="num">Register Balance ${BAL_HELP}</th></tr>
       ${accs.map(a => `<tr class="click" data-id="${a.id}"><td>${esc(a.name)} ${a.closed ? '<span class="pill">closed</span>' : ""}</td><td>${esc(a.type)}</td>
-      <td class="num">${a.tx_count}</td><td class="num">${fmt(a.cleared_balance, false, a)}</td><td class="num">${fmt(a.balance, false, a)}</td></tr>`).join("")}</table>
+      <td class="num">${a.tx_count}</td><td class="num">${fmt(a.cleared_balance, false, a)}</td><td class="num">${fmt(nowBal(a), false, a)}</td><td class="num">${fmt(a.balance, false, a)}</td></tr>`).join("")}
+      ${accs.length ? (() => {
+        // (counted the way net worth is: open accounts, in the main currency; Current Balance's
+        // total is Home's net worth for these accounts)
+        const open = accs.filter(a => !a.closed);
+        return `<tr class="acct-total"><td colspan="2"><b>Total</b></td><td class="num">${open.reduce((s, a) => s + (a.tx_count || 0), 0)}</td>
+          <td class="num">${homeTotal(open, a => a.cleared_balance)}</td><td class="num"><b>${homeTotal(open, nowBal)}</b></td><td class="num">${homeTotal(open, a => a.balance)}</td></tr>`;
+      })() : ""}</table>
       ${accs.length ? "" : `<div class="empty">Add your first account with <b>New account</b>.</div>`}</div></div>`;
   q("#loanCalc").onclick = e => { e.preventDefault(); loanCalculator(); };
     qa("tr[data-id]").forEach(r => r.onclick = () => location.hash = "#/accounts/" + r.dataset.id);
