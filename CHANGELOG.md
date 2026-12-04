@@ -3,7 +3,7 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
-## 1.0.17 (not released yet)
+## 1.0.17 (2026-12-03)
 
 - **Account lists show balances as of today.** A bill entered ahead in a register (dated after
   today) no longer pulls the account's figure down in the lists before its date: Home, the
