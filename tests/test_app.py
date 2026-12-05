@@ -3667,7 +3667,11 @@ class OvernightFixTests(unittest.TestCase):
         self.assertEqual((max(0, limit + a["balance_today"]), max(0, limit + a["balance"])), (400000, 440000))
         inv = st.save_account({"name": "Brokerage", "type": "Investment", "opening_balance": "10000",
                                "opening_date": self.day(-30)})
-        st.update_value(inv, self.day(10), "12000")
+        # (a value dated ahead, as data from before such values were refused can hold)
+        from unittest import mock
+        import moneyapp.store as store_mod
+        with mock.patch.object(store_mod, "today", lambda: self.t + dt.timedelta(days=10)):
+            st.update_value(inv, self.day(10), "12000")
         a = st.account(inv)
         self.assertEqual((a["balance_today"], a["balance"]), (1000000, 1200000))
         static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
@@ -3687,6 +3691,170 @@ class OvernightFixTests(unittest.TestCase):
         block = block[:block.index("\n}")]
         self.assertIn(".entry.compact .row { grid-template-columns: 130px 1.6fr 1.4fr 110px auto; }", block)
         self.assertIn("130px 1.6fr 1.4fr 110px 110px auto", block)   # (Amount received, when it shows)
+
+
+class EntryIntegrityTests(unittest.TestCase):
+    """Package A (Mike's rulings, 2026-12-04): value dates, the entry lock, entering an occurrence
+    into another account, and deleting an account with transfers."""
+    setUp, tearDown, day, cat, acct, bill, history = (OvernightFixTests.setUp, OvernightFixTests.tearDown,
+                                                     OvernightFixTests.day, OvernightFixTests.cat, OvernightFixTests.acct,
+                                                     OvernightFixTests.bill, OvernightFixTests.history)
+
+    def test_values_are_for_today_or_earlier_and_last_updated_is_the_one_in_effect(self):
+        st = self.st
+        inv = st.save_account({"name": "Brokerage", "type": "Investment", "opening_balance": "1000",
+                               "opening_date": self.day(-60)})
+        with self.assertRaises(ApiError) as e:
+            st.update_value(inv, self.day(1), "1200")
+        self.assertEqual((str(e.exception), e.exception.field), ("A value can only be recorded for today or earlier", "date"))
+        st.update_value(inv, self.day(-5), "1100")
+        st.update_value(inv, self.day(0), "1100")                       # (no change: no entry, still a value)
+        self.assertEqual(st.account(inv)["value_date"], self.day(0))
+        st.update_value(inv, self.day(-20), "1050")                     # a backdated correction, recorded later
+        self.assertEqual(st.account(inv)["value_date"], self.day(0))
+        self.assertEqual(st.account(inv)["details"]["last_value"]["date"], self.day(-20))
+        # A value already dated ahead (older data) isn't "in effect" until its date.
+        other = st.save_account({"name": "House", "type": "Asset", "opening_balance": "300000", "opening_date": self.day(-60)})
+        from unittest import mock
+        import moneyapp.store as store_mod
+        with mock.patch.object(store_mod, "today", lambda: self.t + dt.timedelta(days=9)):
+            st.update_value(other, self.day(9), "310000")
+        self.assertIsNone(st.account(other)["value_date"])
+
+    def test_cleared_and_reconciled_entries_are_locked(self):
+        st = self.st
+        chk, sav = self.acct("Checking"), self.acct("Savings", "Savings")
+        tid = st.save_transaction({"account_id": chk, "date": self.day(-3), "payee": "Store", "amount": "-40"})
+        entry = lambda **k: dict({"account_id": chk, "date": self.day(-3), "payee": "Store", "amount": "-40"}, **k)
+        st.set_status(tid, "C")
+        with self.assertRaises(ApiError) as e:
+            st.save_transaction(entry(amount="-45", status="C"), tid)
+        self.assertEqual(e.exception.status, 409)
+        st.save_transaction(entry(status="R"), tid)                     # C to R: only the status
+        with self.assertRaises(ApiError):
+            st.delete_transaction(tid)
+        st.set_status(tid, "C"); st.set_status(tid, "R")                # back and forth freely
+        with self.assertRaises(ApiError) as e:
+            st.set_status(tid, "")                                      # Uncleared needs the confirmation
+        self.assertIn("already been reconciled", str(e.exception))
+        st.set_status(tid, "", confirm=True)
+        st.save_transaction(entry(amount="-45"), tid)                   # unlocked now
+        self.assertEqual(st.q1("SELECT amount FROM transactions WHERE id=?", (tid,))["amount"], -4500)
+        st.delete_transaction(tid)
+        # A transfer: its locked side can't be changed through the other side.
+        x = st.save_transaction({"account_id": chk, "date": self.day(-2), "payee": "Move", "amount": "-100",
+                                 "transfer_account_id": sav})
+        partner = st.q1("SELECT transfer_id FROM transactions WHERE id=?", (x,))["transfer_id"]
+        st.set_status(partner, "R")
+        with self.assertRaises(ApiError):
+            st.save_transaction({"account_id": chk, "date": self.day(-2), "payee": "Move", "amount": "-120",
+                                 "transfer_account_id": sav}, x)
+        with self.assertRaises(ApiError):
+            st.delete_transaction(x)
+        st.save_transaction({"account_id": chk, "date": self.day(-2), "payee": "Move", "amount": "-100",
+                             "transfer_account_id": sav, "status": "C"}, x)   # its own status only: fine
+        # A split payment: one locked line locks it all.
+        from moneyapp import paystubs
+        r = paystubs.save(st, {"account_id": chk, "date": self.day(-1), "employer": "Acme", "lines": [
+            {"side": "earn", "label": "Gross pay", "amount": "1000", "category_id": self.cat("Wages & Salary : Gross Pay")},
+            {"side": "deduct", "label": "Tax", "amount": "200", "category_id": self.cat("Taxes : Federal Income Tax")}]})
+        st.set_status(r["ids"][1], "C")
+        with self.assertRaises(ApiError):
+            st.set_group_date(r["group_id"], self.day(-2))
+        with self.assertRaises(ApiError):
+            paystubs.delete(st, r["group_id"])
+        self.assertEqual(len(st.q("SELECT id FROM transactions WHERE group_id=?", (r["group_id"],))), 2)
+        # A card statement whose entry is reconciled isn't silently replaced.
+        card = self.acct("Card", "Credit Card", opening="0")
+        st.save_transaction({"account_id": card, "date": self.day(-20), "payee": "Shop", "amount": "-300"})
+        sid = st.enter_statement(card, self.day(-10), "350")
+        st.set_status(sid, "R")
+        with self.assertRaises(ApiError) as e:
+            st.enter_statement(card, self.day(-10), "360")
+        self.assertIn("is reconciled", str(e.exception))
+        # A value entry likewise.
+        inv = st.save_account({"name": "Brokerage", "type": "Investment", "opening_balance": "1000", "opening_date": self.day(-60)})
+        vid = st.update_value(inv, self.day(-3), "1100")["id"]
+        st.set_status(vid, "C")
+        with self.assertRaises(ApiError):
+            st.update_value(inv, self.day(-3), "1150")
+
+    def test_the_lock_through_the_api(self):
+        app, base = self._serve()
+        c = Client(base)
+        c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
+        chk = c.call("POST", "/api/accounts", {"name": "Checking", "type": "Checking", "opening_balance": "100"}, env=1)["id"]
+        tid = c.call("POST", "/api/transactions", {"account_id": chk, "date": self.day(-1), "payee": "Shop",
+                                                    "amount": "-10", "status": "C"}, env=1)["id"]
+        body = {"account_id": chk, "date": self.day(-1), "payee": "Shop", "amount": "-12", "status": "C"}
+        self.assertEqual(c.status("PUT", f"/api/transactions/{tid}", body, env=1), 409)
+        c.call("POST", f"/api/transactions/{tid}/status", {"status": "R"}, env=1)
+        self.assertEqual(c.status("DELETE", f"/api/transactions/{tid}", env=1), 409)
+        self.assertEqual(c.status("POST", f"/api/transactions/{tid}/status", {"status": ""}, env=1), 409)
+        c.call("POST", f"/api/transactions/{tid}/status", {"status": "", "confirm": True}, env=1)
+        c.call("PUT", f"/api/transactions/{tid}", dict(body, status=""), env=1)
+        c.call("DELETE", f"/api/transactions/{tid}", env=1)
+
+    def _serve(self):
+        self.bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
+        return MoneyTests._serve(self)
+
+    def test_an_occurrence_can_go_into_another_account(self):
+        st = self.st
+        chk, sav = self.acct("Checking"), self.acct("Savings", "Savings")
+        due = self.day(3)
+        bid = st.save_bill({"kind": "deposit", "payee": "Paycheck", "account_id": chk, "amount": "800", "frequency": "Monthly",
+                            "next_date": due, "paycheck": True, "amount_mode": "average",
+                            "category_id": self.cat("Wages & Salary : Net Pay")})
+        tid = self.system.enter_scheduled(1, bid, {"amount": "750", "take_home": True, "account_id": sav})
+        x = st.q1("SELECT account_id, amount FROM transactions WHERE id=?", (tid,))
+        self.assertEqual((x["account_id"], x["amount"]), (sav, 75000))
+        b = self.bill(bid)
+        self.assertEqual(b["account_id"], chk)                          # the default never moves
+        self.assertNotEqual(b["next_date"], due)                        # the schedule moved on
+        self.assertEqual(b["amount"], 75000)                            # counted in its average
+        # Editing that entry (still in Savings) keeps it counted; Looking ahead projects Checking.
+        st.save_transaction({"account_id": sav, "date": due, "payee": "Paycheck", "amount": "760",
+                             "category_id": self.cat("Wages & Salary : Net Pay")}, tid)
+        self.assertEqual([(h["amount"]) for h in self.history(bid)], [76000])
+        nxt = [e for e in st.forecast(60)["events"] if e["payee"] == "Paycheck" and not e.get("entered")]
+        self.assertTrue(nxt and all(e["account_id"] == chk for e in nxt))
+        # A paycheck's paystub into Savings this time: the paystub flow, counted as the item's.
+        from moneyapp import paystubs
+        r = paystubs.save(st, {"account_id": sav, "date": b["next_date"], "employer": "Paycheck", "bill_id": bid, "lines": [
+            {"side": "earn", "label": "Gross pay", "amount": "1000", "category_id": self.cat("Wages & Salary : Gross Pay")},
+            {"side": "deduct", "label": "Tax", "amount": "200", "category_id": self.cat("Taxes : Federal Income Tax")}]})
+        self.assertEqual(st.q1("SELECT account_id FROM transactions WHERE id=?", (r["ids"][0],))["account_id"], sav)
+        self.assertEqual(len(self.history(bid)), 2)
+        self.assertEqual(self.bill(bid)["account_id"], chk)
+        # A bill paid from another account this once, likewise.
+        bill = st.save_bill({"kind": "bill", "payee": "Water", "account_id": chk, "amount": "30", "frequency": "Monthly",
+                             "next_date": due})
+        wid = st.enter_bill(bill, {"account_id": sav})
+        self.assertEqual(st.q1("SELECT account_id FROM transactions WHERE id=?", (wid,))["account_id"], sav)
+        self.assertEqual(self.bill(bill)["account_id"], chk)
+
+    def test_deleting_an_account_keeps_the_survivors_transfer_legs(self):
+        st = self.st
+        chk = self.acct("Checking", opening="1000")
+        old = self.acct("Old Savings", "Savings", opening="500")
+        st.save_transaction({"account_id": chk, "date": self.day(-10), "payee": "To savings", "amount": "-200",
+                             "transfer_account_id": old})
+        st.save_transaction({"account_id": old, "date": self.day(-5), "payee": "Back", "amount": "-50",
+                             "transfer_account_id": chk})
+        before = st.account(chk)["balance"]
+        st.delete_account(old)
+        legs = {t["payee"]: t for t in st.transactions(account_id=chk)}
+        self.assertEqual((legs["To savings"]["amount"], legs["To savings"]["date"]), (-20000, self.day(-10)))
+        self.assertEqual((legs["Back"]["amount"], legs["Back"]["date"]), (5000, self.day(-5)))
+        self.assertEqual(legs["To savings"]["category_label"], "Transfer to Old Savings (deleted)")
+        self.assertEqual(legs["Back"]["category_label"], "Transfer from Old Savings (deleted)")
+        self.assertEqual(st.account(chk)["balance"], before)
+        self.assertIsNone(legs["Back"]["transfer_id"])
+        # Edited, it's an ordinary entry (and keeps where it came from).
+        st.save_transaction({"account_id": chk, "date": self.day(-5), "payee": "Back", "amount": "60"}, legs["Back"]["id"])
+        t = next(x for x in st.transactions(account_id=chk) if x["payee"] == "Back")
+        self.assertEqual((t["amount"], t["category_label"]), (6000, "Transfer from Old Savings (deleted)"))
 
 
 class MigrateTests(unittest.TestCase):

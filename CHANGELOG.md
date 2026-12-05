@@ -3,6 +3,25 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.18 (not released yet)
+
+Entry integrity (Mike's rulings, 2026-12-04):
+
+- **Cleared and reconciled entries are locked.** Their only change is between Cleared and
+  Reconciled; amount, date, payee, category, memo, number, account and deleting them are refused
+  until the entry is marked Uncleared, which asks for a confirmation first ("This item has already
+  been reconciled. Are you sure you want to mark it as Uncleared?") and is one entry at a time. The
+  entry line shows a locked entry as locked, with its status still changeable. A split payment is
+  locked as a whole when any line is; a transfer when its other side is. A card statement or a value
+  whose entry is already cleared or reconciled isn't silently replaced.
+- **Update value:** a value can only be recorded for today or earlier, and "last updated" is now the
+  date of the value in effect today.
+- **Entering a bill or deposit** (paychecks too) lets you choose the account it went into this time.
+  It still counts as that item's (schedule, history, average and paystub), the item keeps its own
+  account, and Looking ahead keeps projecting that account.
+- **Deleting an account:** the entry form of a surviving transfer side now also says
+  "Transfer to/from <name> (deleted)" (the registers already did).
+
 ## 1.0.17 (2026-12-03)
 
 - **Account lists show balances as of today.** A bill entered ahead in a register (dated after

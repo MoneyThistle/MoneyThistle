@@ -249,8 +249,8 @@ def plan_import(store, account_id, rows, skip_duplicates=True):
                 item["same"] = brief(same)
         else:
             hit = next((t for t in open_rows if t["amount"] == r["amount"] and near(t["date"], r["date"])), None)
-            fix = None if hit else next(
-                (t for t in open_rows if t.get("auto") and (t["amount"] < 0) == (r["amount"] < 0)
+            fix = None if hit else next(   # (a cleared or reconciled entry's amount is locked)
+                (t for t in open_rows if t.get("auto") and t.get("status") not in ("C", "R") and (t["amount"] < 0) == (r["amount"] < 0)
                  and near(t["date"], r["date"]) and _first_word(t["payee"]) == _first_word(r.get("payee"))), None)
             if hit or fix:
                 open_rows.remove(hit or fix)

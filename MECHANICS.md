@@ -144,6 +144,20 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   Register Balance column, keep every entry. The Accounts table's totals count open accounts in
   the main currency like net worth (≈ when rough rates were used).
 - Reconciling a statement counts only entries dated on or before the statement's date.
+- The entry lock (Mike's rule): a cleared (C) or reconciled (R) entry only moves between C and R.
+  Amount, date, payee, category, memo, number, account and deleting it are refused (in the store, so
+  every screen and the API inherit it) until it's marked Uncleared, which needs a confirmation and is
+  one entry at a time. A split payment is one unit (one locked line locks it); a transfer's locked
+  side can't be changed through its other side (another environment's too). Re-entering a statement
+  or value whose entry is locked is refused. Reconciling itself is exempt.
+- Values (Update value) are for today or earlier; one dated ahead is refused (older ones already
+  dated ahead count when their date comes). "Last updated" is the latest value dated today or earlier.
+- An occurrence of a bill or deposit (paychecks too) can be entered into another account this once:
+  it counts as the item's (its history and average; editing it there keeps it counted), the item's
+  own account never changes at entry time, and Looking ahead projects the item's own account.
+  Scheduled transfers keep their two accounts.
+- Deleting an account: the other side of each of its transfers stays in the surviving account as an
+  ordinary entry (same date, amount and direction), labelled "Transfer to/from <name> (deleted)".
 - What a scheduled item remembers as entered (its history: Bills & Deposits, the budget, averages)
   follows the register: an entry deleted, or moved to another account, is no longer entered (and
   that occurrence is due again when nothing was entered for it since); one edited or moved to

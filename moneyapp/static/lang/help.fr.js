@@ -60,7 +60,9 @@ I18N.helpText({
         <li><b>Datées après aujourd'hui :</b> les écritures des jours à venir ont une barre à gauche et un fond teinté, pour bien séparer le passé de l'avenir.</li>
         <li><b>Ordre :</b> « Plus récentes d'abord » inverse l'ordre. Les écritures d'une même journée peuvent changer d'ordre : ouvrez le 🔒 en tête de la colonne des poignées (à gauche de C), puis faites glisser une écriture par sa poignée (sur un téléphone, ▲ ▼).</li>
         <li><b>Compensé et rapproché :</b> cliquez la colonne d'état pour marquer une écriture compensée (C) ou rapprochée (R).
-          <b>Concilier le compte</b> vous guide pour faire correspondre un relevé.</li>
+          <b>Concilier le compte</b> vous guide pour faire correspondre un relevé.
+          Une écriture compensée ou rapprochée est verrouillée : seul son état peut changer (entre C et R). Pour changer
+          autre chose, ou la supprimer, marquez-la d'abord comme non compensée (une écriture à la fois, après confirmation).</li>
         <li><b>Détails du compte</b> gardent la banque, le numéro de compte, le site Web, le téléphone et le taux d'intérêt et, pour
           les cartes, la limite et les jours du relevé.</li>
         <li><b>Favoris et ordre :</b> cliquez sur le ☆ à côté d'un compte dans la liste pour en faire un favori (★); les favoris passent en tête de leur groupe.
@@ -158,7 +160,9 @@ I18N.helpText({
       <p>Tout ce qui se répète : factures, paies, transferts vers l'épargne, paiements de prêt et de carte. Chaque élément a un
       compte, un montant et une fréquence, de quotidienne à annuelle (ou une seule fois). Un élément mensuel peut tomber le
       <b>dernier jour du mois</b>. Pour en ajouter un, choisissez <b>Nouveau ▾</b> et le genre : une facture, un dépôt ou un transfert
-      (le genre peut encore changer dans la fenêtre).</p>
+      (le genre peut encore changer dans la fenêtre). En inscrivant une occurrence, vous pouvez choisir un autre compte
+      pour cette fois (une paie déposée dans l'épargne un mois) : elle compte toujours pour cet élément, qui garde son
+      propre compte, celui qu'utilisent les prévisions.</p>
       <ul>
         <li><b>Inscrire</b> inscrit le prochain dans le registre (vous pouvez d'abord changer le montant et la date);
           <b>Sauter</b> passe un élément qui n'a pas eu lieu. Un reçu, relevé ou talon de paie peut l'accompagner : choisissez
@@ -474,7 +478,7 @@ I18N.helpText({
       restent, et une copie de ce qui s'y trouvait est gardée dans le dossier de données de MoneyThistle.` },
     { q: "Comment garder à jour la valeur d'un placement?", a: `MoneyThistle ne cherche pas les valeurs. Ouvrez le compte et choisissez
       <b>Mettre la valeur à jour</b>, puis tapez ce qu'il vaut d'après son relevé ou son site : la différence entre comme une
-      écriture de <i>Variation de valeur</i>, laissée hors des budgets et des rapports de dépenses. Les comptes de placement et de
+      écriture de <i>Variation de valeur</i>, laissée hors des budgets et des rapports de dépenses. Une valeur est pour aujourd'hui ou avant. Les comptes de placement et de
       retraite le rappellent chaque mois (à côté des relevés de carte); désactivez-le, ou activez-le pour un bien comme une maison, dans les détails du compte.` },
     { q: "Puis-je voir l'effet d'un paiement supplémentaire sur mon prêt?", a: `Oui. Ouvrez le compte du prêt et choisissez <b>Et si…</b> sur sa carte Prêt.
       Essayez un paiement supplémentaire sur le capital une fois (avec le paiement d'une date choisie), un supplément à chaque

@@ -591,7 +591,7 @@ class App:
             row = self.store.q1("SELECT account_id FROM transactions WHERE id=?", (int(i),))
             if not row or row["account_id"] != self.share[1]:
                 raise ApiError("That entry isn't in the shared account", 403)
-        return self.store.set_status(int(i), b.get("status", ""))
+        return self.store.set_status(int(i), b.get("status", ""), bool(b.get("confirm")))
 
     # ----- who and where (set per request) --------------------------------------
     @property
@@ -1684,6 +1684,8 @@ class App:
                 raise ApiError("Transfers from a shared account are made in its own environment", 403)
             if tid:
                 self._share_tx_ok(tid)
+        if tid:   # (the entry lock, checked before a transfer's other side is touched)
+            self.system.guard_cross(self.env_id, tid, b)
         if b.get("xlink_id"):
             return self.system.cross_transfer(self.env_id, b, tid)
         if tid:
@@ -1771,6 +1773,8 @@ class App:
 
     def delete_tx(self, q, b, i):
         self._share_tx_ok(int(i))
+        self.system.guard_cross(self.env_id, int(i), None)   # (locked: refused before anything goes)
+        self.store.assert_unlocked([int(i)])
         self.system.detach_cross(self.env_id, int(i))
         self.store.delete_transaction(int(i))
 

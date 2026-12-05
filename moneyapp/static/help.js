@@ -60,7 +60,9 @@ const HELP = {
         <li><b>Dated after today:</b> entries for days still to come have a bar on the left and a soft shade, so the past and the future are easy to tell apart.</li>
         <li><b>Order:</b> "Newest first" switches the order. Entries on the same day can be put in another order: open the 🔒 at the head of the handles' column (left of C), then drag an entry by its handle (on a phone, ▲ ▼).</li>
         <li><b>Cleared and reconciled:</b> click the status column to mark an entry cleared (C) or reconciled (R).
-          <b>Balance account</b> walks you through matching a statement.</li>
+          <b>Balance account</b> walks you through matching a statement.
+          A cleared or reconciled entry is locked: only its status can change (between C and R). To change
+          anything else, or delete it, mark it Uncleared first (one entry at a time, after a confirmation).</li>
         <li><b>Account details</b> keep the bank, account number, website, phone and interest rate, and for
           cards the limit and statement days.</li>
         <li><b>Favorites and order:</b> click the ☆ beside an account in the list to make it a favorite (★); favorites come first in their group.
@@ -155,7 +157,9 @@ const HELP = {
       <p>Everything that repeats: bills, paychecks, transfers to savings, loan and card payments. Each item has
       an account, an amount and how often it happens, from daily to yearly (or only once). A monthly item can
       fall on the <b>last day of the month</b>. To add one, choose <b>New ▾</b> and the kind: a bill, a deposit or a transfer
-      (the kind can still be changed in the dialog).</p>
+      (the kind can still be changed in the dialog). When you enter an occurrence you can choose another account
+      for it this once (a paycheck deposited to Savings one month): it still counts as that item's, and the item
+      keeps its own account, which is what Looking ahead uses.</p>
       <ul>
         <li><b>Enter</b> records the next one in the register (you can change the amount and date first);
           <b>Skip</b> moves past one that didn't happen. A receipt, statement or paystub can go with it:
@@ -451,7 +455,7 @@ const HELP = {
       and other environments stay, and a copy of what was there is kept in MoneyThistle's data folder.` },
     { q: "How do I keep an investment's value current?", a: `MoneyThistle doesn't look values up. Open the account and choose
       <b>Update value</b>, then type what it's worth from its statement or website: the difference goes in as one
-      <i>Change in value</i> entry, left out of budgets and spending reports. Investment and retirement accounts are reminded
+      <i>Change in value</i> entry, left out of budgets and spending reports. A value is for today or earlier. Investment and retirement accounts are reminded
       about monthly (beside the card statements); turn that off, or on for an asset such as a house, in the account's details.` },
     { q: "Can I see what an extra payment would do to my loan?", a: `Yes. Open the loan's account and choose <b>What if…</b> on its Loan card.
       Try an extra payment toward principal once (with the payment on a date you pick), extra with every payment, or paying

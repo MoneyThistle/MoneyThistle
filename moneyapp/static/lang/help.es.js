@@ -59,7 +59,9 @@ I18N.helpText({
         <li><b>Con fecha posterior a hoy:</b> los movimientos de días por venir tienen una barra a la izquierda y un fondo sombreado, para distinguir bien el pasado del futuro.</li>
         <li><b>Orden:</b> "Más recientes primero" cambia el orden. Los movimientos del mismo día pueden cambiar de orden: abre el 🔒 al principio de la columna de asas (a la izquierda de C) y arrastra un movimiento por su asa (en el teléfono, ▲ ▼).</li>
         <li><b>Conciliado y verificado:</b> haz clic en la columna de estado para marcar un movimiento como conciliado (C) o
-          verificado (R). <b>Conciliar la cuenta</b> te guía para cuadrar un estado de cuenta.</li>
+          verificado (R). <b>Conciliar la cuenta</b> te guía para cuadrar un estado de cuenta.
+          Un movimiento compensado o conciliado queda bloqueado: solo puede cambiar su estado (entre C y R). Para cambiar
+          lo demás, o eliminarlo, márcalo primero como no compensado (uno a la vez, tras una confirmación).</li>
         <li><b>Detalles de la cuenta</b> guardan el banco, el número de cuenta, el sitio web, el teléfono y la tasa de interés y,
           para tarjetas, el límite y los días del estado de cuenta.</li>
         <li><b>Favoritas y orden:</b> haz clic en la ☆ junto a una cuenta de la lista para hacerla favorita (★); las favoritas van primero en su grupo.
@@ -157,7 +159,9 @@ I18N.helpText({
       <p>Todo lo que se repite: facturas, pagos de nómina, transferencias a ahorros, pagos de préstamo y de tarjeta. Cada elemento
       tiene una cuenta, un monto y una frecuencia, de diaria a anual (o solo una vez). Un elemento mensual puede caer el
       <b>último día del mes</b>. Para agregar uno, elige <b>Nuevo ▾</b> y el tipo: una factura, un depósito o una transferencia
-      (el tipo aún se puede cambiar en la ventana).</p>
+      (el tipo aún se puede cambiar en la ventana). Al registrar una ocurrencia puedes elegir otra cuenta solo esa vez
+      (un pago de nómina depositado en Ahorros un mes): sigue contando como de ese elemento, que conserva su propia
+      cuenta, la que usa Lo que viene.</p>
       <ul>
         <li><b>Registrar</b> anota el siguiente en el registro (puedes cambiar antes el monto y la fecha); <b>Omitir</b> se salta
           uno que no pasó. Puede ir con un recibo, estado de cuenta o recibo de nómina: elige <b>Agregar un recibo o archivo</b>
@@ -460,7 +464,7 @@ I18N.helpText({
       se guarda una copia de lo que había en la carpeta de datos de MoneyThistle.` },
     { q: "¿Cómo mantengo al día el valor de una inversión?", a: `MoneyThistle no busca valores. Abre la cuenta y elige
       <b>Actualizar valor</b>, y escribe cuánto vale según su estado de cuenta o su sitio: la diferencia entra como un movimiento de
-      <i>Cambio de valor</i>, fuera de los presupuestos y los informes de gastos. Las cuentas de inversión y jubilación lo
+      <i>Cambio de valor</i>, fuera de los presupuestos y los informes de gastos. Un valor es para hoy o antes. Las cuentas de inversión y jubilación lo
       recuerdan cada mes (junto a los estados de las tarjetas); apágalo, o enciéndelo para un bien como una casa, en los detalles de la cuenta.` },
     { q: "¿Puedo ver qué haría un pago extra a mi préstamo?", a: `Sí. Abre la cuenta del préstamo y elige <b>¿Y si…?</b> en su tarjeta Préstamo.
       Prueba un pago extra al capital una vez (con el pago de la fecha que elijas), un extra en cada pago, o pagar dos veces

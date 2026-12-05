@@ -1537,12 +1537,13 @@ function wireStatementsDue() {
 // An investment's value now, from its statement or website: the difference goes in as one
 // "Change in Value" entry (left out of budgets and spending reports).
 function valueDialog(acc) {
-  const last = (acc.details || {}).last_value;
+  // (the date of the value in effect now: the latest one recorded for today or earlier)
+  const last = acc.value_date;
   return dialog("Update value: " + acc.name, `<p class="small muted" style="margin-top:0">From the statement or the website. MoneyThistle records
     the difference as a <b>Change in value</b> entry, left out of budgets and spending reports.</p>
-    <div class="form"><div><label>Date</label><input type="date" name="date" value="${todayISO()}"></div>
+    <div class="form"><div><label>Date</label><input type="date" name="date" value="${todayISO()}" max="${todayISO()}"></div>
     <div><label class="req">Value on that date</label><input name="value" class="num" inputmode="decimal" placeholder="0.00"></div></div>
-    <p class="small muted">${esc(tr("Balance now"))}: <b>${fmt(nowBal(acc), true, acc)}</b>${last ? ` · ${esc(tr("last updated"))} ${niceDate(last.date)}` : ""}</p>`,
+    <p class="small muted">${esc(tr("Balance now"))}: <b>${fmt(nowBal(acc), true, acc)}</b>${last ? ` · ${esc(tr("last updated"))} ${niceDate(last)}` : ""}</p>`,
     [{ label: "Cancel" }, { label: "Update value", cls: "primary", action: async root => {
       const f = formData(root);
       if (!(parseAmount(f.value) >= 0)) { const e = new Error("Enter the value on that date"); e.field = "value"; throw e; }
@@ -2046,6 +2047,21 @@ document.addEventListener("click", e => {
 
 // Register rows: lines of one split payment (same group) are shown together, as one line
 // whose parts fold out.
+// The entry lock (Mike's rule): a cleared or reconciled entry only moves between C and R.
+// Stepping it down to Uncleared (which unlocks it) is one entry at a time, after a confirmation.
+const UNCLEAR_Q = {
+  R: "This item has already been reconciled. Are you sure you want to mark it as Uncleared?",
+  C: "This item has already been cleared. Are you sure you want to mark it as Uncleared?",
+};
+// The register's status click: blank → C → R → blank (that last step confirmed). Null: not now.
+async function statusStep(cur) {
+  const next = { "": "C", "C": "R", "R": "" }[cur || ""];
+  if (next === "" && UNCLEAR_Q[cur] && !(await confirmBox(UNCLEAR_Q[cur]))) return null;
+  return next;
+}
+async function setEntryStatus(id, cur, next) {
+  return api("POST", `/api/transactions/${id}/status`, { status: next, ...(next === "" && UNCLEAR_Q[cur] ? { confirm: true } : {}) });
+}
 function registerRows(rows) {
   // How many register lines (a split payment counts once) share each date.
   regDayCount = {};
@@ -2661,7 +2677,9 @@ async function renderShared(sid) {
     });
     qa("[data-st]").forEach(c => c.onclick = async () => {
       const t = rows.find(x => x.id == c.dataset.st);
-      await api("POST", `/api/transactions/${t.id}/status`, { status: { "": "C", "C": "R", "R": "" }[t.status || ""] });
+      const next = await statusStep(t.status);
+      if (next === null) return;
+      try { await setEntryStatus(t.id, t.status, next); } catch (e) { toast(e.message, true); }
       again();
     });
     entryForm(acc, null, again);
@@ -2773,16 +2791,18 @@ async function renderAccounts(id, sub) {
   });
   qa("[data-st]").forEach(c => c.onclick = async () => {
     const t = rows.find(x => x.id == c.dataset.st);
-    const next = { "": "C", "C": "R", "R": "" }[t.status || ""];
-    await api("POST", `/api/transactions/${t.id}/status`, { status: next });
+    const next = await statusStep(t.status);
+    if (next === null) return;
+    try { await setEntryStatus(t.id, t.status, next); } catch (e) { toast(e.message, true); }
     renderAccounts(id, { q: search });
   });
-  // A split payment: status applies to all its parts; clicking it shows the parts.
+  // A split payment: status applies to all its parts (it's one entry); clicking it shows the parts.
   qa("[data-gst]").forEach(c => c.onclick = async (e) => {
     e.stopPropagation();
     const g = rows.filter(x => x.group_id == c.dataset.gst);
-    const next = { "": "C", "C": "R", "R": "" }[g[0].status || ""];
-    for (const t of g) await api("POST", `/api/transactions/${t.id}/status`, { status: next });
+    const next = await statusStep(g[0].status);
+    if (next === null) return;
+    try { for (const t of g) await setEntryStatus(t.id, t.status, next); } catch (err) { toast(err.message, true); }
     renderAccounts(id, { q: search });
   });
   // A paycheck with its paystub: a click shows it in the line at the bottom like any entry
@@ -2818,9 +2838,10 @@ async function renderAccounts(id, sub) {
 
 // Category list for the register: transfers between your own accounts come first
 // ("Transfer to Savings" / "Transfer from Savings"), then the normal categories.
-function registerCatOptions(acc, kind, selected) {
+function registerCatOptions(acc, kind, selected, noneLabel) {
   const others = S.accounts.filter(a => a.id !== acc.id && (!a.closed || ("x:" + a.id) === selected));
-  let h = `<option value="">(no category)</option>`;
+  // (an entry whose transfer's other account was deleted keeps saying where the money went)
+  let h = `<option value="">${noneLabel ? esc(noneLabel) : "(no category)"}</option>`;
   if (others.length) {
     h += `<optgroup label="Transfer between my accounts">` + others.map(a =>
       `<option value="x:${a.id}" ${("x:" + a.id) === selected ? "selected" : ""}>${kind === "deposit" ? "Transfer from " : "Transfer to "}${esc(a.name)}</option>`).join("") + `</optgroup>`;
@@ -3174,10 +3195,14 @@ function entryForm(acc, tx, done) {
     ? `${pending.length} file${pending.length === 1 ? "" : "s"} to attach when entered (${pending.map(f => esc(f.name || "photo")).join(", ")}) · <a href="#" id="e_unpend">clear</a>` : "";
   const draw = () => {
     const amt = tx ? Math.abs(tx.amount) : "";
+    // (cleared or reconciled: only its status can change until it's marked Uncleared)
+    const locked = !!(tx && (tx.status === "C" || tx.status === "R"));
     el.innerHTML = `<div class="kind">${[["payment", "Withdrawal"], ["deposit", "Deposit"]].map(([k, l]) =>
       `<button type="button" data-k="${k}" class="small ${kind === k ? "on" : ""}">${l}</button>`).join("")}
       ${!tx && !acc.liability && !acc._shared ? `<button type="button" class="small" id="e_stub" title="A paycheck in full: gross pay, each tax and deduction, and the take-home pay that reached this account">Paycheck…</button>` : ""}
-      <span class="small ${tx && editing ? "" : "muted"}" style="margin-left:8px;align-self:center">${!tx ? "New transaction" : editing ? "<b>Editing</b> this transaction" : "Viewing a transaction: choose <b>Edit transaction</b> to change it"}</span>
+      <span class="small ${tx && editing ? "" : "muted"}" style="margin-left:8px;align-self:center">${!tx ? "New transaction"
+        : editing && locked ? `<b>Locked</b>: ${tx.status === "R" ? "this entry is reconciled" : "this entry is cleared"}, so only its status can change. Mark it Uncleared to change anything else.`
+        : editing ? "<b>Editing</b> this transaction" : "Viewing a transaction: choose <b>Edit transaction</b> to change it"}</span>
       <button type="button" class="small linkbtn" id="e_more" title="Number, memo and status"></button>
       <span class="small" id="e_hint" style="margin-left:12px;align-self:center;color:var(--teal)"></span>
       <span id="e_stmt" style="margin-left:10px;align-self:center"></span></div>
@@ -3185,12 +3210,13 @@ function entryForm(acc, tx, done) {
         <div><label>Date</label><input type="date" id="e_date" value="${tx ? tx.date : todayISO()}"></div>
         <div class="xtra"><label>Number</label><input id="e_num" value="${tx ? esc(tx.number) : ""}"></div>
         <div><label>${kind === "deposit" ? "From (payer)" : "Pay to"}</label><input id="e_payee" list="payeeList" value="${tx ? esc(tx.payee) : ""}" autocomplete="off"></div>
-        <div><label>Category or transfer${canEdit() && !acc._shared ? ` <a href="#/settings/categories" class="small catedit" title="Add or change categories (Settings › Categories)">edit</a>` : ""}</label><select id="e_cat">${registerCatOptions(acc, kind, catVal)}</select></div>
+        <div><label>Category or transfer${canEdit() && !acc._shared ? ` <a href="#/settings/categories" class="small catedit" title="Add or change categories (Settings › Categories)">edit</a>` : ""}</label><select id="e_cat">${registerCatOptions(acc, kind, catVal,
+          tx && tx.gone_transfer && !tx.category_id && !tx.transfer_id && !tx.xlink_id ? tx.category_label : null)}</select></div>
         <div class="xtra"><label>Memo</label><input id="e_memo" value="${tx ? esc(tx.memo) : ""}"></div>
         <div><label>Amount</label><input id="e_amt" class="num" value="${amt === "" ? "" : dollars(amt)}" placeholder="0.00"></div>
         <div id="e_recvbox" style="display:none"><label id="e_recvlbl">Amount received</label><input id="e_recv" class="num" placeholder="0.00"
           value="${tx && tx.transfer_currency && tx.transfer_currency !== tx.currency && tx.transfer_amount != null ? dollars(Math.abs(tx.transfer_amount)) : ""}"></div>
-        <div class="xtra"><label>Status</label><select id="e_st"><option value="">—</option><option value="C" ${tx && tx.status === "C" ? "selected" : ""}>Cleared</option><option value="R" ${tx && tx.status === "R" ? "selected" : ""}>Reconciled</option></select></div>
+        <div class="${locked ? "" : "xtra"}"><label>Status</label><select id="e_st"><option value="">—</option><option value="C" ${tx && tx.status === "C" ? "selected" : ""}>Cleared</option><option value="R" ${tx && tx.status === "R" ? "selected" : ""}>Reconciled</option></select></div>
         <div style="display:flex;gap:6px">${!tx ? `<button class="primary" id="e_save">Enter</button>` : ""}</div>
       </div>${!tx ? `<div class="entry-attach small">${attachPickers("ea")}<span id="e_pending" class="muted">${pendingText()}</span></div>` : `<div class="entry-actions">${!editing
           ? `${tx.paycheck != null && canEdit() ? `<button id="e_paydet" title="Gross pay, taxes and deductions from the pay slip">Add paystub details</button>${tx.pay_flag
@@ -3198,7 +3224,7 @@ function entryForm(acc, tx, done) {
               : (tx.paycheck === 2 ? `<button id="e_paydone" data-undo="1" title="Marked complete as is: flag it again if it's missing what's usual">Flag if incomplete</button>` : "")}` : ""}<button id="e_att" title="Photos of the receipt, PDFs">${CLIP_ICON} Receipts${tx.attachments ? ` (${tx.attachments})` : ""}</button>${canEdit() && !acc._shared && !S.shareCtx
             ? `<button id="e_sched" title="Make a scheduled bill, deposit or transfer from this entry (Bills &amp; Deposits)">Schedule…</button>` : ""}<button id="e_hist" title="Who entered and changed it, and when">History</button><button class="primary" id="e_edit" title="Change this transaction">✎ Edit transaction</button><button id="e_new" title="Close it and start a new transaction">Close</button>`
           : `<button class="primary" id="e_save">Save changes</button><button id="e_cancel" title="Leave it as it was (Esc)">Cancel</button>
-             <button class="danger trash" id="e_del" title="Delete this transaction" aria-label="Delete this transaction">${TRASH_ICON} Delete</button>`}</div>`}<datalist id="payeeList">${S.payees.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>`;
+             ${locked ? "" : `<button class="danger trash" id="e_del" title="Delete this transaction" aria-label="Delete this transaction">${TRASH_ICON} Delete</button>`}`}</div>`}<datalist id="payeeList">${S.payees.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>`;
     const cat = q("#e_cat", el), payee = q("#e_payee", el), amtEl = q("#e_amt", el);
     // Number, memo and status: folded away in Simple until asked for (remembered).
     const more = () => {
@@ -3212,6 +3238,7 @@ function entryForm(acc, tx, done) {
     // Viewing: every field is locked until "Edit transaction".
     el.classList.toggle("viewing", !editing);
     if (!editing) qa(".row input, .row select, [data-k]", el).forEach(x => { x.disabled = true; });
+    else if (locked) qa(".row input, .row select, [data-k], .catedit", el).forEach(x => { if (x.id !== "e_st") x.disabled = true; });
     const hint = () => {
       const v = cat.value;
       const xl = v.startsWith("l:") ? (S.xlinks || []).find(l => l.link_id == v.slice(2)) : null;
@@ -3269,6 +3296,11 @@ function entryForm(acc, tx, done) {
       }
       else if (v.startsWith("sh:")) body.share_xfer = +v.slice(3);
       else body.category_id = v || null;
+      // Marking a cleared or reconciled entry Uncleared: confirmed first (it unlocks it).
+      if (locked && body.status === "" && UNCLEAR_Q[tx.status]) {
+        if (!(await confirmBox(UNCLEAR_Q[tx.status]))) return;
+        body.confirm = true;
+      }
       let made = null;
       try {
         if (tx) await api("PUT", "/api/transactions/" + tx.id, body); else made = await api("POST", "/api/transactions", body);
@@ -3713,18 +3745,29 @@ function billAmount(b, signed) {
   return `<span title="${n ? `Average of the last ${n} payment${n === 1 ? "" : "s"}` : "Starting estimate"}">≈ ${b.amount ? fmt(v) : '<span class="muted">?</span>'}</span>`;
 }
 
+// The account an entered bill or deposit goes into, this once (Mike: a paycheck deposited to
+// Savings one month). Prefilled with the item's own account, which this never changes (that's
+// in the item's Edit card, and it's what Looking ahead projects). Not for transfers.
+function occAccountPicker(occ) {
+  if (!["bill", "deposit"].includes(occ.kind) || occ.x_link_id || occ._sh) return "";
+  const list = S.accounts.filter(a => !a.closed || a.id == occ.account_id);
+  return `<div><label>Account</label><select name="account_id">${list.map(a =>
+    `<option value="${a.id}" ${a.id == occ.account_id ? "selected" : ""} translate="no">${esc(a.name)}</option>`).join("")}</select></div>`;
+}
 async function enterBill(id, occ) {
   if (!occ) { const all = await GET("/api/bills"); occ = all.bills.find(b => b.id == id); }
   if (occ.kind === "loan") return payLoan(occ.loan_account_id, occ);
   const payAcc = S.accounts.find(a => a.id == occ.account_id);
   if (occ.kind === "deposit" && occ.paycheck && payAcc && !occ._sh && !occ._env) return enterPaycheck(id, occ, payAcc);
+  const picker = occAccountPicker(occ);
   // A payment into a card kept by statement balance (the card's own payment, a plain transfer
   // into it, or one from another environment): its statement can go in with the payment.
   const stmt = occ.card_mode === "statement";
   // A transfer between accounts in two currencies: what arrived this time.
   const toAcc = occ.kind === "transfer" ? S.accounts.find(a => a.id == occ.to_account_id) : null;
   const twoCur = toAcc && payAcc && toAcc.currency !== payAcc.currency;
-  const p = dialog("Record " + (occ.payee || "this item"), `<p>This adds the transaction to <b>${esc(occ.account_name)}</b> and moves the schedule to the next date.</p>
+  const p = dialog("Record " + (occ.payee || "this item"), `<p>${picker ? "This adds the transaction to the account chosen below and moves the schedule to the next date."
+      : `This adds the transaction to <b>${esc(occ.account_name)}</b> and moves the schedule to the next date.`}</p>
     ${twoCur ? `<div class="notice" style="margin:0 0 10px"><div class="form"><div><label class="req">${esc(tr("Amount received"))} (${toAcc.currency})</label>
       <input name="received" class="num" placeholder="0.00" value="${occ.received ? dollars(occ.received) : guessReceived(payAcc.currency, toAcc.currency, occ.amount || 0)}"></div></div>
       <div class="small muted" style="margin-top:4px">${esc(tr(`${payAcc.name} and ${toAcc.name} are in different currencies: enter what actually arrived in ${toAcc.name}.`))}</div></div>` : ""}
@@ -3732,7 +3775,7 @@ async function enterBill(id, occ) {
       <div><label>Statement balance <span class="muted">(from this statement)</span></label><input name="statement_balance" class="num" placeholder="${occ.card_owed ? dollars(occ.card_owed) : "0.00"}"></div>
       <div><label>Statement closing date</label><input type="date" name="statement_date" value=""></div></div>
       <div class="small muted" style="margin-top:4px">Fill it in and the card first owes this amount (on the closing date${occ.statement_day ? `, the ${ordinal(occ.statement_day)}` : ", or the payment date when empty"}), then this payment brings it down. Leave it empty if you've already entered this statement${occ.last_statement ? ` (last one: ${niceDate(occ.last_statement.date)}, ${fmt(occ.last_statement.balance, true)})` : ""}.</div></div>` : ""}
-    <div class="form"><div><label>Date</label><input type="date" name="date" value="${occ.date || occ.next_date}"></div>
+    <div class="form">${picker}<div><label>Date</label><input type="date" name="date" value="${occ.date || occ.next_date}"></div>
     <div><label>${(occ.splits || []).length ? esc(tr("Into")) + ` <span translate="no">${esc(occ.account_name)}</span>` : "Amount" + (occ.amount_mode === "average" ? " this time" : "")}</label><input name="amount" class="num" value="${occ.amount ? dollars(occ.amount) : ""}" placeholder="0.00"></div>
     ${splitInputs(occ)}
     <div><label>Number</label><input name="number"></div></div>
@@ -3787,8 +3830,10 @@ function takeSplits(f) {
 // or the paystub now (gross pay and deductions, started from the last one).
 function enterPaycheck(id, occ, acc) {
   const date = occ.date || occ.next_date;
-  const p = dialog("Paycheck from " + (occ.payee || "your employer"), `<p>Into <b>${esc(occ.account_name || acc.name)}</b>. The schedule then moves to the next payday.</p>
-    <div class="form"><div><label>Pay date</label><input type="date" name="date" value="${esc(date)}"></div>
+  // (the account it went into this time: chosen below, normally the paycheck's own)
+  const into = f => S.accounts.find(a => a.id == f.account_id) || acc;
+  const p = dialog("Paycheck from " + (occ.payee || "your employer"), `<p>${occAccountPicker(occ) ? "Into the account chosen below. The schedule then moves to the next payday." : `Into <b>${esc(occ.account_name || acc.name)}</b>. The schedule then moves to the next payday.`}</p>
+    <div class="form">${occAccountPicker(occ)}<div><label>Pay date</label><input type="date" name="date" value="${esc(date)}"></div>
       <div><label>${(occ.splits || []).length ? esc(tr("Into")) + ` <span translate="no">${esc(occ.account_name || acc.name)}</span>` : "Take-home pay" + (occ.amount_mode === "average" ? " this time" : "")}</label><input name="amount" class="num" value="${occ.amount ? dollars(occ.amount) : ""}" placeholder="0.00"></div>
       ${splitInputs(occ)}</div>
     <p class="small muted">Only have what reached your bank? Record the take-home pay now; you can add the paystub details (gross pay, taxes and
@@ -3801,14 +3846,16 @@ function enterPaycheck(id, occ, acc) {
        const files = held.take();
        const parts = takeSplits(f);
        const splits = (occ.splits || []).map(x => ({ account_id: x.account_id, amount: Math.round((parseAmount(parts[x.id]) || 0) * 100) })).filter(x => x.amount);
-       setTimeout(() => paystubDialog(acc, null, () => render(), { bill_id: id, employer: occ.payee, date: f.date, net: cents || null, files,
+       const where = into(f);
+       setTimeout(() => paystubDialog(where, null, () => render(), { bill_id: id, employer: occ.payee, date: f.date, net: cents || null, files,
          splits: (occ.splits || []).length ? splits : null }), 0);
      } },
      { label: "Record take-home only", cls: "primary", action: async root => {
        const f = formData(root);
        if (!(parseAmount(f.amount) > 0)) { const e = new Error("Enter the take-home pay"); e.field = "amount"; throw e; }
        const parts = takeSplits(f);
-       const r = await api("POST", `/api/bills/${id}/enter`, { date: f.date, amount: f.amount, take_home: true, splits: parts });
+       const r = await api("POST", `/api/bills/${id}/enter`, { date: f.date, amount: f.amount, take_home: true, splits: parts,
+         ...(f.account_id ? { account_id: f.account_id } : {}) });
        const n = await held.send(r && r.id);
        toast("Paycheck recorded: take-home pay" + filesNote(n)); render();
      } }]);

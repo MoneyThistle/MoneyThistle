@@ -58,7 +58,9 @@ I18N.helpText({
         <li><b>Com data depois de hoje:</b> os lançamentos de dias que ainda vão chegar têm uma barra à esquerda e um fundo sombreado, para separar bem o passado do futuro.</li>
         <li><b>Ordem:</b> "Mais recentes primeiro" inverte a ordem. Lançamentos do mesmo dia podem mudar de ordem: abra o 🔒 no topo da coluna das alças (à esquerda de C) e arraste um lançamento pela alça (no celular, ▲ ▼).</li>
         <li><b>Compensado e conciliado:</b> clique na coluna de situação para marcar um lançamento como compensado (C) ou
-          conciliado (R). <b>Conciliar a conta</b> guia você para conferir um extrato do banco.</li>
+          conciliado (R). <b>Conciliar a conta</b> guia você para conferir um extrato do banco.
+          Um lançamento compensado ou conciliado fica bloqueado: só o status pode mudar (entre C e R). Para mudar o resto,
+          ou excluí-lo, marque-o primeiro como não compensado (um de cada vez, depois de uma confirmação).</li>
         <li><b>Detalhes da conta</b> guardam o banco, o número da conta, o site, o telefone e a taxa de juros e, nos cartões, o
           limite e os dias da fatura.</li>
         <li><b>Favoritas e ordem:</b> clique na ☆ ao lado de uma conta na lista para torná-la favorita (★); as favoritas vêm primeiro no grupo.
@@ -155,7 +157,9 @@ I18N.helpText({
       <p>Tudo o que se repete: contas, salários, transferências para a poupança, pagamentos de empréstimo e de cartão. Cada item
       tem uma conta, um valor e uma frequência, de diária a anual (ou só uma vez). Um item mensal pode cair no
       <b>último dia do mês</b>. Para adicionar um, escolha <b>Novo ▾</b> e o tipo: uma conta, um depósito ou uma transferência
-      (o tipo ainda pode mudar na janela).</p>
+      (o tipo ainda pode mudar na janela). Ao lançar uma ocorrência você pode escolher outra conta só dessa vez
+      (um salário depositado na Poupança num mês): ela continua contando como desse item, que mantém a própria
+      conta, a que a Previsão usa.</p>
       <ul>
         <li><b>Lançar</b> registra o próximo no extrato (você pode mudar o valor e a data antes); <b>Pular</b> passa um que não
           aconteceu. Um recibo, fatura ou holerite pode ir junto: escolha <b>Adicionar um recibo ou arquivo</b> (ou
@@ -459,7 +463,7 @@ I18N.helpText({
       pasta de dados do MoneyThistle.` },
     { q: "Como mantenho o valor de um investimento em dia?", a: `O MoneyThistle não busca valores. Abra a conta e escolha
       <b>Atualizar valor</b>, e digite quanto vale pelo extrato ou pelo site: a diferença entra como um lançamento de
-      <i>Variação de valor</i>, fora dos orçamentos e dos relatórios de gastos. Contas de investimento e aposentadoria lembram
+      <i>Variação de valor</i>, fora dos orçamentos e dos relatórios de gastos. Um valor é para hoje ou antes. Contas de investimento e aposentadoria lembram
       todo mês (junto às faturas dos cartões); desligue, ou ligue para um bem como uma casa, nos detalhes da conta.` },
     { q: "Posso ver o que um pagamento extra faria no meu empréstimo?", a: `Sim. Abra a conta do empréstimo e escolha <b>E se…</b> no cartão Empréstimo.
       Experimente um pagamento extra no principal uma vez (com o pagamento da data que escolher), um extra em cada pagamento,

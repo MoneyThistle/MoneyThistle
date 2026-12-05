@@ -543,6 +543,15 @@ class Store:
         self.db.execute("CREATE TRIGGER IF NOT EXISTS bill_history_occurrence AFTER INSERT ON bill_history "
                         "WHEN NEW.occurrence IS NULL BEGIN UPDATE bill_history SET occurrence="
                         "(SELECT next_date FROM bills WHERE id=NEW.bill_id) WHERE id=NEW.id; END")
+        # ...and the account it was entered into: an occurrence can go to another account than the
+        # item's own this once (Mike: a paycheck deposited to Savings one month), and it's moving
+        # the entry off *that* account that makes it no longer entered.
+        if "account_id" not in cols("bill_history"):
+            self.db.execute("ALTER TABLE bill_history ADD COLUMN account_id INTEGER")
+        self.db.execute("CREATE TRIGGER IF NOT EXISTS bill_history_account AFTER INSERT ON bill_history "
+                        "WHEN NEW.account_id IS NULL AND NEW.transaction_id IS NOT NULL BEGIN UPDATE bill_history "
+                        "SET account_id=(SELECT account_id FROM transactions WHERE id=NEW.transaction_id) "
+                        "WHERE id=NEW.id; END")
         # Entries deleted before this was kept in step leave rows behind: they go now, and the
         # occurrence they stood for is due again when nothing was entered after it.
         orphans = self.q("SELECT h.* FROM bill_history h LEFT JOIN transactions x ON x.id=h.transaction_id "
@@ -763,9 +772,24 @@ class Store:
                 r["details"] = json.loads(r.get("details") or "{}")
             except ValueError:
                 r["details"] = {}
+            if r["type"] in self.VALUE_TYPES:
+                r["value_date"] = self._value_as_of(r["id"], r["details"], t)
         if not include_closed:
             rows = [r for r in rows if not r["closed"]]
         return rows
+
+    def _value_as_of(self, aid, det, t):
+        """The date of the value in effect today: the latest value recorded for today or earlier
+        (its "Change in value" entry, or the record of a value that changed nothing). None when
+        no value has been recorded on or before today."""
+        dates = [x.get("date") for x in (det.get("values") or []) + [det.get("last_value") or {}]
+                 if isinstance(x, dict) and x.get("date") and x["date"] <= t]
+        r = self.q1("SELECT MAX(t.date) d FROM transactions t JOIN categories c ON c.id=t.category_id "
+                    "WHERE t.account_id=? AND t.date<=? AND c.name=? COLLATE NOCASE AND c.parent_id IS NULL",
+                    (aid, t, self.VALUE_CATEGORY))
+        if r and r["d"]:
+            dates.append(r["d"])
+        return max(dates) if dates else None
 
     # Account details: all optional. Text fields are kept as typed (trimmed, bounded);
     # numbers are checked. Card fields only apply to credit cards and lines of credit.
@@ -868,6 +892,8 @@ class Store:
                 out["value_reminder"] = bool(d.get("value_reminder"))
             if isinstance(d.get("last_value"), dict):
                 out["last_value"] = d["last_value"]   # kept as MoneyThistle wrote it
+            if isinstance(d.get("values"), list):
+                out["values"] = d["values"]
         return out
 
     # ----- credit cards kept by statement balance --------------------------------
@@ -911,6 +937,9 @@ class Store:
             last = det.get("last_statement") or {}
             if last.get("date") == d and last.get("tid") and \
                     self.q1("SELECT 1 FROM transactions WHERE id=? AND account_id=?", (last["tid"], aid)):
+                st = self.q1("SELECT status FROM transactions WHERE id=?", (last["tid"],))["status"]
+                if st in self.LOCKED:   # (a validated statement entry isn't silently replaced)
+                    raise self._locked_error(st, f"The statement entry already entered for {d}")
                 self.delete_transaction(last["tid"])
             change = 0 if self.before_opening(aid, d) else -owed - self.balance_on(aid, d)
             tid = None
@@ -942,26 +971,37 @@ class Store:
         statement or website): one "Change in Value" entry that day makes its balance that.
         Updating the same date again replaces it. MoneyThistle never looks values up. A value
         dated before the account's opening date is kept as the last value but changes nothing
-        (the opening balance already covers that day)."""
+        (the opening balance already covers that day). A value is a measurement, not a plan: one
+        dated after today is refused (values already dated ahead count when their date comes)."""
         acc = self.account(aid)
         if acc["type"] not in self.VALUE_TYPES:
             raise ApiError("Values are updated for investment, retirement and asset accounts")
         with about("date"):
             d = parse_date(date, "Date").isoformat()
+        if d > today().isoformat():
+            raise ApiError("A value can only be recorded for today or earlier", field="date")
         with about("value"):
             v = to_cents(value, "Value")
         det = dict(acc["details"])
+        # Every value recorded, by date (the last one recorded alone can be for any date).
+        vals = [x for x in (det.get("values") or []) if isinstance(x, dict) and x.get("date")]
+        if not vals and isinstance(det.get("last_value"), dict) and det["last_value"].get("date"):
+            vals = [det["last_value"]]
+        same = next((x for x in vals if x["date"] == d), None)
         with self.lock:
-            last = det.get("last_value") or {}
-            if last.get("date") == d and last.get("tid") and \
-                    self.q1("SELECT 1 FROM transactions WHERE id=? AND account_id=?", (last["tid"], aid)):
-                self.delete_transaction(last["tid"])
+            old_tid = (same or {}).get("tid")
+            if old_tid and self.q1("SELECT 1 FROM transactions WHERE id=? AND account_id=?", (old_tid, aid)):
+                st = self.q1("SELECT status FROM transactions WHERE id=?", (old_tid,))["status"]
+                if st in self.LOCKED:
+                    raise self._locked_error(st, f"The value entry already recorded for {d}")
+                self.delete_transaction(old_tid)
             change = 0 if self.before_opening(aid, d) else v - self.balance_on(aid, d)
             tid = None
             if change:
                 tid = self.save_transaction({"account_id": aid, "date": d, "payee": "", "memo": "",
                                              "amount_cents": change, "category_id": self._value_category()})
             det["last_value"] = {"date": d, "value": v, "tid": tid}
+            det["values"] = sorted([x for x in vals if x["date"] != d] + [det["last_value"]], key=lambda x: x["date"])[-120:]
             self.db.execute("UPDATE accounts SET details=? WHERE id=?", (json.dumps(det), aid))
             self.db.commit()
             self.changed()
@@ -1091,6 +1131,8 @@ class Store:
                     det["last_statement"] = prev["last_statement"]   # the form doesn't carry it
                 if prev.get("last_value") and "last_value" not in det and typ in self.VALUE_TYPES:
                     det["last_value"] = prev["last_value"]
+                if prev.get("values") and "values" not in det and typ in self.VALUE_TYPES:
+                    det["values"] = prev["values"]
             elif aid:
                 old = self.q1("SELECT details FROM accounts WHERE id=?", (aid,))
                 det = json.loads(old["details"] or "{}") if old else {}
@@ -1283,6 +1325,10 @@ class Store:
             # What arrives on the other side (checked before anything is written).
             other = self._received(aid, xfer, amount, data.get("received"), old["transfer_id"] if old else None) \
                 if xfer else None
+            if old:   # (a cleared or reconciled entry can only move between C and R: checked before writing)
+                self._check_lock(old, old_partner, {"account_id": aid, "date": date, "number": number, "payee": payee,
+                                                    "category_id": int(cat) if cat else None, "memo": memo,
+                                                    "amount": amount}, xfer, other, status, data.get("confirm"))
             if old:
                 self.db.execute("UPDATE transactions SET account_id=?,date=?,number=?,payee=?,category_id=?,"
                                 "memo=?,amount=?,status=? WHERE id=?",
@@ -1400,6 +1446,7 @@ class Store:
         leaves Dec's payment due again). Returns the date and any new next date."""
         new = parse_date(date, "date")
         moved_next = None
+        self.assert_group_unlocked(gid)
         with self.lock:
             rows = self.q("SELECT id, transfer_id, date FROM transactions WHERE group_id=?", (gid,))
             if not rows:
@@ -1431,6 +1478,7 @@ class Store:
 
     def delete_group(self, gid):
         """Delete every line of one split payment (and their transfer partners)."""
+        self.assert_group_unlocked(gid)
         with self.lock:
             for r in self.q("SELECT id FROM transactions WHERE group_id=?", (gid,)):
                 self.delete_transaction(r["id"])
@@ -1451,7 +1499,8 @@ class Store:
         for h in self.q(f"SELECT h.*, b.account_id AS bill_account FROM bill_history h JOIN bills b ON b.id=h.bill_id "
                         f"WHERE h.transaction_id IN ({marks})", tids):
             x = self.q1("SELECT account_id, date, amount, group_id FROM transactions WHERE id=?", (h["transaction_id"],))
-            if not x or (not x["group_id"] and x["account_id"] != h["bill_account"]):
+            entered_in = h.get("account_id") or h["bill_account"]   # (where it was entered, this once)
+            if not x or (not x["group_id"] and x["account_id"] != entered_in):
                 gone.append(h)
             elif x["group_id"]:   # (a paystub keeps its own figure: what reached the account)
                 self.db.execute("UPDATE bill_history SET date=? WHERE id=?", (x["date"], h["id"]))
@@ -1497,9 +1546,58 @@ class Store:
             if back:
                 self.db.execute("UPDATE bills SET next_date=? WHERE id=? OR split_of=?", (p, bid, bid))
 
+    # ----- the entry lock (Mike's rule) ----------------------------------------------------
+    # A cleared (C) or reconciled (R) entry is what the bank has confirmed: while it's marked,
+    # the only change it takes is between C and R. Amount, date, payee, category, memo, number,
+    # account and deleting it are refused until it's marked Uncleared (one entry at a time,
+    # confirmed), which unlocks it. A split payment is one unit (one locked line locks it all);
+    # a transfer's locked side can't be changed through its other side. Reconciling is exempt.
+    LOCKED = ("C", "R")
+
+    @staticmethod
+    def _locked_error(status, what="This entry"):
+        word = "reconciled" if status == "R" else "cleared"
+        return ApiError(f"{what} is {word}, so it can't be changed or deleted. Mark it Uncleared first.", 409,
+                        field="status")
+
+    def assert_unlocked(self, ids, what="This entry"):
+        """Refuse (before anything is written) when any of these entries, or the other side of a
+        transfer among them, is cleared or reconciled."""
+        ids = [i for i in ids if i]
+        if not ids:
+            return
+        marks = ",".join("?" * len(ids))
+        r = self.q1(f"SELECT t.status FROM transactions t WHERE t.status IN ('C','R') AND (t.id IN ({marks}) "
+                    f"OR t.transfer_id IN ({marks})) ORDER BY t.status DESC LIMIT 1", ids + ids)
+        if r:
+            raise self._locked_error(r["status"], what)
+
+    def assert_group_unlocked(self, gid):
+        ids = [r["id"] for r in self.q("SELECT id FROM transactions WHERE group_id=?", (gid,))]
+        self.assert_unlocked(ids, "This split payment (one of its lines)")
+
+    def _check_lock(self, old, partner, new, xfer, other, status, confirm):
+        changed = any(new[k] != old[k] for k in new) or (xfer or None) != ((partner or {}).get("account_id"))
+        if old["status"] in self.LOCKED:
+            if changed:
+                raise self._locked_error(old["status"])
+            if status == "" and not confirm:
+                word = "reconciled" if old["status"] == "R" else "cleared"
+                raise ApiError(f"This item has already been {word}. Confirm to mark it as Uncleared.", 409, field="status")
+        if partner and partner["status"] in self.LOCKED:
+            side = {"account_id": xfer, "date": new["date"], "payee": new["payee"], "memo": new["memo"], "amount": other}
+            if not xfer or any(side[k] != partner[k] for k in side):
+                raise self._locked_error(partner["status"], "The other side of this transfer")
+        if old["group_id"] and changed and self.q1("SELECT 1 FROM transactions WHERE group_id=? AND id<>? "
+                                                   "AND status IN ('C','R')", (old["group_id"], old["id"])):
+            raise ApiError("Another line of this split payment is cleared or reconciled, so the payment can't be "
+                           "changed. Mark it Uncleared first.", 409, field="status")
+
     def delete_transaction(self, tid, keep_history=False):
         """Delete an entry (and the other side of a transfer). `keep_history`: for an entry about
-        to be replaced (a paystub edited), whose schedule history moves to the new one."""
+        to be replaced (a paystub edited), whose schedule history moves to the new one. A cleared or
+        reconciled entry (or transfer side) is refused."""
+        self.assert_unlocked([tid])
         with self.lock:
             r = self._snap("transactions", tid)
             p = self._snap("transactions", r["transfer_id"]) if r and r["transfer_id"] else None
@@ -1514,11 +1612,19 @@ class Store:
         if p:
             self._log_row("transaction", p["id"], p, None)
 
-    def set_status(self, tid, status):
+    def set_status(self, tid, status, confirm=False):
+        """One entry's status. C and R move freely between each other; stepping a cleared or
+        reconciled entry down to Uncleared (which unlocks it) needs `confirm`, and is only ever done
+        one entry at a time (there's no bulk way to it)."""
         if status not in ("", "C", "R"):
             raise ApiError("status must be '', C or R")
         with self.lock:
             before = self._snap("transactions", tid)
+            if not before:
+                raise ApiError("No such transaction", 404)
+            if status == "" and before["status"] in self.LOCKED and not confirm:
+                word = "reconciled" if before["status"] == "R" else "cleared"
+                raise ApiError(f"This item has already been {word}. Confirm to mark it as Uncleared.", 409, field="status")
             self.db.execute("UPDATE transactions SET status=? WHERE id=?", (status, tid))
             self.db.commit()
             self.changed()
@@ -1939,18 +2045,26 @@ class Store:
                 return res["ids"][0]
             if b.get("x_link_id"):
                 raise ApiError("This transfer reaches another environment; record it from the Bills page")
+            # A bill or deposit can land in another account this once (Mike: a paycheck deposited
+            # to Savings one month). It still counts as this item's (its history and average), and
+            # the item's own account (what Looking ahead projects) stays as it is.
+            acct = b["account_id"]
+            if b["kind"] in ("bill", "deposit") and data.get("account_id") not in (None, ""):
+                acct = int(data["account_id"])
+                if not self.q1("SELECT 1 FROM accounts WHERE id=?", (acct,)):
+                    raise ApiError("Choose the account it went into", field="account_id")
             amount = abs(to_cents(data["amount"])) if data.get("amount") not in (None, "") \
                 else self.expected_amount(b)
             if b["kind"] == "deposit" and not data.get("plain") and not data.get("take_home"):
                 # A paycheck that has had a paystub: a copy of the latest one (same lines).
                 from . import paystubs
                 given = abs(to_cents(data["amount"])) if data.get("amount") not in (None, "") else None
-                res = paystubs.copy_for_bill(self, b, data.get("date") or b["next_date"], given)
+                res = paystubs.copy_for_bill(self, b, data.get("date") or b["next_date"], given, acct)
                 if res:
                     return res["ids"][0]
             if not amount:
                 raise ApiError("Enter the amount for this time")
-            tx = {"account_id": b["account_id"], "date": data.get("date") or b["next_date"],
+            tx = {"account_id": acct, "date": data.get("date") or b["next_date"],
                   "payee": b["payee"], "memo": b["memo"], "number": data.get("number") or "",
                   "amount_cents": amount if b["kind"] == "deposit" else -amount,
                   "category_id": b["category_id"]}

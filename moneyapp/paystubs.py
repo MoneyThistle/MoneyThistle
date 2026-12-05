@@ -203,7 +203,10 @@ def save(store, data, gid=None):
                                    (ln["account_id"], t["date"], t["payee"], SPLIT_LABEL + "%"))
                     if dup:
                         old_by_acct[ln["account_id"]] = dup["id"]
-                        store.delete_transaction(dup["id"], keep_history=True)
+            # (a cleared or reconciled paycheck is locked: checked before anything is replaced)
+            store.assert_unlocked([t["id"]] + list(old_by_acct.values()), "This paycheck")
+            for did in old_by_acct.values():
+                store.delete_transaction(did, keep_history=True)
             ids = _write_lines(store, p, gid, status)
             _split_history(store, p, ids, bill_id, old_by_acct, True)
             store.delete_transaction(t["id"], keep_history=True)
@@ -222,6 +225,7 @@ def save(store, data, gid=None):
             old = store.q1("SELECT * FROM paystubs WHERE group_id=?", (gid,))
             if not old:
                 raise ApiError("No such paystub", 404)
+            store.assert_group_unlocked(gid)   # (one locked line locks the paystub; nothing changed yet)
             bill_id = old["bill_id"]
             first = store.q1("SELECT id, status FROM transactions WHERE group_id=? ORDER BY id LIMIT 1", (gid,))
             if first:
@@ -473,6 +477,7 @@ def delete(store, gid):
     with store.lock:
         if not store.q1("SELECT 1 FROM paystubs WHERE group_id=?", (gid,)):
             raise ApiError("No such paystub", 404)
+        store.assert_group_unlocked(gid)
         for r in store.q("SELECT id FROM transactions WHERE group_id=?", (gid,)):
             store.delete_transaction(r["id"])
         store.db.execute("DELETE FROM paystubs WHERE group_id=?", (gid,))
@@ -497,10 +502,11 @@ def template(store, employer=None, account_id=None, bill_id=None):
     return None
 
 
-def copy_for_bill(store, bill, date, amount=None):
+def copy_for_bill(store, bill, date, amount=None, account_id=None):
     """Entering a scheduled paycheck that has had a paystub: a copy of the latest one on
-    the new date (the person edits it when this one differs). None when there's no
-    paystub for it yet, or the amount entered isn't that paystub's net pay."""
+    the new date (the person edits it when this one differs), into `account_id` when it went
+    somewhere else this once. None when there's no paystub for it yet, or the amount entered
+    isn't that paystub's net pay."""
     t = template(store, employer=bill["payee"], bill_id=bill["id"])
     if not t or t["account_id"] != bill["account_id"]:
         return None
@@ -508,7 +514,7 @@ def copy_for_bill(store, bill, date, amount=None):
     if amount is not None and amount not in (t["net"], t["deposit"]):
         return None
     lines = [dict(ln, amount=f"{ln['amount'] / 100:.2f}") for ln in t["lines"]]   # stored in cents
-    res = save(store, {"account_id": t["account_id"], "date": date, "employer": t["employer"], "memo": t["memo"],
+    res = save(store, {"account_id": account_id or t["account_id"], "date": date, "employer": t["employer"], "memo": t["memo"],
                        "lines": lines, "bill_id": bill["id"]})
     return res
 

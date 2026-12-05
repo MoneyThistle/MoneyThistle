@@ -1336,6 +1336,8 @@ class System:
                 self._delete_partner(env_id, old)
             if ptid and not other.q1("SELECT 1 FROM transactions WHERE id=?", (ptid,)):
                 ptid = None
+            if ptid:   # (the mirror keeps its own cleared/reconciled mark)
+                partner["status"] = other.q1("SELECT status FROM transactions WHERE id=?", (ptid,))["status"]
             ptid = other.save_transaction(partner, ptid)
             other.db.execute("UPDATE transactions SET xlink_id=?, xtx_id=? WHERE id=?", (lid, tid, ptid))
             st.db.execute("UPDATE transactions SET xlink_id=?, xtx_id=?, category_id=NULL WHERE id=?", (lid, ptid, tid))
@@ -1354,6 +1356,42 @@ class System:
         p = st.q1("SELECT * FROM transactions WHERE id=? AND xlink_id=?", (row["xtx_id"], row["xlink_id"]))
         if p and p["xtx_id"] == row["id"]:
             st.delete_transaction(p["id"])
+
+    def guard_cross(self, env_id, tid, data):
+        """The entry lock for a transfer with another environment, checked before either side is
+        touched: when this entry or its mirror there is cleared or reconciled, deleting it (data
+        None) or changing more than its own status is refused."""
+        st = self.store(env_id)
+        row = st.q1("SELECT * FROM transactions WHERE id=?", (tid,))
+        if not row or not row.get("xlink_id"):
+            return
+        mirror = None
+        l = self.q1("SELECT * FROM links WHERE id=?", (row["xlink_id"],))
+        if l:
+            other_env = l["env_b"] if env_id == l["env_a"] else l["env_a"]
+            try:
+                mirror = self.store(other_env).q1("SELECT * FROM transactions WHERE id=? AND xlink_id=?",
+                                                  (row["xtx_id"], row["xlink_id"]))
+            except ApiError:
+                mirror = None
+        locked = [r for r in (row, mirror) if r and r["status"] in Store.LOCKED]
+        if not locked:
+            return
+        who = "This entry" if row["status"] in Store.LOCKED else "The other side of this transfer"
+        if data is None:
+            raise Store._locked_error(locked[0]["status"], who)
+        try:
+            amount = int(data["amount_cents"]) if data.get("amount_cents") is not None else (
+                to_cents(data.get("amount")) if data.get("amount") not in (None, "")
+                else to_cents(data.get("deposit")) - to_cents(data.get("payment")))
+        except (ApiError, ValueError, TypeError):
+            amount = None
+        same = (int(data.get("account_id") or 0) == row["account_id"] and str(data.get("date") or "")[:10] == row["date"]
+                and (data.get("payee") or "").strip() == row["payee"] and (data.get("memo") or "").strip() == row["memo"]
+                and str(data.get("number") or "").strip() == (row["number"] or "") and amount == row["amount"]
+                and int(data.get("xlink_id") or 0) == row["xlink_id"])
+        if not same:
+            raise Store._locked_error(locked[0]["status"], who)
 
     def detach_cross(self, env_id, tid):
         """Before a cross-environment transfer is deleted or turned into something else,
