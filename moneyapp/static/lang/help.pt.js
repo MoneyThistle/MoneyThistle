@@ -57,11 +57,15 @@ I18N.helpText({
         <li><b>Lançamentos divididos</b> (um pagamento de empréstimo, um holerite) aparecem como uma linha com as partes embaixo.</li>
         <li><b>Com data depois de hoje:</b> os lançamentos de dias que ainda vão chegar têm uma barra à esquerda e um fundo sombreado, para separar bem o passado do futuro.</li>
         <li><b>Ordem:</b> "Mais recentes primeiro" inverte a ordem. Lançamentos do mesmo dia podem mudar de ordem: abra o 🔒 no topo da coluna das alças (à esquerda de C) e arraste um lançamento pela alça (no celular, ▲ ▼).</li>
-        <li><b>Filtros:</b> o pequeno funil no cabeçalho de uma coluna filtra o extrato por essa coluna: Favorecido, Categoria
-          e Observação pelas palavras que contêm, Situação, Data (um período, um dia, um mês, ou Últimos 7 dias, Últimos 30
-          dias, Este mês, Mês passado) e Valor (uma faixa ou um valor, em qualquer sentido, ou só dinheiro que entra ou sai).
-          Os filtros e a busca valem juntos. Enquanto algo filtra a lista, um botão <b>Limpar</b> aparece ao lado da busca:
-          ele limpa tudo de uma vez (Esc na busca também). No celular, use <b>Filtros</b> ali.</li>
+        <li><b>Filtros:</b> o pequeno funil no cabeçalho de uma coluna abre um painel pequeno logo abaixo. Favorecido, Categoria
+          e Observação mostram seus valores dos últimos 90 dias: marque os que quer ver (qualquer um deles). Digitar em
+          <b>Encontrar</b> busca todos os valores da conta e só estreita a lista; <b>Enter</b> marca tudo o que aparece, e os
+          valores marcados ficam no topo. Situação marca Compensado, Conciliado ou Não compensado. Data aceita uma só escolha:
+          Qualquer data, Últimos 7 dias, Últimos 30 dias, Este mês, Mês passado, um mês, ou De e Até (um só dia: o mesmo dia
+          nos dois). Valor aceita Igual a ou De e Até, em qualquer sentido, com Entrada ou Saída para um só sentido. Em Data e
+          Valor, a última escolha que você toca é o filtro. As colunas e a busca valem juntas. Enquanto algo filtra a lista, um
+          funil com um pequeno x aparece à esquerda da busca: ele limpa tudo de uma vez (Esc na busca também). No celular, use
+          <b>Filtros</b> ali.</li>
         <li><b>Compensado e conciliado:</b> clique na coluna de situação para marcar um lançamento como compensado (C) ou
           conciliado (R). <b>Conciliar a conta</b> guia você para conferir um extrato do banco.
           Um lançamento compensado ou conciliado fica bloqueado: só o status pode mudar (entre C e R). Para mudar o resto,
@@ -426,7 +430,14 @@ I18N.helpText({
           relatórios contam as outras moedas por essas cotações, marcados como aproximados, e deixam de fora uma moeda sem cotação.
           O relatório fiscal fica na moeda principal.</li>
         <li><b>Outros dispositivos:</b> uma cópia rodando num computador só atende esse computador, a menos que você permita outros
-          dispositivos da sua rede de casa (e reinicie). Os endereços para abrir estão no rodapé de cada página.</li>
+          dispositivos da sua rede de casa. Os endereços para abrir estão no rodapé de cada página. Num notebook, escolha
+          <b>Usar esta rede como a de casa</b> enquanto estiver em casa: o MoneyThistle guarda o seu roteador (o endereço físico
+          dele, não o nome da rede) e só compartilha ali. Em qualquer outro lugar (um café, uma biblioteca) ele mostra
+          <i>Compartilhamento pausado, você não está na rede de casa</i> e só atende o notebook; volta a compartilhar sozinho
+          quando você voltar. O Tailscale continua funcionando em todo lugar. Se você trocar o roteador, o compartilhamento fica
+          pausado até você confirmar o novo como o de casa. Sem rede de casa definida, compartilha em qualquer rede, como antes.
+          (Alguém que conheça o endereço físico do seu roteador poderia imitá-lo de propósito; isto protege contra compartilhar
+          por acidente.)</li>
         <li><b>Atualizações:</b> o MoneyThistle pergunta ao GitHub uma vez por dia se há uma versão nova (só o número
           da versão é enviado; desligue em Configurações → Este computador). No Windows, <b>Atualizar agora</b> instala e
           reinicia, ou marque <i>Instalar as versões novas sozinho</i>. No Unraid, o <i>update ready</i> da aba Docker

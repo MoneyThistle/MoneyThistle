@@ -294,25 +294,39 @@ def prev_occurrence(d, frequency, anchor_day):
     return add_months(d, -months, anchor_day) if months else None
 
 
-# ----- the register's column filters (Mike's design) ------------------------------------------
+# ----- the register's column filters (Mike's design, 1.0.19 panels) ---------------------------
 # One filter per column, all combined (a row must pass every one, and the search). Text columns
-# (payee, category, memo): "contains", any case. Status: C, R or U (Uncleared). Date and Amount
-# share one From/To component: From alone is on or after, To alone on or before, both between,
-# bounds included; a reversed range matches nothing (never swapped). Equals, when given, wins over
-# the range. Dates also take Equals by month (month + year: the whole month) and four presets
-# (last7, last30: rolling, ending today; this_month, last_month). Amounts match by absolute value,
-# with In/Out: only In is money in, only Out money out, neither or both is all.
+# (payee, category, memo) and Status are checklists: the values ticked, any one of them (OR); there
+# is no "contains" filter. Status values: C, R or U (Uncleared). A Date filter is one choice: a
+# preset (last7, last30: rolling, ending today; this_month, last_month), a whole month (month +
+# year), or a From/To range (bounds included; a single day is a range on one day). An Amount filter
+# is Equals or a From/To range, by absolute value. A range's From alone is on or after, To alone on
+# or before; a reversed range matches nothing (never swapped). The screen keeps only the choice
+# touched last, so only one is ever sent. In/Out: only In is money in, only Out money out, neither
+# or both is all.
 DATE_PRESETS = ("last7", "last30", "this_month", "last_month")
+LIST_COLUMNS = ("payee", "category", "memo", "status")
+
+
+def ticked_values(f, k):
+    """A checklist column's ticked values (a list). Anything else (text to search for) is refused:
+    there is no "contains" filter."""
+    v = f.get(k)
+    if v is None or v == "" or v == []:
+        return []
+    if not isinstance(v, list):
+        raise ApiError(f"The {k} filter is a list of values to include", field=k)
+    return [str(x) for x in v if str(x) != ""]
 
 
 def register_filters_active(f):
-    """Whether anything in these column filters filters (what puts the Clear button up)."""
+    """Whether anything in these column filters filters (what puts the clear symbol up)."""
     if not isinstance(f, dict):
         return False
-    if any(str(f.get(k) or "").strip() for k in ("payee", "category", "memo", "status")):
+    if any(isinstance(f.get(k), list) and any(str(x) != "" for x in f[k]) for k in LIST_COLUMNS):
         return True
     d, a = f.get("date") or {}, f.get("amount") or {}
-    if any(str(d.get(k) or "").strip() for k in ("from", "to", "day", "month", "year", "preset")):
+    if any(str(d.get(k) or "").strip() for k in ("from", "to", "month", "year", "preset")):
         return True
     return any(str(a.get(k) or "").strip() for k in ("from", "to", "equals")) or bool(a.get("in")) != bool(a.get("out"))
 
@@ -335,10 +349,7 @@ def date_filter_bounds(d, t=None):
         if p in ("this_month", "last_month"):
             return (first.isoformat(), (add_months(first, 1, 1) - dt.timedelta(days=1)).isoformat())
         raise ApiError("Unknown date preset", field="date_preset")
-    if d.get("day"):   # Equals: one day
-        day = parse_date(d["day"], "date").isoformat()
-        return (day, day)
-    if d.get("month") and d.get("year"):   # Equals: a whole month
+    if d.get("month") and d.get("year"):   # a whole month
         try:
             first = dt.date(int(d["year"]), int(d["month"]), 1)
         except (TypeError, ValueError):
@@ -366,6 +377,31 @@ def amount_filter_bounds(a):
     return (lo, hi)
 
 
+REGISTER_TEXT = {"payee": "payee", "category": "category_label", "memo": "memo"}
+RECENT_DAYS = 90
+
+
+def register_values(rows, t=None):
+    """The distinct values of each text column (payee, category, memo) for the filter panels:
+    "recent" from the account's previous 90 days (today included), shown when a panel opens, and
+    "all" from the whole register, searched as soon as the person types. Sorted A to Z, any case."""
+    t = t or today()
+    since, until = (t - dt.timedelta(days=RECENT_DAYS - 1)).isoformat(), t.isoformat()
+    out = {}
+    for k, fld in REGISTER_TEXT.items():
+        recent, every = set(), set()
+        for r in rows:
+            v = str(r.get(fld) or "")
+            if not v.strip():
+                continue
+            every.add(v)
+            if since <= (r.get("date") or "") <= until:
+                recent.add(v)
+        key = lambda s: (s.casefold(), s)
+        out[k] = {"recent": sorted(recent, key=key), "all": sorted(every, key=key)}
+    return out
+
+
 def filter_register(rows, f, t=None):
     """The register rows that pass every column filter. A split payment (its lines share a group)
     passes or fails as one entry: its total amount, any line's text."""
@@ -374,9 +410,9 @@ def filter_register(rows, f, t=None):
         return []
     a = f.get("amount") or {}
     want_in, want_out = bool(a.get("in")), bool(a.get("out"))
-    text = {k: str(f.get(k) or "").strip().lower() for k in ("payee", "category", "memo")}
-    field = {"payee": "payee", "category": "category_label", "memo": "memo"}
-    status = str(f.get("status") or "").strip().upper()
+    lists = {k: set(ticked_values(f, k)) for k in REGISTER_TEXT}
+    field = REGISTER_TEXT
+    status = {{"U": ""}.get(s.upper(), s.upper()) for s in ticked_values(f, "status")}
     units = {}
     for r in rows:
         units.setdefault(("g", r["group_id"]) if r.get("group_id") else ("t", r["id"]), []).append(r)
@@ -390,10 +426,10 @@ def filter_register(rows, f, t=None):
             return False
         if want_in != want_out and (total > 0) != want_in:
             return False
-        if status and ({"U": ""}.get(status, status) != (top.get("status") or "")):
+        if status and (top.get("status") or "") not in status:
             return False
-        for k, v in text.items():
-            if v and not any(v in str(x.get(field[k]) or "").lower() for x in lines):
+        for k, v in lists.items():
+            if v and not any(str(x.get(field[k]) or "") in v for x in lines):
                 return False
         return True
     keep = {k for k, lines in units.items() if passes(lines)}

@@ -631,7 +631,7 @@ function showAddresses() {
     urls.map(u => `<a href="${esc(u)}" title="${local(u) ? "Works only on this computer" : "Works from other devices on your network"}">${esc(u)}</a><span class="small muted">(${kind(u)})</span>`).join("") +
     `<span>· ${hasNetwork
       ? "bookmark the network address on your phone or other computers (home network or Tailscale only)"
-      : "this address works only on this computer; for your phone, turn on \"Other devices\" in Settings (then restart), or run MoneyThistle on your server"}</span>` +
+      : "this address works only on this computer; for your phone, turn on \"Other devices\" in Settings, or run MoneyThistle on your server"}</span>` +
     `<span class="pubwarn" title="MoneyThistle has no protection against attacks from the internet">⚠ Never open it to the public internet: use it on your home network or through Tailscale.</span>`;
 }
 
@@ -2047,11 +2047,14 @@ document.addEventListener("click", e => {
 
 // Register rows: lines of one split payment (same group) are shown together, as one line
 // whose parts fold out.
-// One-click clearing (Mike's rule): wherever a search box filters a list, a Clear button shows only
-// while something filters it (its being there is the "filtered" signal), and clears everything
-// filtering that list at once (the search and every filter); Esc in the search box does the same.
-function clearFiltersButton(id, active) {
-  return `<button type="button" class="small clearf" id="${id}" title="Clear the search and every filter"${active ? "" : " hidden"}>Clear</button>`;
+// One-click clearing (Mike's rule): wherever a search box filters a list, a symbol button (a funnel
+// with a small x) sits to the left of the search box. It shows only while something filters the
+// list (its being there is the "filtered" signal) and clears everything filtering it at once (the
+// search and every filter); Esc in the search box does the same.
+const CLEAR_FILTER_ICON = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M2 3h14l-5.5 6.5v5.5l-3 1.5v-7z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M13.6 12.6l4.8 4.8m0-4.8l-4.8 4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+function clearFiltersButton(id, active, small) {
+  const t = esc(tr("Clear the search and every filter"));
+  return `<button type="button" class="clearf${small ? " small" : ""}" id="${id}" title="${t}" aria-label="${t}"${active ? "" : " hidden"}>${CLEAR_FILTER_ICON}</button>`;
 }
 function wireClearFilters(input, btn, isActive, clearAll) {
   if (btn) btn.onclick = e => { e.preventDefault(); clearAll(); };
@@ -2060,34 +2063,80 @@ function wireClearFilters(input, btn, isActive, clearAll) {
   });
 }
 
-// ---------- the register's column filters (Mike's design) ----------
-// One per column, all combined with the search (the server does the matching: Store's
-// filter_register). Payee, Category, Memo: "contains". Status: Cleared, Reconciled or Uncleared.
-// Date and Amount share one From/To component (bounds included; a reversed range matches nothing;
-// Equals, when filled in, wins and the range steps aside); Date also has four presets and Equals by
-// day or by month; Amount matches by absolute value, with In/Out. Kept per account while the app is open.
+// ---------- the register's column filters (Mike's design, 1.0.19 panels) ----------
+// Each column's funnel opens a small panel under it, made for the column: Payee, Category and Memo
+// a checklist of their values with a finder, Status a checklist of its three values, Date one
+// choice (any date, a quick pick, a month, or a From/To range), Amount Equals or a From/To range
+// with In/Out. Ticked values of one column: any of them (OR); columns combine with each other and
+// the search (AND). The server does the matching (Store's filter_register). Kept per account while
+// the app is open.
 const REG_FILTERS = {};
 const regFilterOf = id => REG_FILTERS[id] || (REG_FILTERS[id] = {});
 const FILTER_ICON = `<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M1.5 2h13l-5 6v5l-3 1.5V8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
 const DATE_PRESETS = [["last7", "Last 7 Days"], ["last30", "Last 30 Days"], ["this_month", "This Month"], ["last_month", "Last Month"]];
 const MONTH_NAMES = () => Array.from({ length: 12 }, (_, i) => new Date(2000, i, 1).toLocaleDateString(LOCALE, { month: "long" }));
+const STATUS_CHOICES = [["C", "Cleared"], ["R", "Reconciled"], ["U", "Uncleared"]];
+const TEXT_COLS = ["payee", "category", "memo"];
 const filled = v => String(v == null ? "" : v).trim() !== "";
+const ticked = v => Array.isArray(v) ? v.filter(x => String(x) !== "") : [];
 function regColActive(f, key) {
   const d = f.date || {}, a = f.amount || {};
-  if (key === "date") return ["from", "to", "day", "month", "year", "preset"].some(k => filled(d[k]));
+  if (key === "date") return ["from", "to", "month", "year", "preset"].some(k => filled(d[k]));
   if (key === "amount") return ["from", "to", "equals"].some(k => filled(a[k])) || !!a.in !== !!a.out;
-  return filled(f[key]);
+  return ticked(f[key]).length > 0;
 }
 function regFiltersActive(f) {
   return ["payee", "category", "memo", "status", "date", "amount"].some(k => regColActive(f || {}, k));
+}
+// The panels' rules, kept apart from the screen so they can be checked on their own.
+const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }) || (a < b ? -1 : a > b ? 1 : 0);
+// What the text panel lists: the ticked values first, always (even when the finder hides them: a
+// choice you can't see is one you can't undo), then what the finder shows: the account's last 90
+// days while nothing is typed, every value of the whole register containing the typed text (any
+// case) once something is. Typing only narrows the list; it never changes what's ticked.
+function textPanelList(values, checked, find) {
+  const want = String(find || "").trim().toLowerCase();
+  const found = want ? (values.all || []).filter(v => v.toLowerCase().includes(want)) : (values.recent || []);
+  return { pinned: [...checked].sort(byName), shown: found.filter(v => !checked.includes(v)), found };
+}
+// Enter: tick everything the finder shows (what was ticked stays ticked).
+function textPanelEnter(values, checked, find) {
+  return [...new Set([...checked, ...textPanelList(values, checked, find).found])];
+}
+// One tick box: on adds the value, off takes it away.
+function textPanelToggle(checked, value, on) {
+  const rest = checked.filter(v => v !== value);
+  return on ? [...rest, value] : rest;
+}
+// The date panel keeps one choice, whichever row was touched last: "any" (none), a quick pick, a
+// month (its year: this year until one is typed), or a From/To range (one day: From and To the
+// same day). Null: nothing to change yet (a year typed before a month).
+function datePanelChoice(row, v) {
+  if (row === "any") return {};
+  if (row === "preset") return { preset: v.preset };
+  if (row === "month") {
+    if (!filled(v.month)) return filled(v.year) ? null : {};
+    const year = filled(v.year) ? String(v.year).trim() : String(new Date().getFullYear());
+    return /^\d{4}$/.test(year) ? { month: String(v.month), year } : null;
+  }
+  return { from: v.from || "", to: v.to || "" };
+}
+// The amount panel likewise: Equals or a From/To range, whichever was touched last; In/Out ride
+// along with either.
+function amountPanelChoice(cur, row, v) {
+  cur = cur || {};
+  const dir = row === "dir" ? { in: !!v.in, out: !!v.out } : { in: !!cur.in, out: !!cur.out };
+  const value = row === "equals" ? (filled(v.equals) ? { equals: String(v.equals).trim() } : {})
+    : row === "range" ? { from: String(v.from || "").trim(), to: String(v.to || "").trim() }
+    : filled(cur.equals) ? { equals: cur.equals } : (filled(cur.from) || filled(cur.to)) ? { from: cur.from || "", to: cur.to || "" } : {};
+  return { ...value, ...dir };
 }
 // What a date filter picked, in words: "Last 30 Days", "March 2026", "Dec 3, 2026", "Nov 1 to Nov 30".
 function dateFilterLabel(d) {
   if (!d) return "";
   if (d.preset) return tr((DATE_PRESETS.find(p => p[0] === d.preset) || [, ""])[1]);
-  if (filled(d.day)) return niceDate(d.day);
   if (filled(d.month) && filled(d.year)) return `${MONTH_NAMES()[+d.month - 1]} ${d.year}`;
-  if (filled(d.from) && filled(d.to)) return `${niceDate(d.from)} ${tr("to")} ${niceDate(d.to)}`;
+  if (filled(d.from) && filled(d.to)) return d.from === d.to ? niceDate(d.from) : `${niceDate(d.from)} ${tr("to")} ${niceDate(d.to)}`;
   if (filled(d.from)) return `${tr("From")} ${niceDate(d.from)}`;
   if (filled(d.to)) return `${tr("To")} ${niceDate(d.to)}`;
   return "";
@@ -2099,85 +2148,189 @@ function amountFilterLabel(a) {
     : filled(a.from) ? `≥ ${a.from}` : filled(a.to) ? `≤ ${a.to}` : "");
   return [amt, dir].filter(Boolean).join(" · ");
 }
+// Ticked values in words: "Costco, Truist", "Costco, Truist +2"; Status by its letters (C, R).
+function listFilterLabel(key, v) {
+  const vals = ticked(v);
+  if (key === "status") return vals.join(", ");
+  return vals.length <= 2 ? vals.join(", ") : `${vals.slice(0, 2).join(", ")} +${vals.length - 2}`;
+}
+function colFilterLabel(f, key) {
+  return key === "date" ? dateFilterLabel(f.date) : key === "amount" ? amountFilterLabel(f.amount) : listFilterLabel(key, f[key]);
+}
 const REG_COLS = { status: "Status", date: "Date", payee: "Payee", category: "Category", memo: "Memo", amount: "Amount" };
 function colFilterButton(f, key) {
   const label = tr(REG_COLS[key]);
-  return `<button type="button" class="colf${regColActive(f, key) ? " on" : ""}" data-colf="${key}" title="${esc(tr("Filter by"))} ${esc(label)}" aria-label="${esc(tr("Filter by"))} ${esc(label)}">${FILTER_ICON}</button>`;
+  return `<button type="button" class="colf${regColActive(f, key) ? " on" : ""}" data-colf="${key}" title="${esc(tr("Filter by"))} ${esc(label)}" aria-label="${esc(tr("Filter by"))} ${esc(label)}" aria-haspopup="dialog">${FILTER_ICON}</button>`;
 }
-// The register's header row: each filterable column with its filter button, active ones marked
-// (and the date filter named in words).
+// The register's header row: each filterable column with its funnel; active ones marked and their
+// filter named in words.
 function registerHead(f, lockCell) {
   const th = (key, label, cls = "", extra = "") => `<th class="${cls}${key && regColActive(f, key) ? " factive" : ""}"${extra}>${label}${key ? colFilterButton(f, key) : ""}${
-    key === "date" && regColActive(f, "date") ? `<div class="fdesc">${esc(dateFilterLabel(f.date))}</div>` : ""}${
-    key === "amount" && regColActive(f, "amount") ? `<div class="fdesc">${esc(amountFilterLabel(f.amount))}</div>` : ""}</th>`;
+    key && regColActive(f, key) ? `<div class="fdesc"${TEXT_COLS.includes(key) ? ' translate="no"' : ""}>${esc(colFilterLabel(f, key))}</div>` : ""}</th>`;
   return `<tr><th class="gripcol">${lockCell}</th>${th("status", "C", "status", ' title="Cleared / Reconciled"')}${th("date", "Date")}<th>Num</th>${th("payee", "Payee")}${
     th("category", "Category")}${th("memo", "Memo")}${th("amount", "Payment", "num")}${th("", "Deposit", "num")}<th class="num">Balance</th></tr>`;
 }
-// One column's filter, in a small window. Emptied, it stops filtering.
-function colFilterDialog(f, key, apply) {
-  const label = tr(REG_COLS[key]);
-  let body;
-  if (key === "status") {
-    body = `<div class="form"><div><label>${esc(label)}</label><select name="status">${[["", "Any"], ["C", "Cleared"], ["R", "Reconciled"], ["U", "Uncleared"]]
-      .map(([v, l]) => `<option value="${v}" ${(f.status || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div></div>`;
-  } else if (key === "date") {
-    const d = f.date || {};
-    body = `<div class="form fdate">
-      <div><label>Quick pick</label><select name="preset"><option value="">None</option>${DATE_PRESETS.map(([v, l]) => `<option value="${v}" ${d.preset === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-      <div class="fgroup"><label>Equals a day</label><input type="date" name="day" value="${esc(d.day || "")}"></div>
-      <div class="fgroup"><label>Equals a month</label><div style="display:flex;gap:6px"><select name="month"><option value="">Month</option>${MONTH_NAMES().map((m, i) =>
-        `<option value="${i + 1}" ${+d.month === i + 1 ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>
-        <input name="year" class="num" inputmode="numeric" maxlength="4" placeholder="Year" value="${esc(d.year || "")}" style="width:80px"></div></div>
-      <div class="frange"><label>From</label><input type="date" name="from" value="${esc(d.from || "")}"></div>
-      <div class="frange"><label>To</label><input type="date" name="to" value="${esc(d.to || "")}"></div></div>
-      <p class="small muted">From alone: on or after. To alone: on or before. Both: between (both days included). A quick pick or an Equals wins over From and To.</p>`;
-  } else if (key === "amount") {
-    const a = f.amount || {};
-    body = `<div class="form famount">
-      <div class="fgroup"><label>Equals</label><input name="equals" class="num" inputmode="decimal" placeholder="0.00" value="${esc(a.equals || "")}"></div>
-      <div class="frange"><label>From</label><input name="from" class="num" inputmode="decimal" placeholder="0.00" value="${esc(a.from || "")}"></div>
-      <div class="frange"><label>To</label><input name="to" class="num" inputmode="decimal" placeholder="0.00" value="${esc(a.to || "")}"></div></div>
-      <div style="display:flex;gap:16px;margin-top:8px"><label class="check"><input type="checkbox" name="in" ${a.in ? "checked" : ""}> In (money in)</label>
-        <label class="check"><input type="checkbox" name="out" ${a.out ? "checked" : ""}> Out (money out)</label></div>
-      <p class="small muted">Amounts match whatever the direction (50 finds a $50 payment and a $50 deposit). Tick In or Out for one direction only; neither or both shows all. Equals wins over From and To.</p>`;
-  } else {
-    body = `<div class="form"><div><label>${esc(label)} contains</label><input name="text" value="${esc(f[key] || "")}" autocomplete="off"></div></div>`;
-  }
-  const p = dialog(`${tr("Filter by")} ${label}`, body, [{ label: "Cancel" }, { label: "Apply", cls: "primary", action: root => {
-    const v = formData(root);
-    if (key === "status") f.status = v.status || "";
-    else if (key === "date") f.date = v.preset ? { preset: v.preset } : filled(v.day) ? { day: v.day }
-      : (filled(v.month) || filled(v.year)) ? { month: v.month, year: v.year } : { from: v.from || "", to: v.to || "" };
-    else if (key === "amount") f.amount = filled(v.equals) ? { equals: v.equals, in: !!v.in, out: !!v.out }
-      : { from: v.from || "", to: v.to || "", in: !!v.in, out: !!v.out };
-    else f[key] = (v.text || "").trim();
-    if (key === "date" && f.date.month !== undefined && (!filled(f.date.month) || !filled(f.date.year))) {
-      const e = new Error(tr("Choose a month and a year")); e.field = filled(f.date.month) ? "year" : "month"; throw e;
-    }
-    setTimeout(apply, 0);
-  } }]);
-  // The range steps aside (disabled) while an Equals or a quick pick is filled in.
-  const root = q("#dlgBody");
-  const sync = () => {
-    const val = n => { const el = q(`[name=${n}]`, root); return el ? el.value : ""; };
-    const wins = key === "date" ? (filled(val("preset")) || filled(val("day")) || filled(val("month")) || filled(val("year"))) : filled(val("equals"));
-    qa(".frange input", root).forEach(x => { x.disabled = wins; });
-    qa(".frange", root).forEach(x => x.classList.toggle("stepaside", wins));
-    if (key === "date") {
-      const pre = filled(val("preset")), day = filled(val("day")), mon = filled(val("month")) || filled(val("year"));
-      q("[name=day]", root).disabled = pre || mon;
-      q("[name=month]", root).disabled = q("[name=year]", root).disabled = pre || day;
-    }
-  };
-  qa("input, select", root).forEach(x => { x.addEventListener("input", sync); x.addEventListener("change", sync); });
-  sync();
-  return p;
+
+// ---------- the filter panel: small, under the column's funnel ----------
+// Changes apply at once (the register redraws underneath; the panel stays open). Click outside it
+// or press Esc to close it.
+let FPANEL = null;
+function closeFilterPanel() {
+  if (FPANEL) { FPANEL.el.remove(); FPANEL = null; }
 }
-// On a phone some columns are hidden: their filters are reached from beside the search instead.
-function colFilterPicker(f, apply) {
+document.addEventListener("mousedown", e => {
+  if (FPANEL && !FPANEL.el.contains(e.target) && !(e.target.closest && e.target.closest("[data-colf], #regFiltersBtn"))) closeFilterPanel();
+}, true);
+document.addEventListener("keydown", e => {
+  if (FPANEL && e.key === "Escape" && FPANEL.el.contains(e.target)) { e.preventDefault(); e.stopPropagation(); closeFilterPanel(); }
+}, true);
+window.addEventListener("hashchange", closeFilterPanel);
+window.addEventListener("resize", () => placeFilterPanel());
+function placeFilterPanel() {
+  if (!FPANEL) return;
+  const a = FPANEL.anchor();
+  if (!a || !a.isConnected) { closeFilterPanel(); return; }
+  const r = a.getBoundingClientRect(), el = FPANEL.el;
+  const vw = document.documentElement.clientWidth;
+  el.style.top = `${r.bottom + 4 + window.scrollY}px`;
+  el.style.left = `${Math.max(8, Math.min(r.left, vw - el.offsetWidth - 8)) + window.scrollX}px`;
+}
+// key: the column; ctx: { f (the account's filters), account, anchor() (what it hangs under), apply() }.
+async function openFilterPanel(key, ctx) {
+  if (FPANEL && FPANEL.key === key) { closeFilterPanel(); return; }
+  closeFilterPanel();
+  const el = document.createElement("div");
+  el.className = "fpanel";
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-label", `${tr("Filter by")} ${tr(REG_COLS[key])}`);
+  document.body.appendChild(el);
+  const P = FPANEL = { el, key, find: "", values: null, ...ctx };
+  if (TEXT_COLS.includes(key)) {
+    P.values = await GET(`/api/transactions/values?account=${ctx.account}`).then(v => v[key]).catch(() => ({ recent: [], all: [] }));
+    if (FPANEL !== P) return;
+  }
+  drawFilterPanel();
+  placeFilterPanel();
+  const first = q(TEXT_COLS.includes(key) ? ".ffind" : "input, select, button", el);
+  if (first) first.focus();
+}
+// Apply a change: the register redraws, the panel stays where it was (and shows the new choice).
+async function applyFilterPanel(redraw) {
+  const P = FPANEL;
+  if (!P) return;
+  try { await P.apply(); } catch (e) { toast(e.message, true); }
+  if (FPANEL !== P) return;
+  if (redraw) drawFilterPanel();
+  placeFilterPanel();
+  if (TEXT_COLS.includes(P.key)) { const fi = q(".ffind", P.el); if (fi && document.activeElement !== fi) fi.focus(); }
+}
+function drawFilterPanel() {
+  const P = FPANEL, f = P.f, key = P.key, el = P.el;
+  const on = c => c ? " on" : "";
+  const title = `<div class="fp-title">${esc(tr("Filter by"))} ${esc(tr(REG_COLS[key]))}</div>`;
+  if (TEXT_COLS.includes(key)) {
+    el.innerHTML = `${title}<input type="search" class="ffind" placeholder="Find…" aria-label="${esc(tr("Find"))}" autocomplete="off" value="${esc(P.find)}">
+      <div class="fp-list"></div><div class="small muted fp-hint"></div>`;
+    const fi = q(".ffind", el);
+    fi.addEventListener("input", () => { P.find = fi.value; drawTextList(); });
+    fi.addEventListener("keydown", e => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      const next = textPanelEnter(P.values, ticked(f[key]), P.find);
+      if (next.length === ticked(f[key]).length) return;
+      f[key] = next; drawTextList(); applyFilterPanel(false);
+    });
+    el.addEventListener("change", e => {
+      const b = e.target.closest("[data-val]");
+      if (!b) return;
+      const next = textPanelToggle(ticked(f[key]), b.dataset.val, b.checked);
+      if (next.length) f[key] = next; else delete f[key];
+      drawTextList(); applyFilterPanel(false);
+    });
+    drawTextList();
+    return;
+  }
+  if (key === "status") {
+    const cur = ticked(f.status);
+    el.innerHTML = `${title}<div class="fp-list">${STATUS_CHOICES.map(([v, l]) =>
+      `<label class="check fp-item"><input type="checkbox" data-st-f="${v}" ${cur.includes(v) ? "checked" : ""}> ${l}</label>`).join("")}</div>`;
+    qa("[data-st-f]", el).forEach(b => b.onchange = () => {
+      const next = textPanelToggle(ticked(f.status), b.dataset.stF, b.checked);
+      if (next.length) f.status = next; else delete f.status;
+      applyFilterPanel(false);
+    });
+    return;
+  }
+  if (key === "date") {
+    const d = f.date || {};
+    const mode = d.preset ? "preset" : filled(d.month) ? "month" : (filled(d.from) || filled(d.to)) ? "range" : "any";
+    el.innerHTML = `${title}<div class="fp-rows">
+      <button type="button" class="fp-row${on(mode === "any")}" data-drow="any">Any date</button>
+      ${DATE_PRESETS.map(([v, l]) => `<button type="button" class="fp-row${on(d.preset === v)}" data-drow="preset" data-preset="${v}">${l}</button>`).join("")}
+      <div class="fp-row fp-line${on(mode === "month")}"><select data-dm="month" aria-label="Month"><option value="">Month</option>${MONTH_NAMES().map((m, i) =>
+        `<option value="${i + 1}" ${mode === "month" && +d.month === i + 1 ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>
+        <input data-dm="year" class="num fp-year" inputmode="numeric" maxlength="4" placeholder="Year" aria-label="Year" value="${mode === "month" ? esc(d.year || "") : ""}"></div>
+      <div class="fp-row fp-line${on(mode === "range")}"><label>From <input type="date" data-dr="from" value="${mode === "range" ? esc(d.from || "") : ""}"></label>
+        <label>To <input type="date" data-dr="to" value="${mode === "range" ? esc(d.to || "") : ""}"></label></div></div>
+      <div class="small muted fp-hint">One day: the same day in From and To.</div>`;
+    const set = choice => { if (choice === null) return; if (Object.keys(choice).length) f.date = choice; else delete f.date; applyFilterPanel(true); };
+    qa("[data-drow]", el).forEach(b => b.onclick = () => set(datePanelChoice(b.dataset.drow, { preset: b.dataset.preset })));
+    const month = () => datePanelChoice("month", { month: q("[data-dm=month]", el).value, year: q("[data-dm=year]", el).value });
+    qa("[data-dm]", el).forEach(x => x.onchange = () => set(month()));
+    q("[data-dm=year]", el).onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); set(month()); } };
+    qa("[data-dr]", el).forEach(x => x.onchange = () => set(datePanelChoice("range", { from: q("[data-dr=from]", el).value, to: q("[data-dr=to]", el).value })));
+    return;
+  }
+  // Amount
+  const a = f.amount || {};
+  const mode = filled(a.equals) ? "equals" : (filled(a.from) || filled(a.to)) ? "range" : "";
+  const val = k => esc(mode && filled(a[k]) ? a[k] : "");
+  el.innerHTML = `${title}<div class="fp-rows">
+    <div class="fp-row fp-line${on(mode === "equals")}"><label>Equals <input data-am="equals" class="num" inputmode="decimal" placeholder="0.00" value="${val("equals")}"></label></div>
+    <div class="fp-row fp-line${on(mode === "range")}"><label>From <input data-am="from" class="num" inputmode="decimal" placeholder="0.00" value="${mode === "range" ? val("from") : ""}"></label>
+      <label>To <input data-am="to" class="num" inputmode="decimal" placeholder="0.00" value="${mode === "range" ? val("to") : ""}"></label></div>
+    <div class="fp-row fp-line"><label class="check"><input type="checkbox" data-am="in" ${a.in ? "checked" : ""}> In (money in)</label>
+      <label class="check"><input type="checkbox" data-am="out" ${a.out ? "checked" : ""}> Out (money out)</label></div></div>
+    <div class="small muted fp-hint">Amounts match either direction: 50 finds a $50 payment and a $50 deposit.</div>`;
+  const isAmount = s => !filled(s) || /^\s*\$?\s*[\d,]*(\.\d*)?\s*$/.test(s) && /\d/.test(s);
+  const set = (row, v) => {
+    const bad = Object.values(v).find(x => typeof x === "string" && !isAmount(x));
+    if (bad !== undefined) { toast(tr("Type an amount like 12.50"), true); return; }
+    const next = amountPanelChoice(f.amount, row, v);
+    if (regColActive({ amount: next }, "amount")) f.amount = next; else delete f.amount;
+    applyFilterPanel(true);
+  };
+  const value = n => q(`[data-am=${n}]`, el).value;
+  const commit = x => {
+    const row = x.dataset.am === "equals" ? "equals" : (x.dataset.am === "from" || x.dataset.am === "to") ? "range" : "dir";
+    set(row, row === "equals" ? { equals: value("equals") } : row === "range" ? { from: value("from"), to: value("to") }
+      : { in: q("[data-am=in]", el).checked, out: q("[data-am=out]", el).checked });
+  };
+  qa("[data-am]", el).forEach(x => {
+    x.onchange = () => commit(x);
+    if (x.type !== "checkbox") x.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); commit(x); } };
+  });
+}
+// The text panel's list: ticked values on top, then what the finder shows (at most 300 at a time).
+function drawTextList() {
+  const P = FPANEL;
+  if (!P) return;
+  const l = textPanelList(P.values || {}, ticked(P.f[P.key]), P.find);
+  const shown = l.shown.slice(0, 300);
+  const item = (v, on) => `<label class="check fp-item"><input type="checkbox" data-val="${esc(v)}" ${on ? "checked" : ""}> <span translate="no">${esc(v)}</span></label>`;
+  q(".fp-list", P.el).innerHTML = l.pinned.map(v => item(v, true)).join("") + (l.pinned.length && shown.length ? '<div class="fp-sep"></div>' : "")
+    + shown.map(v => item(v, false)).join("")
+    + (!l.pinned.length && !shown.length ? `<div class="small muted">${P.find.trim() ? tr("Nothing matches") : tr("Nothing in the last 90 days. Type to search all of this account.")}</div>` : "");
+  q(".fp-hint", P.el).textContent = P.find.trim()
+    ? (l.shown.length > 300 ? tr("Showing the first 300. Type more to narrow it.") : tr("Enter ticks everything shown."))
+    : tr("The last 90 days. Type to search all of this account.");
+}
+// On a phone some columns are hidden: their filters are reached from the Filters button beside
+// the search instead (the panel then hangs under that button).
+function colFilterPicker(f) {
   return dialog(tr("Filter by"), `<div style="display:flex;flex-direction:column;gap:6px">${Object.entries(REG_COLS).map(([k, l]) =>
     `<button type="button" data-pickcol="${k}" class="${regColActive(f, k) ? "primary" : ""}" style="text-align:left">${l}${
-      k === "date" && regColActive(f, k) ? ` · ${esc(dateFilterLabel(f.date))}` : ""}</button>`).join("")}</div>`, [{ label: "Close" }]);
+      regColActive(f, k) ? ` · <span${TEXT_COLS.includes(k) ? ' translate="no"' : ""}>${esc(colFilterLabel(f, k))}</span>` : ""}</button>`).join("")}</div>`, [{ label: "Close" }]);
 }
 
 // The entry lock (Mike's rule): a cleared or reconciled entry only moves between C and R.
@@ -2891,8 +3044,8 @@ async function renderAccounts(id, sub) {
   regPlace("acc" + id + "|" + search + "|" + (filtering ? JSON.stringify(filt) : ""));
   view().innerHTML = `<div class="grid side">${list}<div>
     <div class="toolbar"><h1 style="margin:0">${esc(acc.name)}</h1><span class="pill">${esc(acc.type)}</span><span class="grow"></span>
-      <input id="search" placeholder="Search payee, memo…" value="${esc(search)}" style="width:200px">
-      <button type="button" class="small colfilters${filtering ? " primary" : ""}" id="regFiltersBtn" title="Filter by a column">${FILTER_ICON} ${tr("Filters")}</button>${clearFiltersButton("regClear", !!search || filtering)}
+      ${clearFiltersButton("regClear", !!search || filtering)}<input id="search" placeholder="Search payee, memo…" value="${esc(search)}" style="width:200px">
+      <button type="button" class="small colfilters${filtering ? " primary" : ""}" id="regFiltersBtn" title="Filter by a column">${FILTER_ICON} ${tr("Filters")}</button>
       <button id="editAcct">Account details</button>${CARD_TYPES.includes(acc.type) && cardMode(acc.details) === "statement" && !acc._shared ? '<button id="stmtBtn" title="Enter the balance from this card\'s statement">Enter statement</button>' : ""}${VALUE_TYPES.includes(acc.type) && !acc._shared ? '<button id="valBtn" title="Type in what it\'s worth now, from its statement or website">Update value</button>' : ""}<button id="recon">Balance account</button>
       <button id="import">Import file</button><a class="btn" href="/api/export.csv?account=${id}&env=${S.env}">Export CSV</a>${regOrderButton()}
       <button id="acctFiles" title="Receipts and papers kept with this account (not one entry): a purchase on a card, a warranty, a contract">${CLIP_ICON} Papers<span id="acctFilesN"></span></button></div>
@@ -2921,15 +3074,21 @@ async function renderAccounts(id, sub) {
   q("#acctFiles").onclick = () => attachDialog({ acc }, filesCount);
   q("#search").onkeydown = e => { if (e.key === "Enter") renderAccounts(id, { q: e.target.value }); };
   // Clear: the search and every column filter, at once (also Esc in the search box).
-  const clearAll = () => { REG_FILTERS[id] = {}; renderAccounts(id, { q: "" }); };
+  const clearAll = () => { closeFilterPanel(); REG_FILTERS[id] = {}; renderAccounts(id, { q: "" }); };
   wireClearFilters(q("#search"), q("#regClear"), () => !!(q("#search").value.trim() || search || regFiltersActive(filt)), clearAll);
-  const refilter = () => renderAccounts(id, { q: search });
-  qa("[data-colf]").forEach(b => b.onclick = e => { e.stopPropagation(); colFilterDialog(filt, b.dataset.colf, refilter); });
+  // Each column's funnel opens its filter panel under it; on a phone, the Filters button does.
+  const panel = (key, anchor) => openFilterPanel(key, { f: filt, account: id, anchor, apply: () => renderAccounts(id, { q: search }) });
+  qa("[data-colf]").forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    const key = b.dataset.colf;
+    panel(key, () => q(`#reg [data-colf="${key}"]`));
+  });
   q("#regFiltersBtn").onclick = () => {
+    closeFilterPanel();
     colFilterPicker(filt);
     qa("#dlgBody [data-pickcol]").forEach(b => b.onclick = () => {
       document.getElementById("dlg").close();
-      setTimeout(() => colFilterDialog(filt, b.dataset.pickcol, refilter), 0);
+      setTimeout(() => panel(b.dataset.pickcol, () => q("#regFiltersBtn")), 0);
     });
   };
   qa("tr[data-id]").forEach(r => r.onclick = (e) => {
@@ -3232,7 +3391,7 @@ async function renderFiles() {
   view().innerHTML = `<div class="pagehead"><h1>Files</h1></div>
     <p class="small muted" style="margin-top:-6px">Every receipt and paper kept in ${every ? esc(tr("all your environments")) : esc(pick.map(nameOf).join(" + "))}: with entries, and with accounts (choose <b>Papers</b> on an account's page).</p>
     <div class="toolbar files-filter">
-      <input id="f_q" type="search" placeholder="Search notes, keywords, payees, file names…" value="${esc(st.q)}" style="min-width:260px">
+      ${clearFiltersButton("f_clear", !!(st.q || st.account || st.from || st.to))}<input id="f_q" type="search" placeholder="Search notes, keywords, payees, file names…" value="${esc(st.q)}" style="min-width:260px">
       ${envs.length > 1 ? `<details class="envpick filespick" id="f_env"><summary class="btn small" title="Whose files: tick one environment or several">🗂 ${every ? "All my environments"
         : (one ? `${esc(nameOf(pick[0]))}${pick[0] === S.env ? " (here)" : ""}` : esc(pick.map(nameOf).join(" + ")))} ▾</summary>
         <div class="envpick-menu">${envs.map(e => `<label class="check"><input type="checkbox" data-fenv="${e.id}" ${pick.includes(e.id) ? "checked" : ""}
@@ -3243,7 +3402,6 @@ async function renderFiles() {
         ${periods.some(([f, t]) => f === st.from && t === st.to) ? "" : `<option selected>Between these dates</option>`}</select>
       <label class="small">From <input type="date" id="f_from" value="${esc(st.from)}"></label>
       <label class="small">To <input type="date" id="f_to" value="${esc(st.to)}"></label>
-      ${clearFiltersButton("f_clear", !!(st.q || st.account || st.from || st.to))}
     </div>
     <div class="card flush"><table class="files-table">
       <tr><th></th>${th("date", "Date")}${th("name", "File and note")}${th("account", "Account")}<th>Entry</th>${th("amount", "Amount", "num")}<th></th></tr>
@@ -4252,11 +4410,11 @@ function drawAllBills(data) {
   const freqs = [...new Set(bills.map(b => b.frequency))];
   q("#billBody").innerHTML = `<div class="card">
     <div class="toolbar" style="margin:0">
-      <input id="bq" placeholder="Search payee, category, memo…" value="${esc(billView.q)}" style="flex:1;min-width:160px">
+      ${clearFiltersButton("bclear", false)}<input id="bq" placeholder="Search payee, category, memo…" value="${esc(billView.q)}" style="flex:1;min-width:160px">
       <select id="bkind"><option value="">All types</option>${["bill", "deposit", "transfer", "loan"].map(k => `<option value="${k}" ${billView.kind === k ? "selected" : ""}>${k === "loan" ? "Loan payments" : k[0].toUpperCase() + k.slice(1) + "s"}</option>`).join("")}<option value="auto" ${billView.kind === "auto" ? "selected" : ""}>⟳ Automatic</option></select>
       <select id="bacct"><option value="">All accounts</option>${accounts.map(([k, n]) => `<option value="${esc(k)}" ${billView.account === k ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
       <select id="bfreq"><option value="">Any frequency</option>${freqs.map(f => `<option ${billView.freq === f ? "selected" : ""}>${esc(f)}</option>`).join("")}</select>
-      ${clearFiltersButton("bclear", false)}</div></div>
+      </div></div>
   <div class="card flush" style="margin-top:12px"><div class="scrollx" id="allTable"></div></div>`;
   const cols = [["payee", "Payee"], ["kind", "Type"], ["_acct", "Account"], ["frequency", "How often"], ["next_date", "Next"], ["amount", "Amount"]];
   const billFiltering = () => !!(billView.q.trim() || billView.kind || billView.account || billView.freq);
@@ -5716,7 +5874,7 @@ async function versionCard() {
 }
 
 // Desktop copies listen on this computer only unless an administrator lets other
-// devices on the home network (or Tailscale) open it. Takes effect after a restart.
+// devices on the home network (or Tailscale) open it. The network lock (netlock.py) changes it while running.
 async function networkRow() {
   const n = await GET("/api/admin/network").catch(() => null);
   if (!n) return "";
@@ -5729,13 +5887,46 @@ async function networkRow() {
   if (n.fixed) return `<div class="setrow"><label>Other devices</label><div class="small muted">${n.in_docker
     ? "Running in Docker: other devices reach it at the server's address and port."
     : "Set when MoneyThistle was started (--host); change it there."}</div></div>${own}`;
+  const lk = n.lock;
+  const paused = lk && !lk.shared && n.listen_lan;
+  const now = n.listening_on_network ? '<span class="pill green">open to your network now</span>'
+    : paused ? `<span class="pill amber">${esc(lk.message || "Sharing paused, you're not on your home network")}</span>`
+    : '<span class="pill">this computer only now</span>';
   return own + `<div class="setrow"><label>Other devices</label><div>
     <label class="check" style="margin:0"><input type="checkbox" id="lanToggle" ${n.listen_lan ? "checked" : ""}> Let phones and other computers on my home network (or Tailscale) open MoneyThistle</label>
-    <div class="small" style="margin-top:4px">${n.listening_on_network ? '<span class="pill green">open to your network now</span>' : '<span class="pill">this computer only now</span>'}
+    <div class="small" style="margin-top:4px">${now}
       ${n.restart_needed ? ' <span class="pill amber">restart to apply</span>' : ""}</div>
-    <div class="small muted" style="margin-top:4px">After restarting, use the network address shown at the bottom of the page. On Windows, allow Python through Windows Defender Firewall for <b>private</b> networks when asked (or in its settings if you said no before); otherwise other devices still can't connect.
+    ${lk && n.listen_lan ? homeNetworkRow(lk) : ""}
+    <div class="small muted" style="margin-top:4px">Use the network address shown at the bottom of the page. On Windows, allow Python through Windows Defender Firewall for <b>private</b> networks when asked (or in its settings if you said no before); otherwise other devices still can't connect.
       <b>Never open it to the public internet.</b></div></div></div>`;
 }
+
+// The home network (network lock): once set, sharing follows the router it was set on and
+// pauses by itself anywhere else; with none set, sharing works on every network.
+function homeNetworkRow(lk) {
+  const name = lk.home_label ? esc(lk.home_label) : "the router it was set on";
+  const btn = (act, label, cls) => `<button class="small${cls ? " " + cls : ""}" data-home="${act}">${label}</button>`;
+  const buttons = !lk.home_set ? btn("set", "Use this network as home")
+    : lk.state === "new_router" ? btn("set", "Confirm this router as home", "primary") + btn("forget", "Forget home network")
+    : lk.state === "away" ? btn("set", "Use this network as home") + btn("forget", "Forget home network")
+    : btn("forget", "Forget home network");
+  return `<div style="margin-top:8px"><div class="small"><b>Home network:</b> ${lk.home_set ? name : "not set"}</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">${buttons}</div>
+    <div class="small muted" style="margin-top:4px">${lk.home_set
+      ? "Shared only on this home network, known by its router. Anywhere else sharing pauses by itself and comes back when you're home; Tailscale keeps working."
+      : "For a laptop: set your home network and sharing pauses by itself on any other network (a café, a library), then comes back at home."}</div></div>`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target && e.target.closest ? e.target.closest("[data-home]") : null;
+  if (!b) return;
+  const act = b.dataset.home;
+  if (act === "set" && !await confirmBox("Make the network this computer is on now your home network? Phones and computers on it will be able to open MoneyThistle.")) return;
+  try {
+    await api("PUT", "/api/admin/network", { home: act });
+    S.meta = await GET("/api/meta"); showAddresses();
+    toast(act === "set" ? "Home network set" : "Home network forgotten"); render();
+  } catch (err) { toast(err.message, true); }
+});
 document.addEventListener("click", async e => {
   if (!e.target || e.target.id !== "saveUrls") return;
   try {
@@ -5749,6 +5940,7 @@ document.addEventListener("change", async e => {
   try {
     const n = await api("PUT", "/api/admin/network", { listen_lan: e.target.checked });
     toast(n.restart_needed ? "Saved. Restart MoneyThistle to apply it." : "Saved");
+    S.meta = await GET("/api/meta").catch(() => S.meta); showAddresses();
     render();
   } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
 });
@@ -6334,8 +6526,7 @@ async function renderHistory() {
       environments, with who did it and when (kept for a year, and in backups). Entries and scheduled items can be undone.</p>
     <div class="toolbar"><select id="hEnv"><option value="all">All my environments</option>${envs.map(e => `<option value="${e.id}" ${histView.env == e.id ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>
       <select id="hUser"><option value="">Everyone</option>${people.map(p => `<option value="${p.id}" ${histView.user == p.id ? "selected" : ""}>${esc(p.display_name || p.username)}</option>`).join("")}</select>
-      <input id="hQ" type="search" placeholder="Search (payee, account…)" value="${esc(histView.q)}" style="flex:1;min-width:180px;max-width:360px">
-      ${clearFiltersButton("hClear", !!(histView.q || histView.user || histView.env !== "all"))}</div>
+      ${clearFiltersButton("hClear", !!(histView.q || histView.user || histView.env !== "all"))}<input id="hQ" type="search" placeholder="Search (payee, account…)" value="${esc(histView.q)}" style="flex:1;min-width:180px;max-width:360px"></div>
     <div class="card">${historyOps(data.ops)}</div>
     <div class="toolbar">${histView.offset ? `<button id="hNewer">◀ Newer</button>` : ""}${data.more ? `<button id="hOlder">Older ▶</button>` : ""}</div>`;
   const again = () => renderHistory();
@@ -6395,8 +6586,8 @@ function renderHelp(open) {
   qa("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.tab === "help"));
   const guides = HELP.guides;
   view().innerHTML = `<h1>Help</h1>
-    <div class="toolbar"><input type="search" id="helpQ" placeholder="Search help (e.g. statement, HSA, backup)" aria-label="Search help" style="flex:1;min-width:220px;max-width:460px">
-      ${clearFiltersButton("helpClear", false)}<button class="primary" id="helpTour">Take the tour</button></div>
+    <div class="toolbar">${clearFiltersButton("helpClear", false)}<input type="search" id="helpQ" placeholder="Search help (e.g. statement, HSA, backup)" aria-label="Search help" style="flex:1;min-width:220px;max-width:460px">
+      <button class="primary" id="helpTour">Take the tour</button></div>
     <div class="helpgrid">
       <nav class="card helpnav" aria-label="Guides"><h2>Guides</h2>${guides.map(g => `<a href="#/help/${g.id}" data-hid="${g.id}"${HELP.translated ? ' translate="no"' : ""}>${esc(g.title)}</a>`).join("")}
         <h2 style="margin-top:12px">More</h2><a href="#/help/faq" data-hid="faq">Questions and answers</a><a href="#/help/terms" data-hid="terms">What words mean</a></nav>

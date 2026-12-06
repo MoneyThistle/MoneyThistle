@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from moneyapp.backup import BackupManager  # noqa: E402
 from moneyapp.demo import load_sample  # noqa: E402
+from moneyapp.netlock import Listeners, NetLock, hosts_for  # noqa: E402
 from moneyapp.server import App, companion_host, make_server  # noqa: E402
 from moneyapp.system import System  # noqa: E402
 from moneyapp.updates import Updater  # noqa: E402
@@ -599,34 +600,41 @@ def main():
             "Do that before anyone else can reach it.")
     if args.demo and load_sample(store, system.data_dir):
         say("Loaded sample data.")
+    # Where it listens. Given (--host, HOST, Docker): there, always. Otherwise the Settings
+    # choice, through the network lock: shared on the home network only once one is set,
+    # and changed while running (a laptop that wakes up somewhere else), no restart needed.
+    listeners = Listeners(make_server, app, args.port)
+    lock = None
+    if args.host_given or in_container():
+        # Also the IPv6 form of the same address, so http://localhost works in every
+        # browser (some try ::1 first). Best effort: IPv4 alone still works.
+        hosts = [args.host] + ([companion_host(args.host)] if companion_host(args.host) else [])
+    else:
+        lock = NetLock(args.data, listeners)
+        state = lock.evaluate(apply=False)
+        hosts = hosts_for(state, lock.tailscale() if state in ("away", "new_router") else [])
+        if state in ("away", "new_router"):
+            say("Sharing on the network is paused: this isn't your home network (Settings).")
     try:
-        httpd = make_server(app, args.host, args.port)
+        listeners.apply(hosts)
     except OSError as e:
         system.close()
         say(f"Port {args.port} is taken by another program ({e}). Try --port 8081.", err=True)
         return 1
-    # Also listen on the IPv6 form of the same address, so http://localhost works
-    # in every browser (some try ::1 first). Best effort: IPv4 alone still works.
-    extra = None
-    other = companion_host(args.host)
-    if other:
-        try:
-            extra = make_server(app, other, args.port)
-            threading.Thread(target=extra.serve_forever, daemon=True).start()
-        except OSError:
-            extra = None
+    args.host = listeners.hosts()[0]
+    listeners.on_change = lambda hs: setattr(app, "listen_host", hs[0] if hs else "127.0.0.1")
     backups.start()
     app.updates.start()   # once a day: is there a newer version? (see updates.py)
 
     reason = {"why": "the server loop ended", "restart": False}
     in_docker = in_container()
 
+    stopping = threading.Event()
+
     def stop(why, restart=False):
         reason["why"] = why
         reason["restart"] = restart
-        threading.Thread(target=httpd.shutdown, daemon=True).start()
-        if extra:
-            threading.Thread(target=extra.shutdown, daemon=True).start()
+        stopping.set()
     app.request_stop = lambda why="a stop request (python main.py --stop, or a newer copy starting)": stop(why)
     # How shortcuts and start-ups start this same copy again: its data folder, and the
     # port and address when they were given.
@@ -638,6 +646,9 @@ def main():
     app.listen_host = args.host
     app.host_fixed = args.host_given   # set by --host / HOST: the Settings choice doesn't apply
     app.in_docker = in_docker
+    app.netlock = lock
+    if lock is not None:
+        lock.start()
     signal.signal(signal.SIGTERM, lambda *_: stop("the system or Docker asked it to stop (SIGTERM)"))
     signal.signal(signal.SIGINT, lambda *_: stop("Ctrl+C or its window closing (SIGINT)"))
     if hasattr(signal, "SIGBREAK"):
@@ -651,7 +662,7 @@ def main():
         given = []
     def find():
         found = [url]
-        if not in_docker and args.host in ("0.0.0.0", "::"):
+        if not in_docker and app.listen_host in ("0.0.0.0", "::"):
             found += [f"http://{ip}:{args.port}/" for ip in lan_addresses()]
         return found
     app.urls = given or ([] if in_docker else find())
@@ -667,18 +678,21 @@ def main():
         # The app has no window of its own: it lives in a browser tab.
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
-        httpd.serve_forever()
+        # The listeners serve on their own threads; this one waits for a stop (in short
+        # steps, so Ctrl+C is noticed on every system).
+        while not stopping.wait(0.5):
+            pass
     except BaseException as e:  # log anything that brings it down
         reason["why"] = f"an error: {e!r}"
         raise
     finally:
+        if lock is not None:
+            lock.stop()
+        listeners.close()
         backups.stop.set()
         say(f"Stopping because of {reason['why']}; running the after-changes backup if needed...")
         backups.on_shutdown()
         system.close()
-        httpd.server_close()
-        if extra:
-            extra.server_close()
         say("Stopped.")
     if reason["restart"]:
         if in_docker:

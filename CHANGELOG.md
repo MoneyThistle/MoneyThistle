@@ -3,6 +3,33 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.19 (not released yet)
+
+Network lock (security, Mike's ruling 2026-12-06):
+
+- **Sharing follows your home network.** In Settings → Other devices, **Use this network as home**
+  records your router's hardware address (not the network's name, which a router on another street
+  can share). On any other network, a laptop stops sharing by itself and Settings says "Sharing
+  paused, you're not on your home network"; it shares again by itself back home. Tailscale keeps
+  working everywhere. A replaced router pauses sharing until you confirm it as home. With no home
+  network set, sharing works as before (desktops and servers that never move are untouched).
+- **No restart needed** to share or stop sharing: MoneyThistle watches the network while it runs
+  (a laptop that wakes up somewhere else is caught within seconds, and a request from the new
+  network is checked right away).
+
+Register filters, reworked (Mike's design, "small and intuitive"):
+
+- **A small panel under each column's funnel** replaces the filter window. Payee, Category and
+  Memo are a checklist of their values: the last 90 days when it opens, every value of the account
+  once you type in Find (typing only narrows the list), ticked values pinned on top, Enter ticks
+  everything shown. No more "contains" filter. Status is a checklist of Cleared, Reconciled and
+  Uncleared.
+- **Date:** one choice at a time, the one you touch last: Any date, Last 7 Days, Last 30 Days, This
+  Month, Last Month, a month, or From and To (one day is the same day in both).
+- **Amount:** Equals or From and To, the one you touch last, either direction, with In or Out.
+- **The word "Clear" is now a symbol** (a funnel with a small x) to the left of every search box that
+  filters a list, shown only while something filters it. It and Esc still clear everything at once.
+
 ## 1.0.18 (2026-12-05)
 
 Entry integrity (Mike's rulings, 2026-12-04):

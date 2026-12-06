@@ -489,17 +489,42 @@ td.click:hover { text-decoration: underline; }
 .bill-groups .bcol { flex: none; min-width: 0; max-width: 100%; }
 .bill-groups .bcol > .card { margin: 0 0 16px; }
 /* The register's column filters: a small funnel in each filterable header; an active column is
-   marked (and a date filter named in words under it). Phones reach them from Filters instead. */
+   marked (and its filter named in words under it). Phones reach them from Filters instead. */
 #reg th .colf { background: none; border: 0; padding: 0 2px; margin-left: 4px; color: var(--muted); cursor: pointer;
   vertical-align: middle; line-height: 1; }
 #reg th .colf:hover, #reg th .colf:focus-visible { color: var(--text); }
 #reg th .colf.on { color: var(--accent); }
 #reg th.factive { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
 #reg th.status { white-space: nowrap; }
-#reg th .fdesc { font-size: 11px; font-weight: 400; text-transform: none; letter-spacing: 0; white-space: nowrap; }
+#reg th .fdesc { font-size: 11px; font-weight: 400; text-transform: none; letter-spacing: 0; white-space: nowrap;
+  max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .colfilters { display: none; }
 @media (max-width: 760px) { .colfilters { display: inline-flex; align-items: center; gap: 4px; } #reg th .colf { display: none; } }
-.stepaside { opacity: .45; }
+/* The filter panel: small, under the column's funnel (1.0.19). */
+.fpanel { position: absolute; z-index: 60; width: 260px; max-width: calc(100vw - 16px); background: var(--card); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 10px; font-size: 13px; }
+.fpanel .fp-title { font-weight: 600; color: var(--heading); margin-bottom: 8px; }
+.fpanel .ffind { width: 100%; box-sizing: border-box; }
+.fpanel .fp-list { max-height: 260px; overflow-y: auto; margin-top: 6px; display: flex; flex-direction: column; }
+.fpanel .fp-item { margin: 0; padding: 3px 2px; display: flex; align-items: center; gap: 6px; border-radius: 4px; }
+.fpanel .fp-item:hover { background: var(--hover); }
+.fpanel .fp-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fpanel .fp-sep { border-top: 1px solid var(--line); margin: 4px 0; }
+.fpanel .fp-hint { margin-top: 6px; }
+.fpanel .fp-rows { display: flex; flex-direction: column; gap: 4px; }
+.fpanel .fp-row { text-align: left; border: 1px solid transparent; border-radius: 5px; padding: 5px 8px; background: none; }
+.fpanel button.fp-row:hover { background: var(--hover); }
+.fpanel .fp-row.on { border-color: var(--accent); background: var(--hover); color: var(--accent); font-weight: 600; }
+.fpanel .fp-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fpanel .fp-line label { display: flex; align-items: center; gap: 4px; margin: 0; font-weight: 400; color: var(--text); }
+.fpanel .fp-line input[type=date] { width: 140px; }
+.fpanel .fp-line input.num { width: 90px; }
+.fpanel .fp-year { width: 64px !important; }
+/* The clear symbol (a funnel with a small x), left of a search box, only while something filters. */
+.clearf { padding-left: 9px; padding-right: 9px; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
+  align-self: stretch; color: var(--accent); }
+.clearf[hidden] { display: none; }
+.clearf svg { width: 16px; height: 16px; }
 /* A row's actions: Enter and Skip always together; a bank link on its own line above them. */
 .billbtns, .billacts > div { white-space: nowrap; }
 .billacts > div + div { margin-top: 4px; }

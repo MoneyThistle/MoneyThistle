@@ -51,6 +51,11 @@
     {"name": "cleared balance counts", "group": "accounts", "value": "entries marked C or R", "source": "MoneyThistle register rule (store.accounts)"},
     {"name": "payment into a card is shown as", "group": "schedule", "value": "bill and transfer (bill color), card's website linked", "source": "person's design"},
     {"name": "administrators' summary covers", "group": "notifications", "value": "environments an administrator is a member of", "source": "person's design"},
-    {"name": "home recent transactions", "group": "home", "value": "one line per transaction", "source": "person's design"}
+    {"name": "home recent transactions", "group": "home", "value": "one line per transaction", "source": "person's design"},
+    {"name": "register text filter", "group": "register", "value": "checklist of values, OR within a column, AND across; no contains", "source": "person's design (1.0.19)"},
+    {"name": "register text filter opening list", "group": "register", "value": "values from the account's last 90 days; typing searches the whole register", "source": "person's design (1.0.19)"},
+    {"name": "register date and amount filter", "group": "register", "value": "one choice, the one touched last; one day is From = To", "source": "person's design (1.0.19)"},
+    {"name": "sharing on the network", "group": "network", "value": "only on the home router (default gateway hardware address) once a home is set; elsewhere this computer and Tailscale only", "source": "person's design (1.0.19)"},
+    {"name": "network check interval seconds", "group": "network", "value": 5, "source": "netlock.NetLock.INTERVAL"}
   ]
 }

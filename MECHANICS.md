@@ -156,15 +156,32 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   it counts as the item's (its history and average; editing it there keeps it counted), the item's
   own account never changes at entry time, and Looking ahead projects the item's own account.
   Scheduled transfers keep their two accounts.
-- Register column filters (Mike's design; matched by the server, Store.filter_register): every
-  filter and the search must pass (AND). Text columns: contains, any case. Date and Amount: one
-  From/To component (From alone on or after, To alone on or before, both between, bounds
-  included; a reversed range matches nothing, never swapped); Equals wins over the range. Date
-  Equals by day or by month (the whole month); presets Last 7 Days and Last 30 Days end today
-  (recomputed daily), This Month and Last Month are calendar months. Amounts by absolute value;
-  In only = money in, Out only = money out, neither or both = all. A split payment passes as one.
-- Clear (wherever a search filters a list): shows only while something filters, and clears the
-  search and every filter at once; Esc in the search box too.
+- Register column filters (Mike's design, 1.0.19 panels; matched by the server,
+  Store.filter_register): a small panel under each column's funnel. Every column and the search
+  must pass (AND); within a column, any ticked value (OR). Payee, Category, Memo: a checklist of
+  the column's values, exact; no "contains" filter exists (a text instead of a list is refused).
+  The list opens with the values of the account's last 90 days (today included); typing in the
+  finder searches every value of the register (any case) and only narrows the list, never changing
+  what's ticked; ticked values stay on top; Enter ticks everything the finder shows. Status: a
+  checklist of Cleared, Reconciled, Uncleared. Date: one choice, the one touched last (Any date
+  clears it): Last 7 Days and Last 30 Days end today (recomputed daily), This Month and Last Month
+  are calendar months, a month (the whole month), or From/To (From alone on or after, To alone on or
+  before, bounds included; one day is From = To; a reversed range matches nothing, never swapped).
+  Amount: Equals or From/To, the one touched last, by absolute value; In only = money in, Out only
+  = money out, neither or both = all. A split payment passes as one (its net total). A filtered
+  register shows no running balance.
+- The clear symbol (a funnel with a small x, left of the search box, wherever a search filters a
+  list): shows only while something filters, and clears the search and every filter at once; Esc in
+  the search box too. Files' clear leaves its environment choice alone.
+- Sharing on the home network (the network lock, netlock.py): with "Let other devices open it" on
+  and a home network set, MoneyThistle shares only while the computer's router (default gateway)
+  has the hardware (MAC) address recorded when home was set; the network's name is only a label.
+  Anywhere else it listens on this computer and its Tailscale addresses only ("Sharing paused,
+  you're not on your home network") and serves no request from the local network. A router at the
+  home router's address with another hardware address pauses and asks to confirm the new router
+  (never opens); no router readable also pauses. The network is checked every 5 seconds and on
+  any request from the network (at most a second old), and the listening addresses change without
+  a restart. No home set: shares on any network, as before. --host, HOST and Docker: unaffected.
 - Deleting an account: the other side of each of its transfers stays in the surviving account as an
   ordinary entry (same date, amount and direction), labelled "Transfer to/from <name> (deleted)".
 - What a scheduled item remembers as entered (its history: Bills & Deposits, the budget, averages)

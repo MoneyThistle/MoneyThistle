@@ -59,11 +59,15 @@ const HELP = {
         <li><b>Split entries</b> (a loan payment, a paystub) show as one line with their parts beneath.</li>
         <li><b>Dated after today:</b> entries for days still to come have a bar on the left and a soft shade, so the past and the future are easy to tell apart.</li>
         <li><b>Order:</b> "Newest first" switches the order. Entries on the same day can be put in another order: open the 🔒 at the head of the handles' column (left of C), then drag an entry by its handle (on a phone, ▲ ▼).</li>
-        <li><b>Filters:</b> the small funnel in a column's heading filters the register by that column: Payee, Category
-          and Memo by the words they contain, Status, Date (a range, one day, one month, or Last 7 Days, Last 30 Days,
-          This Month, Last Month) and Amount (a range or one amount, either direction, or only money in or out).
-          Filters and the search all apply together. While anything filters the list, a <b>Clear</b> button shows beside
-          the search: it clears them all at once (so does Esc in the search box). On a phone, use <b>Filters</b> there.</li>
+        <li><b>Filters:</b> the small funnel in a column's heading opens a little panel under it. Payee, Category and
+          Memo list their values from the last 90 days: tick the ones to show (any of them). Typing in <b>Find</b> searches
+          every value of the account and only narrows the list; <b>Enter</b> ticks everything it shows, and ticked values
+          stay on top. Status ticks Cleared, Reconciled or Uncleared. Date takes one choice: Any date, Last 7 Days,
+          Last 30 Days, This Month, Last Month, a month, or From and To (one day: the same day in both). Amount takes
+          Equals or From and To, either direction, with In or Out for one direction only. In Date and Amount, the
+          choice you touch last is the filter. Columns and the search all apply together. While anything filters the
+          list, a funnel with a small x shows left of the search box: it clears them all at once (so does Esc in the
+          search box). On a phone, use <b>Filters</b> there.</li>
         <li><b>Cleared and reconciled:</b> click the status column to mark an entry cleared (C) or reconciled (R).
           <b>Balance account</b> walks you through matching a statement.
           A cleared or reconciled entry is locked: only its status can change (between C and R). To change
@@ -418,7 +422,13 @@ const HELP = {
           rough rates for the others: net worth and reports count other currencies at those rates, marked approximate, and
           leave out a currency with no rate. The tax report keeps to the main currency.</li>
         <li><b>Other devices:</b> a copy running on a computer listens to that computer only, unless you allow
-          other devices on your home network (then restart). Addresses to open it are at the bottom of every page.</li>
+          other devices on your home network. Addresses to open it are at the bottom of every page. On a laptop, choose
+          <b>Use this network as home</b> while at home: MoneyThistle remembers your router (its hardware address, not
+          the network's name) and shares only there. Anywhere else (a café, a library) it says <i>Sharing paused, you're
+          not on your home network</i> and listens to the laptop only, then shares again by itself once you're back.
+          Tailscale keeps working everywhere. If you replace your router, sharing pauses until you confirm the new one
+          as home. With no home network set, sharing works on any network, as before. (Someone who knows your router's
+          hardware address could imitate it on purpose; this guards against sharing by accident.)</li>
         <li><b>Updates:</b> MoneyThistle asks GitHub once a day whether a newer version is out (only its version
           number is sent; turn it off under Settings → This computer). On Windows, <b>Update now</b> installs it and
           starts again, or tick <i>Install new versions by itself</i>. On Unraid, the Docker tab's <i>update ready</i>

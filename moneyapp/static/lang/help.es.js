@@ -58,11 +58,15 @@ I18N.helpText({
         <li><b>Movimientos divididos</b> (un pago de préstamo, un recibo de nómina) aparecen como una línea con sus partes abajo.</li>
         <li><b>Con fecha posterior a hoy:</b> los movimientos de días por venir tienen una barra a la izquierda y un fondo sombreado, para distinguir bien el pasado del futuro.</li>
         <li><b>Orden:</b> "Más recientes primero" cambia el orden. Los movimientos del mismo día pueden cambiar de orden: abre el 🔒 al principio de la columna de asas (a la izquierda de C) y arrastra un movimiento por su asa (en el teléfono, ▲ ▼).</li>
-        <li><b>Filtros:</b> el pequeño embudo en el encabezado de una columna filtra el registro por esa columna: Beneficiario,
-          Categoría y Nota por las palabras que contienen, Estado, Fecha (un rango, un día, un mes, o Últimos 7 días, Últimos
-          30 días, Este mes, El mes pasado) y Monto (un rango o un monto, en cualquier sentido, o solo dinero que entra o sale).
-          Los filtros y la búsqueda se aplican juntos. Mientras algo filtra la lista, aparece un botón <b>Borrar</b> junto a la
-          búsqueda: lo borra todo de una vez (también Esc en la búsqueda). En un teléfono, usa <b>Filtros</b> ahí.</li>
+        <li><b>Filtros:</b> el pequeño embudo en el encabezado de una columna abre un panel pequeño justo debajo. Beneficiario,
+          Categoría y Nota muestran sus valores de los últimos 90 días: marca los que quieres ver (cualquiera de ellos). Escribir
+          en <b>Buscar</b> busca en todos los valores de la cuenta y solo acota la lista; <b>Enter</b> marca todo lo que se
+          muestra, y los valores marcados quedan arriba. Estado marca Compensado, Conciliado o No compensado. Fecha toma una sola
+          opción: Cualquier fecha, Últimos 7 días, Últimos 30 días, Este mes, El mes pasado, un mes, o Desde y Hasta (un solo
+          día: el mismo día en los dos). Monto toma Igual a o Desde y Hasta, en cualquier sentido, con Entrada o Salida para un
+          solo sentido. En Fecha y Monto, la última opción que tocas es el filtro. Las columnas y la búsqueda se aplican juntas.
+          Mientras algo filtra la lista, aparece un embudo con una pequeña x a la izquierda de la búsqueda: lo borra todo de una
+          vez (también Esc en la búsqueda). En un teléfono, usa <b>Filtros</b> ahí.</li>
         <li><b>Conciliado y verificado:</b> haz clic en la columna de estado para marcar un movimiento como conciliado (C) o
           verificado (R). <b>Conciliar la cuenta</b> te guía para cuadrar un estado de cuenta.
           Un movimiento compensado o conciliado queda bloqueado: solo puede cambiar su estado (entre C y R). Para cambiar
@@ -427,7 +431,13 @@ I18N.helpText({
           opcionales para las demás: el patrimonio neto y los informes cuentan las otras monedas a esos tipos, marcados como
           aproximados, y dejan fuera una moneda sin tipo de cambio. El informe fiscal se queda en la moneda principal.</li>
         <li><b>Otros dispositivos:</b> una copia que corre en una computadora solo atiende a esa computadora, a menos que permitas
-          otros dispositivos de tu red de casa (y reinicies). Las direcciones para abrirlo están al pie de cada página.</li>
+          otros dispositivos de tu red de casa. Las direcciones para abrirlo están al pie de cada página. En una laptop, elige
+          <b>Usar esta red como la de casa</b> mientras estás en casa: MoneyThistle recuerda tu router (su dirección física, no
+          el nombre de la red) y comparte solo ahí. En cualquier otro lugar (un café, una biblioteca) dice <i>Uso compartido en
+          pausa, no estás en la red de tu casa</i> y solo atiende a la laptop; vuelve a compartir solo cuando regresas. Tailscale
+          sigue funcionando en todas partes. Si reemplazas tu router, el uso compartido queda en pausa hasta que confirmes el
+          nuevo como el de casa. Sin red de casa definida, comparte en cualquier red, como antes. (Alguien que conozca la
+          dirección física de tu router podría imitarla a propósito; esto protege contra compartir por accidente.)</li>
         <li><b>Actualizaciones:</b> MoneyThistle le pregunta a GitHub una vez al día si hay una versión nueva (solo se
           envía su número de versión; apágalo en Configuración → Esta computadora). En Windows, <b>Actualizar ahora</b> la
           instala y reinicia, o marca <i>Instalar las versiones nuevas por sí solo</i>. En Unraid, el <i>update ready</i>

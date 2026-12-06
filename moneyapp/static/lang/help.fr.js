@@ -59,12 +59,16 @@ I18N.helpText({
         <li><b>Écritures ventilées</b> (un paiement de prêt, un talon de paie) s'affichent comme une ligne avec leurs parties dessous.</li>
         <li><b>Datées après aujourd'hui :</b> les écritures des jours à venir ont une barre à gauche et un fond teinté, pour bien séparer le passé de l'avenir.</li>
         <li><b>Ordre :</b> « Plus récentes d'abord » inverse l'ordre. Les écritures d'une même journée peuvent changer d'ordre : ouvrez le 🔒 en tête de la colonne des poignées (à gauche de C), puis faites glisser une écriture par sa poignée (sur un téléphone, ▲ ▼).</li>
-        <li><b>Filtres :</b> le petit entonnoir dans l'en-tête d'une colonne filtre le registre par cette colonne : Bénéficiaire,
-          Catégorie et Mémo par les mots qu'ils contiennent, État, Date (une période, un jour, un mois, ou 7 derniers jours,
-          30 derniers jours, Ce mois-ci, Le mois dernier) et Montant (une fourchette ou un montant, dans les deux sens, ou
-          seulement l'argent qui entre ou qui sort). Les filtres et la recherche s'appliquent ensemble. Tant que quelque chose
-          filtre la liste, un bouton <b>Effacer</b> paraît à côté de la recherche : il efface tout d'un coup (Échap dans la
-          recherche aussi). Sur un téléphone, utilisez <b>Filtres</b> à cet endroit.</li>
+        <li><b>Filtres :</b> le petit entonnoir dans l'en-tête d'une colonne ouvre un petit panneau juste dessous. Bénéficiaire,
+          Catégorie et Mémo listent leurs valeurs des 90 derniers jours : cochez celles à montrer (n'importe laquelle). Taper dans
+          <b>Trouver</b> cherche toutes les valeurs du compte et ne fait que réduire la liste; <b>Entrée</b> coche tout ce qui est
+          affiché, et les valeurs cochées restent en haut. État coche Compensé, Rapproché ou Non compensé. Date prend un seul
+          choix : N'importe quelle date, 7 derniers jours, 30 derniers jours, Ce mois-ci, Le mois dernier, un mois, ou Du et Au
+          (un seul jour : le même jour dans les deux). Montant prend Égal à ou Du et Au, dans les deux sens, avec Entrée ou Sortie
+          pour un seul sens. Dans Date et Montant, le dernier choix touché est le filtre. Les colonnes et la recherche
+          s'appliquent ensemble. Tant que quelque chose filtre la liste, un entonnoir avec un petit x paraît à gauche de la
+          recherche : il efface tout d'un coup (Échap dans la recherche aussi). Sur un téléphone, utilisez <b>Filtres</b> à cet
+          endroit.</li>
         <li><b>Compensé et rapproché :</b> cliquez la colonne d'état pour marquer une écriture compensée (C) ou rapprochée (R).
           <b>Concilier le compte</b> vous guide pour faire correspondre un relevé.
           Une écriture compensée ou rapprochée est verrouillée : seul son état peut changer (entre C et R). Pour changer
@@ -439,7 +443,14 @@ I18N.helpText({
           facultatifs pour les autres : la valeur nette et les rapports comptent les autres devises à ces taux, marqués
           approximatifs, et excluent une devise sans taux. Le rapport fiscal reste dans la devise principale.</li>
         <li><b>Autres appareils :</b> une copie qui tourne sur un ordinateur n'écoute que cet ordinateur, à moins que vous permettiez
-          les autres appareils de votre réseau domestique (puis redémarriez). Les adresses pour l'ouvrir sont en bas de chaque page.</li>
+          les autres appareils de votre réseau domestique. Les adresses pour l'ouvrir sont en bas de chaque page. Sur un portable,
+          choisissez <b>Utiliser ce réseau comme domicile</b> pendant que vous êtes à la maison : MoneyThistle retient votre
+          routeur (son adresse matérielle, pas le nom du réseau) et ne partage que là. Ailleurs (un café, une bibliothèque),
+          il indique <i>Partage en pause, vous n'êtes pas sur votre réseau domestique</i> et n'écoute que le portable, puis
+          partage de nouveau de lui-même à votre retour. Tailscale fonctionne partout. Si vous remplacez votre routeur, le
+          partage reste en pause jusqu'à ce que vous confirmiez le nouveau comme domicile. Sans réseau domestique défini, le
+          partage fonctionne sur n'importe quel réseau, comme avant. (Quelqu'un qui connaît l'adresse matérielle de votre
+          routeur pourrait l'imiter exprès; ceci protège contre un partage par accident.)</li>
         <li><b>Mises à jour :</b> MoneyThistle demande à GitHub une fois par jour si une nouvelle version existe (seul
           son numéro de version est envoyé; désactivez-le sous Paramètres → Cet ordinateur). Sous Windows, <b>Mettre à jour
           maintenant</b> l'installe et redémarre, ou cochez <i>Installer les nouvelles versions tout seul</i>. Sous Unraid,

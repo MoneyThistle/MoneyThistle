@@ -3929,9 +3929,10 @@ class RegisterFilterTests(unittest.TestCase):
         self.assertEqual(f(to="2026-01-01"), ["dec", "jan"])
         self.assertEqual(f(**{"from": "2025-12-31", "to": "2026-01-01"}), ["dec", "jan"])     # across a year
         self.assertEqual(f(**{"from": "2026-04-01", "to": "2026-03-01"}), [])                 # reversed: nothing
-        self.assertEqual(f(day="2026-03-20"), ["dep50"])
+        self.assertEqual(f(**{"from": "2026-03-20", "to": "2026-03-20"}), ["dep50"])         # one day: a one-day range
         self.assertEqual(f(month="3", year="2026"), ["big", "dep50", "pay50"])               # the whole month
-        self.assertEqual(f(month="3", year="2026", **{"from": "2026-04-01"}), ["big", "dep50", "pay50"])   # Equals wins
+        self.assertEqual(f(month="2", year="2026"), [])
+        self.assertEqual(f(day="2026-03-20"), ["apr", "big", "dec", "dep50", "jan", "pay50"])  # no day mode any more
         t = dt.date(2026, 3, 31)
         self.assertEqual(date_filter_bounds({"preset": "last7"}, t), ("2026-03-25", "2026-03-31"))
         self.assertEqual(date_filter_bounds({"preset": "last30"}, t), ("2026-03-02", "2026-03-31"))
@@ -3942,20 +3943,46 @@ class RegisterFilterTests(unittest.TestCase):
         self.assertEqual(date_filter_bounds({"preset": "last7"}, dt.date(2026, 4, 2)), ("2026-03-27", "2026-04-02"))
         self.assertEqual(self.names(filter_register(rows, {"date": {"preset": "last7"}}, t)), ["big"])
 
-    def test_text_status_and_everything_combined(self):
+    def test_checklists_or_within_and_across_columns(self):
         from moneyapp.store import filter_register, register_filters_active
         rows = self.rows()
         g = lambda f: self.names(filter_register(rows, f))
-        self.assertEqual(g({"payee": "CAFE"}), ["pay50"])                    # contains, any case
-        self.assertEqual(g({"memo": "shoes"}), ["dep50"])
-        self.assertEqual(g({"status": "C"}), ["apr"])
-        self.assertEqual(g({"status": "R"}), ["jan"])
-        self.assertEqual(g({"status": "U"}), ["big", "dec", "dep50", "pay50"])
-        self.assertEqual(g({"payee": "o", "date": {"month": "3", "year": "2026"}, "amount": {"out": True}}), ["big", "pay50"])
+        self.assertEqual(g({"payee": ["Corner Cafe"]}), ["pay50"])
+        self.assertEqual(g({"payee": ["Corner Cafe", "Landlord"]}), ["big", "pay50"])          # OR within a column
+        self.assertEqual(g({"payee": ["Corner Cafe", "Landlord"], "amount": {"equals": "50"}}), ["pay50"])   # AND across
+        self.assertEqual(g({"payee": ["Corner Cafe", "Refund Shop"], "memo": ["returned shoes"]}), ["dep50"])
+        self.assertEqual(g({"memo": ["returned shoes"]}), ["dep50"])
+        self.assertEqual(g({"payee": ["corner cafe"]}), [])                                    # ticked values, exactly
+        self.assertEqual(g({"status": ["C"]}), ["apr"])
+        self.assertEqual(g({"status": ["C", "R"]}), ["apr", "jan"])                            # OR
+        self.assertEqual(g({"status": ["U"]}), ["big", "dec", "dep50", "pay50"])
+        self.assertEqual(g({"payee": ["Corner Cafe", "Landlord", "Grocer"], "date": {"month": "3", "year": "2026"},
+                            "amount": {"out": True}}), ["big", "pay50"])
+        # Checklists only: a "contains" text is refused, never stored or matched.
+        for k in ("payee", "category", "memo", "status"):
+            with self.assertRaises(ApiError):
+                filter_register(rows, {k: "cafe"})
+        self.assertFalse(register_filters_active({"payee": "cafe"}))
         self.assertFalse(register_filters_active({}))
+        self.assertFalse(register_filters_active({"payee": [], "status": [""]}))
+        self.assertTrue(register_filters_active({"payee": ["Grocer"]}))
         self.assertFalse(register_filters_active({"date": {"from": "", "to": ""}, "amount": {"in": True, "out": True}}))
         self.assertTrue(register_filters_active({"amount": {"in": True}}))
         self.assertTrue(register_filters_active({"date": {"preset": "last30"}}))
+
+    def test_the_text_panels_values_last_90_days_and_everything(self):
+        from moneyapp.store import register_values
+        st = self.st
+        chk = self.acct("Checking")
+        today = dt.date(2026, 6, 30)
+        for d, payee, memo in (("2026-06-30", "Costco", "bulk"), ("2026-04-02", "truist", ""), ("2026-04-01", "Old Shop", "x"),
+                               ("2025-01-05", "Ancient", ""), ("2026-05-01", "Costco", "")):
+            st.save_transaction({"account_id": chk, "date": d, "payee": payee, "amount": "-5", "memo": memo})
+        v = register_values(st.transactions(account_id=chk), today)
+        self.assertEqual(v["payee"]["recent"], ["Costco", "truist"])                           # 90 days: Apr 2 on
+        self.assertEqual(v["payee"]["all"], ["Ancient", "Costco", "Old Shop", "truist"])        # A to Z, any case
+        self.assertEqual(v["memo"]["recent"], ["bulk"])                                        # blanks left out
+        self.assertIn("category", v)
 
     def test_filters_through_the_api(self):
         self.bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
@@ -3963,37 +3990,307 @@ class RegisterFilterTests(unittest.TestCase):
         c = Client(base)
         c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
         self.rows()
-        fl = urllib.parse.quote(json.dumps({"amount": {"equals": "50"}, "payee": "cafe"}))
+        fl = urllib.parse.quote(json.dumps({"amount": {"equals": "50"}, "payee": ["Corner Cafe", "Grocer"]}))
         got = c.call("GET", f"/api/transactions?account={self.chk}&filters={fl}", env=1)
         self.assertEqual([r["payee"] for r in got], ["Corner Cafe"])
         self.assertIsNone(got[0]["running_balance"])
         got = c.call("GET", f"/api/transactions?account={self.chk}&q=shop&filters={fl}", env=1)   # and the search
         self.assertEqual(got, [])
+        bad = urllib.parse.quote(json.dumps({"payee": "cafe"}))
+        self.assertEqual(c.status("GET", f"/api/transactions?account={self.chk}&filters={bad}", env=1), 400)   # no "contains"
+        v = c.call("GET", f"/api/transactions/values?account={self.chk}", env=1)
+        self.assertEqual(v["payee"]["all"], sorted(["Corner Cafe", "Grocer", "Landlord", "New year", "Refund Shop", "Year end"]))
+        self.assertIn("returned shoes", v["memo"]["all"])
 
     def test_clear_button_and_the_screen_rule(self):
-        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
-        with open(os.path.join(static, "app.js"), encoding="utf-8") as f:
-            js = f.read()
-        # The Clear button shows only while something filters, and clears the search and every filter.
-        self.assertIn('${clearFiltersButton("regClear", !!search || filtering)}', js)
-        self.assertIn('const clearAll = () => { REG_FILTERS[id] = {}; renderAccounts(id, { q: "" }); };', js)
+        js = self.app_js()
+        # The clear symbol (no word "Clear"): left of every search box that filters a list, shown only
+        # while something filters, clearing the search and every filter at once; Esc does the same.
+        self.assertIn('>${CLEAR_FILTER_ICON}</button>', js)
+        self.assertNotIn('" hidden"}>Clear</button>', js)
+        self.assertIn('${clearFiltersButton("regClear", !!search || filtering)}<input id="search"', js)
+        for btn, box in (("f_clear", 'id="f_q"'), ("bclear", 'id="bq"'), ("hClear", 'id="hQ"'), ("helpClear", 'id="helpQ"')):
+            i = js.index(f'clearFiltersButton("{btn}"')
+            self.assertLess(i, js.index(box, i - 400 if i > 400 else 0))
+            self.assertLess(js.index(box, i) - i, 200)                                   # right before its box
+        self.assertIn('const clearAll = () => { closeFilterPanel(); REG_FILTERS[id] = {}; renderAccounts(id, { q: "" }); };', js)
         self.assertIn('if (e.key === "Escape" && isActive())', js)
         for box in ('wireClearFilters(q("#bq")', 'wireClearFilters(q("#f_q")', 'wireClearFilters(q("#hQ")', 'wireClearFilters(q("#helpQ")'):
             self.assertIn(box, js)
+        # The modal filter form is gone: panels under the funnels instead.
+        self.assertNotIn("colFilterDialog", js)
+        self.assertIn('openFilterPanel(key, { f: filt, account: id, anchor', js)
         # The screen's "anything filtering?" agrees with the server's (when Node is here to run it).
+        from moneyapp.store import register_filters_active
+        cases = [{}, {"payee": []}, {"memo": ["x"]}, {"status": ["U"]}, {"status": [""]}, {"date": {"from": "", "to": ""}},
+                 {"date": {"preset": "last7"}}, {"date": {"month": "3", "year": "2026"}}, {"amount": {"in": True, "out": True}},
+                 {"amount": {"out": True}}, {"amount": {"equals": "5"}}, {"payee": "cafe"}]
+        self.assertEqual(self.panel_js(js, f"{json.dumps(cases)}.map(regFiltersActive)"),
+                         [register_filters_active(c) for c in cases])
+
+    def panel_js(self, js, expr):
+        """Runs the screen's filter rules (the part of app.js from `const filled` to the labels)
+        in Node and returns what `expr` gives."""
         node = shutil.which("node")
         if not node:
             self.skipTest("node isn't installed")
-        from moneyapp.store import register_filters_active
-        cases = [{}, {"payee": " "}, {"memo": "x"}, {"status": "U"}, {"date": {"from": "", "to": ""}},
-                 {"date": {"preset": "last7"}}, {"date": {"month": "3", "year": "2026"}}, {"amount": {"in": True, "out": True}},
-                 {"amount": {"out": True}}, {"amount": {"equals": "5"}}]
         start = js.index("const filled = v =>")
         end = js.index("// What a date filter picked")
-        script = js[start:end] + "\nconsole.log(JSON.stringify(" + json.dumps(cases) + ".map(regFiltersActive)));"
+        script = js[start:end] + f"\nconsole.log(JSON.stringify({expr}));"
         out = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout), [register_filters_active(c) for c in cases])
+        return json.loads(out.stdout)
+
+    def app_js(self):
+        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
+        with open(os.path.join(static, "app.js"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_text_panel(self):
+        js = self.app_js()
+        vals = {"recent": ["Costco", "Truist"], "all": ["Ancient Costco", "costco outlet", "Costco", "Old Shop", "Truist"]}
+        v = json.dumps(vals)
+        # Opening: the last 90 days' values; typing widens to the whole register (any case).
+        self.assertEqual(self.panel_js(js, f"textPanelList({v}, [], '')"),
+                         {"pinned": [], "shown": ["Costco", "Truist"], "found": ["Costco", "Truist"]})
+        self.assertEqual(self.panel_js(js, f"textPanelList({v}, [], 'COSTCO').found"), ["Ancient Costco", "costco outlet", "Costco"])
+        self.assertEqual(self.panel_js(js, f"textPanelList({v}, [], 'shop').found"), ["Old Shop"])     # beyond 90 days
+        # Ticked values stay pinned on top, even when the finder hides them; typing never unticks.
+        self.assertEqual(self.panel_js(js, f"textPanelList({v}, ['Truist', 'Old Shop'], 'cos')"),
+                         {"pinned": ["Old Shop", "Truist"], "shown": ["Ancient Costco", "costco outlet", "Costco"],
+                          "found": ["Ancient Costco", "costco outlet", "Costco"]})
+        # Enter ticks everything shown (keeping what was ticked).
+        self.assertEqual(self.panel_js(js, f"textPanelEnter({v}, ['Truist'], 'costco')"),
+                         ["Truist", "Ancient Costco", "costco outlet", "Costco"])
+        self.assertEqual(self.panel_js(js, f"textPanelEnter({v}, [], '')"), ["Costco", "Truist"])
+        self.assertEqual(self.panel_js(js, "textPanelToggle(['A', 'B'], 'A', false)"), ["B"])
+        self.assertEqual(self.panel_js(js, "textPanelToggle(['A'], 'B', true)"), ["A", "B"])
+        # Checklist only: the panel stores a list of values, never a "contains" text.
+        self.assertIn("f[key] = next", js)
+        self.assertNotIn("contains</label>", js)
+
+    def test_the_date_and_amount_panels_last_touch_wins(self):
+        js = self.app_js()
+        year = str(dt.date.today().year)
+        got = self.panel_js(js, "[datePanelChoice('preset', {preset: 'last30'}), datePanelChoice('any', {}),"
+                                "datePanelChoice('month', {month: '3', year: '2026'}), datePanelChoice('month', {month: '3', year: ''}),"
+                                "datePanelChoice('month', {month: '', year: '2026'}), datePanelChoice('range', {from: '2026-03-20', to: '2026-03-20'})]")
+        self.assertEqual(got, [{"preset": "last30"}, {}, {"month": "3", "year": "2026"}, {"month": "3", "year": year},
+                               None, {"from": "2026-03-20", "to": "2026-03-20"}])
+        # Exactly one choice is ever the filter: each result has one kind only.
+        for g in got:
+            if g:
+                self.assertEqual(len({"preset", "month", "from"} & set(g)), 1)
+        # The one-day range is a single day, the month row the whole month (the server's rules).
+        from moneyapp.store import date_filter_bounds
+        self.assertEqual(date_filter_bounds(got[5]), ("2026-03-20", "2026-03-20"))
+        self.assertEqual(date_filter_bounds(got[2]), ("2026-03-01", "2026-03-31"))
+        # Amount: Equals or the range, whichever was touched last; In/Out ride with either.
+        got = self.panel_js(js, "[amountPanelChoice({from: '10', to: '20'}, 'equals', {equals: '50'}),"
+                                "amountPanelChoice({equals: '50', out: true}, 'range', {from: '10', to: '20'}),"
+                                "amountPanelChoice({equals: '50'}, 'dir', {in: true, out: false}),"
+                                "amountPanelChoice({from: '10', to: '', in: true}, 'dir', {in: false, out: true}),"
+                                "amountPanelChoice({equals: '50', in: true}, 'equals', {equals: ''})]")
+        self.assertEqual(got, [{"equals": "50", "in": False, "out": False}, {"from": "10", "to": "20", "in": False, "out": True},
+                               {"equals": "50", "in": True, "out": False}, {"from": "10", "to": "", "in": False, "out": True},
+                               {"in": True, "out": False}])
+
+
+class _FakeListen:
+    """Stands in for an HTTP server in the network-lock tests (no real port is opened, so no
+    firewall question and no exposure)."""
+    opened = []
+
+    def __init__(self, app, host, port):
+        if host == "::bad":
+            raise OSError("no IPv6")
+        self.host, self.done = host, threading.Event()
+        _FakeListen.opened.append(host)
+
+    def serve_forever(self):
+        self.done.wait()
+
+    def shutdown(self):
+        self.done.set()
+
+    def server_close(self):
+        pass
+
+
+class NetworkLockTests(unittest.TestCase):
+    """1.0.19 Part 1: sharing on the home network only, known by its router."""
+    HOME = {"ip": "192.168.1.1", "mac": "aa:bb:cc:dd:ee:01"}
+
+    def setUp(self):
+        from moneyapp import netlock
+        self.nl = netlock
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.gw = dict(self.HOME)
+        self.listeners = netlock.Listeners(_FakeListen, None, 8080)
+        self.addCleanup(self.listeners.close)
+        self.lock = netlock.NetLock(self.dir, self.listeners, lookup=lambda: dict(self.gw) if self.gw else None,
+                                    tailscale=lambda: ["100.101.102.103"], name=lambda: "Home Wi-Fi")
+
+    def save(self, **v):
+        with open(os.path.join(self.dir, "network.json"), "w", encoding="utf-8") as f:
+            json.dump(v, f)
+
+    def test_reading_the_router(self):
+        nl = self.nl
+        route = ("IPv4 Route Table\n=====\nActive Routes:\nNetwork Destination        Netmask          Gateway       Interface  Metric\n"
+                 "          0.0.0.0          0.0.0.0      10.0.0.1    10.0.0.20     50\n"
+                 "          0.0.0.0          0.0.0.0    192.168.4.1   192.168.4.20     35\n")
+        self.assertEqual(nl.parse_route_print(route), "192.168.4.1")              # the lowest metric
+        arp = ("\nInterface: 192.168.4.20 --- 0x5\n  Internet Address      Physical Address      Type\n"
+               "  192.168.4.10          11-22-33-44-55-66     dynamic\n  192.168.4.1           D4-05-DE-95-0F-52     dynamic\n")
+        self.assertEqual(nl.parse_neighbours(arp, "192.168.4.1"), "d4:05:de:95:0f:52")
+        self.assertIsNone(nl.parse_neighbours(arp, "192.168.4.2"))
+        proc = ("Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n"
+                "eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\n"
+                "eth0\t0001A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\n")
+        self.assertEqual(nl.parse_proc_route(proc), "192.168.1.1")
+        parp = ("IP address       HW type     Flags       HW address            Mask     Device\n"
+                "192.168.1.1      0x1         0x2         aa:bb:cc:dd:ee:01     *        eth0\n")
+        self.assertEqual(nl.parse_neighbours(parp, "192.168.1.1"), "aa:bb:cc:dd:ee:01")
+        self.assertEqual(nl.parse_bsd_route("   route to: default\ngateway: 192.168.1.254\n"), "192.168.1.254")
+        self.assertEqual(nl.parse_neighbours("? (192.168.1.254) at a:b:c:d:e:f on en0 ifscope [ethernet]", "192.168.1.254"),
+                         "0a:0b:0c:0d:0e:0f")
+        self.assertIsNone(nl.norm_mac("00-00-00-00-00-00"))
+        self.assertIsNone(nl.norm_mac("ff:ff:ff:ff:ff:ff"))
+
+    def test_the_decision(self):
+        d = self.nl.decide
+        home = {"listen_lan": True, "home": dict(self.HOME, label="Home Wi-Fi")}
+        self.assertEqual(d({}, self.HOME), "off")
+        self.assertEqual(d({"listen_lan": True}, None), "open")                   # no home set: as before
+        self.assertEqual(d(home, self.HOME), "home")
+        self.assertEqual(d(home, {"ip": "10.1.1.1", "mac": "11:22:33:44:55:66"}), "away")
+        self.assertEqual(d(home, None), "away")                                    # no router at all
+        # Same address, another box (the router was replaced, or a stranger's default setup): asks.
+        self.assertEqual(d(home, {"ip": "192.168.1.1", "mac": "11:22:33:44:55:66"}), "new_router")
+        # The network name never decides anything: same name, another router, still paused.
+        self.assertEqual(d(dict(home, home=dict(self.HOME, mac="aa:bb:cc:dd:ee:99", label="NETGEAR")),
+                           {"ip": "192.168.1.1", "mac": "aa:bb:cc:dd:ee:01", "label": "NETGEAR"}), "new_router")
+        hf = self.nl.hosts_for
+        self.assertEqual(hf("open"), ["0.0.0.0", "::"])
+        self.assertEqual(hf("home"), ["0.0.0.0", "::"])
+        self.assertEqual(hf("off", ["100.101.102.103"]), ["127.0.0.1", "::1"])
+        self.assertEqual(hf("away", ["100.101.102.103", "192.168.1.5"]), ["127.0.0.1", "::1", "100.101.102.103"])
+        self.assertEqual(hf("new_router", ["100.101.102.103"]), ["127.0.0.1", "::1", "100.101.102.103"])
+
+    def test_home_shares_and_elsewhere_pauses(self):
+        self.save(listen_lan=True, home=dict(self.HOME, label="Home Wi-Fi"))
+        self.assertEqual(self.lock.evaluate(), "home")
+        self.assertEqual(set(self.listeners.hosts()), {"0.0.0.0", "::"})
+        self.assertTrue(self.lock.remote_allowed("192.168.1.50"))
+        self.gw = {"ip": "10.20.0.1", "mac": "66:55:44:33:22:11"}              # a café
+        self.assertEqual(self.lock.evaluate(), "away")
+        self.assertNotIn("0.0.0.0", self.listeners.hosts())
+        self.assertEqual(self.listeners.hosts()[0], "127.0.0.1")
+        st = self.lock.status()
+        self.assertEqual((st["shared"], st["message"]), (False, "Sharing paused, you're not on your home network"))
+        self.assertFalse(self.lock.remote_allowed("10.20.0.33"))
+        self.assertTrue(self.lock.remote_allowed("127.0.0.1"))
+        # Tailscale is untouched: still listened on and served while paused.
+        self.assertIn("100.101.102.103", self.listeners.hosts())
+        self.assertTrue(self.lock.remote_allowed("100.101.102.103"))
+        self.gw = dict(self.HOME)                                                  # back home: shared again
+        self.assertEqual(self.lock.evaluate(), "home")
+        self.assertIn("0.0.0.0", self.listeners.hosts())
+
+    def test_a_new_router_pauses_and_asks_never_opens(self):
+        self.save(listen_lan=True, home=dict(self.HOME, label="Home Wi-Fi"))
+        self.gw = {"ip": "192.168.1.1", "mac": "aa:bb:cc:dd:ee:77"}
+        self.assertEqual(self.lock.evaluate(), "new_router")
+        st = self.lock.status()
+        self.assertFalse(st["shared"])
+        self.assertIn("confirm this one as home", st["message"])
+        self.assertNotIn("0.0.0.0", self.listeners.hosts())
+        self.assertFalse(self.lock.remote_allowed("192.168.1.50"))
+        # The router can't be read at all: still paused (fail closed).
+        self.gw = None
+        self.assertEqual(self.lock.evaluate(), "away")
+        self.assertFalse(self.lock.remote_allowed("192.168.1.50"))
+
+    def test_a_network_change_while_running_rebinds_without_a_restart(self):
+        self.save(listen_lan=True, home=dict(self.HOME))
+        self.lock.INTERVAL = 0.05
+        self.lock.evaluate()
+        self.lock.start()
+        self.addCleanup(self.lock.stop)
+        self.assertIn("0.0.0.0", self.listeners.hosts())
+        self.gw = {"ip": "172.16.0.1", "mac": "12:34:56:78:9a:bc"}               # the laptop wakes elsewhere
+        end = time.time() + 5
+        while "0.0.0.0" in self.listeners.hosts() and time.time() < end:
+            time.sleep(0.02)
+        self.assertEqual(self.listeners.hosts()[0], "127.0.0.1")
+        # A request from the new network arriving before the watcher's turn is judged afresh.
+        self.lock.INTERVAL = 60
+        self.gw = dict(self.HOME)
+        self.lock.evaluate()
+        self.gw = {"ip": "172.16.0.1", "mac": "12:34:56:78:9a:bc"}
+        self.lock.checked -= 5
+        self.assertFalse(self.lock.remote_allowed("172.16.0.40"))
+
+    def test_no_home_set_is_todays_behaviour(self):
+        calls = []
+        self.lock.lookup = lambda: calls.append(1) or None
+        self.save(listen_lan=True)
+        self.assertEqual(self.lock.evaluate(), "open")
+        self.assertEqual(set(self.listeners.hosts()), {"0.0.0.0", "::"})
+        self.assertTrue(self.lock.remote_allowed("10.20.0.33"))
+        self.assertEqual(calls, [])                                                # the router isn't even read
+        self.save(listen_lan=False)
+        self.assertEqual(self.lock.evaluate(), "off")
+        self.assertEqual(self.listeners.hosts(), ["127.0.0.1", "::1"])
+        self.assertTrue(self.lock.remote_allowed("127.0.0.1"))
+
+    def test_listeners_never_leave_this_computer_without_a_way_in(self):
+        l = self.nl.Listeners(_FakeListen, None, 8080)
+        self.addCleanup(l.close)
+        l.apply(["127.0.0.1", "::bad"])                       # the IPv6 companion is best effort
+        self.assertEqual(l.hosts(), ["127.0.0.1"])
+        self.assertFalse(l.apply(["127.0.0.1"]))               # same set: nothing reopened
+        l.apply(["::bad"])                                     # the first fails: this computer instead
+        self.assertEqual(l.hosts(), ["127.0.0.1"])
+
+    def test_settings_set_forget_and_confirm(self):
+        system = System(self.dir)
+        self.addCleanup(system.close)
+        self.system, self.bm = system, BackupManager(system, os.path.join(self.dir, "backups"),
+                                                     os.path.join(self.dir, "settings.json"))
+        app, base = MoneyTests._serve(self)
+        app.netlock = self.lock
+        a = Client(base)
+        a.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
+        n = a.call("PUT", "/api/admin/network", {"listen_lan": True})
+        self.assertEqual((n["restart_needed"], n["listening_on_network"], n["lock"]["state"]), (False, True, "open"))
+        n = a.call("PUT", "/api/admin/network", {"home": "set"})
+        self.assertEqual((n["lock"]["state"], n["lock"]["home_label"]), ("home", "Home Wi-Fi"))
+        with open(os.path.join(self.dir, "network.json"), encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual(saved["home"]["mac"], "aa:bb:cc:dd:ee:01")              # the router, not the name
+        self.gw = {"ip": "10.20.0.1", "mac": "66:55:44:33:22:11"}
+        self.lock.checked -= 5
+        n = a.call("GET", "/api/admin/network")
+        self.assertEqual((n["listening_on_network"], n["lock"]["message"]),
+                         (False, "Sharing paused, you're not on your home network"))
+        # The router replaced at home: asks; confirming makes it home.
+        self.gw = {"ip": "192.168.1.1", "mac": "aa:bb:cc:dd:ee:77"}
+        self.lock.checked -= 5
+        self.assertEqual(a.call("GET", "/api/admin/network")["lock"]["state"], "new_router")
+        n = a.call("PUT", "/api/admin/network", {"home": "set"})
+        self.assertEqual(n["lock"]["state"], "home")
+        n = a.call("PUT", "/api/admin/network", {"home": "forget"})
+        self.assertEqual((n["lock"]["state"], n["lock"]["home_set"]), ("open", False))
+        self.gw = None
+        self.assertEqual(a.status("PUT", "/api/admin/network", {"home": "set"}), 400)   # no router to record
+        self.assertEqual(a.status("PUT", "/api/admin/network", {"home": "maybe"}), 400)
+        # Started with --host (or Docker): the lock doesn't apply.
+        app.host_fixed = True
+        self.assertEqual(a.status("PUT", "/api/admin/network", {"home": "set"}), 400)
+        self.assertNotIn("lock", a.call("GET", "/api/admin/network"))
 
 
 class MigrateTests(unittest.TestCase):

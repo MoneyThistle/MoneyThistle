@@ -25,7 +25,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import attachments, autostart, currencies, defaults, fileio, history, loans, migrate, moveacct, paystubs, version
 from .notify import Notifier
 from .demo import load_sample
-from .store import ApiError, filter_register, parse_date, register_filters_active, to_cents
+from .store import (LIST_COLUMNS, ApiError, filter_register, parse_date, register_filters_active, register_values,
+                    ticked_values, to_cents)
 
 # Raise when the screens need something new from the server; app.js checks it.
 API_VERSION = 7
@@ -89,6 +90,7 @@ class App:
         self.find_urls = None        # set by main.py: looks them up again (the network may come later)
         self._urls_at = 0.0
         self.host_fixed = False      # set by main.py: --host / HOST given
+        self.netlock = None          # set by main.py: sharing on the home network only (netlock.py)
         self.updates = None          # set by main.py: checking for (and installing) new versions
         self.ctx = threading.local()
         self.routes = []
@@ -208,6 +210,7 @@ class App:
         r("POST", r"/api/accounts/(\d+)/statement", lambda q, b, i: {"id": self.store.enter_statement(
             self._share_acct(int(i)), b.get("date"), b.get("balance"), b.get("category_id"))}, share="write")
         r("GET", r"/api/transactions", self.list_tx, share="read")
+        r("GET", r"/api/transactions/values", self.register_values, share="read")
         r("POST", r"/api/transactions", lambda q, b: {"id": self.save_tx(b)}, share="write")
         r("PUT", r"/api/transactions/(\d+)", lambda q, b, i: {"id": self.save_tx(b, int(i))}, share="write")
         r("DELETE", r"/api/transactions/(\d+)", self.delete_tx, share="write")
@@ -529,12 +532,19 @@ class App:
 
     def network_info(self):
         saved = self._network_saved()
-        lan_now = self.listen_host in ("0.0.0.0", "::") or (self.listen_host or "127.0.0.1") not in ("127.0.0.1", "::1", "localhost")
         fixed = bool(self.host_fixed or self.in_docker)
-        return {"listen_lan": bool(saved.get("listen_lan")), "listening_on_network": bool(lan_now),
-                "fixed": fixed, "in_docker": self.in_docker,
-                "custom_urls": saved.get("custom_urls") or [],
-                "restart_needed": bool(saved.get("listen_lan")) != bool(lan_now) and not fixed}
+        out = {"listen_lan": bool(saved.get("listen_lan")), "fixed": fixed, "in_docker": self.in_docker,
+               "custom_urls": saved.get("custom_urls") or []}
+        lock = None if fixed else self.netlock
+        if lock is not None:
+            # The network lock decides where it listens, and changes it without a restart.
+            st = lock.status()
+            out.update(listening_on_network=st["shared"], restart_needed=False, lock=st)
+            return out
+        lan_now = self.listen_host in ("0.0.0.0", "::") or (self.listen_host or "127.0.0.1") not in ("127.0.0.1", "::1", "localhost")
+        out.update(listening_on_network=bool(lan_now),
+                   restart_needed=bool(saved.get("listen_lan")) != bool(lan_now) and not fixed)
+        return out
 
     @staticmethod
     def _clean_urls(v):
@@ -564,8 +574,25 @@ class App:
             saved["listen_lan"] = bool(b.get("listen_lan"))
         if "custom_urls" in b:
             saved["custom_urls"] = self._clean_urls(b.get("custom_urls"))
+        if "home" in b:
+            # The home network: "set" records the router this computer reaches now (also how
+            # a replaced router is confirmed); "forget" goes back to sharing everywhere.
+            if self.host_fixed or self.in_docker or self.netlock is None:
+                raise ApiError("Where MoneyThistle listens is set when it's started (Docker or --host), not here")
+            if b.get("home") == "set":
+                home = self.netlock.designate()
+                if not home:
+                    raise ApiError("MoneyThistle can't see this network's router right now. Connect to your "
+                                   "home network and try again.")
+                saved["home"] = home
+            elif b.get("home") == "forget":
+                saved.pop("home", None)
+            else:
+                raise ApiError("home must be set or forget")
         with open(self._network_path(), "w", encoding="utf-8") as f:
             json.dump(saved, f)
+        if self.netlock is not None and not (self.host_fixed or self.in_docker):
+            self.netlock.evaluate()   # takes effect now, no restart
         return self.network_info()
 
     def move_tx(self, q, b, i):
@@ -1677,11 +1704,24 @@ class App:
                 f = json.loads(q["filters"])
             except ValueError:
                 raise ApiError("Those filters couldn't be read")
+            if isinstance(f, dict):
+                for k in LIST_COLUMNS:
+                    ticked_values(f, k)   # (checklists only: a text to search for is refused)
             if register_filters_active(f):
                 rows = filter_register(rows, f)
                 for r in rows:
                     r["running_balance"] = None   # (a filtered list has no running balance, like a search)
         return rows
+
+    def register_values(self, q, b):
+        """The distinct payees, categories and memos of one account's register, for the filter
+        panels' checklists (the last 90 days, and everything)."""
+        if self.share:
+            q = dict(q, account=str(self.share[1]))
+        if not q.get("account"):
+            raise ApiError("Choose an account")
+        rows = self.store.transactions(account_id=int(q["account"]), limit=1000000)
+        return register_values(self.system.decorate(self.env_id, rows))
 
     def save_tx(self, b, tid=None):
         if b.get("share_xfer") and not self.share:
@@ -1941,6 +1981,11 @@ def make_handler(app):
             except Exception:
                 ctx.server_addr = ""
             ctx.host = self.headers.get("Host", "")
+            lock = app.netlock
+            if lock is not None and not lock.remote_allowed(ctx.addr):
+                # Sharing is paused (not on the home network): only this computer and Tailscale.
+                self.close_connection = True
+                return self._send(403, "MoneyThistle isn't shared on this network.", "text/plain")
             if path == "/healthz":
                 return self._send(200, "ok", "text/plain", {"X-HomeLedger-Build": app.build_id})
             if path == "/api/admin/stop" and method == "POST":

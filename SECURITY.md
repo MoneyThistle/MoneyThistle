@@ -65,6 +65,10 @@ The app's own updater checks each new Windows setup against the checksum publish
   system's disk encryption and accounts. The backup password is kept on that computer so backups
   can run on their own.
 - **Being on the internet.** See above: keep it on your home network or a private VPN.
+- **A copied router address.** With a home network set (Settings → Other devices), a laptop
+  shares only on the network whose router has the hardware address it recorded, and pauses
+  sharing anywhere else. Someone who knows that address and sets out to imitate it can get past
+  this; it guards against sharing by accident on networks you don't trust.
 - **Plain http on the home network.** Traffic between a browser and MoneyThistle isn't encrypted
   unless it goes through Tailscale (encrypted) or your own https proxy. Anyone able to listen on
   your home network could read it.
