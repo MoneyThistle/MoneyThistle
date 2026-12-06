@@ -3467,8 +3467,13 @@ class OvernightFixTests(unittest.TestCase):
         st.save_transaction(entry(tid, amount="120", date=self.day(6)), tid)
         self.assertEqual(self.bill(bid)["amount"], 12000)
         self.assertEqual([(h["date"], h["amount"]) for h in self.history(bid)], [(self.day(6), 12000)])
-        # (c) Moved to another account: not entered here any more, no phantom in the average.
+        # (c) Moved to another account: still entered (Mike, 2026-12-04: a move severs nothing);
+        # only deleting it un-enters it.
+        nd = self.bill(bid)["next_date"]
         st.save_transaction(entry(tid, account_id=sav, amount="120"), tid)
+        self.assertEqual((self.bill(bid)["amount"], self.bill(bid)["next_date"]), (12000, nd))
+        self.assertEqual(st.q1("SELECT account_id FROM bill_history WHERE transaction_id=?", (tid,))["account_id"], sav)
+        st.delete_transaction(tid)
         self.assertEqual((self.bill(bid)["amount"], self.history(bid), self.bill(bid)["next_date"]), (9000, [], due))
 
     def test_history_left_behind_by_older_versions_is_cleared(self):
@@ -3819,6 +3824,18 @@ class EntryIntegrityTests(unittest.TestCase):
         self.assertEqual([(h["amount"]) for h in self.history(bid)], [76000])
         nxt = [e for e in st.forecast(60)["events"] if e["payee"] == "Paycheck" and not e.get("entered")]
         self.assertTrue(nxt and all(e["account_id"] == chk for e in nxt))
+        # Moved on to a third account: it stays entered (amount intact, schedule not rolled back,
+        # the item's own account unchanged), and can be edited there and stay counted.
+        third = self.acct("Brokerage Cash")
+        moved_next = self.bill(bid)["next_date"]
+        st.save_transaction({"account_id": third, "date": due, "payee": "Paycheck", "amount": "760",
+                             "category_id": self.cat("Wages & Salary : Net Pay")}, tid)
+        self.assertEqual([h["amount"] for h in self.history(bid)], [76000])
+        self.assertEqual((self.bill(bid)["next_date"], self.bill(bid)["account_id"]), (moved_next, chk))
+        st.save_transaction({"account_id": third, "date": due, "payee": "Paycheck", "amount": "770",
+                             "category_id": self.cat("Wages & Salary : Net Pay")}, tid)
+        self.assertEqual([h["amount"] for h in self.history(bid)], [77000])
+        self.assertEqual(self.bill(bid)["amount"], 77000)
         # A paycheck's paystub into Savings this time: the paystub flow, counted as the item's.
         from moneyapp import paystubs
         r = paystubs.save(st, {"account_id": sav, "date": b["next_date"], "employer": "Paycheck", "bill_id": bid, "lines": [
@@ -3833,6 +3850,11 @@ class EntryIntegrityTests(unittest.TestCase):
         wid = st.enter_bill(bill, {"account_id": sav})
         self.assertEqual(st.q1("SELECT account_id FROM transactions WHERE id=?", (wid,))["account_id"], sav)
         self.assertEqual(self.bill(bill)["account_id"], chk)
+        # Moving it keeps it entered; deleting it un-enters it (due again): the two paths apart.
+        st.save_transaction({"account_id": third, "date": due, "payee": "Water", "amount": "-30"}, wid)
+        self.assertEqual((len(self.history(bill)), self.bill(bill)["next_date"] != due), (1, True))
+        st.delete_transaction(wid)
+        self.assertEqual((self.history(bill), self.bill(bill)["next_date"], self.bill(bill)["account_id"]), ([], due, chk))
 
     def test_deleting_an_account_keeps_the_survivors_transfer_legs(self):
         st = self.st

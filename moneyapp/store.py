@@ -1487,25 +1487,25 @@ class Store:
 
     # ----- what scheduled items remember of their entries ------------------------------
     # bill_history is what Bills & Deposits, the budget and the averages read as "entered":
-    # it follows the register. An entry deleted, or moved off the item's account, is no longer
-    # an entered occurrence (and that occurrence is due again); one edited or moved to another
-    # day keeps its row with the entry's date and amount.
+    # it follows the register. An entry deleted is no longer an entered occurrence (and that
+    # occurrence is due again). One edited, moved to another day or moved to another account keeps
+    # its row, with the entry's date, amount and account (Mike, 2026-12-04: an entered occurrence
+    # is an ordinary entry linked to its item, not to an account; a move severs nothing).
     def _sync_history(self, tids):
         tids = [t for t in tids if t]
         if not tids:
             return
         marks = ",".join("?" * len(tids))
         gone = []
-        for h in self.q(f"SELECT h.*, b.account_id AS bill_account FROM bill_history h JOIN bills b ON b.id=h.bill_id "
-                        f"WHERE h.transaction_id IN ({marks})", tids):
+        for h in self.q(f"SELECT h.* FROM bill_history h WHERE h.transaction_id IN ({marks})", tids):
             x = self.q1("SELECT account_id, date, amount, group_id FROM transactions WHERE id=?", (h["transaction_id"],))
-            entered_in = h.get("account_id") or h["bill_account"]   # (where it was entered, this once)
-            if not x or (not x["group_id"] and x["account_id"] != entered_in):
+            if not x:
                 gone.append(h)
             elif x["group_id"]:   # (a paystub keeps its own figure: what reached the account)
                 self.db.execute("UPDATE bill_history SET date=? WHERE id=?", (x["date"], h["id"]))
             else:
-                self.db.execute("UPDATE bill_history SET date=?, amount=? WHERE id=?", (x["date"], abs(x["amount"]), h["id"]))
+                self.db.execute("UPDATE bill_history SET date=?, amount=?, account_id=? WHERE id=?",
+                                (x["date"], abs(x["amount"]), x["account_id"], h["id"]))
         if gone:
             self._unrecord(gone)
 

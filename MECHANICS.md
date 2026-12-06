@@ -159,10 +159,10 @@ split) are used when there are at least two. Worked out by the server (`store.gu
 - Deleting an account: the other side of each of its transfers stays in the surviving account as an
   ordinary entry (same date, amount and direction), labelled "Transfer to/from <name> (deleted)".
 - What a scheduled item remembers as entered (its history: Bills & Deposits, the budget, averages)
-  follows the register: an entry deleted, or moved to another account, is no longer entered (and
-  that occurrence is due again when nothing was entered for it since); one edited or moved to
-  another day keeps its record with the entry's amount and date (a paystub keeps what reached
-  the account).
+  follows the register: an entry deleted is no longer entered (and that occurrence is due again
+  when nothing was entered for it since); one edited, moved to another day or moved to another
+  account keeps its record with the entry's amount, date and account (a paystub keeps what reached
+  the account). Moving an entered occurrence severs nothing (Mike, 2026-12-04).
 - A loan that's paid off (owes nothing) has no more payments scheduled; deleting its last payment
   brings the schedule back.
 - Import: a row with the bank's own id (FITID) not seen before is a charge of its own, even when

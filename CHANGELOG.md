@@ -19,6 +19,8 @@ Entry integrity (Mike's rulings, 2026-12-04):
 - **Entering a bill or deposit** (paychecks too) lets you choose the account it went into this time.
   It still counts as that item's (schedule, history, average and paystub), the item keeps its own
   account, and Looking ahead keeps projecting that account.
+- **Moving an entered occurrence to another account keeps it entered** (its schedule doesn't roll
+  back and its amount stays in the average); only deleting it makes it due again.
 - **Deleting an account:** the entry form of a surviving transfer side now also says
   "Transfer to/from <name> (deleted)" (the registers already did).
 
