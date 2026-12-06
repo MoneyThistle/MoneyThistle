@@ -58,6 +58,11 @@ I18N.helpText({
         <li><b>Movimientos divididos</b> (un pago de préstamo, un recibo de nómina) aparecen como una línea con sus partes abajo.</li>
         <li><b>Con fecha posterior a hoy:</b> los movimientos de días por venir tienen una barra a la izquierda y un fondo sombreado, para distinguir bien el pasado del futuro.</li>
         <li><b>Orden:</b> "Más recientes primero" cambia el orden. Los movimientos del mismo día pueden cambiar de orden: abre el 🔒 al principio de la columna de asas (a la izquierda de C) y arrastra un movimiento por su asa (en el teléfono, ▲ ▼).</li>
+        <li><b>Filtros:</b> el pequeño embudo en el encabezado de una columna filtra el registro por esa columna: Beneficiario,
+          Categoría y Nota por las palabras que contienen, Estado, Fecha (un rango, un día, un mes, o Últimos 7 días, Últimos
+          30 días, Este mes, El mes pasado) y Monto (un rango o un monto, en cualquier sentido, o solo dinero que entra o sale).
+          Los filtros y la búsqueda se aplican juntos. Mientras algo filtra la lista, aparece un botón <b>Borrar</b> junto a la
+          búsqueda: lo borra todo de una vez (también Esc en la búsqueda). En un teléfono, usa <b>Filtros</b> ahí.</li>
         <li><b>Conciliado y verificado:</b> haz clic en la columna de estado para marcar un movimiento como conciliado (C) o
           verificado (R). <b>Conciliar la cuenta</b> te guía para cuadrar un estado de cuenta.
           Un movimiento compensado o conciliado queda bloqueado: solo puede cambiar su estado (entre C y R). Para cambiar

@@ -2047,6 +2047,139 @@ document.addEventListener("click", e => {
 
 // Register rows: lines of one split payment (same group) are shown together, as one line
 // whose parts fold out.
+// One-click clearing (Mike's rule): wherever a search box filters a list, a Clear button shows only
+// while something filters it (its being there is the "filtered" signal), and clears everything
+// filtering that list at once (the search and every filter); Esc in the search box does the same.
+function clearFiltersButton(id, active) {
+  return `<button type="button" class="small clearf" id="${id}" title="Clear the search and every filter"${active ? "" : " hidden"}>Clear</button>`;
+}
+function wireClearFilters(input, btn, isActive, clearAll) {
+  if (btn) btn.onclick = e => { e.preventDefault(); clearAll(); };
+  if (input) input.addEventListener("keydown", e => {
+    if (e.key === "Escape" && isActive()) { e.preventDefault(); e.stopPropagation(); clearAll(); }
+  });
+}
+
+// ---------- the register's column filters (Mike's design) ----------
+// One per column, all combined with the search (the server does the matching: Store's
+// filter_register). Payee, Category, Memo: "contains". Status: Cleared, Reconciled or Uncleared.
+// Date and Amount share one From/To component (bounds included; a reversed range matches nothing;
+// Equals, when filled in, wins and the range steps aside); Date also has four presets and Equals by
+// day or by month; Amount matches by absolute value, with In/Out. Kept per account while the app is open.
+const REG_FILTERS = {};
+const regFilterOf = id => REG_FILTERS[id] || (REG_FILTERS[id] = {});
+const FILTER_ICON = `<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M1.5 2h13l-5 6v5l-3 1.5V8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+const DATE_PRESETS = [["last7", "Last 7 Days"], ["last30", "Last 30 Days"], ["this_month", "This Month"], ["last_month", "Last Month"]];
+const MONTH_NAMES = () => Array.from({ length: 12 }, (_, i) => new Date(2000, i, 1).toLocaleDateString(LOCALE, { month: "long" }));
+const filled = v => String(v == null ? "" : v).trim() !== "";
+function regColActive(f, key) {
+  const d = f.date || {}, a = f.amount || {};
+  if (key === "date") return ["from", "to", "day", "month", "year", "preset"].some(k => filled(d[k]));
+  if (key === "amount") return ["from", "to", "equals"].some(k => filled(a[k])) || !!a.in !== !!a.out;
+  return filled(f[key]);
+}
+function regFiltersActive(f) {
+  return ["payee", "category", "memo", "status", "date", "amount"].some(k => regColActive(f || {}, k));
+}
+// What a date filter picked, in words: "Last 30 Days", "March 2026", "Dec 3, 2026", "Nov 1 to Nov 30".
+function dateFilterLabel(d) {
+  if (!d) return "";
+  if (d.preset) return tr((DATE_PRESETS.find(p => p[0] === d.preset) || [, ""])[1]);
+  if (filled(d.day)) return niceDate(d.day);
+  if (filled(d.month) && filled(d.year)) return `${MONTH_NAMES()[+d.month - 1]} ${d.year}`;
+  if (filled(d.from) && filled(d.to)) return `${niceDate(d.from)} ${tr("to")} ${niceDate(d.to)}`;
+  if (filled(d.from)) return `${tr("From")} ${niceDate(d.from)}`;
+  if (filled(d.to)) return `${tr("To")} ${niceDate(d.to)}`;
+  return "";
+}
+function amountFilterLabel(a) {
+  if (!a) return "";
+  const dir = !!a.in !== !!a.out ? (a.in ? tr("In") : tr("Out")) : "";
+  const amt = filled(a.equals) ? `= ${a.equals}` : (filled(a.from) && filled(a.to) ? `${a.from} ${tr("to")} ${a.to}`
+    : filled(a.from) ? `≥ ${a.from}` : filled(a.to) ? `≤ ${a.to}` : "");
+  return [amt, dir].filter(Boolean).join(" · ");
+}
+const REG_COLS = { status: "Status", date: "Date", payee: "Payee", category: "Category", memo: "Memo", amount: "Amount" };
+function colFilterButton(f, key) {
+  const label = tr(REG_COLS[key]);
+  return `<button type="button" class="colf${regColActive(f, key) ? " on" : ""}" data-colf="${key}" title="${esc(tr("Filter by"))} ${esc(label)}" aria-label="${esc(tr("Filter by"))} ${esc(label)}">${FILTER_ICON}</button>`;
+}
+// The register's header row: each filterable column with its filter button, active ones marked
+// (and the date filter named in words).
+function registerHead(f, lockCell) {
+  const th = (key, label, cls = "", extra = "") => `<th class="${cls}${key && regColActive(f, key) ? " factive" : ""}"${extra}>${label}${key ? colFilterButton(f, key) : ""}${
+    key === "date" && regColActive(f, "date") ? `<div class="fdesc">${esc(dateFilterLabel(f.date))}</div>` : ""}${
+    key === "amount" && regColActive(f, "amount") ? `<div class="fdesc">${esc(amountFilterLabel(f.amount))}</div>` : ""}</th>`;
+  return `<tr><th class="gripcol">${lockCell}</th>${th("status", "C", "status", ' title="Cleared / Reconciled"')}${th("date", "Date")}<th>Num</th>${th("payee", "Payee")}${
+    th("category", "Category")}${th("memo", "Memo")}${th("amount", "Payment", "num")}${th("", "Deposit", "num")}<th class="num">Balance</th></tr>`;
+}
+// One column's filter, in a small window. Emptied, it stops filtering.
+function colFilterDialog(f, key, apply) {
+  const label = tr(REG_COLS[key]);
+  let body;
+  if (key === "status") {
+    body = `<div class="form"><div><label>${esc(label)}</label><select name="status">${[["", "Any"], ["C", "Cleared"], ["R", "Reconciled"], ["U", "Uncleared"]]
+      .map(([v, l]) => `<option value="${v}" ${(f.status || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div></div>`;
+  } else if (key === "date") {
+    const d = f.date || {};
+    body = `<div class="form fdate">
+      <div><label>Quick pick</label><select name="preset"><option value="">None</option>${DATE_PRESETS.map(([v, l]) => `<option value="${v}" ${d.preset === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div class="fgroup"><label>Equals a day</label><input type="date" name="day" value="${esc(d.day || "")}"></div>
+      <div class="fgroup"><label>Equals a month</label><div style="display:flex;gap:6px"><select name="month"><option value="">Month</option>${MONTH_NAMES().map((m, i) =>
+        `<option value="${i + 1}" ${+d.month === i + 1 ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>
+        <input name="year" class="num" inputmode="numeric" maxlength="4" placeholder="Year" value="${esc(d.year || "")}" style="width:80px"></div></div>
+      <div class="frange"><label>From</label><input type="date" name="from" value="${esc(d.from || "")}"></div>
+      <div class="frange"><label>To</label><input type="date" name="to" value="${esc(d.to || "")}"></div></div>
+      <p class="small muted">From alone: on or after. To alone: on or before. Both: between (both days included). A quick pick or an Equals wins over From and To.</p>`;
+  } else if (key === "amount") {
+    const a = f.amount || {};
+    body = `<div class="form famount">
+      <div class="fgroup"><label>Equals</label><input name="equals" class="num" inputmode="decimal" placeholder="0.00" value="${esc(a.equals || "")}"></div>
+      <div class="frange"><label>From</label><input name="from" class="num" inputmode="decimal" placeholder="0.00" value="${esc(a.from || "")}"></div>
+      <div class="frange"><label>To</label><input name="to" class="num" inputmode="decimal" placeholder="0.00" value="${esc(a.to || "")}"></div></div>
+      <div style="display:flex;gap:16px;margin-top:8px"><label class="check"><input type="checkbox" name="in" ${a.in ? "checked" : ""}> In (money in)</label>
+        <label class="check"><input type="checkbox" name="out" ${a.out ? "checked" : ""}> Out (money out)</label></div>
+      <p class="small muted">Amounts match whatever the direction (50 finds a $50 payment and a $50 deposit). Tick In or Out for one direction only; neither or both shows all. Equals wins over From and To.</p>`;
+  } else {
+    body = `<div class="form"><div><label>${esc(label)} contains</label><input name="text" value="${esc(f[key] || "")}" autocomplete="off"></div></div>`;
+  }
+  const p = dialog(`${tr("Filter by")} ${label}`, body, [{ label: "Cancel" }, { label: "Apply", cls: "primary", action: root => {
+    const v = formData(root);
+    if (key === "status") f.status = v.status || "";
+    else if (key === "date") f.date = v.preset ? { preset: v.preset } : filled(v.day) ? { day: v.day }
+      : (filled(v.month) || filled(v.year)) ? { month: v.month, year: v.year } : { from: v.from || "", to: v.to || "" };
+    else if (key === "amount") f.amount = filled(v.equals) ? { equals: v.equals, in: !!v.in, out: !!v.out }
+      : { from: v.from || "", to: v.to || "", in: !!v.in, out: !!v.out };
+    else f[key] = (v.text || "").trim();
+    if (key === "date" && f.date.month !== undefined && (!filled(f.date.month) || !filled(f.date.year))) {
+      const e = new Error(tr("Choose a month and a year")); e.field = filled(f.date.month) ? "year" : "month"; throw e;
+    }
+    setTimeout(apply, 0);
+  } }]);
+  // The range steps aside (disabled) while an Equals or a quick pick is filled in.
+  const root = q("#dlgBody");
+  const sync = () => {
+    const val = n => { const el = q(`[name=${n}]`, root); return el ? el.value : ""; };
+    const wins = key === "date" ? (filled(val("preset")) || filled(val("day")) || filled(val("month")) || filled(val("year"))) : filled(val("equals"));
+    qa(".frange input", root).forEach(x => { x.disabled = wins; });
+    qa(".frange", root).forEach(x => x.classList.toggle("stepaside", wins));
+    if (key === "date") {
+      const pre = filled(val("preset")), day = filled(val("day")), mon = filled(val("month")) || filled(val("year"));
+      q("[name=day]", root).disabled = pre || mon;
+      q("[name=month]", root).disabled = q("[name=year]", root).disabled = pre || day;
+    }
+  };
+  qa("input, select", root).forEach(x => { x.addEventListener("input", sync); x.addEventListener("change", sync); });
+  sync();
+  return p;
+}
+// On a phone some columns are hidden: their filters are reached from beside the search instead.
+function colFilterPicker(f, apply) {
+  return dialog(tr("Filter by"), `<div style="display:flex;flex-direction:column;gap:6px">${Object.entries(REG_COLS).map(([k, l]) =>
+    `<button type="button" data-pickcol="${k}" class="${regColActive(f, k) ? "primary" : ""}" style="text-align:left">${l}${
+      k === "date" && regColActive(f, k) ? ` · ${esc(dateFilterLabel(f.date))}` : ""}</button>`).join("")}</div>`, [{ label: "Close" }]);
+}
+
 // The entry lock (Mike's rule): a cleared or reconciled entry only moves between C and R.
 // Stepping it down to Uncleared (which unlocks it) is one entry at a time, after a confirmation.
 const UNCLEAR_Q = {
@@ -2747,16 +2880,19 @@ async function renderAccounts(id, sub) {
   const acc = accs.find(a => a.id == id);
   if (!acc) { location.hash = "#/accounts"; return; }
   const search = sub && sub.q || "";
-  const rows = registerOrder(await GET(`/api/transactions?account=${id}${search ? "&q=" + encodeURIComponent(search) : ""}`));
+  const filt = regFilterOf(id), filtering = regFiltersActive(filt);
+  const rows = registerOrder(await GET(`/api/transactions?account=${id}${search ? "&q=" + encodeURIComponent(search) : ""}${
+    filtering ? "&filters=" + encodeURIComponent(JSON.stringify(filt)) : ""}`));
   const loan = acc.has_loan ? await GET("/api/loans/" + id) : null;
   // Where money can go besides this environment's own accounts: approved connections,
   // and accounts shared into this environment with entering allowed.
   S.xlinks = await GET("/api/links/usable?account=" + id).catch(() => []);
   S.sharedXfer = shared.filter(a => a.can_edit && !a.closed);
-  regPlace("acc" + id + "|" + search);
+  regPlace("acc" + id + "|" + search + "|" + (filtering ? JSON.stringify(filt) : ""));
   view().innerHTML = `<div class="grid side">${list}<div>
     <div class="toolbar"><h1 style="margin:0">${esc(acc.name)}</h1><span class="pill">${esc(acc.type)}</span><span class="grow"></span>
       <input id="search" placeholder="Search payee, memo…" value="${esc(search)}" style="width:200px">
+      <button type="button" class="small colfilters${filtering ? " primary" : ""}" id="regFiltersBtn" title="Filter by a column">${FILTER_ICON} ${tr("Filters")}</button>${clearFiltersButton("regClear", !!search || filtering)}
       <button id="editAcct">Account details</button>${CARD_TYPES.includes(acc.type) && cardMode(acc.details) === "statement" && !acc._shared ? '<button id="stmtBtn" title="Enter the balance from this card\'s statement">Enter statement</button>' : ""}${VALUE_TYPES.includes(acc.type) && !acc._shared ? '<button id="valBtn" title="Type in what it\'s worth now, from its statement or website">Update value</button>' : ""}<button id="recon">Balance account</button>
       <button id="import">Import file</button><a class="btn" href="/api/export.csv?account=${id}&env=${S.env}">Export CSV</a>${regOrderButton()}
       <button id="acctFiles" title="Receipts and papers kept with this account (not one entry): a purchase on a card, a warranty, a contract">${CLIP_ICON} Papers<span id="acctFilesN"></span></button></div>
@@ -2768,9 +2904,9 @@ async function renderAccounts(id, sub) {
       Add its rate and payment to see its payment schedule, payoff date and what-if payments. Its register and balance stay as they are.</span>
       <button class="small primary" id="loanSetup">Set up loan details…</button></div>` : "")}
     <div class="card flush"><div class="register reorder${regUnlocked ? " unlocked" : ""}"><table id="reg">
-      <tr><th class="gripcol">${lockButton("regLock", regUnlocked)}</th><th class="status" title="Cleared / Reconciled">C</th><th>Date</th><th>Num</th><th>Payee</th><th>Category</th><th>Memo</th><th class="num">Payment</th><th class="num">Deposit</th><th class="num">Balance</th></tr>
+      ${registerHead(filt, lockButton("regLock", regUnlocked))}
       ${registerRows(rows)}
-    </table>${rows.length ? "" : `<div class="empty">No transactions${search ? " match" : " yet. Type one in below"}.</div>`}</div>
+    </table>${rows.length ? "" : `<div class="empty">${search || filtering ? "No transactions match." : "No transactions yet. Type one in below."}</div>`}</div>
     <div class="entry" id="entry"></div></div></div></div>`;
   q("#loanCalc").onclick = e => { e.preventDefault(); loanCalculator(); };
   q("#editAcct").onclick = () => editAccount(acc);
@@ -2784,6 +2920,18 @@ async function renderAccounts(id, sub) {
   filesCount();
   q("#acctFiles").onclick = () => attachDialog({ acc }, filesCount);
   q("#search").onkeydown = e => { if (e.key === "Enter") renderAccounts(id, { q: e.target.value }); };
+  // Clear: the search and every column filter, at once (also Esc in the search box).
+  const clearAll = () => { REG_FILTERS[id] = {}; renderAccounts(id, { q: "" }); };
+  wireClearFilters(q("#search"), q("#regClear"), () => !!(q("#search").value.trim() || search || regFiltersActive(filt)), clearAll);
+  const refilter = () => renderAccounts(id, { q: search });
+  qa("[data-colf]").forEach(b => b.onclick = e => { e.stopPropagation(); colFilterDialog(filt, b.dataset.colf, refilter); });
+  q("#regFiltersBtn").onclick = () => {
+    colFilterPicker(filt);
+    qa("#dlgBody [data-pickcol]").forEach(b => b.onclick = () => {
+      document.getElementById("dlg").close();
+      setTimeout(() => colFilterDialog(filt, b.dataset.pickcol, refilter), 0);
+    });
+  };
   qa("tr[data-id]").forEach(r => r.onclick = (e) => {
     if (regUnlocked || e.target.dataset.st || e.target.closest(".grip")) return;
     qa("tr.sel").forEach(x => x.classList.remove("sel")); r.classList.add("sel");
@@ -3095,7 +3243,7 @@ async function renderFiles() {
         ${periods.some(([f, t]) => f === st.from && t === st.to) ? "" : `<option selected>Between these dates</option>`}</select>
       <label class="small">From <input type="date" id="f_from" value="${esc(st.from)}"></label>
       <label class="small">To <input type="date" id="f_to" value="${esc(st.to)}"></label>
-      ${st.q || st.account || st.from || st.to ? `<a href="#" id="f_clear" class="small">Clear</a>` : ""}
+      ${clearFiltersButton("f_clear", !!(st.q || st.account || st.from || st.to))}
     </div>
     <div class="card flush"><table class="files-table">
       <tr><th></th>${th("date", "Date")}${th("name", "File and note")}${th("account", "Account")}<th>Entry</th>${th("amount", "Amount", "num")}<th></th></tr>
@@ -3126,7 +3274,8 @@ async function renderFiles() {
   q("#f_period").onchange = e => { const o = e.target.selectedOptions[0]; if (o.dataset.f === undefined) return; st.from = o.dataset.f; st.to = o.dataset.t; again(); };
   q("#f_from").onchange = e => { st.from = e.target.value; again(); };
   q("#f_to").onchange = e => { st.to = e.target.value; again(); };
-  if (q("#f_clear")) q("#f_clear").onclick = e => { e.preventDefault(); Object.assign(st, { q: "", account: "", from: "", to: "" }); again(); };
+  wireClearFilters(q("#f_q"), q("#f_clear"), () => !!(q("#f_q").value.trim() || st.q || st.account || st.from || st.to),
+    () => { clearTimeout(t); Object.assign(st, { q: "", account: "", from: "", to: "" }); again(); });
   qa("[data-sort]").forEach(h => h.onclick = () => { if (st.sort === h.dataset.sort) st.dir = -st.dir; else { st.sort = h.dataset.sort; st.dir = h.dataset.sort === "date" || h.dataset.sort === "amount" ? -1 : 1; } again(); });
   wireAttEdits(view(), r.files.filter(here));
   qa("[data-goenv]", view()).forEach(a => a.onclick = async e => {   // (an account in another environment: open it there)
@@ -4107,11 +4256,13 @@ function drawAllBills(data) {
       <select id="bkind"><option value="">All types</option>${["bill", "deposit", "transfer", "loan"].map(k => `<option value="${k}" ${billView.kind === k ? "selected" : ""}>${k === "loan" ? "Loan payments" : k[0].toUpperCase() + k.slice(1) + "s"}</option>`).join("")}<option value="auto" ${billView.kind === "auto" ? "selected" : ""}>⟳ Automatic</option></select>
       <select id="bacct"><option value="">All accounts</option>${accounts.map(([k, n]) => `<option value="${esc(k)}" ${billView.account === k ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
       <select id="bfreq"><option value="">Any frequency</option>${freqs.map(f => `<option ${billView.freq === f ? "selected" : ""}>${esc(f)}</option>`).join("")}</select>
-      <button class="small" id="bclear">Clear</button></div></div>
+      ${clearFiltersButton("bclear", false)}</div></div>
   <div class="card flush" style="margin-top:12px"><div class="scrollx" id="allTable"></div></div>`;
   const cols = [["payee", "Payee"], ["kind", "Type"], ["_acct", "Account"], ["frequency", "How often"], ["next_date", "Next"], ["amount", "Amount"]];
+  const billFiltering = () => !!(billView.q.trim() || billView.kind || billView.account || billView.freq);
   const draw = () => {
     const s = billView, needle = s.q.trim().toLowerCase();
+    q("#bclear").hidden = !billFiltering();
     let rows = bills.filter(b => (!s.kind || (s.kind === "auto" ? b.auto : b.kind === s.kind)) && (!s.account || b._key === s.account) && (!s.freq || b.frequency === s.freq) &&
       (!needle || [b.payee, b.category_label, b.memo, b._acct, b.to_account_name].some(x => (x || "").toLowerCase().includes(needle))));
     const val = b => s.sort === "amount" ? (b.kind === "deposit" ? b.amount : -b.amount) : String(b[s.sort] || "").toLowerCase();
@@ -4130,7 +4281,8 @@ function drawAllBills(data) {
   q("#bkind").onchange = e => { billView.kind = e.target.value; draw(); };
   q("#bacct").onchange = e => { billView.account = e.target.value; draw(); };
   q("#bfreq").onchange = e => { billView.freq = e.target.value; draw(); };
-  q("#bclear").onclick = () => { Object.assign(billView, { q: "", kind: "", account: "", freq: "" }); drawAllBills(data); };
+  wireClearFilters(q("#bq"), q("#bclear"), () => !!(q("#bq").value.trim() || billFiltering()),
+    () => { Object.assign(billView, { q: "", kind: "", account: "", freq: "" }); drawAllBills(data); });
   draw();
 }
 // ---------- BUDGET ----------
@@ -6182,13 +6334,16 @@ async function renderHistory() {
       environments, with who did it and when (kept for a year, and in backups). Entries and scheduled items can be undone.</p>
     <div class="toolbar"><select id="hEnv"><option value="all">All my environments</option>${envs.map(e => `<option value="${e.id}" ${histView.env == e.id ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>
       <select id="hUser"><option value="">Everyone</option>${people.map(p => `<option value="${p.id}" ${histView.user == p.id ? "selected" : ""}>${esc(p.display_name || p.username)}</option>`).join("")}</select>
-      <input id="hQ" type="search" placeholder="Search (payee, account…)" value="${esc(histView.q)}" style="flex:1;min-width:180px;max-width:360px"></div>
+      <input id="hQ" type="search" placeholder="Search (payee, account…)" value="${esc(histView.q)}" style="flex:1;min-width:180px;max-width:360px">
+      ${clearFiltersButton("hClear", !!(histView.q || histView.user || histView.env !== "all"))}</div>
     <div class="card">${historyOps(data.ops)}</div>
     <div class="toolbar">${histView.offset ? `<button id="hNewer">◀ Newer</button>` : ""}${data.more ? `<button id="hOlder">Older ▶</button>` : ""}</div>`;
   const again = () => renderHistory();
   q("#hEnv").onchange = e => { histView.env = e.target.value; histView.offset = 0; again(); };
   q("#hUser").onchange = e => { histView.user = e.target.value; histView.offset = 0; again(); };
   q("#hQ").onkeydown = e => { if (e.key === "Enter") { histView.q = e.target.value.trim(); histView.offset = 0; again(); } };
+  wireClearFilters(q("#hQ"), q("#hClear"), () => !!(q("#hQ").value.trim() || histView.q || histView.user || histView.env !== "all"),
+    () => { Object.assign(histView, { env: "all", user: "", q: "", offset: 0 }); again(); });
   if (q("#hOlder")) q("#hOlder").onclick = () => { histView.offset += 50; again(); };
   if (q("#hNewer")) q("#hNewer").onclick = () => { histView.offset = Math.max(0, histView.offset - 50); again(); };
   wireUndo(again);
@@ -6241,7 +6396,7 @@ function renderHelp(open) {
   const guides = HELP.guides;
   view().innerHTML = `<h1>Help</h1>
     <div class="toolbar"><input type="search" id="helpQ" placeholder="Search help (e.g. statement, HSA, backup)" aria-label="Search help" style="flex:1;min-width:220px;max-width:460px">
-      <button class="primary" id="helpTour">Take the tour</button></div>
+      ${clearFiltersButton("helpClear", false)}<button class="primary" id="helpTour">Take the tour</button></div>
     <div class="helpgrid">
       <nav class="card helpnav" aria-label="Guides"><h2>Guides</h2>${guides.map(g => `<a href="#/help/${g.id}" data-hid="${g.id}"${HELP.translated ? ' translate="no"' : ""}>${esc(g.title)}</a>`).join("")}
         <h2 style="margin-top:12px">More</h2><a href="#/help/faq" data-hid="faq">Questions and answers</a><a href="#/help/terms" data-hid="terms">What words mean</a></nav>
@@ -6256,6 +6411,7 @@ function renderHelp(open) {
   const text = html => html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").toLowerCase();
   const show = () => {
     const f = q("#helpQ").value.trim().toLowerCase();
+    q("#helpClear").hidden = !f;
     qa("[data-hid]").forEach(a => a.classList.toggle("on", !f && a.dataset.hid === (open || "start")));
     if (f) {
       // Searching: every guide, question and word containing the text.
@@ -6273,6 +6429,7 @@ function renderHelp(open) {
     else body.innerHTML = guideHtml(guides.find(x => x.id === open) || guides[0]);
   };
   q("#helpQ").addEventListener("input", show);
+  wireClearFilters(q("#helpQ"), q("#helpClear"), () => !!q("#helpQ").value.trim(), () => { q("#helpQ").value = ""; show(); q("#helpQ").focus(); });
   q("#helpTour").onclick = () => startTour(true);
   show();
   window.scrollTo(0, 0);

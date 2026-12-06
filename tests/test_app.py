@@ -8,12 +8,14 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import time
 import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -3877,6 +3879,121 @@ class EntryIntegrityTests(unittest.TestCase):
         st.save_transaction({"account_id": chk, "date": self.day(-5), "payee": "Back", "amount": "60"}, legs["Back"]["id"])
         t = next(x for x in st.transactions(account_id=chk) if x["payee"] == "Back")
         self.assertEqual((t["amount"], t["category_label"]), (6000, "Transfer from Old Savings (deleted)"))
+
+
+class RegisterFilterTests(unittest.TestCase):
+    """Package B (Mike's design): the register's column filters and one-click clearing."""
+    setUp, tearDown, day, cat, acct = (OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day,
+                                       OvernightFixTests.cat, OvernightFixTests.acct)
+
+    def rows(self):
+        st = self.st
+        chk = self.acct("Checking", opening="1000")
+        self.chk = chk
+        add = lambda d, payee, amt, **k: st.save_transaction(dict({"account_id": chk, "date": d, "payee": payee, "amount": amt}, **k))
+        self.ids = {
+            "pay50": add("2026-03-05", "Corner Cafe", "-50"),
+            "dep50": add("2026-03-20", "Refund Shop", "50", memo="returned shoes"),
+            "big": add("2026-03-31", "Landlord", "-1200"),
+            "apr": add("2026-04-01", "Grocer", "-75.25", status="C"),
+            "dec": add("2025-12-31", "Year end", "-10"),
+            "jan": add("2026-01-01", "New year", "-20", status="R"),
+        }
+        return st.transactions(account_id=chk)
+
+    def names(self, rows):
+        inv = {v: k for k, v in self.ids.items()}
+        return sorted(inv[r["id"]] for r in rows if r["id"] in inv)
+
+    def test_amount_is_absolute_with_in_and_out(self):
+        from moneyapp.store import filter_register
+        rows = self.rows()
+        f = lambda **a: self.names(filter_register(rows, {"amount": a}))
+        self.assertEqual(f(**{"from": "50", "to": "50"}), ["dep50", "pay50"])           # both directions
+        self.assertEqual(f(equals="50"), ["dep50", "pay50"])
+        self.assertEqual(f(equals="50", **{"in": True}), ["dep50"])
+        self.assertEqual(f(equals="50", out=True), ["pay50"])
+        self.assertEqual(f(equals="50", **{"in": True}, out=True), ["dep50", "pay50"])    # both ticked: all
+        self.assertEqual(f(equals="50", **{"in": False}, out=False), ["dep50", "pay50"])  # neither: all
+        self.assertEqual(f(**{"from": "75.25"}), ["apr", "big"])                           # From alone: at least
+        self.assertEqual(f(to="20"), ["dec", "jan"])                                        # To alone: at most
+        self.assertEqual(f(**{"from": "100", "to": "50"}), [])                              # reversed: nothing
+        self.assertEqual(f(equals="1200", **{"from": "1", "to": "2"}), ["big"])            # Equals wins
+
+    def test_dates_range_equals_and_presets(self):
+        from moneyapp.store import date_filter_bounds, filter_register
+        rows = self.rows()
+        f = lambda **d: self.names(filter_register(rows, {"date": d}))
+        self.assertEqual(f(**{"from": "2026-03-20", "to": "2026-03-31"}), ["big", "dep50"])   # bounds included
+        self.assertEqual(f(**{"from": "2026-03-31"}), ["apr", "big"])
+        self.assertEqual(f(to="2026-01-01"), ["dec", "jan"])
+        self.assertEqual(f(**{"from": "2025-12-31", "to": "2026-01-01"}), ["dec", "jan"])     # across a year
+        self.assertEqual(f(**{"from": "2026-04-01", "to": "2026-03-01"}), [])                 # reversed: nothing
+        self.assertEqual(f(day="2026-03-20"), ["dep50"])
+        self.assertEqual(f(month="3", year="2026"), ["big", "dep50", "pay50"])               # the whole month
+        self.assertEqual(f(month="3", year="2026", **{"from": "2026-04-01"}), ["big", "dep50", "pay50"])   # Equals wins
+        t = dt.date(2026, 3, 31)
+        self.assertEqual(date_filter_bounds({"preset": "last7"}, t), ("2026-03-25", "2026-03-31"))
+        self.assertEqual(date_filter_bounds({"preset": "last30"}, t), ("2026-03-02", "2026-03-31"))
+        self.assertEqual(date_filter_bounds({"preset": "this_month"}, t), ("2026-03-01", "2026-03-31"))
+        self.assertEqual(date_filter_bounds({"preset": "last_month"}, t), ("2026-02-01", "2026-02-28"))
+        self.assertEqual(date_filter_bounds({"preset": "last_month"}, dt.date(2026, 1, 15)), ("2025-12-01", "2025-12-31"))
+        # Rolling presets end today, recomputed each day (not frozen when they were set).
+        self.assertEqual(date_filter_bounds({"preset": "last7"}, dt.date(2026, 4, 2)), ("2026-03-27", "2026-04-02"))
+        self.assertEqual(self.names(filter_register(rows, {"date": {"preset": "last7"}}, t)), ["big"])
+
+    def test_text_status_and_everything_combined(self):
+        from moneyapp.store import filter_register, register_filters_active
+        rows = self.rows()
+        g = lambda f: self.names(filter_register(rows, f))
+        self.assertEqual(g({"payee": "CAFE"}), ["pay50"])                    # contains, any case
+        self.assertEqual(g({"memo": "shoes"}), ["dep50"])
+        self.assertEqual(g({"status": "C"}), ["apr"])
+        self.assertEqual(g({"status": "R"}), ["jan"])
+        self.assertEqual(g({"status": "U"}), ["big", "dec", "dep50", "pay50"])
+        self.assertEqual(g({"payee": "o", "date": {"month": "3", "year": "2026"}, "amount": {"out": True}}), ["big", "pay50"])
+        self.assertFalse(register_filters_active({}))
+        self.assertFalse(register_filters_active({"date": {"from": "", "to": ""}, "amount": {"in": True, "out": True}}))
+        self.assertTrue(register_filters_active({"amount": {"in": True}}))
+        self.assertTrue(register_filters_active({"date": {"preset": "last30"}}))
+
+    def test_filters_through_the_api(self):
+        self.bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
+        app, base = MoneyTests._serve(self)
+        c = Client(base)
+        c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
+        self.rows()
+        fl = urllib.parse.quote(json.dumps({"amount": {"equals": "50"}, "payee": "cafe"}))
+        got = c.call("GET", f"/api/transactions?account={self.chk}&filters={fl}", env=1)
+        self.assertEqual([r["payee"] for r in got], ["Corner Cafe"])
+        self.assertIsNone(got[0]["running_balance"])
+        got = c.call("GET", f"/api/transactions?account={self.chk}&q=shop&filters={fl}", env=1)   # and the search
+        self.assertEqual(got, [])
+
+    def test_clear_button_and_the_screen_rule(self):
+        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
+        with open(os.path.join(static, "app.js"), encoding="utf-8") as f:
+            js = f.read()
+        # The Clear button shows only while something filters, and clears the search and every filter.
+        self.assertIn('${clearFiltersButton("regClear", !!search || filtering)}', js)
+        self.assertIn('const clearAll = () => { REG_FILTERS[id] = {}; renderAccounts(id, { q: "" }); };', js)
+        self.assertIn('if (e.key === "Escape" && isActive())', js)
+        for box in ('wireClearFilters(q("#bq")', 'wireClearFilters(q("#f_q")', 'wireClearFilters(q("#hQ")', 'wireClearFilters(q("#helpQ")'):
+            self.assertIn(box, js)
+        # The screen's "anything filtering?" agrees with the server's (when Node is here to run it).
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        from moneyapp.store import register_filters_active
+        cases = [{}, {"payee": " "}, {"memo": "x"}, {"status": "U"}, {"date": {"from": "", "to": ""}},
+                 {"date": {"preset": "last7"}}, {"date": {"month": "3", "year": "2026"}}, {"amount": {"in": True, "out": True}},
+                 {"amount": {"out": True}}, {"amount": {"equals": "5"}}]
+        start = js.index("const filled = v =>")
+        end = js.index("// What a date filter picked")
+        script = js[start:end] + "\nconsole.log(JSON.stringify(" + json.dumps(cases) + ".map(regFiltersActive)));"
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), [register_filters_active(c) for c in cases])
 
 
 class MigrateTests(unittest.TestCase):

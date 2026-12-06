@@ -57,6 +57,11 @@ I18N.helpText({
         <li><b>Lançamentos divididos</b> (um pagamento de empréstimo, um holerite) aparecem como uma linha com as partes embaixo.</li>
         <li><b>Com data depois de hoje:</b> os lançamentos de dias que ainda vão chegar têm uma barra à esquerda e um fundo sombreado, para separar bem o passado do futuro.</li>
         <li><b>Ordem:</b> "Mais recentes primeiro" inverte a ordem. Lançamentos do mesmo dia podem mudar de ordem: abra o 🔒 no topo da coluna das alças (à esquerda de C) e arraste um lançamento pela alça (no celular, ▲ ▼).</li>
+        <li><b>Filtros:</b> o pequeno funil no cabeçalho de uma coluna filtra o extrato por essa coluna: Favorecido, Categoria
+          e Observação pelas palavras que contêm, Situação, Data (um período, um dia, um mês, ou Últimos 7 dias, Últimos 30
+          dias, Este mês, Mês passado) e Valor (uma faixa ou um valor, em qualquer sentido, ou só dinheiro que entra ou sai).
+          Os filtros e a busca valem juntos. Enquanto algo filtra a lista, um botão <b>Limpar</b> aparece ao lado da busca:
+          ele limpa tudo de uma vez (Esc na busca também). No celular, use <b>Filtros</b> ali.</li>
         <li><b>Compensado e conciliado:</b> clique na coluna de situação para marcar um lançamento como compensado (C) ou
           conciliado (R). <b>Conciliar a conta</b> guia você para conferir um extrato do banco.
           Um lançamento compensado ou conciliado fica bloqueado: só o status pode mudar (entre C e R). Para mudar o resto,

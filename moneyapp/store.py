@@ -294,6 +294,112 @@ def prev_occurrence(d, frequency, anchor_day):
     return add_months(d, -months, anchor_day) if months else None
 
 
+# ----- the register's column filters (Mike's design) ------------------------------------------
+# One filter per column, all combined (a row must pass every one, and the search). Text columns
+# (payee, category, memo): "contains", any case. Status: C, R or U (Uncleared). Date and Amount
+# share one From/To component: From alone is on or after, To alone on or before, both between,
+# bounds included; a reversed range matches nothing (never swapped). Equals, when given, wins over
+# the range. Dates also take Equals by month (month + year: the whole month) and four presets
+# (last7, last30: rolling, ending today; this_month, last_month). Amounts match by absolute value,
+# with In/Out: only In is money in, only Out money out, neither or both is all.
+DATE_PRESETS = ("last7", "last30", "this_month", "last_month")
+
+
+def register_filters_active(f):
+    """Whether anything in these column filters filters (what puts the Clear button up)."""
+    if not isinstance(f, dict):
+        return False
+    if any(str(f.get(k) or "").strip() for k in ("payee", "category", "memo", "status")):
+        return True
+    d, a = f.get("date") or {}, f.get("amount") or {}
+    if any(str(d.get(k) or "").strip() for k in ("from", "to", "day", "month", "year", "preset")):
+        return True
+    return any(str(a.get(k) or "").strip() for k in ("from", "to", "equals")) or bool(a.get("in")) != bool(a.get("out"))
+
+
+def date_filter_bounds(d, t=None):
+    """The (first, last) days a Date filter covers, as ISO text (either may be None: open), or
+    "none" for a filter nothing can match (a reversed range)."""
+    t = t or today()
+    if not d:
+        return (None, None)
+    if d.get("preset"):
+        p = d["preset"]
+        if p == "last7":
+            return ((t - dt.timedelta(days=6)).isoformat(), t.isoformat())
+        if p == "last30":
+            return ((t - dt.timedelta(days=29)).isoformat(), t.isoformat())
+        first = t.replace(day=1)
+        if p == "last_month":
+            first = add_months(first, -1, 1)
+        if p in ("this_month", "last_month"):
+            return (first.isoformat(), (add_months(first, 1, 1) - dt.timedelta(days=1)).isoformat())
+        raise ApiError("Unknown date preset", field="date_preset")
+    if d.get("day"):   # Equals: one day
+        day = parse_date(d["day"], "date").isoformat()
+        return (day, day)
+    if d.get("month") and d.get("year"):   # Equals: a whole month
+        try:
+            first = dt.date(int(d["year"]), int(d["month"]), 1)
+        except (TypeError, ValueError):
+            raise ApiError("Choose a month and a year", field="date_month")
+        return (first.isoformat(), (add_months(first, 1, 1) - dt.timedelta(days=1)).isoformat())
+    lo = parse_date(d["from"], "From").isoformat() if d.get("from") else None
+    hi = parse_date(d["to"], "To").isoformat() if d.get("to") else None
+    if lo and hi and lo > hi:
+        return "none"
+    return (lo, hi)
+
+
+def amount_filter_bounds(a):
+    """The (smallest, largest) absolute amounts in cents an Amount filter covers (None: open),
+    or "none" for a reversed range."""
+    if not a:
+        return (None, None)
+    if str(a.get("equals") or "").strip():
+        v = abs(to_cents(a["equals"], "Amount"))
+        return (v, v)
+    lo = abs(to_cents(a["from"], "From")) if str(a.get("from") or "").strip() else None
+    hi = abs(to_cents(a["to"], "To")) if str(a.get("to") or "").strip() else None
+    if lo is not None and hi is not None and lo > hi:
+        return "none"
+    return (lo, hi)
+
+
+def filter_register(rows, f, t=None):
+    """The register rows that pass every column filter. A split payment (its lines share a group)
+    passes or fails as one entry: its total amount, any line's text."""
+    dates, amounts = date_filter_bounds(f.get("date"), t), amount_filter_bounds(f.get("amount"))
+    if dates == "none" or amounts == "none":
+        return []
+    a = f.get("amount") or {}
+    want_in, want_out = bool(a.get("in")), bool(a.get("out"))
+    text = {k: str(f.get(k) or "").strip().lower() for k in ("payee", "category", "memo")}
+    field = {"payee": "payee", "category": "category_label", "memo": "memo"}
+    status = str(f.get("status") or "").strip().upper()
+    units = {}
+    for r in rows:
+        units.setdefault(("g", r["group_id"]) if r.get("group_id") else ("t", r["id"]), []).append(r)
+
+    def passes(lines):
+        top = lines[0]
+        total = sum(x["amount"] for x in lines)
+        if dates[0] and top["date"] < dates[0] or dates[1] and top["date"] > dates[1]:
+            return False
+        if amounts[0] is not None and abs(total) < amounts[0] or amounts[1] is not None and abs(total) > amounts[1]:
+            return False
+        if want_in != want_out and (total > 0) != want_in:
+            return False
+        if status and ({"U": ""}.get(status, status) != (top.get("status") or "")):
+            return False
+        for k, v in text.items():
+            if v and not any(v in str(x.get(field[k]) or "").lower() for x in lines):
+                return False
+        return True
+    keep = {k for k, lines in units.items() if passes(lines)}
+    return [r for r in rows if (("g", r["group_id"]) if r.get("group_id") else ("t", r["id"])) in keep]
+
+
 def guess_frequency(dates):
     """How often something repeats, from its dates (ISO, oldest first, one per time it
     happened): the median gap of the last 12 (see MECHANICS.md, "Schedule… from a register

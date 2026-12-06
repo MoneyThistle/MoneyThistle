@@ -488,6 +488,18 @@ td.click:hover { text-decoration: underline; }
 .bill-groups.cols { display: flex; gap: 16px; align-items: flex-start; }
 .bill-groups .bcol { flex: none; min-width: 0; max-width: 100%; }
 .bill-groups .bcol > .card { margin: 0 0 16px; }
+/* The register's column filters: a small funnel in each filterable header; an active column is
+   marked (and a date filter named in words under it). Phones reach them from Filters instead. */
+#reg th .colf { background: none; border: 0; padding: 0 2px; margin-left: 4px; color: var(--muted); cursor: pointer;
+  vertical-align: middle; line-height: 1; }
+#reg th .colf:hover, #reg th .colf:focus-visible { color: var(--text); }
+#reg th .colf.on { color: var(--accent); }
+#reg th.factive { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+#reg th.status { white-space: nowrap; }
+#reg th .fdesc { font-size: 11px; font-weight: 400; text-transform: none; letter-spacing: 0; white-space: nowrap; }
+.colfilters { display: none; }
+@media (max-width: 760px) { .colfilters { display: inline-flex; align-items: center; gap: 4px; } #reg th .colf { display: none; } }
+.stepaside { opacity: .45; }
 /* A row's actions: Enter and Skip always together; a bank link on its own line above them. */
 .billbtns, .billacts > div { white-space: nowrap; }
 .billacts > div + div { margin-top: 4px; }
@@ -553,8 +565,9 @@ header.top.menu nav.tabs a.on { background: rgba(255,255,255,.18); color: #fff; 
   td, th { padding: 6px 6px; }
   .entry .row { grid-template-columns: 1fr 1fr; }
   footer#where { margin-top: -18px; }
-  /* Phone register: Num and Memo columns make way (the entry form still has them). */
-  #reg tr > :nth-child(3), #reg tr > :nth-child(6) { display: none; }
+  /* Phone register: Num and Memo columns make way (the entry form still has them; their filters
+     are under Filters, beside the search). (Counted after the reorder and status columns.) */
+  #reg tr > :nth-child(4), #reg tr > :nth-child(7) { display: none; }
   #reg td.small:nth-child(2) { white-space: nowrap; }
 }
 @media (max-width: 480px) {

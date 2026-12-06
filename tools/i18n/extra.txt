@@ -571,4 +571,28 @@
 @This adds the transaction to the account chosen below and moves the schedule to the next date.|Cela ajoute l'opération au compte choisi ci-dessous et passe le calendrier à la date suivante.|Esto agrega el movimiento a la cuenta elegida abajo y pasa el calendario a la fecha siguiente.|Isto adiciona o lançamento à conta escolhida abaixo e passa a agenda para a próxima data.
 @Into the account chosen below. The schedule then moves to the next payday.|Dans le compte choisi ci-dessous. Le calendrier passe ensuite au prochain jour de paie.|En la cuenta elegida abajo. Luego el calendario pasa al próximo día de pago.|Na conta escolhida abaixo. Depois a agenda passa para o próximo dia de pagamento.
 @Choose the account it went into|Choisissez le compte où il est allé|Elige la cuenta a la que fue|Escolha a conta para onde foi
+@Filters|Filtres|Filtros|Filtros
+@Filter by|Filtrer par|Filtrar por|Filtrar por
+@Filter by a column|Filtrer par une colonne|Filtrar por una columna|Filtrar por uma coluna
+@Clear the search and every filter|Effacer la recherche et tous les filtres|Borrar la búsqueda y todos los filtros|Limpar a busca e todos os filtros
+@Last 7 Days|7 derniers jours|Últimos 7 días|Últimos 7 dias
+@Quick pick|Choix rapide|Selección rápida|Escolha rápida
+@None|Aucun|Ninguno|Nenhum
+@Equals a day|Égal à un jour|Igual a un día|Igual a um dia
+@Equals a month|Égal à un mois|Igual a un mes|Igual a um mês
+@Year|Année|Año|Ano
+@In|Entrée|Entrada|Entrada
+@Out|Sortie|Salida|Saída
+@Equals|Égal à|Igual a|Igual a
+@In (money in)|Entrée (argent qui entre)|Entrada (dinero que entra)|Entrada (dinheiro que entra)
+@Out (money out)|Sortie (argent qui sort)|Salida (dinero que sale)|Saída (dinheiro que sai)
+@Any|Tous|Cualquiera|Qualquer
+@Uncleared|Non compensé|No compensado|Não compensado
+@Apply|Appliquer|Aplicar|Aplicar
+@Choose a month and a year|Choisissez un mois et une année|Elige un mes y un año|Escolha um mês e um ano
+@No transactions match.|Aucune opération ne correspond.|Ningún movimiento coincide.|Nenhum lançamento corresponde.
+@No transactions yet. Type one in below.|Aucune opération pour l'instant. Inscrivez-en une ci-dessous.|Aún no hay movimientos. Escribe uno abajo.|Ainda não há lançamentos. Digite um abaixo.
+@{} contains|{} contient|{} contiene|{} contém
+@From alone: on or after. To alone: on or before. Both: between (both days included). A quick pick or an Equals wins over From and To.|Du seul : à partir de ce jour. Au seul : jusqu'à ce jour. Les deux : entre (les deux jours compris). Un choix rapide ou un Égal à l'emporte sur Du et Au.|Solo Desde: ese día o después. Solo Hasta: ese día o antes. Ambos: entre (los dos días incluidos). Una selección rápida o un Igual a gana sobre Desde y Hasta.|Só De: nesse dia ou depois. Só Até: nesse dia ou antes. Os dois: entre (os dois dias incluídos). Uma escolha rápida ou um Igual a vale mais que De e Até.
+@Amounts match whatever the direction (50 finds a $50 payment and a $50 deposit). Tick In or Out for one direction only; neither or both shows all. Equals wins over From and To.|Les montants correspondent quel que soit le sens (50 trouve un paiement de 50 $ et un dépôt de 50 $). Cochez Entrée ou Sortie pour un seul sens; aucun ou les deux montre tout. Égal à l'emporte sur Du et Au.|Los montos coinciden en cualquier sentido (50 encuentra un pago de $50 y un depósito de $50). Marca Entrada o Salida para un solo sentido; ninguno o ambos muestra todo. Igual a gana sobre Desde y Hasta.|Os valores conferem em qualquer sentido (50 encontra um pagamento de R$ 50 e um depósito de R$ 50). Marque Entrada ou Saída para um só sentido; nenhum ou os dois mostra tudo. Igual a vale mais que De e Até.
 @{} can't be attached: only photos and PDFs can, up to 20 MB each.|{} ne peut pas être joint : seuls les photos et les PDF le peuvent, jusqu'à 20 Mo chacun.|{} no se puede adjuntar: solo fotos y PDF, de hasta 20 MB cada uno.|{} não pode ser anexado: só fotos e PDFs, de até 20 MB cada.

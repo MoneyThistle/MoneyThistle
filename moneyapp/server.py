@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import attachments, autostart, currencies, defaults, fileio, history, loans, migrate, moveacct, paystubs, version
 from .notify import Notifier
 from .demo import load_sample
-from .store import ApiError, parse_date, to_cents
+from .store import ApiError, filter_register, parse_date, register_filters_active, to_cents
 
 # Raise when the screens need something new from the server; app.js checks it.
 API_VERSION = 7
@@ -1669,7 +1669,19 @@ class App:
                 key = ("stub", r["group_id"]) if r.get("paystub") else (("tx", r["id"]) if r.get("paycheck") is not None else None)
                 if key and key in fl:
                     r["pay_flag"] = fl[key]
-        return self.system.decorate(self.env_id, rows)
+        rows = self.system.decorate(self.env_id, rows)
+        # The register's column filters (Payee, Category, Memo, Status, Date, Amount): every one
+        # must pass, as must the search.
+        if q.get("filters"):
+            try:
+                f = json.loads(q["filters"])
+            except ValueError:
+                raise ApiError("Those filters couldn't be read")
+            if register_filters_active(f):
+                rows = filter_register(rows, f)
+                for r in rows:
+                    r["running_balance"] = None   # (a filtered list has no running balance, like a search)
+        return rows
 
     def save_tx(self, b, tid=None):
         if b.get("share_xfer") and not self.share:

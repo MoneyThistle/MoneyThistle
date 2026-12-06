@@ -21,6 +21,19 @@ Entry integrity (Mike's rulings, 2026-12-04):
   account, and Looking ahead keeps projecting that account.
 - **Moving an entered occurrence to another account keeps it entered** (its schedule doesn't roll
   back and its amount stays in the average); only deleting it makes it due again.
+
+Register usability:
+
+- **Column filters in the register:** a small funnel in each heading filters by that column. Payee,
+  Category and Memo by the words they contain; Status (Cleared, Reconciled, Uncleared); Date by a
+  range, one day, one month, or Last 7 Days, Last 30 Days, This Month, Last Month; Amount by a range
+  or one amount in either direction, with In and Out for one direction only. A filtered column's
+  heading shows it (a date filter in words, like "Last 30 Days"); filters and the search all apply
+  together. On a phone, the filters are under **Filters** beside the search.
+- **One-click Clear:** wherever a search box filters a list (a register, All scheduled items,
+  Files, Change history, Help), a **Clear** button shows while anything filters it and clears it
+  all at once; Esc in the search box does the same.
+- **Phone register:** it hides Num and Memo again (it had been hiding Date and Category).
 - **Deleting an account:** the entry form of a surviving transfer side now also says
   "Transfer to/from <name> (deleted)" (the registers already did).
 

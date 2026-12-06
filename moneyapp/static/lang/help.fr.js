@@ -59,6 +59,12 @@ I18N.helpText({
         <li><b>Écritures ventilées</b> (un paiement de prêt, un talon de paie) s'affichent comme une ligne avec leurs parties dessous.</li>
         <li><b>Datées après aujourd'hui :</b> les écritures des jours à venir ont une barre à gauche et un fond teinté, pour bien séparer le passé de l'avenir.</li>
         <li><b>Ordre :</b> « Plus récentes d'abord » inverse l'ordre. Les écritures d'une même journée peuvent changer d'ordre : ouvrez le 🔒 en tête de la colonne des poignées (à gauche de C), puis faites glisser une écriture par sa poignée (sur un téléphone, ▲ ▼).</li>
+        <li><b>Filtres :</b> le petit entonnoir dans l'en-tête d'une colonne filtre le registre par cette colonne : Bénéficiaire,
+          Catégorie et Mémo par les mots qu'ils contiennent, État, Date (une période, un jour, un mois, ou 7 derniers jours,
+          30 derniers jours, Ce mois-ci, Le mois dernier) et Montant (une fourchette ou un montant, dans les deux sens, ou
+          seulement l'argent qui entre ou qui sort). Les filtres et la recherche s'appliquent ensemble. Tant que quelque chose
+          filtre la liste, un bouton <b>Effacer</b> paraît à côté de la recherche : il efface tout d'un coup (Échap dans la
+          recherche aussi). Sur un téléphone, utilisez <b>Filtres</b> à cet endroit.</li>
         <li><b>Compensé et rapproché :</b> cliquez la colonne d'état pour marquer une écriture compensée (C) ou rapprochée (R).
           <b>Concilier le compte</b> vous guide pour faire correspondre un relevé.
           Une écriture compensée ou rapprochée est verrouillée : seul son état peut changer (entre C et R). Pour changer

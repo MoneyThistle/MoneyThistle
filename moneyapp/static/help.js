@@ -59,6 +59,11 @@ const HELP = {
         <li><b>Split entries</b> (a loan payment, a paystub) show as one line with their parts beneath.</li>
         <li><b>Dated after today:</b> entries for days still to come have a bar on the left and a soft shade, so the past and the future are easy to tell apart.</li>
         <li><b>Order:</b> "Newest first" switches the order. Entries on the same day can be put in another order: open the 🔒 at the head of the handles' column (left of C), then drag an entry by its handle (on a phone, ▲ ▼).</li>
+        <li><b>Filters:</b> the small funnel in a column's heading filters the register by that column: Payee, Category
+          and Memo by the words they contain, Status, Date (a range, one day, one month, or Last 7 Days, Last 30 Days,
+          This Month, Last Month) and Amount (a range or one amount, either direction, or only money in or out).
+          Filters and the search all apply together. While anything filters the list, a <b>Clear</b> button shows beside
+          the search: it clears them all at once (so does Esc in the search box). On a phone, use <b>Filters</b> there.</li>
         <li><b>Cleared and reconciled:</b> click the status column to mark an entry cleared (C) or reconciled (R).
           <b>Balance account</b> walks you through matching a statement.
           A cleared or reconciled entry is locked: only its status can change (between C and R). To change
