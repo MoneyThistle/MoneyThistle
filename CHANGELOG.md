@@ -3,7 +3,7 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
-## Next release (not released yet; its number comes with the release)
+## 1.0.20 (2026-12-07)
 
 Acting on register entries faster, safely (Mike's design, Package D):
 
