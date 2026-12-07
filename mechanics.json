@@ -64,6 +64,9 @@
     {"name": "mass edit fields", "group": "register", "value": "category, num, memo, status (Cleared or Reconciled only)", "source": "person's design (Package D)"},
     {"name": "long press to select (ms)", "group": "register", "value": 550, "source": "wireRegisterActions"},
     {"name": "navigation memory", "group": "navigation", "value": "last account, report, bills view and settings section; browser session only", "source": "person's design (Package D)"},
+    {"name": "split by category at entry", "group": "schedule", "value": "bills and deposits only; remainder stays in the item's category; last split's categories offered blank", "source": "person's design (Package E)"},
+    {"name": "statement split default category", "group": "cards", "value": "the card's own category (What is this card used for?), else none", "source": "person's design (Package E)"},
+    {"name": "loan payment linked to its schedule", "group": "loans", "value": true, "source": "person's decision 2026-12-07 (Package E)"},
     {"name": "network check interval seconds", "group": "network", "value": 5, "source": "netlock.NetLock.INTERVAL"}
   ]
 }

@@ -1260,7 +1260,8 @@ class System:
             day = cst.account(cid)["details"].get("statement_day")
             sdate = data.get("statement_date") or (cst.last_closing(day, pay_date) if day else pay_date).isoformat()
             cst.enter_statement(cid, sdate, data["statement_balance"],
-                                data.get("statement_category_id") if cst is st else None)
+                                data.get("statement_category_id") if cst is st else None,
+                                data.get("statement_split") if cst is st else None)
             if data.get("amount") in (None, ""):
                 data["amount"] = data["statement_balance"]
         if not bill or not bill.get("x_link_id"):

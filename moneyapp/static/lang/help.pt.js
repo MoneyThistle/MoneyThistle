@@ -127,7 +127,12 @@ I18N.helpText({
         <li><b>Saldo da fatura:</b> uma vez por mês você lança o saldo da fatura; um lançamento leva o cartão ao que ele deve.
           Com o dia de fechamento preenchido, o Início avisa quando uma fatura fechou.
           Uma fatura diz o que o cartão devia naquele dia; não é uma compra. Uma com data anterior ao saldo inicial do cartão
-          fica guardada como a última fatura e não muda nada (o saldo inicial já cobre esse dia).</li>
+          fica guardada como a última fatura e não muda nada (o saldo inicial já cobre esse dia).
+          <b>Dividir por categoria</b> no cartão da fatura detalha os gastos do mês: o valor inteiro começa na categoria do
+          próprio cartão (<i>Para que este cartão é usado?</i>, ou nenhuma categoria); cada categoria que você adiciona
+          (mercado, viagens, os juros...) tira o seu valor dela, e o resto fica lá. As partes sempre somam o lançamento da
+          fatura. Um mês em que pagamentos e estornos superam os gastos não se divide, e uma fatura lançada de novo para a
+          mesma data volta com a divisão para conferir.</li>
         <li><b>Cada compra:</b> você lança cada compra. O orçamento por itens agendados mostra as compras do mês como pendentes,
           pagas depois pelo pagamento do cartão, para nada contar duas vezes.</li>
       </ul>
@@ -203,6 +208,14 @@ I18N.helpText({
         <li><b>Lançar</b> registra o próximo no extrato (você pode mudar o valor e a data antes); <b>Pular</b> passa um que não
           aconteceu. Um recibo, fatura ou holerite pode ir junto: escolha <b>Adicionar um recibo ou arquivo</b> (ou
           <b>Tirar foto</b> no celular) antes de registrar.</li>
+        <li><b>Dividir por categoria</b> (contas e depósitos): quando um pagamento cobre vários tipos de gasto desta vez
+          (uma compra que é mercado e casa), abra <i>Dividir por categoria</i> no cartão de lançar. A categoria do item começa
+          com o valor inteiro; cada categoria que você adiciona tira a sua parte dele, e o resto fica lá (uma parte acima do
+          valor não pode ser salva). Fica registrado como um pagamento dividido; o item continua com uma categoria só, e da
+          próxima vez as mesmas categorias voltam, com os valores em branco. Transferências (pagamentos de cartão incluídos:
+          o extrato do próprio cartão tem as categorias), pagamentos de empréstimo e salários não se dividem assim.</li>
+        <li><b>Pagamentos de empréstimo</b>, pelo botão Pagar do empréstimo ou por aqui, contam como lançados como qualquer
+          item: aparecem no histórico dele, e excluir um faz esse pagamento voltar a vencer.</li>
         <li><b>Valor variável:</b> a agenda espera a média dos últimos lançados.</li>
         <li><b>Automático ⟳:</b> marque os itens que acontecem sozinhos (débito automático, depósito direto). Escolha
           <i>lançar para mim</i> e o MoneyThistle registra cada um na data, marcado com ⟳ no extrato.</li>

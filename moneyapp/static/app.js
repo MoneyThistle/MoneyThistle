@@ -1465,7 +1465,7 @@ function accountDetailsForm(a, xsrc) {
       <div class="form">
         <div class="wide" style="grid-column:1/-1"><label>What is this card used for?</label>
           <select name="d_purpose_category_id">${catOptions(d.purpose_category_id, { full: true, blank: "Everything (general purpose)" })}</select>
-          <div class="small muted" style="margin-top:2px">Pick a category if the card is only for one kind of spending (HSA-eligible care, giving, a business...): its purchases and statements go there unless you choose another, and a tax-related category puts them in the tax report.</div></div>
+          <div class="small muted" style="margin-top:2px">Pick a category if the card is only for one kind of spending (HSA-eligible care, giving, a business...): its purchases and statements go there unless you choose another, and a tax-related category puts them in the tax report. A statement split by category leaves the rest here.</div></div>
         <div><label>Credit limit</label><input name="d_credit_limit" class="num" value="${d.credit_limit ? dollars(d.credit_limit) : ""}"></div>
         <div><label>Statement closes on day</label><input name="d_statement_day" class="num" inputmode="numeric" placeholder="1-31" value="${esc(d.statement_day || "")}"></div>
         <div><label id="lblDueDay">Payment due on day</label><input name="d_due_day" class="num" inputmode="numeric" placeholder="1-31" value="${esc(d.due_day || "")}"></div>
@@ -1497,6 +1497,70 @@ function cardMode(d) { return (d && d.card_mode) || (d && d.track_purchases ? "p
 
 // Enter a card's statement balance: one entry on the closing date that makes the card
 // owe what the statement says (the month's purchases in one line).
+// ---------- splitting by category: the remainder model (Mike's design, Package E) ----------
+// The default line (the item's category, or the card's) starts with the whole amount and isn't
+// typed into; parts for other categories are carved out of it, live. A default left at 0 isn't
+// entered; one below 0 can't be saved. So the lines always total the amount.
+function carveLeft(total, parts) { return total - parts.reduce((s, p) => s + (p > 0 ? p : 0), 0); }
+function splitEditorHtml(id, defaultName, lines, open) {
+  const line = l => `<div class="rs-line"><select data-rs-cat aria-label="${esc(tr("Category"))}">${catOptions(l.category_id || "", { full: true, blank: "(choose a category)" })}</select>
+      <input data-rs-amt class="num" inputmode="decimal" placeholder="0.00" value="${esc(l.amount || "")}" aria-label="${esc(tr("Amount"))}">
+      <button type="button" class="small" data-rs-del title="${esc(tr("Remove this part"))}" aria-label="${esc(tr("Remove this part"))}">×</button></div>`;
+  return `<details class="rsplit" id="${id}"${open ? " open" : ""}><summary>Split by category</summary>
+    <div class="rs-default"><span class="rs-dname">${esc(defaultName)}</span> <span class="small muted">(the rest)</span><b class="rs-left"></b></div>
+    <div class="rs-lines">${(lines || []).map(line).join("")}</div>
+    <button type="button" class="small" data-rs-add>+ Add a category</button>
+    <div class="small rs-msg"></div>
+    <template data-rs-tpl>${line({})}</template></details>`;
+}
+// getTotal(): the amount being split, in cents (null: not known yet). read() gives the parts with an
+// amount ([{category_id, amount}]), refusing a part with no category or parts above the amount.
+function wireSplitEditor(id, getTotal, cur) {
+  const box = q("#" + id);
+  if (!box) return null;
+  const cents = v => Math.round((parseAmount(v) || 0) * 100);
+  const parts = () => qa(".rs-line", box).map(l => ({ category_id: q("[data-rs-cat]", l).value, amount: q("[data-rs-amt]", l).value }));
+  const refresh = () => {
+    const total = getTotal();
+    const left = total == null ? null : carveLeft(total, parts().map(p => cents(p.amount)));
+    const el = q(".rs-left", box);
+    el.textContent = left == null ? "" : fmt(left, true, cur);
+    el.classList.toggle("neg", left != null && left < 0);
+    q(".rs-msg", box).textContent = left != null && left < 0 ? tr("The parts add up to more than the amount: take some off before saving") : "";
+  };
+  box.addEventListener("input", refresh);
+  box.addEventListener("change", refresh);
+  box.addEventListener("click", e => {
+    if (e.target.closest("[data-rs-add]")) { q(".rs-lines", box).insertAdjacentHTML("beforeend", q("[data-rs-tpl]", box).innerHTML); refresh(); }
+    const del = e.target.closest("[data-rs-del]");
+    if (del) { del.closest(".rs-line").remove(); refresh(); }
+  });
+  refresh();
+  return {
+    box, refresh,
+    setLines(lines) {
+      q(".rs-lines", box).innerHTML = "";
+      for (const l of lines || []) {
+        q(".rs-lines", box).insertAdjacentHTML("beforeend", q("[data-rs-tpl]", box).innerHTML);
+        const row = qa(".rs-line", box).pop();
+        q("[data-rs-cat]", row).value = l.category_id || "";
+        q("[data-rs-amt]", row).value = l.amount || "";
+      }
+      if ((lines || []).length) box.open = true;
+      refresh();
+    },
+    read() {
+      const ps = parts().filter(p => cents(p.amount) > 0);
+      const fail = m => { const e = new Error(tr(m)); e.field = "split"; throw e; };
+      if (ps.some(p => !p.category_id)) fail("Choose a category for each part");
+      const total = getTotal();
+      if (total != null && carveLeft(total, ps.map(p => cents(p.amount))) < 0) fail("The parts add up to more than the amount: take some off before saving");
+      return ps.map(p => ({ category_id: +p.category_id, amount: p.amount }));
+    }
+  };
+}
+const catLabel = id => { const c = (S.cats || []).find(x => x.id == id); return c ? catFull(c) : tr("(no category)"); };
+
 async function statementDialog(acc, done) {
   const d = acc.details || {};
   const t = todayISO();
@@ -1509,18 +1573,46 @@ async function statementDialog(acc, done) {
       close = `${pm.getFullYear()}-${String(pm.getMonth() + 1).padStart(2, "0")}-${String(Math.min(d.statement_day, pl)).padStart(2, "0")}`; }
   }
   const last = d.last_statement;
-  return dialog("Statement balance: " + acc.name, `<div class="form">
+  const p = dialog("Statement balance: " + acc.name, `<div class="form">
       <div><label>Statement closing date</label><input type="date" name="date" value="${close}"></div>
       <div><label>New balance on the statement</label><input name="balance" class="num" placeholder="0.00" required></div>
       <div class="wide" style="grid-column:1/-1"><label>Count the purchases as <span class="muted">(optional, for the category budget)</span></label>
         <select name="category_id">${catOptions(d.purpose_category_id || null, { full: true })}</select></div></div>
-    <p class="small muted">MoneyThistle adds one entry on that date so the card owes exactly this amount then; payments after it bring it down.
+    ${splitEditorHtml("stmtSplit", catLabel(d.purpose_category_id), [], false)}
+    <p class="small muted" id="stmtNote">MoneyThistle adds one entry on that date so the card owes exactly this amount then; payments after it bring it down.
       ${last ? `Last statement: ${niceDate(last.date)}, ${fmt(last.balance, true)}.` : ""} Entering a statement again for the same date replaces it.</p>`,
     [{ label: "Cancel" }, { label: "Save statement", cls: "primary", action: async root => {
       const f = formData(root);
+      if (offered && ed) f.split = ed.read();
       await api("POST", `/api/accounts/${acc.id}/statement`, f);
       toast("Statement saved"); await loadBasics(); if (done) done(); else render();
     } }]);
+  // The statement entry can be split by category (the rest in the category chosen above, the card's
+  // own by default), when it's new charges; a statement entered again for its date comes back with
+  // its split, for review.
+  let total = null, offered = false, reviewed = "", timer = null;
+  const root = q("#dlgBody"), box = q("#stmtSplit", root);
+  const ed = wireSplitEditor("stmtSplit", () => total, acc);
+  const catSel = q("[name=category_id]", root);
+  catSel.addEventListener("change", () => { q(".rs-dname", box).textContent = catLabel(catSel.value); });
+  const look = async () => {
+    const date = q("[name=date]", root).value, bal = q("[name=balance]", root).value;
+    if (!date) return;
+    const r = await GET(`/api/accounts/${acc.id}/statement/preview?date=${date}&balance=${encodeURIComponent(bal || "")}`).catch(() => null);
+    if (!r) return;
+    offered = !!r.split_offered; total = offered ? -r.entry : null;
+    box.hidden = cardMode(d) !== "statement" || (r.entry != null && !offered);   // (payments outweighing charges: not split)
+    if (r.previous && reviewed !== r.date) {
+      reviewed = r.date;
+      if ((r.previous.split || []).length) ed.setLines(r.previous.split);
+      if (r.previous.category_id !== undefined) { catSel.value = r.previous.category_id || ""; q(".rs-dname", box).textContent = catLabel(catSel.value); }
+    }
+    ed.refresh();
+  };
+  root.addEventListener("input", e => { if (e.target.name === "balance" || e.target.name === "date") { clearTimeout(timer); timer = setTimeout(look, 300); } });
+  root.addEventListener("change", e => { if (e.target.name === "date") look(); });
+  look();
+  return p;
 }
 
 // Cards whose statement has closed but whose balance isn't entered yet.
@@ -4611,6 +4703,16 @@ async function enterBill(id, occ) {
   // A transfer between accounts in two currencies: what arrived this time.
   const toAcc = occ.kind === "transfer" ? S.accounts.find(a => a.id == occ.to_account_id) : null;
   const twoCur = toAcc && payAcc && toAcc.currency !== payAcc.currency;
+  // Split by category this time (Package E): bills and deposits only (a payment to a creditor that
+  // isn't an account here is a bill like any other). Never a transfer (a card payment is one: the
+  // card's own register has the categories), a loan payment or a paycheck. The item stays one
+  // category; the categories of its last split come back, with blank amounts.
+  const catSplit = (occ.kind === "bill" || occ.kind === "deposit") && !occ.paycheck && !occ.x_link_id && !occ.card_account_id && !stmt;
+  let memory = [];
+  try { memory = JSON.parse(occ.split_cats || "[]") || []; } catch (e) { memory = []; }
+  // A card payment carrying the card's statement (a card here): the statement can be split the same way.
+  const payTo = occ.card_account_id || (occ.kind === "transfer" && !occ.x_link_id ? occ.to_account_id : null);
+  const stmtCard = stmt && payTo && !occ.x_link_id ? S.accounts.find(a => a.id == payTo) : null;
   const p = dialog("Record " + (occ.payee || "this item"), `<p>${picker ? "This adds the transaction to the account chosen below and moves the schedule to the next date."
       : `This adds the transaction to <b>${esc(occ.account_name)}</b> and moves the schedule to the next date.`}</p>
     ${twoCur ? `<div class="notice" style="margin:0 0 10px"><div class="form"><div><label class="req">${esc(tr("Amount received"))} (${toAcc.currency})</label>
@@ -4619,11 +4721,13 @@ async function enterBill(id, occ) {
     ${stmt ? `<div class="notice" style="margin:0 0 10px"><div class="form">
       <div><label>Statement balance <span class="muted">(from this statement)</span></label><input name="statement_balance" class="num" placeholder="${occ.card_owed ? dollars(occ.card_owed) : "0.00"}"></div>
       <div><label>Statement closing date</label><input type="date" name="statement_date" value=""></div></div>
-      <div class="small muted" style="margin-top:4px">Fill it in and the card first owes this amount (on the closing date${occ.statement_day ? `, the ${ordinal(occ.statement_day)}` : ", or the payment date when empty"}), then this payment brings it down. Leave it empty if you've already entered this statement${occ.last_statement ? ` (last one: ${niceDate(occ.last_statement.date)}, ${fmt(occ.last_statement.balance, true)})` : ""}.</div></div>` : ""}
+      <div class="small muted" style="margin-top:4px">Fill it in and the card first owes this amount (on the closing date${occ.statement_day ? `, the ${ordinal(occ.statement_day)}` : ", or the payment date when empty"}), then this payment brings it down. Leave it empty if you've already entered this statement${occ.last_statement ? ` (last one: ${niceDate(occ.last_statement.date)}, ${fmt(occ.last_statement.balance, true)})` : ""}.</div>
+      ${stmtCard ? splitEditorHtml("payStmtSplit", catLabel((stmtCard.details || {}).purpose_category_id), [], false) : ""}</div>` : ""}
     <div class="form">${picker}<div><label>Date</label><input type="date" name="date" value="${occ.date || occ.next_date}"></div>
     <div><label>${(occ.splits || []).length ? esc(tr("Into")) + ` <span translate="no">${esc(occ.account_name)}</span>` : "Amount" + (occ.amount_mode === "average" ? " this time" : "")}</label><input name="amount" class="num" value="${occ.amount ? dollars(occ.amount) : ""}" placeholder="0.00"></div>
     ${splitInputs(occ)}
     <div><label>Number</label><input name="number"></div></div>
+    ${catSplit ? splitEditorHtml("billSplit", catLabel(occ.category_id), memory.map(c => ({ category_id: c, amount: "" })), memory.length > 0) : ""}
     ${occ.amount_mode === "average" ? `<p class="small muted">This amount varies. ${(occ.history || []).length
       ? `Filled in with the average of the last ${occ.history.length} (${occ.history.map(h => fmt(h.amount, true)).join(", ")}).`
       : (occ.amount ? "Filled in with your starting estimate." : "")} Type what you actually paid; it goes into the average for next time.</p>` : ""}
@@ -4632,6 +4736,8 @@ async function enterBill(id, occ) {
       const f = formData(root);
       if (twoCur && !(parseAmount(f.received) > 0)) { const e = new Error(tr("Enter the amount received")); e.field = "received"; throw e; }
       takeSplits(f);
+      if (billEd) { const sp = billEd.read(); if (sp.length) f.split = sp; }
+      if (stmtEd && stmtTotal != null) { const sp = stmtEd.read(); if (sp.length) f.statement_split = sp; }
       const r = await api("POST", `/api/bills/${id}/enter`, f);
       if (twoCur) keepRate(payAcc.currency, toAcc.currency, Math.round((parseAmount(f.amount) || 0) * 100), f.received);
       const n = await held.send(r && r.id);
@@ -4640,8 +4746,32 @@ async function enterBill(id, occ) {
   }]);
   const held = holdFiles("ba", q("#dlgBody"));
   dateHint(q("#dlgBody [name=date]"));
+  // The category split: the amount being split is this occurrence's amount.
+  const amtCents = () => { const v = (q("#dlgBody [name=amount]") || {}).value; return v ? Math.round((parseAmount(v) || 0) * 100) : null; };
+  const billEd = catSplit ? wireSplitEditor("billSplit", amtCents, payAcc) : null;
+  if (billEd) q("#dlgBody [name=amount]").addEventListener("input", billEd.refresh);
+  // The statement's split: its entry's amount, worked out from the statement balance (new charges only).
+  let stmtTotal = null, stmtTimer = null;
+  const stmtEd = stmtCard ? wireSplitEditor("payStmtSplit", () => stmtTotal, stmtCard) : null;
+  if (stmtEd) {
+    stmtEd.box.hidden = true;
+    const look = async () => {
+      const bal = q("#dlgBody [name=statement_balance]").value;
+      if (!bal) { stmtTotal = null; stmtEd.box.hidden = true; return; }
+      const qs = new URLSearchParams({ date: q("#dlgBody [name=statement_date]").value || "", balance: bal,
+        pay_date: q("#dlgBody [name=date]").value || "" });
+      const r = await GET(`/api/accounts/${stmtCard.id}/statement/preview?${qs}`).catch(() => null);
+      stmtTotal = r && r.split_offered ? -r.entry : null;
+      stmtEd.box.hidden = stmtTotal == null;
+      if (r && r.previous && (r.previous.split || []).length && !qa(".rs-line", stmtEd.box).length) stmtEd.setLines(r.previous.split);
+      stmtEd.refresh();
+    };
+    q("#dlgBody").addEventListener("input", e => {
+      if (["statement_balance", "statement_date", "date"].includes(e.target.name)) { clearTimeout(stmtTimer); stmtTimer = setTimeout(look, 300); }
+    });
+    q("#dlgBody").addEventListener("change", e => { if (e.target.name === "statement_date" || e.target.name === "date") look(); });
+  }
   // A card payment: one tap for the last statement's balance.
-  const payTo = occ.card_account_id || (occ.kind === "transfer" && !occ.x_link_id ? occ.to_account_id : null);
   if (payTo) {
     const amtIn = q("#dlgBody [name=amount]"), box = document.createElement("div");
     box.style.marginTop = "4px"; amtIn.parentNode.appendChild(box);

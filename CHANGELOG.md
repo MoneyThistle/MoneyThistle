@@ -3,6 +3,26 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## Next release (not released yet; its number comes with the release)
+
+Splits and the loan receipt (Mike's design, Package E):
+
+- **Split a bill or deposit by category when you enter it.** On the Enter card, open *Split by
+  category*: the item's own category starts with the whole amount, each category you add takes its
+  part out of it (live), and the rest stays there; a part above the amount can't be saved. The entry
+  becomes a split payment, the item itself keeps its one category, and next time the same categories
+  are offered again with blank amounts. Never for transfers (card payments included), loan payments
+  or paychecks.
+- **Split a card statement by category** (cards kept by statement balance): the same way, with the
+  rest in the card's own category (*What is this card used for?*) or no category when none is set.
+  The parts always add up to the statement entry, so the card still owes exactly the statement
+  balance. Not offered when payments and refunds outweigh the charges; a statement entered again for
+  its date comes back with its split to check; a scheduled card payment carrying the statement
+  offers it too.
+- **Loan payments are linked to their schedule** (from the loan's Pay button or from Bills &
+  Deposits): they show in the item's history, Make Recurring is no longer offered on them, and
+  deleting one makes that payment due again (undo links it again).
+
 ## 1.0.20 (2026-12-07)
 
 Acting on register entries faster, safely (Mike's design, Package D):

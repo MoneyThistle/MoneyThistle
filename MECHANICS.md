@@ -252,6 +252,26 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   the account). Moving an entered occurrence severs nothing (Mike, 2026-12-04).
 - A loan that's paid off (owes nothing) has no more payments scheduled; deleting its last payment
   brings the schedule back.
+- A loan payment for its scheduled item (from the loan's Pay button, or entered from Bills &
+  Deposits) is linked like any other kind (Mike, 2026-12-07; it wasn't before): a bill_history row
+  for the whole payment, written before the schedule moves on. So it's in the item's history, Make
+  Recurring isn't offered on it, deleting it makes the occurrence due again, and undoing the delete
+  links it again. Budgets and Entered ahead still count loan payments from the loan's own entries
+  (not twice).
+- Splitting by category (Package E, the remainder model; Store.carve): a default line holds the
+  whole amount and isn't typed into; parts for other categories are carved out of it, live; what's
+  left stays in the default. A default at 0 isn't entered; below 0 can't be saved; the lines always
+  total the amount. (1) Entering a bill or deposit (a payment to a creditor that isn't an account
+  here is a bill): the default is the item's category; the entry becomes a split payment; the item
+  stays one category and remembers the parts' categories (split_cats), offered next time with blank
+  amounts (none the first time). Never a transfer (a card payment is one), a loan payment, a
+  paycheck or a transfer with another environment. (2) A card kept by statement balance: its
+  statement entry (new charges and interest) can be split; the default is the category chosen on
+  the card, the card's own "What is this card used for?" unless another is chosen, else no
+  category. Not offered when payments and refunds outweigh the charges (a negative entry), nor for
+  a card tracked purchase by purchase. A statement entered again for the same date replaces the
+  entry and comes back with its split for review. A scheduled payment carrying the statement offers
+  the same split. The entry lock applies as usual.
 - Import: a row with the bank's own id (FITID) not seen before is a charge of its own, even when
   another has the same date, amount and payee; a row that only looks like a register entry can
   be added anyway in the review.

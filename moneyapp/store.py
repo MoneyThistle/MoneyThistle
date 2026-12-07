@@ -695,6 +695,10 @@ class Store:
                         "SET account_id=(SELECT account_id FROM transactions WHERE id=NEW.transaction_id) "
                         "WHERE id=NEW.id; END")
         self.db.execute("CREATE INDEX IF NOT EXISTS bill_history_tx ON bill_history(transaction_id)")
+        # Split memory (Package E): the categories a bill or deposit was last split into when
+        # entered (JSON list of category ids), offered again next time with blank amounts.
+        if "split_cats" not in cols("bills"):
+            self.db.execute("ALTER TABLE bills ADD COLUMN split_cats TEXT NOT NULL DEFAULT '[]'")
         # Entries deleted before this was kept in step leave rows behind: they go now, and the
         # occurrence they stood for is due again when nothing was entered after it.
         orphans = self.q("SELECT h.* FROM bill_history h LEFT JOIN transactions x ON x.id=h.transaction_id "
@@ -1063,34 +1067,87 @@ class Store:
         a = self.q1("SELECT opening_date FROM accounts WHERE id=?", (aid,))
         return bool(a and a["opening_date"] and date < a["opening_date"])
 
-    def enter_statement(self, aid, date, balance, category_id=None):
+    def _statement_entry(self, aid, last, d):
+        """The lines of the statement entry already entered for date d (a split one: all its
+        lines), or []."""
+        if not (last.get("date") == d and last.get("tid")):
+            return []
+        r = self.q1("SELECT id, group_id FROM transactions WHERE id=? AND account_id=?", (last["tid"], aid))
+        if not r:
+            return []
+        return self.q("SELECT id, status FROM transactions WHERE group_id=?", (r["group_id"],)) if r["group_id"] \
+            else self.q("SELECT id, status FROM transactions WHERE id=?", (r["id"],))
+
+    def statement_preview(self, aid, date, balance, pay_date=None):
+        """What a statement entry would be: its amount (cents, signed as entered in the card), and
+        whether it can be split by category (a card kept by statement balance, with new charges:
+        a negative entry, where payments and refunds outweigh them, isn't split). A statement
+        already entered for that date comes back with its split, for review."""
+        acc = self.account(aid)
+        det = acc["details"] or {}
+        if not date and pay_date:   # (with a scheduled payment: its statement's closing day, as entering it does)
+            pd = parse_date(pay_date, "date")
+            date = (self.last_closing(det["statement_day"], pd) if det.get("statement_day") else pd).isoformat()
+        d = parse_date(date, "statement date").isoformat()
+        owed = to_cents(balance, "statement balance") if balance not in (None, "") else None
+        last = det.get("last_statement") or {}
+        lines = self._statement_entry(aid, last, d)
+        # (what the card owed that day without the entry this would replace)
+        old = sum(r["amount"] for r in self.q(f"SELECT amount FROM transactions WHERE id IN ({','.join('?' * len(lines))})",
+                                              [r["id"] for r in lines])) if lines else 0
+        change = None
+        if owed is not None:
+            change = 0 if self.before_opening(aid, d) else -owed - (self.balance_on(aid, d) - old)
+        statement_mode = self.card_statement_fields(dict(acc, balance=0))["card_mode"] == "statement"
+        return {"date": d, "entry": change, "split_offered": bool(statement_mode and change is not None and change < 0),
+                "default_category_id": det.get("purpose_category_id"),
+                "previous": last if last.get("date") == d else None}
+
+    def enter_statement(self, aid, date, balance, category_id=None, split=None):
         """For a card kept by statement balance: one entry on the statement date that
         makes the card owe exactly the statement balance on that day (the purchases in
         one line). Entering it again for the same date replaces it. Returns the entry
         id (None when the card already owed exactly that). A statement states a balance;
         it isn't a charge: one dated before the card's opening date is kept as the last
-        statement but changes nothing, since the opening balance already covers that day."""
+        statement but changes nothing, since the opening balance already covers that day.
+        `category_id`: the purchases' category; left out (None), the card's own ("What is this
+        card used for?"), and with neither, no category. `split`: parts carved out of the entry
+        by category (see carve; the rest stays in that category), for a card kept by statement
+        balance whose entry is new charges; the lines always total the entry."""
         acc = self.account(aid)
         if acc["type"] not in self.CARD_TYPES:
             raise ApiError("Statement balances are for credit cards and lines of credit")
         d = parse_date(date, "statement date").isoformat()
         owed = to_cents(balance, "statement balance")   # what the card owes (a credit is negative)
         det = dict(acc["details"])
+        if category_id is None:
+            category_id = det.get("purpose_category_id")
+        split = [x for x in (split or []) if isinstance(x, dict) and x.get("amount") not in (None, "")]
+        if split and self.card_statement_fields(dict(acc, balance=0))["card_mode"] != "statement":
+            raise ApiError("A statement is split by category only for a card kept by statement balance", field="split")
         with self.lock:
             last = det.get("last_statement") or {}
-            if last.get("date") == d and last.get("tid") and \
-                    self.q1("SELECT 1 FROM transactions WHERE id=? AND account_id=?", (last["tid"], aid)):
-                st = self.q1("SELECT status FROM transactions WHERE id=?", (last["tid"],))["status"]
-                if st in self.LOCKED:   # (a validated statement entry isn't silently replaced)
+            old = self._statement_entry(aid, last, d)
+            if old:
+                st = next((r["status"] for r in old if r["status"] in self.LOCKED), "")
+                if st:   # (a validated statement entry isn't silently replaced)
                     raise self._locked_error(st, f"The statement entry already entered for {d}")
-                self.delete_transaction(last["tid"])
+                for r in old:
+                    self.delete_transaction(r["id"])
             change = 0 if self.before_opening(aid, d) else -owed - self.balance_on(aid, d)
             tid = None
+            kept = []
             if change:
-                tid = self.save_transaction({"account_id": aid, "date": d, "payee": f"{acc['name']} statement",
-                                             "memo": f"Statement balance {owed / 100:,.2f}",
-                                             "amount_cents": change, "category_id": category_id or None})
-            det["last_statement"] = {"date": d, "balance": owed, "tid": tid}
+                tx = {"account_id": aid, "date": d, "payee": f"{acc['name']} statement",
+                      "memo": f"Statement balance {owed / 100:,.2f}"}
+                if split and change < 0:
+                    lines = self.carve(-change, int(category_id) if category_id else None, split)
+                    tid = self._enter_lines(tx, lines, -1)
+                    kept = [{"category_id": int(x.get("category_id") or 0) or None, "amount": x.get("amount")} for x in split]
+                else:   # (payments and refunds outweighing the charges: one line, never split)
+                    tid = self.save_transaction(dict(tx, amount_cents=change, category_id=category_id or None))
+            det["last_statement"] = {"date": d, "balance": owed, "tid": tid, "split": kept,
+                                     "category_id": int(category_id) if category_id else None}
             self.db.execute("UPDATE accounts SET details=? WHERE id=?", (json.dumps(det), aid))
             self.db.commit()
             self.changed()
@@ -2503,13 +2560,64 @@ class Store:
         self.db.execute("INSERT INTO bill_history(bill_id,date,amount,transaction_id) VALUES(?,?,?,?)",
                         (child_id, date, amount, tid))
 
+    # ----- splitting by category: the remainder model (Mike's design, Package E) ------------
+    # A default line (the item's category, or the card's) holds the whole amount; parts for other
+    # categories are carved out of it, and whatever is left stays in the default. A default left at
+    # 0 isn't entered; one below 0 can't be saved. So the lines always total the amount.
+    def carve(self, total, default_cat, split):
+        """[(category_id, cents), ...] for an amount (positive cents) and the parts carved out of it:
+        the default line first (when anything is left in it), then each part."""
+        carved = []
+        for ln in split or []:
+            if not isinstance(ln, dict) or ln.get("amount") in (None, ""):
+                continue
+            with about("split"):
+                amt = abs(to_cents(ln["amount"], "Amount"))
+            if not amt:
+                continue
+            cat = int(ln.get("category_id") or 0) or None
+            if not cat:
+                raise ApiError("Choose a category for each part", field="split")
+            if not self.q1("SELECT 1 FROM categories WHERE id=?", (cat,)):
+                raise ApiError("That category doesn't exist", field="split")
+            carved.append((cat, amt))
+        left = total - sum(a for _, a in carved)
+        if left < 0:
+            raise ApiError("The parts add up to more than the amount: take some off before saving", field="split")
+        return ([(default_cat, left)] if left else []) + carved
+
+    def _enter_lines(self, tx, lines, sign):
+        """One entry, or a split payment when it has several lines (grouped like any split).
+        Returns the first line's id."""
+        if len(lines) == 1:
+            return self.save_transaction(dict(tx, category_id=lines[0][0], amount_cents=sign * lines[0][1]))
+        gid = self.q1("SELECT COALESCE(MAX(group_id),0)+1 AS g FROM transactions")["g"]
+        ids = [self.save_transaction(dict(tx, category_id=c, amount_cents=sign * a)) for c, a in lines]
+        self.db.execute(f"UPDATE transactions SET group_id=? WHERE id IN ({','.join('?' * len(ids))})", [gid] + ids)
+        return ids[0]
+
+    def _link_loan_payment(self, b, res):
+        """A loan payment entered for its scheduled item: linked like any other kind (its history,
+        and deleting it makes the occurrence due again). Recorded before the schedule moves on."""
+        if res and res.get("ids"):
+            self.db.execute("INSERT INTO bill_history(bill_id,date,amount,transaction_id) VALUES(?,?,?,?)",
+                            (b["id"], self.q1("SELECT date FROM transactions WHERE id=?", (res["ids"][0],))["date"],
+                             res.get("total") or 0, res["ids"][0]))
+
     def enter_bill(self, bid, data=None):
-        """Record this occurrence of a bill as a transaction and move to the next date."""
+        """Record this occurrence of a bill as a transaction and move to the next date. A bill or
+        deposit can be split by category this time (data["split"]: the parts carved out of its own
+        category, see carve); the item itself stays one category, and remembers the split's
+        categories for next time."""
         data = data or {}
         with self.lock:
             b = self.q1("SELECT * FROM bills WHERE id=?", (bid,))
             if not b:
                 raise ApiError("No such bill", 404)
+            split = [x for x in (data.get("split") or []) if isinstance(x, dict) and x.get("amount") not in (None, "")]
+            if split and (b["kind"] not in ("bill", "deposit") or b.get("paycheck") or b.get("x_link_id")):
+                raise ApiError("Only a bill or a deposit is split by category (not a transfer, a card or loan "
+                               "payment, or a paycheck)", field="split")
             if b["kind"] == "loan":
                 # Loan payment: split into principal / interest / escrow.
                 from . import loans
@@ -2517,6 +2625,7 @@ class Store:
                 pay.setdefault("date", b["next_date"])
                 pay.setdefault("account_id", b["account_id"])
                 res = loans.pay(self, b["loan_account_id"], pay)
+                self._link_loan_payment(b, res)
                 self._advance_bill(b)
                 self.db.commit()
                 self.changed()
@@ -2551,7 +2660,14 @@ class Store:
                 # Between two currencies: what arrived this time, or what usually arrives.
                 tx["received"] = data.get("received") if data.get("received") not in (None, "") else \
                     (f"{b['received'] / 100:.2f}" if b.get("received") else None)
-            tid = self.save_transaction(tx)
+            if split:
+                lines = self.carve(amount, b["category_id"], split)
+                tid = self._enter_lines(tx, lines, 1 if b["kind"] == "deposit" else -1)
+                # (the parts' categories, offered again next time with blank amounts)
+                cats = [c for c in dict.fromkeys(int(x.get("category_id") or 0) for x in split) if c]
+                self.db.execute("UPDATE bills SET split_cats=? WHERE id=?", (json.dumps(cats), b["id"]))
+            else:
+                tid = self.save_transaction(tx)
             if b["kind"] == "deposit" and b.get("paycheck"):
                 # A paycheck with only its take-home pay (for now): paystub details can follow.
                 self.db.execute("UPDATE transactions SET paycheck=1 WHERE id=?", (tid,))
@@ -2949,8 +3065,9 @@ class Store:
         out = [{"payee": r["payee"], "date": r["date"], "amount": r["amount"], "account_id": r["account_id"],
                 "kind": r["kind"]} for r in self.q(
             "SELECT b.payee, b.kind, h.date, h.amount, t.account_id FROM bill_history h JOIN bills b ON b.id=h.bill_id "
-            "LEFT JOIN transactions t ON t.id=h.transaction_id WHERE h.date>? AND h.date<=?" + extra, [e, until] + ids)]
-        # Loan payments: the whole payment, one row each.
+            "LEFT JOIN transactions t ON t.id=h.transaction_id WHERE b.kind<>'loan' AND h.date>? AND h.date<=?" + extra,
+            [e, until] + ids)]
+        # Loan payments (linked to their schedule too, but counted here): the whole payment, one row each.
         extra, ids = self._acct_filter(account_ids, "p.account_id")
         for r in self.q("SELECT p.group_id, p.date, p.payee, p.account_id, p.id FROM transactions p "
                         "JOIN transactions q ON q.id=p.transfer_id JOIN loans l ON l.account_id=q.account_id "

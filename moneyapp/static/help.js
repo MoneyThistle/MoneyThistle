@@ -127,7 +127,12 @@ const HELP = {
         <li><b>Statement balance:</b> once a month you enter the balance from the statement; one entry brings the
           card to what it owes. With the closing day filled in, Home reminds you when a statement has closed.
           A statement states what the card owed that day; it isn't a charge. One dated before the card's starting
-          balance is kept as the last statement and changes nothing (the starting balance already covers that day).</li>
+          balance is kept as the last statement and changes nothing (the starting balance already covers that day).
+          <b>Split by category</b> on the statement card breaks the month's charges down: the whole amount starts in the
+          card's own category (<i>What is this card used for?</i>, or no category); each category you add (groceries,
+          travel, the interest...) takes its amount out of it, and the rest stays there. The parts always add up to the
+          statement entry. A month where payments and refunds outweigh the charges isn't split, and a statement entered
+          again for its date comes back with its split to check.</li>
         <li><b>Each purchase:</b> you enter every charge. The scheduled-items budget shows this month's charges
           as pending, paid later through the card payment, so nothing counts twice.</li>
       </ul>
@@ -201,6 +206,14 @@ const HELP = {
         <li><b>Enter</b> records the next one in the register (you can change the amount and date first);
           <b>Skip</b> moves past one that didn't happen. A receipt, statement or paystub can go with it:
           choose <b>Add a receipt or file</b> (or <b>Take a photo</b> on a phone) before recording.</li>
+        <li><b>Split by category</b> (bills and deposits): when one payment covers several kinds of spending this time
+          (a store run that's groceries and household), open <i>Split by category</i> on the Enter card. The item's own
+          category starts with the whole amount; each category you add takes its part out of it, and the rest stays
+          there (a part above the amount can't be saved). It's recorded as a split payment; the item stays one category,
+          and next time the same categories are offered again, with blank amounts. Transfers (card payments included:
+          the card's own register has the categories), loan payments and paychecks aren't split this way.</li>
+        <li><b>Loan payments</b>, from the loan's Pay button or from here, count as entered like any item: they're in
+          its history, and deleting one makes that payment due again.</li>
         <li><b>Amount varies:</b> the schedule expects the average of the last ones entered.</li>
         <li><b>Automatic ⟳:</b> mark items that happen by themselves (autopay, direct deposit). Choose
           <i>record it for me</i> and MoneyThistle enters each one on its date, marked ⟳ in the register.</li>

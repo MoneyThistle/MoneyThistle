@@ -211,7 +211,10 @@ class App:
         r("POST", r"/api/accounts/move", self.move_accounts)
         r("GET", r"/api/accounts/(\d+)/statement", lambda q, b, i: {"due": self.store.statement_due(self._share_acct(int(i)))}, share="read")
         r("POST", r"/api/accounts/(\d+)/statement", lambda q, b, i: {"id": self.store.enter_statement(
-            self._share_acct(int(i)), b.get("date"), b.get("balance"), b.get("category_id"))}, share="write")
+            self._share_acct(int(i)), b.get("date"), b.get("balance"), b.get("category_id"), b.get("split"))}, share="write")
+        # What a statement entry would be (its amount, whether it's split, a previous split to review).
+        r("GET", r"/api/accounts/(\d+)/statement/preview", lambda q, b, i: self.store.statement_preview(
+            self._share_acct(int(i)), q.get("date") or "", q.get("balance"), q.get("pay_date")), share="read")
         r("GET", r"/api/transactions", self.list_tx, share="read")
         r("GET", r"/api/transactions/values", self.register_values, share="read")
         r("POST", r"/api/transactions", lambda q, b: {"id": self.save_tx(b)}, share="write")
@@ -1905,6 +1908,7 @@ class App:
         bill = self.store.q1("SELECT * FROM bills WHERE kind='loan' AND loan_account_id=? AND active=1", (aid,))
         if bill and b.get("advance_schedule", True):
             with self.store.lock:
+                self.store._link_loan_payment(bill, res)   # (linked like any kind: its history, undo, delete)
                 self.store._advance_bill(bill)
                 self.store.db.commit()
         return res

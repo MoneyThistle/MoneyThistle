@@ -131,7 +131,12 @@ I18N.helpText({
         <li><b>Solde du relevé :</b> une fois par mois, vous entrez le solde du relevé; une écriture amène la carte à ce qu'elle
           doit. Avec le jour de fermeture rempli, l'accueil vous rappelle quand un relevé a fermé.
           Un relevé dit ce que la carte devait ce jour-là; ce n'est pas un achat. Un relevé daté d'avant le solde de
-          départ de la carte est gardé comme dernier relevé et ne change rien (le solde de départ couvre déjà ce jour).</li>
+          départ de la carte est gardé comme dernier relevé et ne change rien (le solde de départ couvre déjà ce jour).
+          <b>Répartir par catégorie</b> sur la fiche du relevé détaille les achats du mois : tout le montant commence dans la
+          catégorie de la carte (<i>À quoi sert cette carte?</i>, ou aucune catégorie); chaque catégorie ajoutée (épicerie,
+          voyages, les intérêts...) en retire son montant, et le reste y demeure. Les parties totalisent toujours l'écriture
+          du relevé. Un mois où paiements et remboursements dépassent les achats n'est pas réparti, et un relevé inscrit de
+          nouveau pour sa date revient avec sa répartition à vérifier.</li>
         <li><b>Chaque achat :</b> vous inscrivez chaque achat. Le budget par éléments prévus montre les achats du mois en attente,
           payés plus tard par le paiement de la carte, pour que rien ne compte deux fois.</li>
       </ul>
@@ -208,6 +213,15 @@ I18N.helpText({
         <li><b>Inscrire</b> inscrit le prochain dans le registre (vous pouvez d'abord changer le montant et la date);
           <b>Sauter</b> passe un élément qui n'a pas eu lieu. Un reçu, relevé ou talon de paie peut l'accompagner : choisissez
           <b>Ajouter un reçu ou un fichier</b> (ou <b>Prendre une photo</b> sur un téléphone) avant d'inscrire.</li>
+        <li><b>Répartir par catégorie</b> (factures et dépôts) : quand un paiement couvre plusieurs genres de dépenses cette
+          fois (des courses qui sont épicerie et maison), ouvrez <i>Répartir par catégorie</i> sur la fiche d'inscription. La
+          catégorie de l'élément commence avec tout le montant; chaque catégorie ajoutée en retire sa part, et le reste y
+          demeure (une partie qui dépasse le montant ne peut pas être enregistrée). L'écriture devient un paiement réparti;
+          l'élément garde une seule catégorie, et la prochaine fois les mêmes catégories reviennent, montants vides. Les
+          transferts (paiements de carte compris : le registre de la carte a les catégories), les paiements de prêt et les
+          paies ne se répartissent pas ainsi.</li>
+        <li><b>Paiements de prêt</b>, depuis le bouton Payer du prêt ou d'ici, comptent comme inscrits comme tout élément :
+          ils sont dans son historique, et en supprimer un rend ce paiement de nouveau dû.</li>
         <li><b>Montant variable :</b> le calendrier prévoit la moyenne des derniers inscrits.</li>
         <li><b>Automatique ⟳ :</b> marquez les éléments qui se font tout seuls (paiement automatique, dépôt direct). Choisissez
           <i>l'inscrire pour moi</i> et MoneyThistle inscrit chacun à sa date, marqué ⟳ dans le registre.</li>

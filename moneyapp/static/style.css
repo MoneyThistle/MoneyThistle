@@ -312,6 +312,15 @@ tr.sel td { background: var(--sel); }
 #envbar .undo.off { opacity: .6; cursor: not-allowed; }
 #envbar .undo .why { font-size: 11px; }
 .undolist { padding-left: 20px; margin: 4px 0; }
+/* Splitting by category (Package E): the default line holds the rest; parts are carved out of it. */
+.rsplit { margin: 10px 0 4px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+.rsplit > summary { cursor: pointer; font-weight: 600; color: var(--heading); }
+.rsplit .rs-default { display: flex; align-items: baseline; gap: 6px; margin: 8px 0 6px; padding: 4px 6px; background: var(--surface2); border-radius: 4px; }
+.rsplit .rs-default .rs-left { margin-left: auto; font-variant-numeric: tabular-nums; }
+.rsplit .rs-left.neg { color: var(--red); }
+.rsplit .rs-line { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto; gap: 6px; margin-bottom: 6px; }
+.rsplit .rs-line select { min-width: 0; }
+.rsplit .rs-msg { color: var(--red); margin-top: 4px; }
 /* Copying a split payment: one line per part. */
 .copylines { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .copyline { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto 100px; gap: 6px; align-items: center; }

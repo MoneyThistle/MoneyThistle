@@ -127,7 +127,12 @@ I18N.helpText({
         <li><b>Saldo del estado de cuenta:</b> una vez al mes ingresas el saldo del estado de cuenta; un movimiento deja la tarjeta
           en lo que debe. Con el día de corte lleno, el Inicio te recuerda cuando un estado de cuenta ha cerrado.
           Un estado de cuenta dice lo que la tarjeta debía ese día; no es un cargo. Uno con fecha anterior al saldo inicial
-          de la tarjeta se guarda como el último estado y no cambia nada (el saldo inicial ya cubre ese día).</li>
+          de la tarjeta se guarda como el último estado y no cambia nada (el saldo inicial ya cubre ese día).
+          <b>Dividir por categoría</b> en la ficha del estado detalla los gastos del mes: todo el monto empieza en la
+          categoría de la tarjeta (<i>¿Para qué se usa esta tarjeta?</i>, o ninguna categoría); cada categoría que agregas
+          (supermercado, viajes, los intereses...) saca su monto de ella, y el resto queda ahí. Las partes siempre suman el
+          movimiento del estado. Un mes en que pagos y reembolsos superan los gastos no se divide, y un estado registrado de
+          nuevo para su fecha vuelve con su división para revisar.</li>
         <li><b>Cada compra:</b> registras cada cargo. El presupuesto por elementos programados muestra los cargos del mes como
           pendientes, que se pagan después con el pago de la tarjeta, para que nada cuente dos veces.</li>
       </ul>
@@ -204,6 +209,15 @@ I18N.helpText({
         <li><b>Registrar</b> anota el siguiente en el registro (puedes cambiar antes el monto y la fecha); <b>Omitir</b> se salta
           uno que no pasó. Puede ir con un recibo, estado de cuenta o recibo de nómina: elige <b>Agregar un recibo o archivo</b>
           (o <b>Tomar una foto</b> en un teléfono) antes de registrar.</li>
+        <li><b>Dividir por categoría</b> (facturas y depósitos): cuando un pago cubre varios tipos de gasto esta vez (una
+          compra que es supermercado y hogar), abre <i>Dividir por categoría</i> en la ficha de registro. La categoría del
+          elemento empieza con todo el monto; cada categoría que agregas saca su parte de él, y el resto queda ahí (una
+          parte mayor que el monto no se puede guardar). Queda como un pago dividido; el elemento sigue con una sola
+          categoría, y la próxima vez vuelven las mismas categorías, con los montos en blanco. Las transferencias (pagos de
+          tarjeta incluidos: el registro de la tarjeta tiene las categorías), los pagos de préstamo y las nóminas no se
+          dividen así.</li>
+        <li><b>Pagos de préstamo</b>, desde el botón Pagar del préstamo o desde aquí, cuentan como registrados como
+          cualquier elemento: aparecen en su historial, y eliminar uno hace que ese pago vuelva a vencer.</li>
         <li><b>Monto variable:</b> el calendario espera el promedio de los últimos registrados.</li>
         <li><b>Automático ⟳:</b> marca los elementos que pasan solos (pago automático, depósito directo). Elige
           <i>registrarlo por mí</i> y MoneyThistle registra cada uno en su fecha, marcado con ⟳ en el registro.</li>

@@ -4469,6 +4469,162 @@ class DeletionUndoAndCopyTests(unittest.TestCase):
         self.assertEqual(self.req("GET", f"/api/paystubs/{q['group_id']}")[0]["gross"], 150000)
 
 
+class SplitsAndLoanReceiptTests(unittest.TestCase):
+    """Package E (Mike's design): splitting an entered bill or deposit by category (remainder model,
+    split memory), splitting a card statement, and the loan payment's link to its schedule."""
+    setUp, tearDown, day, cat, acct, bill, history = (
+        OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day, OvernightFixTests.cat,
+        OvernightFixTests.acct, OvernightFixTests.bill, OvernightFixTests.history)
+    serve, req, row = RegisterActionTests.serve, RegisterActionTests.req, RegisterActionTests.row
+
+    def lines(self, tid):
+        r = self.row(tid)
+        rows = self.st.q("SELECT * FROM transactions WHERE group_id=? ORDER BY id", (r["group_id"],)) if r["group_id"] else [r]
+        return [(x["category_id"], x["amount"]) for x in rows]
+
+    def test_the_remainder_model_and_split_memory(self):
+        st = self.st
+        chk = self.acct("Checking")
+        groc, house, fun = self.cat("Groceries"), self.cat("Household"), self.cat("Dining Out")
+        bid = st.save_bill({"kind": "bill", "payee": "Costco", "account_id": chk, "amount": "200", "frequency": "Monthly",
+                            "next_date": self.day(-1), "category_id": groc})
+        self.assertEqual(json.loads(self.bill(bid)["split_cats"]), [])         # no memory the first time
+        # Carving: the parts come out of the default; what's left stays in it; the lines total the amount.
+        self.assertEqual(st.carve(20000, groc, [{"category_id": house, "amount": "45"}, {"category_id": fun, "amount": ""}]),
+                         [(groc, 15500), (house, 4500)])
+        self.assertEqual(st.carve(20000, groc, [{"category_id": house, "amount": "200"}]), [(house, 20000)])   # default at 0: left out
+        with self.assertRaises(ApiError):
+            st.carve(20000, groc, [{"category_id": house, "amount": "200.01"}])  # below 0: can't be saved
+        with self.assertRaises(ApiError):
+            st.carve(20000, groc, [{"category_id": None, "amount": "5"}])        # every part has a category
+        tid = st.enter_bill(bid, {"amount": "200", "split": [{"category_id": house, "amount": "45"},
+                                                             {"category_id": fun, "amount": "30"}]})
+        self.assertEqual(self.lines(tid), [(groc, -12500), (house, -4500), (fun, -3000)])   # a split payment
+        self.assertEqual(sum(a for _, a in self.lines(tid)), -20000)
+        b = self.bill(bid)
+        self.assertEqual((b["category_id"], json.loads(b["split_cats"])), (groc, [house, fun]))   # item stays one category
+        self.assertEqual(self.history(bid)[0]["amount"], 20000)              # entered once, its whole amount
+        self.assertEqual(len(self.history(bid)), 1)
+        # A deposit too; and with nothing carved, a plain entry.
+        dep = st.save_bill({"kind": "deposit", "payee": "Rent from tenant", "account_id": chk, "amount": "900",
+                            "frequency": "Monthly", "next_date": self.day(-1), "category_id": self.cat("Wages & Salary : Net Pay")})
+        t2 = st.enter_bill(dep, {"split": [{"category_id": self.cat("Wages & Salary : Gross Pay"), "amount": "100"}]})
+        self.assertEqual(sorted(a for _, a in self.lines(t2)), [10000, 80000])
+        t3 = st.enter_bill(dep, {"split": []})
+        self.assertIsNone(self.row(t3)["group_id"])
+        # The boundary: never a transfer (a card payment is one) or a loan payment.
+        sav = self.acct("Savings", "Savings")
+        xb = st.save_bill({"kind": "transfer", "payee": "Save", "account_id": chk, "to_account_id": sav, "amount": "50",
+                           "frequency": "Monthly", "next_date": self.day(-1)})
+        with self.assertRaises(ApiError):
+            st.enter_bill(xb, {"split": [{"category_id": house, "amount": "5"}]})
+
+    def test_statement_split(self):
+        self.serve()
+        st = self.st
+        groc, fun = self.cat("Groceries"), self.cat("Dining Out")
+        interest = self.cat("Bank Charges : Interest Paid") if any(c["full_name"] == "Bank Charges : Interest Paid"
+                                                                   for c in st.categories()) else fun
+        card = st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60),
+                                "details": {"card_mode": "statement", "purpose_category_id": groc}})
+        d = self.day(-10)
+        p = self.req("GET", f"/api/accounts/{card}/statement/preview?date={d}&balance=500")[0]
+        self.assertEqual((p["entry"], p["split_offered"], p["default_category_id"]), (-50000, True, groc))
+        self.req("POST", f"/api/accounts/{card}/statement", {"date": d, "balance": "500", "split": [
+            {"category_id": fun, "amount": "120"}, {"category_id": interest, "amount": "9.50"}]})
+        tid = st.account(card)["details"]["last_statement"]["tid"]
+        got = self.lines(tid)
+        self.assertEqual(got[0], (groc, -37050))                               # the rest: the card's own category
+        self.assertEqual(sum(a for _, a in got), -50000)                       # still owes exactly the statement
+        self.assertEqual(st.account(card)["balance"], -50000)
+        # Entered again for that date: the split comes back for review; the new one replaces it.
+        p = self.req("GET", f"/api/accounts/{card}/statement/preview?date={d}&balance=500")[0]
+        self.assertEqual([x["category_id"] for x in p["previous"]["split"]], [fun, interest])
+        self.assertEqual(p["entry"], -50000)                                   # (as if the old one weren't there)
+        self.req("POST", f"/api/accounts/{card}/statement", {"date": d, "balance": "520", "split": [{"category_id": fun, "amount": "20"}]})
+        self.assertEqual(st.account(card)["balance"], -52000)
+        # No default set: the rest has no category.
+        plain = st.save_account({"name": "Plain", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60),
+                                 "details": {"card_mode": "statement"}})
+        self.req("POST", f"/api/accounts/{plain}/statement", {"date": d, "balance": "100", "split": [{"category_id": fun, "amount": "30"}]})
+        t = st.account(plain)["details"]["last_statement"]["tid"]
+        self.assertEqual(self.lines(t)[0], (None, -7000))
+        # Payments outweighing charges: no split (one line).
+        st.save_transaction({"account_id": plain, "date": self.day(-5), "payee": "Refund", "amount": "100"})
+        p = self.req("GET", f"/api/accounts/{plain}/statement/preview?date={self.day(-3)}&balance=-20")[0]
+        self.assertFalse(p["split_offered"])
+        # A card tracked purchase by purchase: no split.
+        tracked = st.save_account({"name": "Tracked", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60),
+                                   "details": {"card_mode": "purchases"}})
+        self.assertFalse(self.req("GET", f"/api/accounts/{tracked}/statement/preview?date={d}&balance=50")[0]["split_offered"])
+        self.assertEqual(self.c.status("POST", f"/api/accounts/{tracked}/statement", {"date": d, "balance": "50",
+                                                                                     "split": [{"category_id": fun, "amount": "5"}]}, env=1), 400)
+        # Carried by a scheduled payment: the statement goes in split the same way.
+        chk = self.acct("Checking")
+        bid = st.save_bill({"kind": "transfer", "payee": "Visa payment", "account_id": chk, "to_account_id": card,
+                            "amount": "100", "frequency": "Monthly", "next_date": self.day(-1)})
+        self.req("POST", f"/api/bills/{bid}/enter", {"statement_balance": "800", "statement_date": self.day(-2),
+                                                    "statement_split": [{"category_id": fun, "amount": "50"}], "amount": "100"})
+        last = st.account(card)["details"]["last_statement"]
+        self.assertEqual(last["date"], self.day(-2))
+        self.assertEqual(sorted(c for c, _ in self.lines(last["tid"])), sorted([groc, fun]))
+
+    def test_the_loan_payment_is_linked_to_its_schedule(self):
+        self.serve()
+        st = self.st
+        chk = self.acct("Checking")
+        loan = self.req("POST", "/api/loans", {"name": "Car Loan", "original_amount": "12000", "apr": "6",
+                                               "payments_per_year": 12, "num_payments": 48, "first_payment": self.day(-5),
+                                               "pay_from_account_id": chk})[0]["id"]
+        bill = st.q1("SELECT * FROM bills WHERE kind='loan' AND loan_account_id=?", (loan,))
+        due = bill["next_date"]
+        # Paid from the loan screen: linked (in its history), and the schedule moved on.
+        res, op = self.req("POST", f"/api/loans/{loan}/pay", {"account_id": chk})
+        h = st.q("SELECT * FROM bill_history WHERE bill_id=?", (bill["id"],))
+        self.assertEqual([(x["transaction_id"], x["occurrence"]) for x in h], [(res["ids"][0], due)])
+        self.assertEqual(self.history(bill["id"])[0]["amount"], res["total"])
+        nxt = self.bill(bill["id"])["next_date"]
+        self.assertGreater(nxt, due)
+        rows = self.req("GET", f"/api/transactions?account={chk}")[0]
+        self.assertTrue(any(r["sched_bill_id"] == bill["id"] for r in rows if r["group_id"] == self.row(res["ids"][0])["group_id"]))
+        # Deleting it: the occurrence is due again. Undoing that: linked again, the schedule as it was.
+        gid = self.row(res["ids"][0])["group_id"]
+        _, dop = self.req("DELETE", f"/api/transactions/group/{gid}")
+        self.assertEqual(self.bill(bill["id"])["next_date"], due)
+        self.req("POST", "/api/history/undo", {"op": dop})
+        self.assertEqual(self.bill(bill["id"])["next_date"], nxt)
+        self.assertEqual(len(st.q("SELECT * FROM bill_history WHERE bill_id=?", (bill["id"],))), 1)
+        # Entered from Bills & Deposits: linked the same way, once per occurrence.
+        tid = self.req("POST", f"/api/bills/{bill['id']}/enter", {})[0]
+        tid = tid.get("id") if isinstance(tid, dict) else tid
+        self.assertEqual(len(st.q("SELECT * FROM bill_history WHERE bill_id=?", (bill["id"],))), 2)
+        self.assertGreater(self.bill(bill["id"])["next_date"], nxt)
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn("if (!e.sched) items.push([\"recurring\"]);", js)     # (so no Make Recurring on it)
+
+    def test_the_split_editor_on_the_screen(self):
+        js = RegisterFilterTests.app_js(self)
+        node = shutil.which("node")
+        if node:
+            part = js[js.index("function carveLeft("):js.index("function splitEditorHtml(")]
+            out = subprocess.run([node, "-e", part + "\nconsole.log(JSON.stringify([carveLeft(20000, [4500, 0, 3000]),"
+                                  "carveLeft(20000, [20000]), carveLeft(20000, [20001]), carveLeft(5000, [])]))"],
+                                 capture_output=True, text=True, timeout=60)
+            self.assertEqual(json.loads(out.stdout), [12500, 0, -1, 5000])  # live remainder; below 0 shows
+        # Offered on bills and deposits (a creditor that isn't an account here is a bill); never on a
+        # transfer (card payments are transfers), a paycheck or a loan payment (its own form).
+        self.assertIn('const catSplit = (occ.kind === "bill" || occ.kind === "deposit") && !occ.paycheck && !occ.x_link_id && '
+                      '!occ.card_account_id && !stmt;', js)
+        self.assertIn('if (occ.kind === "loan") return payLoan(occ.loan_account_id, occ);', js)
+        # Memory: the last split's categories, blank amounts; none the first time.
+        self.assertIn('splitEditorHtml("billSplit", catLabel(occ.category_id), memory.map(c => ({ category_id: c, amount: "" })), memory.length > 0)', js)
+        # Below 0 can't be saved; the statement's split only for new charges, previous split back for review.
+        self.assertIn('fail("The parts add up to more than the amount: take some off before saving");', js)
+        self.assertIn("box.hidden = cardMode(d) !== \"statement\" || (r.entry != null && !offered);", js)
+        self.assertIn("if ((r.previous.split || []).length) ed.setLines(r.previous.split);", js)
+        self.assertIn('if (stmtEd && stmtTotal != null) { const sp = stmtEd.read(); if (sp.length) f.statement_split = sp; }', js)
+
+
 class RegisterActionScreenTests(unittest.TestCase):
     """Package D on the screen: selection, the menus, per-tab Undo and the navigation memory (the
     rules run in Node; the wiring is checked in the source)."""
