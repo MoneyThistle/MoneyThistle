@@ -694,6 +694,7 @@ class Store:
                         "WHEN NEW.account_id IS NULL AND NEW.transaction_id IS NOT NULL BEGIN UPDATE bill_history "
                         "SET account_id=(SELECT account_id FROM transactions WHERE id=NEW.transaction_id) "
                         "WHERE id=NEW.id; END")
+        self.db.execute("CREATE INDEX IF NOT EXISTS bill_history_tx ON bill_history(transaction_id)")
         # Entries deleted before this was kept in step leave rows behind: they go now, and the
         # occurrence they stood for is due again when nothing was entered after it.
         orphans = self.q("SELECT h.* FROM bill_history h LEFT JOIN transactions x ON x.id=h.transaction_id "
@@ -1326,7 +1327,12 @@ class Store:
                  "(t.group_id IS NOT NULL AND EXISTS(SELECT 1 FROM paystubs ps WHERE ps.group_id=t.group_id)) AS paystub, "
                  "(SELECT COUNT(*) FROM attachments x WHERE x.transaction_id=t.id) AS attachments, "
                  "p.name AS parent_category_name, c.kind AS category_kind, "
-                 "o.account_id AS transfer_account_id, oa.name AS transfer_account_name "
+                 "o.account_id AS transfer_account_id, oa.name AS transfer_account_name, "
+                 # the scheduled item it was entered from, if any (Make Recurring, Open in Bills & Deposits)
+                 "COALESCE((SELECT h.bill_id FROM bill_history h WHERE h.transaction_id=t.id LIMIT 1), "
+                 "(SELECT h.bill_id FROM bill_history h WHERE t.transfer_id IS NOT NULL AND h.transaction_id=t.transfer_id "
+                 "LIMIT 1), (SELECT ps.bill_id FROM paystubs ps WHERE t.group_id IS NOT NULL AND ps.group_id=t.group_id)) "
+                 "AS sched_bill_id "
                  "FROM transactions t JOIN accounts a ON a.id=t.account_id "
                  "LEFT JOIN categories c ON c.id=t.category_id "
                  "LEFT JOIN categories p ON p.id=c.parent_id "
@@ -1771,6 +1777,221 @@ class Store:
             self.db.commit()
             self.changed()
         self._log_row("transaction", tid, before, self._snap("transactions", tid))
+
+    # ----- acting on several register entries at once (Mike's design, Package D) -----------
+    # Mass edit: a value given replaces that field in every selected entry. Only Category, Memo,
+    # Num and Status: Amount, Date and Payee are never changed in bulk, and nothing is deleted in
+    # bulk. Status only to Cleared or Reconciled (stepping down to Uncleared is one entry at a
+    # time, confirmed). The entry lock holds: a cleared or reconciled entry takes no field change
+    # (a split payment with any locked line is skipped whole; a transfer whose other side is
+    # locked, for a change that reaches that side). Transfers, split payments and paychecks take
+    # no blanket category change, and a category goes only to entries of its kind (spending
+    # categories to money out, income categories to money in).
+    BULK_FIELDS = ("category_id", "memo", "number")
+    BULK_REASONS = {"locked": "cleared or reconciled (locked)", "transfer": "transfers",
+                    "split": "split payments", "paycheck": "paychecks", "kind": "the other kind (money in or out)"}
+
+    def _units(self, ids):
+        """Register entries as units: one line, or every line of a split payment."""
+        units, seen = [], set()
+        for i in ids:
+            r = self.q1("SELECT * FROM transactions WHERE id=?", (int(i),))
+            if not r:
+                continue
+            key = ("g", r["group_id"]) if r["group_id"] else ("t", r["id"])
+            if key in seen:
+                continue
+            seen.add(key)
+            lines = self.q("SELECT * FROM transactions WHERE group_id=? ORDER BY id", (r["group_id"],)) if r["group_id"] else [r]
+            units.append(lines)
+        return units
+
+    def bulk_edit(self, ids, changes, apply=False):
+        """What a mass edit changes (and, with `apply`, changes it): {changed, skipped: {reason:
+        count}, total (the changed entries' net amount, cents), ids}. One action in the change
+        history, so it's undone as one."""
+        changes = dict(changes or {})
+        if "delete" in changes:
+            raise ApiError("Entries are deleted one at a time, never in bulk")
+        for k in ("amount", "date", "payee", "account_id"):
+            if k in changes:
+                raise ApiError("Amount, date, payee and account aren't changed in bulk")
+        status = changes.get("status")
+        if status in ("", "U"):
+            raise ApiError("Entries are marked Uncleared one at a time, never in bulk", 409)
+        if status not in (None, "C", "R"):
+            raise ApiError("status must be C or R")
+        fields = {}
+        for k in self.BULK_FIELDS:
+            if k in changes and changes[k] is not None:
+                v = changes[k]
+                fields[k] = (int(v) if v else None) if k == "category_id" else str(v).strip()
+        cat_kind = None
+        if fields.get("category_id"):
+            c = self.q1("SELECT kind FROM categories WHERE id=?", (fields["category_id"],))
+            if not c:
+                raise ApiError("Unknown category")
+            cat_kind = c["kind"]
+        if not fields and not status:
+            raise ApiError("Choose something to change")
+        units = self._units(ids or [])
+        if not units:
+            raise ApiError("Select entries first")
+        plan, skipped, total, changed_ids = [], {}, 0, []
+        for lines in units:
+            top, net = lines[0], sum(x["amount"] for x in lines)
+            ids_ = [x["id"] for x in lines]
+            locked = any(x["status"] in self.LOCKED for x in lines)
+            transfer = any(x["transfer_id"] or x.get("xlink_id") for x in lines)
+            partner_locked = any(x["transfer_id"] and (self.q1("SELECT status FROM transactions WHERE id=?",
+                                 (x["transfer_id"],)) or {}).get("status") in self.LOCKED for x in lines)
+            split = bool(top["group_id"])
+            paycheck = any(x.get("paycheck") is not None for x in lines) or \
+                bool(split and self.q1("SELECT 1 FROM paystubs WHERE group_id=?", (top["group_id"],)))
+            apply_fields, why = {}, None
+            for k, v in fields.items():
+                if locked:
+                    why = "locked"
+                elif k == "category_id" and transfer:
+                    why = "transfer"
+                elif k == "category_id" and split:
+                    why = "split"
+                elif k == "category_id" and paycheck:
+                    why = "paycheck"
+                elif k == "category_id" and v and cat_kind in ("income", "expense") and \
+                        (cat_kind == "income") != (net > 0):
+                    why = "kind"
+                elif split:
+                    why = "split"          # (a split payment's lines keep their own memos and numbers)
+                elif transfer and top.get("xlink_id"):
+                    why = "transfer"       # (between environments: changed from its own register)
+                elif k == "memo" and partner_locked:
+                    why = "locked"         # (a transfer's memo is on both sides)
+                else:
+                    apply_fields[k] = v
+            new_status = status if status and any(x["status"] != status for x in lines) else None
+            if why and not apply_fields and not new_status:
+                skipped[why] = skipped.get(why, 0) + 1
+                continue
+            if why:
+                skipped[why] = skipped.get(why, 0) + 1   # (partly: what could change, changes)
+            if not apply_fields and not new_status:
+                continue   # (already so)
+            plan.append((lines, apply_fields, new_status))
+            total += net
+            changed_ids += ids_
+        if apply:
+            for lines, f, st in plan:
+                if f:
+                    t = lines[0]
+                    partner = self.q1("SELECT account_id FROM transactions WHERE id=?", (t["transfer_id"],)) \
+                        if t["transfer_id"] else None
+                    data = {"account_id": t["account_id"], "date": t["date"], "number": t["number"], "payee": t["payee"],
+                            "category_id": t["category_id"], "memo": t["memo"], "amount_cents": t["amount"],
+                            "status": t["status"], "transfer_account_id": partner["account_id"] if partner else None}
+                    data.update(f)
+                    self.save_transaction(data, t["id"])
+                if st:
+                    for x in lines:
+                        if x["status"] != st:
+                            self.set_status(x["id"], st)
+        return {"changed": len(plan), "skipped": skipped,
+                "reasons": {k: self.BULK_REASONS[k] for k in skipped}, "total": total, "ids": changed_ids,
+                "applied": bool(apply)}
+
+    def move_entry(self, tid, account_id):
+        """Move an entry put in the wrong account to another one (a split payment or paycheck
+        moves whole). Not a transfer (edit it instead), not a cleared or reconciled entry (the
+        lock), only between accounts in the same currency. An entry entered from a scheduled
+        item keeps its link: it stays entered (moving severs nothing)."""
+        r = self.q1("SELECT * FROM transactions WHERE id=?", (int(tid),))
+        if not r:
+            raise ApiError("No such transaction", 404)
+        lines = self.q("SELECT * FROM transactions WHERE group_id=?", (r["group_id"],)) if r["group_id"] else [r]
+        if any(x["transfer_id"] or x.get("xlink_id") for x in lines):
+            raise ApiError("A transfer isn't moved this way: edit it instead (both sides change together)")
+        ids = [x["id"] for x in lines]
+        self.assert_unlocked(ids)
+        src = self.q1("SELECT id, name, currency FROM accounts WHERE id=?", (r["account_id"],))
+        dest = self.q1("SELECT id, name, currency, closed FROM accounts WHERE id=?", (int(account_id or 0),))
+        if not dest:
+            raise ApiError("Choose the account to move it to")
+        if dest["id"] == src["id"]:
+            raise ApiError("It's already in that account")
+        if dest["closed"]:
+            raise ApiError("That account is closed")
+        if dest["currency"] != src["currency"]:
+            raise ApiError(f"Only to an account in the same currency ({src['currency']})")
+        with self.lock:
+            before = [self._snap("transactions", i) for i in ids]
+            marks = ",".join("?" * len(ids))
+            self.db.execute(f"UPDATE transactions SET account_id=? WHERE id IN ({marks})", [dest["id"]] + ids)
+            if r["group_id"]:
+                self.db.execute("UPDATE paystubs SET account_id=? WHERE group_id=?", (dest["id"], r["group_id"]))
+            self._sync_history(ids)   # (still entered, now in that account)
+            self.db.commit()
+            self.changed()
+        for b in before:
+            self._log_row("transaction", b["id"], b, self._snap("transactions", b["id"]))
+        return {"moved": len(ids), "from": src["name"], "to": dest["name"]}
+
+    def duplicate_entry(self, tid):
+        """A new entry copied from one (payee, category, memo, amount; a transfer with its other
+        account), dated today and Uncleared. The original is untouched (a locked one too). One
+        line only: a split payment or paystub is started afresh from its own form."""
+        r = self.q1("SELECT * FROM transactions WHERE id=?", (int(tid),))
+        if not r:
+            raise ApiError("No such transaction", 404)
+        if r["group_id"]:
+            raise ApiError("A split payment or paystub is copied from its own form")
+        if r.get("xlink_id"):
+            raise ApiError("A transfer with another environment is entered from its own register")
+        partner = self.q1("SELECT account_id FROM transactions WHERE id=?", (r["transfer_id"],)) if r["transfer_id"] else None
+        return self.save_transaction({"account_id": r["account_id"], "date": today().isoformat(), "number": "",
+                                      "payee": r["payee"], "category_id": r["category_id"], "memo": r["memo"],
+                                      "amount_cents": r["amount"], "status": "",
+                                      "transfer_account_id": partner["account_id"] if partner else None})
+
+    def recurring_prefill(self, tid, frequency="Monthly"):
+        """Make Recurring: what the Bills & Deposits card starts with for a scheduled item made
+        from an entry. Its kind follows the entry (money out: a bill; money in: a deposit; a
+        transfer: a scheduled transfer, from the account money leaves to the one it reaches); a
+        split payment's total, under its biggest part's category. The entry is the schedule's
+        latest occurrence: the next date is its date plus one period. The account becomes the new
+        item's own account when saved; nothing about the entry changes."""
+        r = self.q1("SELECT * FROM transactions WHERE id=?", (int(tid),))
+        if not r:
+            raise ApiError("No such transaction", 404)
+        lines = self.q("SELECT * FROM transactions WHERE group_id=?", (r["group_id"],)) if r["group_id"] else [r]
+        net = sum(x["amount"] for x in lines)
+        biggest = max(lines, key=lambda x: abs(x["amount"]))
+        partner = self.q1("SELECT account_id FROM transactions WHERE id=?", (r["transfer_id"],)) \
+            if r["transfer_id"] and not r["group_id"] else None
+        d = dt.date.fromisoformat(r["date"])
+        nxt = next_occurrence(d, frequency or "Monthly", d.day)
+        out = {"payee": r["payee"], "amount": abs(net), "memo": r["memo"] if not r["group_id"] else "",
+               "frequency": frequency or "Monthly", "next_date": nxt.isoformat() if nxt else r["date"],
+               "last_date": r["date"], "category_id": None if partner else biggest["category_id"]}
+        if partner:
+            src, dst = (r["account_id"], partner["account_id"]) if r["amount"] < 0 else (partner["account_id"], r["account_id"])
+            out.update(kind="transfer", account_id=src, to_account_id=dst)
+        else:
+            out.update(kind="bill" if net < 0 else "deposit", account_id=r["account_id"], to_account_id=None)
+        return out
+
+    def scheduled_link(self, tid):
+        """The scheduled item an entry was entered from (None: typed in by hand)."""
+        r = self.q1("SELECT id, group_id, transfer_id FROM transactions WHERE id=?", (int(tid),))
+        if not r:
+            return None
+        ids = [r["id"]] + ([r["transfer_id"]] if r["transfer_id"] else [])
+        if r["group_id"]:
+            ids += [x["id"] for x in self.q("SELECT id FROM transactions WHERE group_id=?", (r["group_id"],))]
+            ps = self.q1("SELECT bill_id FROM paystubs WHERE group_id=?", (r["group_id"],))
+            if ps and ps["bill_id"]:
+                return ps["bill_id"]
+        h = self.q1(f"SELECT bill_id FROM bill_history WHERE transaction_id IN ({','.join('?' * len(ids))}) LIMIT 1", ids)
+        return h["bill_id"] if h else None
 
     def payees(self):
         return self.q("SELECT p.*, c.name AS category_name FROM payees p "

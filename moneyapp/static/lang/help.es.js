@@ -62,6 +62,29 @@ I18N.helpText({
           cada dos movimientos va un poco sombreado, para seguir una línea de punta a punta.</li>
         <li><b>Con fecha posterior a hoy:</b> los movimientos de días por venir tienen barras amarillas a ambos lados y un
           fondo sombreado, para distinguir bien el pasado del futuro.</li>
+        <li><b>Varios movimientos a la vez:</b> mantén presionado un movimiento (o el botón del mouse sobre él) para empezar
+          a seleccionar: aparecen casillas a la izquierda. Haz clic o toca movimientos para agregarlos o quitarlos,
+          Mayús+clic para tomar todo desde el primero (en un teléfono, mantén presionado un segundo movimiento), o marca la
+          casilla de arriba para todos. La línea de abajo los cambia a todos: Categoría, Núm., Nota y Estado (Compensado o
+          Conciliado). El monto, la fecha y el beneficiario se cambian de a uno, y nada se elimina en bloque. Antes de
+          aplicar dice cuántos cambian, cuáles quedan fuera y por qué (los compensados o conciliados están bloqueados;
+          transferencias, pagos divididos y nóminas conservan su categoría; una categoría va solo a movimientos de su
+          tipo), y su total. <b>Borrar la selección</b>, Esc, otra página o un filtro la terminan.</li>
+        <li><b>Clic derecho en un movimiento</b> (en una computadora) para un menú: Editar, Marcar como compensado,
+          conciliado o no compensado, Filtrar por este beneficiario o categoría, Seleccionar, Duplicar (una copia con fecha
+          de hoy), Hacer recurrente (la ficha de Facturas y depósitos, completada desde el movimiento, su próxima fecha un
+          período después), Mover a otra cuenta (no para transferencias, ni para un movimiento compensado o conciliado; uno
+          que vino de un elemento programado sigue registrado) y Eliminar. Una transferencia también ofrece Ir a la otra
+          cuenta; un movimiento de un elemento programado, Abrir en Facturas y depósitos. Con varios seleccionados, el clic
+          derecho en uno de ellos muestra lo que se aplica a todos. Todo lo del menú también se hace sin él.</li>
+        <li><b>Deshacer:</b> el botón de arriba deshace la última acción de esta página (hasta cinco, la más reciente
+          primero), después de preguntar: una edición, una eliminación, un cambio de cuenta, un cambio de varios
+          movimientos, un elemento programado creado. Deja el puntero encima para ver los demás. Si algo que desharía cambió
+          desde entonces, o ahora está compensado o conciliado, espera y dice por qué. Deshacer dura hasta cerrar sesión o
+          cambiar de entorno; para algo más antiguo están los respaldos.</li>
+        <li><b>Al volver:</b> mientras el navegador siga abierto, Cuentas, Informes, Facturas y depósitos y Configuración
+          se abren donde los dejaste (la última cuenta, informe o sección). Una sesión nueva del navegador empieza desde la
+          primera página de cada uno.</li>
         <li><b>Orden:</b> "Más recientes primero" cambia el orden. Los movimientos del mismo día pueden cambiar de orden: abre el 🔒 al principio de la columna de asas (a la izquierda de C) y arrastra un movimiento por su asa (en el teléfono, ▲ ▼).</li>
         <li><b>Filtros:</b> el pequeño embudo en el encabezado de una columna abre un panel pequeño justo debajo. Beneficiario,
           Categoría y Nota muestran sus valores de los últimos 90 días: marca los que quieres ver (cualquiera de ellos). Escribir

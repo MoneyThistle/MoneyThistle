@@ -4191,6 +4191,280 @@ class RegisterStylingTests(unittest.TestCase):
         self.assertIn("x.onchange = () => { if (FPANEL && FPANEL.el === el) commit(x); };", js)
 
 
+class RegisterActionTests(unittest.TestCase):
+    """Package D (Mike's design): mass edit, per-tab Undo, Move, Duplicate and Make Recurring,
+    all under the entry lock."""
+    setUp, tearDown, day, cat, acct, bill, history = (
+        OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day, OvernightFixTests.cat,
+        OvernightFixTests.acct, OvernightFixTests.bill, OvernightFixTests.history)
+
+    def serve(self):
+        self.bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
+        app, base = MoneyTests._serve(self)
+        self.c = Client(base)
+        self.c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
+        return app
+
+    def req(self, method, path, body=None):
+        """One call as the signed-in person: (answer, the undoable action's id or None)."""
+        with self.c.opener.open(self.c._req(method, path, body, 1)) as r:
+            return json.loads(r.read()), r.headers.get("X-MoneyThistle-Op")
+
+    def add(self, acc, payee, amount, **k):
+        return self.req("POST", "/api/transactions", dict({"account_id": acc, "date": self.day(-5), "payee": payee,
+                                                           "amount": amount}, **k))[0]["id"]
+
+    def row(self, tid):
+        return self.st.q1("SELECT * FROM transactions WHERE id=?", (tid,))
+
+    def check(self, *ops):
+        return self.req("POST", "/api/history/undo/check", {"ops": list(ops)})[0]
+
+    def test_mass_edit_counts_skips_and_the_kind_rule(self):
+        self.serve()
+        st = self.st
+        chk, sav = self.acct("Checking"), self.acct("Savings", "Savings")
+        groc = self.cat("Groceries")
+        pay = self.add(chk, "Grocer", "-40")
+        dep = self.add(chk, "Refund", "25")
+        locked = self.add(chk, "Old shop", "-10", status="R")
+        xfer = self.add(chk, "To savings", "-100", transfer_account_id=sav)
+        pc = self.add(chk, "Employer", "900")
+        st.db.execute("UPDATE transactions SET paycheck=1 WHERE id=?", (pc,))
+        st.db.commit()
+        from moneyapp import paystubs
+        split = paystubs.save(st, {"account_id": chk, "date": self.day(-4), "employer": "Work", "lines": [
+            {"side": "earn", "label": "Gross pay", "amount": "1000", "category_id": self.cat("Wages & Salary : Gross Pay")},
+            {"side": "deduct", "label": "Tax", "amount": "200", "category_id": self.cat("Taxes : Federal Income Tax")}]})["ids"]
+        ids = [pay, dep, locked, xfer, pc, split[0]]
+        plan = self.req("POST", "/api/transactions/bulk", {"ids": ids, "changes": {"category_id": groc}})[0]
+        self.assertEqual(plan["changed"], 1)
+        self.assertEqual(plan["skipped"], {"kind": 1, "locked": 1, "transfer": 1, "paycheck": 1, "split": 1})
+        self.assertEqual(plan["total"], -4000)
+        self.assertIsNone(self.row(pay)["category_id"])                    # (only counted, not applied)
+        done, op = self.req("POST", "/api/transactions/bulk", {"ids": ids, "changes": {"category_id": groc}, "apply": True})
+        self.assertTrue(op)
+        self.assertEqual(self.row(pay)["category_id"], groc)
+        self.assertNotEqual(self.row(dep)["category_id"], groc)            # a deposit takes no spending category
+        self.assertEqual(self.row(locked)["category_id"], None)            # the lock holds
+        # Memo and Num: never on a locked entry; Amount, Date, Payee and Account are never in bulk.
+        res = self.req("POST", "/api/transactions/bulk", {"ids": [pay, locked], "changes": {"memo": "weekly"},
+                                                          "apply": True})[0]
+        self.assertEqual((res["changed"], res["skipped"]), (1, {"locked": 1}))
+        self.assertEqual((self.row(pay)["memo"], self.row(locked)["memo"]), ("weekly", ""))
+        for bad in ({"amount": "5"}, {"date": self.day(0)}, {"payee": "x"}, {"account_id": sav}, {"delete": True},
+                    {"status": ""}, {"status": "U"}):
+            self.assertIn(self.c.status("POST", "/api/transactions/bulk", {"ids": [pay], "changes": bad, "apply": True}, env=1),
+                          (400, 409))
+        self.assertEqual(self.row(pay)["status"], "")
+        # Status: Cleared or Reconciled in bulk, locked ones included (moving between C and R is exempt).
+        res, sop = self.req("POST", "/api/transactions/bulk", {"ids": [pay, dep, locked], "changes": {"status": "C"},
+                                                               "apply": True})
+        self.assertEqual([self.row(i)["status"] for i in (pay, dep, locked)], ["C", "C", "C"])
+        # Undoing that bulk status step restores each entry's status at once (Uncleared included).
+        self.assertEqual(self.check(sop)[sop]["state"], "ok")
+        self.req("POST", "/api/history/undo", {"op": sop})
+        self.assertEqual([self.row(i)["status"] for i in (pay, dep, locked)], ["", "", "R"])
+
+    def test_undo_validity_suspends_and_revives(self):
+        self.serve()
+        chk = self.acct("Checking")
+        tid = self.add(chk, "Market", "-42.10")
+        body = {"account_id": chk, "date": self.day(-5), "payee": "Market", "amount": "-45.10"}
+        _, edit = self.req("PUT", f"/api/transactions/{tid}", body)
+        self.assertEqual(self.check(edit)[edit], {"state": "ok", "reason": ""})
+        # Changed since (another field than the one it restores doesn't matter; the amount does).
+        _, memo = self.req("PUT", f"/api/transactions/{tid}", dict(body, memo="later"))
+        self.assertEqual(self.check(edit)[edit]["state"], "ok")              # field level: memo isn't its field
+        _, amt = self.req("PUT", f"/api/transactions/{tid}", dict(body, amount="-50", memo="later"))
+        self.assertEqual(self.check(edit)[edit], {"state": "suspended", "reason": "changed in a register"})
+        self.req("POST", "/api/history/undo", {"op": amt})                    # the intervening change undone
+        self.assertEqual(self.check(edit)[edit]["state"], "ok")              # available again on its own
+        # The lock binds undo: a since-cleared entry suspends the step, Uncleared revives it.
+        _, clr = self.req("POST", f"/api/transactions/{tid}/status", {"status": "C"})
+        self.assertEqual(self.check(edit)[edit], {"state": "suspended", "reason": "entry is locked"})
+        self.assertEqual(self.c.status("POST", "/api/history/undo", {"op": edit}), 400)
+        # Undoing the Mark Cleared itself steps it back to Uncleared (the named undo is the confirmation).
+        self.assertEqual(self.check(clr)[clr]["state"], "ok")
+        self.req("POST", "/api/history/undo", {"op": clr})
+        self.assertEqual(self.row(tid)["status"], "")
+        self.req("POST", "/api/history/undo", {"op": edit})
+        self.assertEqual((self.row(tid)["amount"], self.row(tid)["memo"]), (-4210, "later"))   # memo kept
+        # A deletion comes back with its number.
+        _, dele = self.req("DELETE", f"/api/transactions/{tid}")
+        self.req("POST", "/api/history/undo", {"op": dele})
+        self.assertEqual(self.row(tid)["payee"], "Market")
+        # Deleting the account purges every step touching it.
+        other = self.acct("Old")
+        x = self.add(other, "Gone", "-5")
+        _, gone = self.req("PUT", f"/api/transactions/{x}", {"account_id": other, "date": self.day(-5), "payee": "Gone",
+                                                             "amount": "-6"})
+        self.st.delete_account(other)
+        self.assertEqual(self.check(gone)[gone]["state"], "gone")
+
+    def test_make_recurring_and_a_bill_edited_later(self):
+        self.serve()
+        chk, sav = self.acct("Checking"), self.acct("Savings", "Savings")
+        tid = self.add(chk, "Internet", "-59.99", category_id=self.cat("Bills : Online/Internet Service"), memo="fiber")
+        p = self.req("GET", f"/api/transactions/{tid}/recurring?frequency=Monthly")[0]
+        d = dt.date.fromisoformat(self.day(-5))
+        self.assertEqual((p["kind"], p["payee"], p["amount"], p["account_id"], p["memo"]), ("bill", "Internet", 5999, chk, "fiber"))
+        self.assertEqual(p["category_id"], self.cat("Bills : Online/Internet Service"))
+        self.assertEqual(p["next_date"], add_months(d, 1).isoformat())       # the entry is the latest occurrence
+        self.assertEqual(self.req("GET", f"/api/transactions/{tid}/recurring?frequency=Weekly")[0]["next_date"],
+                         (d + dt.timedelta(weeks=1)).isoformat())
+        dep = self.add(chk, "Payroll", "800")
+        self.assertEqual(self.req("GET", f"/api/transactions/{dep}/recurring")[0]["kind"], "deposit")
+        xfer = self.add(sav, "From checking", "100", transfer_account_id=chk)
+        q = self.req("GET", f"/api/transactions/{xfer}/recurring")[0]
+        self.assertEqual((q["kind"], q["account_id"], q["to_account_id"]), ("transfer", chk, sav))
+        # A split payment: its total, under its biggest part's category.
+        from moneyapp import paystubs
+        g = paystubs.save(self.st, {"account_id": chk, "date": self.day(-4), "employer": "Work", "lines": [
+            {"side": "earn", "label": "Gross pay", "amount": "1000", "category_id": self.cat("Wages & Salary : Gross Pay")},
+            {"side": "deduct", "label": "Tax", "amount": "200", "category_id": self.cat("Taxes : Federal Income Tax")}]})["ids"]
+        s = self.req("GET", f"/api/transactions/{g[0]}/recurring")[0]
+        self.assertEqual((s["amount"], s["category_id"], s["kind"]), (80000, self.cat("Wages & Salary : Gross Pay"), "deposit"))
+        # Saved from the Bills & Deposits card: the card's account is the item's own; the entry is untouched.
+        bill, op = self.req("POST", "/api/bills", {k: p[k] for k in ("kind", "payee", "account_id", "category_id",
+                                                                     "frequency", "next_date", "memo")} | {"amount": "59.99"})
+        self.assertEqual(self.bill(bill["id"])["account_id"], chk)
+        self.assertEqual(self.row(tid)["amount"], -5999)
+        self.assertEqual(self.history(bill["id"]), [])                       # not linked back to the entry
+        # Edited in Bills & Deposits since: the step suspends, saying where.
+        b = dict(self.bill(bill["id"]), amount="65")
+        self.req("PUT", f"/api/bills/{bill['id']}", b)
+        self.assertEqual(self.check(op)[op], {"state": "suspended", "reason": "changed in Bills & Deposits"})
+
+    def test_move_duplicate_and_delete_under_the_lock(self):
+        self.serve()
+        st = self.st
+        chk, sav = self.acct("Checking"), self.acct("Savings", "Savings")
+        eur = st.save_account({"name": "Euro", "type": "Checking", "currency": "EUR", "opening_date": self.day(-60)})
+        tid = self.add(chk, "Shop", "-20")
+        res, op = self.req("POST", f"/api/transactions/{tid}/account", {"account_id": sav})
+        self.assertEqual((self.row(tid)["account_id"], res["from"], res["to"]), (sav, "Checking", "Savings"))
+        self.req("POST", "/api/history/undo", {"op": op})                     # Undo covers the move
+        self.assertEqual(self.row(tid)["account_id"], chk)
+        self.assertEqual(self.c.status("POST", f"/api/transactions/{tid}/account", {"account_id": eur}, env=1), 400)
+        xfer = self.add(chk, "To savings", "-5", transfer_account_id=sav)
+        self.assertEqual(self.c.status("POST", f"/api/transactions/{xfer}/account", {"account_id": eur}, env=1), 400)
+        st.set_status(tid, "C")
+        self.assertEqual(self.c.status("POST", f"/api/transactions/{tid}/account", {"account_id": sav}, env=1), 409)
+        self.assertEqual(self.c.status("DELETE", f"/api/transactions/{tid}", env=1), 409)   # Delete refused locked
+        # Duplicate of a locked entry: a new Uncleared one dated today; the source untouched.
+        new = self.req("POST", f"/api/transactions/{tid}/duplicate")[0]["id"]
+        self.assertEqual((self.row(new)["status"], self.row(new)["date"], self.row(new)["amount"]), ("", self.day(0), -2000))
+        self.assertEqual((self.row(tid)["status"], self.row(tid)["date"]), ("C", self.day(-5)))
+        # An entered occurrence moved to another account stays entered (not offered again, never overdue).
+        due = self.day(-1)
+        bid = st.save_bill({"kind": "bill", "payee": "Water", "account_id": chk, "amount": "30", "frequency": "Monthly",
+                            "next_date": due})
+        wid = st.enter_bill(bid, {})
+        nxt = self.bill(bid)["next_date"]
+        self.req("POST", f"/api/transactions/{wid}/account", {"account_id": sav})
+        self.assertEqual((self.row(wid)["account_id"], len(self.history(bid)), self.bill(bid)["next_date"]), (sav, 1, nxt))
+        self.assertEqual(self.bill(bid)["account_id"], chk)
+        self.assertGreater(nxt, self.day(0))                                  # not due, not overdue
+        self.assertEqual(self.req("GET", f"/api/transactions?account={sav}")[0][0]["sched_bill_id"], bid)
+
+
+class RegisterActionScreenTests(unittest.TestCase):
+    """Package D on the screen: selection, the menus, per-tab Undo and the navigation memory (the
+    rules run in Node; the wiring is checked in the source)."""
+    app_js = RegisterFilterTests.app_js
+
+    def rules(self, expr):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        js = self.app_js()
+        part = js[js.index("// ---------- register actions (rules)"):js.index("// ---------- end of register actions (rules)")]
+        out = subprocess.run([node, "-e", part + f"\nconsole.log(JSON.stringify({expr}));"], capture_output=True, text=True,
+                             timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_selection_mode(self):
+        keys = ["t1", "g7", "t3", "t4", "t5"]
+        self.assertEqual(self.rules(f"selRange({json.dumps(keys)}, 'g7', 't4')"), ["g7", "t3", "t4"])     # Shift-click
+        self.assertEqual(self.rules(f"selRange({json.dumps(keys)}, 't4', 't1')"), ["t1", "g7", "t3", "t4"])
+        self.assertEqual(self.rules("[selKey({id: 3}), selKey({id: 9, group_id: 7})]"), ["t3", "g7"])
+        js = self.app_js()
+        # Entering it: the long-pressed entry is the anchor and first selection; the form starts blank.
+        self.assertIn("const startSel = k => { SEL = { acct: acc.id, sig, keys: new Set([k]), anchor: k }; rerender(); };", js)
+        self.assertIn("if (SEL) massEditForm(acc, rows, rerender);", js)
+        self.assertIn('<div><label>Category</label><select id="mCat">${catOptions("", { full: true, blank: "(leave unchanged)" })}', js)
+        # The Danger Zone fields are disabled in mass edit; status offers no Uncleared; there's no Delete.
+        form = js[js.index("function massEditForm("):js.index("async function bulkApply(")]
+        self.assertIn('<label>Date</label><input type="date" disabled', form)
+        self.assertIn("<label>Pay to</label><input disabled", form)
+        self.assertIn('<label>Amount</label><input class="num" disabled', form)
+        self.assertIn('<option value="">Leave unchanged</option><option value="C">Cleared</option><option value="R">Reconciled</option></select>', form)
+        self.assertNotIn("Uncleared", form)
+        self.assertNotIn("DELETE", form + js[js.index("async function bulkApply("):js.index("function wireRegisterActions(")])
+        # Exits: Clear Selection, Esc, another page, a filter or search (the register's signature changes).
+        self.assertIn('q("#mClear").onclick = () => { SEL = null; rerender(); };', form)
+        self.assertIn('window.addEventListener("hashchange", () => { SEL = null; closeRegMenu(); });', js)
+        self.assertIn("if (SEL && (SEL.acct !== id || SEL.sig !== sig ||", js)
+        self.assertIn('if (e.key !== "Escape" || !SEL || REG_MENU || FPANEL) return;', js)
+        # The header checkbox selects every entry in view.
+        self.assertIn('if (e.target.checked) keys.forEach(k => SEL.keys.add(k)); else SEL.keys.clear();', js)
+
+    def test_the_menus(self):
+        single = self.rules("regMenu({status: '', payee: 'Shop', category: 'Groceries'}, null).map(i => i[0])")
+        self.assertEqual(single, ["edit", "markC", "markR", "filterPayee", "filterCategory", "select", "duplicate", "recurring",
+                                  "move", "delete"])
+        self.assertNotIn("attachments", single)
+        locked = {i[0]: (i[1] if len(i) > 1 else None)
+                  for i in self.rules("regMenu({status: 'R', payee: 'Shop', category: 'Groceries', sched: 5}, null)")}
+        self.assertTrue(locked["move"] and locked["delete"])                # unavailable under the lock
+        self.assertNotIn("recurring", locked)                                # already recurring: absent
+        self.assertIn("openBill", locked)
+        self.assertIn("markU", locked)                                       # (one entry, confirmed)
+        self.assertIn("duplicate", locked)                                   # read-only toward the source
+        xfer = [i[0] for i in self.rules("regMenu({status: '', payee: 'Card', transfer: true, other: 4}, null)")]
+        self.assertNotIn("move", xfer)                                       # transfers are never moved
+        self.assertIn("goOther", xfer)
+        mass = [i[0] for i in self.rules("regMenu({status: ''}, {on: true, picked: true, count: 3})")]
+        self.assertEqual(mass, ["editSelected", "markC", "markR", "selectAll", "clearSelection"])
+        for absent in ("delete", "markU", "filterPayee", "filterCategory"):
+            self.assertNotIn(absent, mass)
+        self.assertIsNone(self.rules("regMenu({status: ''}, {on: true, picked: false, count: 3})"))   # no-op
+        self.assertEqual(self.rules("regMenu({status: ''}, {on: true, picked: true, count: 1})")[0], ["edit"])
+        js = self.app_js()
+        self.assertIn("if (lastPointer === \"touch\" || regUnlocked) return;", js)  # touch: no menu
+        self.assertIn('${SEL.keys.size} ${tr("entries selected")}, ${tr("net")} ${signedAmount(selNet(rows), acc)}', js)
+
+    def test_undo_stacks_and_the_navigation_memory(self):
+        got = self.rules("(() => { let s = []; for (let i = 1; i <= 7; i++) s = undoPush(s, {op: 'o' + i}); return s.map(x => x.op); })()")
+        self.assertEqual(got, ["o3", "o4", "o5", "o6", "o7"])               # depth 5, oldest pushed out
+        self.assertEqual(self.rules("[undoLabel('DELETE', '/api/transactions/5'), undoLabel('PUT', '/api/transactions/5'),"
+                                    "undoLabel('POST', '/api/transactions/bulk', {ids: [1, 2, 3], changes: {memo: 'x'}}),"
+                                    "undoLabel('POST', '/api/transactions/bulk', {ids: [1, 2], changes: {status: 'C'}}),"
+                                    "undoLabel('POST', '/api/transactions/5/account'), undoLabel('POST', '/api/bills')]"),
+                         ["deletion of register entry", "edit of register entry", "edit of 3 entries",
+                          "Mark Cleared on 2 entries", "move to another account", "new scheduled item"])
+        js = self.app_js()
+        # Per tab, kept across pages for the session; switching environments or signing out clears them.
+        self.assertIn('v.tabs[tab] = undoPush(v.tabs[tab], { op, label: undoLabel(method, url, body) });', js)
+        self.assertIn("return v && v.env === S.env && v.tabs ? v : { env: S.env, tabs: {} };", js)
+        self.assertIn('q("#signOut").onclick = async () => { undoClearAll();', js)
+        self.assertIn('await dialog("Undo", `<p><span>Undo</span> <span>${esc(tr(top.label))}</span>?</p>`', js)
+        self.assertIn('if (method === "DELETE" && /^\\/api\\/accounts\\/\\d+/.test(url)) setTimeout(undoPurge, 0);', js)
+        # The memory: explicit destinations win, a fresh session has none, a vanished account falls back.
+        self.assertEqual(self.rules("navTarget(navRemember({}, 'accounts', '12'), 'accounts')"), "#/accounts/12")
+        self.assertEqual(self.rules("navTarget(navRemember(navRemember({}, 'accounts', '12'), 'accounts', ''), 'accounts')"), None)
+        self.assertEqual(self.rules("navTarget({accounts: '12'}, 'accounts', (t, s) => s === '13')"), None)
+        self.assertEqual(self.rules("navTarget({}, 'reports')"), None)
+        self.assertEqual(self.rules("navRemember({}, 'home', 'x')"), {})
+        self.assertIn("const navKey = () => S.me && S.env ? `mt-nav-${S.me.user.id}-${S.env}` : null;", js)   # per person, per environment
+        nav = js[js.index("// ---------- the navigation memory (Package D)"):js.index("// Category list for the register")]
+        self.assertNotIn("api(", nav)                                        # never written to settings
+        self.assertNotIn("localStorage", nav)
+        self.assertIn('const a = e.target.closest && e.target.closest("#tabs a[data-tab]");', nav)   # only a tab tapped
+
+
 class _FakeListen:
     """Stands in for an HTTP server in the network-lock tests (no real port is opened, so no
     firewall question and no exposure)."""

@@ -170,6 +170,49 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   Amount: Equals or From/To, the one touched last, by absolute value; In only = money in, Out only
   = money out, neither or both = all. A split payment passes as one (its net total). A filtered
   register shows no running balance.
+- Mass edit (Package D; Store.bulk_edit): a long press starts selection mode in a register (the
+  entry pressed is the anchor; Shift-click or a second long press adds the range from it; the header
+  box selects all in view); Clear Selection, Esc, another page or a filter or search ends it. The
+  entry line becomes the mass-edit form, always blank: Category, Num, Memo and Status (leave
+  unchanged, Cleared or Reconciled); Amount, Date and Payee are disabled. Uncleared is never set in
+  bulk and nothing is deleted in bulk. A field change skips cleared or reconciled entries (a split
+  payment with any locked line whole; a transfer's memo when its other side is locked); transfers,
+  split payments and paychecks take no blanket category change; a category goes only to entries of
+  its kind (income to money in, spending to money out). Status changes apply to locked entries too
+  (C and R move freely). The confirmation gives how many change, how many are skipped and why, and
+  the changed entries' net total. Applied as one action.
+- Undo (per tab, Package D; history.state and history.undo): each tab keeps its last 5 actions for
+  the browser session, recorded on the tab where they were taken; cleared by using them, switching
+  environments or signing out. Each undo is confirmed and named. A step undoes only the fields it
+  changed and needs only those to be as it left them; otherwise it's suspended with the reason
+  ("changed in a register", "changed in Bills & Deposits", "changed by <name> ..."), and comes back
+  when that change is undone. A step that would change or remove a cleared or reconciled entry is
+  suspended ("entry is locked"), except putting a status back (C, R, or Uncleared, also for a whole
+  bulk status step: a restoration). All or nothing per step. Steps touching a deleted account are
+  dropped. The Change history page's undo follows the same rules.
+- Right-click menus on register rows (desktop): single entry (Edit; Mark Cleared, Reconciled,
+  Uncleared; Filter to this Payee or Category; Select; Duplicate; Make Recurring, absent when the
+  entry came from a scheduled item; Move to Another Account, absent on transfers; Delete; Go to the
+  other account for a transfer; Open in Bills & Deposits for a scheduled entry) and, on a selected row
+  with 2 or more selected, the mass menu (count and net; Edit Selected; Mark Cleared or Reconciled
+  for all; Select All Filtered; Clear Selection; never Delete, Mark Uncleared or the filters). In
+  selection mode a right-click on an unselected row does nothing. Move and Delete are unavailable on
+  a cleared or reconciled entry. Touch has no menu: everything is reachable without it.
+- Duplicate: a new entry copied from one, dated today and Uncleared (single lines; a split payment or
+  paystub is copied from its own form); the source is untouched, locked or not.
+- Make Recurring: the Bills & Deposits card filled in from the entry (Store.recurring_prefill): its
+  kind (money out a bill, money in a deposit, a transfer a scheduled transfer from the account money
+  leaves to the one it reaches), payee, amount (a split payment's total, under its biggest part's
+  category), account (the new item's own account), category and memo. The entry is the latest
+  occurrence: the next date is its date plus one period, recomputed when the frequency changes. The
+  entry isn't linked to the new item.
+- Move to Another Account (Store.move_entry): not transfers, not cleared or reconciled entries,
+  same currency only, to an open account; a split payment or paycheck moves whole. An entry from a
+  scheduled item keeps its link (still entered; the item's own account and schedule unchanged).
+- Navigation memory (screen only, sessionStorage, per person and environment): the last account,
+  report, Bills & Deposits view and Settings section viewed; tapping that tab from another one goes
+  back there; a link naming a place goes there; a remembered account no longer visible falls back to
+  the tab's first page. Never saved to settings; a new browser session starts from the defaults.
 - Enter in a filter panel applies and closes it (text panels: Enter ticks everything the finder
   shows, which is the filter); a click or tap applies and leaves the panel open.
 - Register styling (Mike's design, Package C; always on, no setting): one signed Amount column (+

@@ -38,6 +38,15 @@ async function api(method, url, body, share) {
   let data = null;
   try { data = await r.json(); } catch (e) { data = null; }
   if (r.ok && data && typeof data === "object" && url !== "/api/meta") keepFromAnswer(data);   // never translated
+  // An action that can be undone goes on this tab's Undo (see undoRecord); a deleted account takes
+  // its steps with it.
+  if (r.ok && method !== "GET") {
+    const op = r.headers.get("X-MoneyThistle-Op");
+    try {
+      if (op) undoRecord(op, method, url, body);
+      if (method === "DELETE" && /^\/api\/accounts\/\d+/.test(url)) setTimeout(undoPurge, 0);
+    } catch (e) { }
+  }
   if (r.status === 401 && url !== "/api/login") throw new NeedSignIn((data && data.error) || "Please sign in");
   if (!r.ok) {
     const err = new Error((data && data.error) || ("HTTP " + r.status));
@@ -383,6 +392,7 @@ function drawTopBar() {
   // cup before it is the first thing to go when the bar gets narrow.
   bar.innerHTML = `${showCoffee() ? `<a class="coffee" href="${COFFEE_URL}" target="_blank" rel="noopener noreferrer" title="Buy me a coffee (optional)" aria-label="Buy me a coffee (optional)">${CUP_ICON}</a>` : ""}${S.me.envs.length > 1 || (S.me.envs.length && !simpleMode()) ? envMenu() : ""}
     ${role === "viewer" ? '<span class="pill">view only</span>' : ""}
+    <span id="undoSlot"></span>
     <span class="who">${esc(S.me.user.display_name || S.me.user.username)}</span>
     ${S.me.approvals_waiting ? `<a href="#/settings/people" class="pill amber" title="Connection requests waiting for you">${S.me.approvals_waiting} to approve</a>` : ""}
     <button class="small" id="signOut">Sign out</button>
@@ -390,7 +400,8 @@ function drawTopBar() {
   if (q("#shutDown")) q("#shutDown").onclick = shutDownApp;
 
   layoutHeader();
-  q("#signOut").onclick = async () => { await api("POST", "/api/logout"); S.me = null; S.env = null; drawCoffeeNote(); location.hash = "#/home"; renderSignIn(false); };
+  setTimeout(refreshUndo, 0);
+  q("#signOut").onclick = async () => { undoClearAll(); await api("POST", "/api/logout"); S.me = null; S.env = null; drawCoffeeNote(); location.hash = "#/home"; renderSignIn(false); };
 }
 
 // Which environment: a button with a short list (the one you're in is ticked and starts
@@ -2396,6 +2407,85 @@ function signedAmount(cents, cur) {
   return `<span class="sgn ${regDirection(cents)}">${cents < 0 ? "-" : "+"}</span>${fmt(Math.abs(cents), true, cur)}`;
 }
 // ---------- end of register styling ----------
+// ---------- register actions (rules) ----------
+// Selection mode, the right-click menus, per-tab Undo and the navigation memory (Mike's design,
+// Package D), kept apart from the screen so they can be checked on their own.
+// One register entry (a line, or a split payment's lines together) as a selection key.
+const selKey = t => t.group_id ? "g" + t.group_id : "t" + t.id;
+// Shift-click (or a second long press on touch): everything from the anchor to that entry, in the
+// order on screen.
+function selRange(keys, anchor, target) {
+  const a = keys.indexOf(anchor), b = keys.indexOf(target);
+  if (a < 0 || b < 0) return [target];
+  return keys.slice(Math.min(a, b), Math.max(a, b) + 1);
+}
+// The right-click menu for an entry. e: { status, payee, category, group, transfer (any line moves
+// money between accounts), xlink (with another environment), other (the other account, same
+// environment), sched (entered from a scheduled item) }; sel: { on, picked, count } (selection
+// mode, this row selected, how many are). Returns null (nothing: an unselected row in selection
+// mode), the mass menu (a selected row while 2 or more are), or the single-entry menu. Each item is
+// [id, off]: off means shown but unavailable (a cleared or reconciled entry is locked).
+// Never in the mass menu: Delete (nothing is deleted in bulk), Mark Uncleared (stepping down is one
+// entry at a time), Filter to this Payee or Category (meaningless across several).
+function regMenu(e, sel) {
+  if (sel && sel.on && !sel.picked) return null;
+  if (sel && sel.on && sel.picked && sel.count >= 2)
+    return [["editSelected"], ["markC"], ["markR"], ["selectAll"], ["clearSelection"]];
+  const locked = e.status === "C" || e.status === "R";
+  const items = [["edit"]];
+  for (const [s, id] of [["C", "markC"], ["R", "markR"], ["", "markU"]]) if ((e.status || "") !== s) items.push([id]);
+  if (e.payee) items.push(["filterPayee"]);
+  if (e.category && !e.group) items.push(["filterCategory"]);
+  items.push(["select"]);
+  if (!e.group && !e.xlink) items.push(["duplicate"]);
+  if (!e.sched) items.push(["recurring"]);
+  if (!e.transfer) items.push(["move", locked]);
+  items.push(["delete", locked]);
+  if (e.other && !e.group) items.push(["goOther"]);
+  if (e.sched) items.push(["openBill"]);
+  return items;
+}
+// Undo: each tab keeps its own last five actions (newest last); a sixth pushes the oldest out.
+const UNDO_DEPTH = 5;
+function undoPush(stack, step) { return [...(stack || []), step].slice(-UNDO_DEPTH); }
+// What an action is called in Undo ("Undo deletion of register entry?").
+function undoLabel(method, url, body) {
+  const u = String(url).split("?")[0];
+  body = body || {};
+  const n = (body.ids || []).length;
+  if (u === "/api/transactions/bulk") {
+    const ch = body.changes || {};
+    return Object.keys(ch).length === 1 && ch.status ? `Mark ${ch.status === "R" ? "Reconciled" : "Cleared"} on ${n} entries`
+      : `edit of ${n} entries`;
+  }
+  if (/^\/api\/transactions\/\d+\/status$/.test(u)) return `Mark ${{ C: "Cleared", R: "Reconciled" }[body.status] || "Uncleared"}`;
+  if (/^\/api\/transactions\/\d+\/account$/.test(u)) return "move to another account";
+  if (/^\/api\/transactions\/\d+\/duplicate$/.test(u)) return "duplicate of register entry";
+  if (/^\/api\/transactions\/group\/\d+$/.test(u)) return method === "DELETE" ? "deletion of split payment" : "change of split payment";
+  if (/^\/api\/transactions\/\d+$/.test(u)) return method === "DELETE" ? "deletion of register entry" : "edit of register entry";
+  if (u === "/api/transactions") return "new register entry";
+  if (u === "/api/bills") return "new scheduled item";
+  if (/^\/api\/bills\/\d+$/.test(u)) return method === "DELETE" ? "deletion of scheduled item" : "change of scheduled item";
+  if (/^\/api\/bills\/\d+\/enter/.test(u) || /^\/api\/scheduled/.test(u)) return "entering a scheduled item";
+  if (/^\/api\/bills\/\d+\/skip/.test(u)) return "skipping a scheduled item";
+  if (/^\/api\/paystubs/.test(u)) return "paystub";
+  return "last change";
+}
+// The navigation memory (within one browser session, per person and environment): the last
+// account, report or other subtab viewed on each tab, never anything typed. A tab tapped with no
+// destination named goes back there; one that no longer exists (or can't be seen) is forgotten.
+const NAV_TABS = ["accounts", "bills", "reports", "settings"];
+function navRemember(mem, tab, sub) {
+  if (!NAV_TABS.includes(tab)) return mem || {};
+  const m = { ...(mem || {}) };
+  if (sub) m[tab] = String(sub); else delete m[tab];   // (its first page, viewed last: that's where it goes)
+  return m;
+}
+function navTarget(mem, tab, valid) {
+  const s = (mem || {})[tab];
+  return s && (!valid || valid(tab, s)) ? `#/${tab}/${s}` : null;
+}
+// ---------- end of register actions (rules) ----------
 function registerRows(rows) {
   // How many register lines (a split payment counts once) share each date.
   regDayCount = {};
@@ -2411,7 +2501,7 @@ function registerRows(rows) {
   return out.map((r, i) => {
     if (r.one) {
       const t = r.one;
-      return `<tr class="click${look(i, t.amount, t.date)}"${t.date > today ? ' title="Dated after today"' : ""} data-id="${t.id}"><td class="gripcol">${regUnlocked ? moveBtns(t) : ""}</td><td class="status ${t.status}" data-st="${t.id}" title="Click: blank → cleared → reconciled">${t.status || "·"}</td>
+      return `<tr class="click${look(i, t.amount, t.date)}${selPicked(t)}"${t.date > today ? ' title="Dated after today"' : ""} data-id="${t.id}" data-key="${selKey(t)}"><td class="gripcol">${regSel ? selBox(t) : regUnlocked ? moveBtns(t) : ""}</td><td class="status ${t.status}" data-st="${t.id}" title="Click: blank → cleared → reconciled">${t.status || "·"}</td>
         <td class="small">${niceDate(t.date)}</td><td class="small">${esc(t.number)}</td><td>${esc(t.payee)}${t.attachments ? ` <span class="clip" title="${t.attachments} receipt${t.attachments === 1 ? "" : "s"} or file${t.attachments === 1 ? "" : "s"} attached">${CLIP_ICON}${t.attachments > 1 ? t.attachments : ""}</span>` : ""}${t.auto || payPills(t) ? `<div class="tagrow">${t.auto ? '<span class="pill auto" title="Recorded automatically from an automatic scheduled item">⟳ auto</span>' : ""}${payPills(t)}</div>` : ""}</td>
         <td class="small">${esc(t.category_label)}${otherSide(t)}</td><td class="small muted">${esc(t.memo)}</td>
         <td class="num amt">${signedAmount(t.amount, t)}</td>
@@ -2429,7 +2519,7 @@ function registerRows(rows) {
       : `<span class="pill">Split</span> ${g.slice().reverse().map(p => esc(label(p))).join(" · ")}`;
     // One line; its parts fold out with ▸ (and stay open while the register is used).
     const open = REG_OPEN.has(String(top.group_id));
-    return `<tr class="click${look(i, sum, top.date)}"${top.date > today ? ' title="Dated after today"' : ""} data-group="${top.group_id}"${stub ? ' data-paystub="1"' : ""}><td class="gripcol">${regUnlocked ? moveBtns(top) : ""}</td><td class="status ${top.status}" data-gst="${top.group_id}" title="Click: blank → cleared → reconciled">${top.status || "·"}</td>
+    return `<tr class="click${look(i, sum, top.date)}${selPicked(top)}"${top.date > today ? ' title="Dated after today"' : ""} data-group="${top.group_id}" data-key="${selKey(top)}"${stub ? ' data-paystub="1"' : ""}><td class="gripcol">${regSel ? selBox(top) : regUnlocked ? moveBtns(top) : ""}</td><td class="status ${top.status}" data-gst="${top.group_id}" title="Click: blank → cleared → reconciled">${top.status || "·"}</td>
         <td class="small">${niceDate(top.date)}</td><td class="small">${esc(top.number)}</td><td>${esc(top.payee)}
           <button type="button" class="tiny grp-tog" data-tog="${top.group_id}" aria-expanded="${open}" title="Show or hide its parts">${open ? "▾" : "▸"} ${g.length} parts</button>${top.auto ? '<div class="tagrow"><span class="pill auto" title="Recorded automatically from an automatic scheduled item">⟳ auto</span></div>' : ""}</td>
         <td class="small">${summary}</td><td class="small muted"></td>
@@ -2982,6 +3072,7 @@ async function renderShared(sid) {
   const acc = S.accounts.find(a => a.id === sh.id) || S.accounts[0];
   const rows = registerOrder(await GET("/api/transactions?account=" + acc.id));
   regPlace("sh" + sid);
+  regSel = null;   // (selection mode is for this environment's own registers)
   view().innerHTML = `<div class="grid side">${list}<div>
     <div class="toolbar"><h1 style="margin:0">${esc(acc.name)}</h1><span class="pill">${esc(acc.type)}</span>
       <span class="pill green">shared by ${esc(sh.shared_by)}</span>${sh.can_edit ? "" : '<span class="pill">view only</span>'}<span class="grow"></span>
@@ -3084,7 +3175,12 @@ async function renderAccounts(id, sub) {
   // and accounts shared into this environment with entering allowed.
   S.xlinks = await GET("/api/links/usable?account=" + id).catch(() => []);
   S.sharedXfer = shared.filter(a => a.can_edit && !a.closed);
-  regPlace("acc" + id + "|" + search + "|" + (filtering ? JSON.stringify(filt) : ""));
+  const sig = "acc" + id + "|" + search + "|" + (filtering ? JSON.stringify(filt) : "");
+  regPlace(sig);
+  // Selection mode belongs to this register as it is: another account, a filter or a search ends it.
+  if (SEL && (SEL.acct !== id || SEL.sig !== sig || regUnlocked || !canEdit() || acc._shared)) SEL = null;
+  regSel = SEL;
+  const rerender = () => renderAccounts(id, { q: search });
   view().innerHTML = `<div class="grid side">${list}<div>
     <div class="toolbar"><h1 style="margin:0">${esc(acc.name)}</h1><span class="pill">${esc(acc.type)}</span><span class="grow"></span>
       ${clearFiltersButton("regClear", !!search || filtering)}<input id="search" placeholder="Search payee, memo…" value="${esc(search)}" style="width:200px">
@@ -3099,8 +3195,9 @@ async function renderAccounts(id, sub) {
       <span style="flex:1;min-width:240px">This loan has no payment details yet (an account brought in from another program starts this way).
       Add its rate and payment to see its payment schedule, payoff date and what-if payments. Its register and balance stay as they are.</span>
       <button class="small primary" id="loanSetup">Set up loan details…</button></div>` : "")}
-    <div class="card flush"><div class="register reorder${regUnlocked ? " unlocked" : ""}"><table id="reg">
-      ${registerHead(filt, lockButton("regLock", regUnlocked))}
+    <div class="card flush"><div class="register reorder${regUnlocked ? " unlocked" : ""}${SEL ? " selecting" : ""}"><table id="reg">
+      ${registerHead(filt, SEL ? `<input type="checkbox" id="selAll" title="${esc(tr("Select all entries in view"))}" aria-label="${esc(tr("Select all entries in view"))}">`
+        : lockButton("regLock", regUnlocked))}
       ${registerRows(rows)}
     </table>${rows.length ? "" : `<div class="empty">${search || filtering ? "No transactions match." : "No transactions yet. Type one in below."}</div>`}</div>
     <div class="entry" id="entry"></div></div></div></div>`;
@@ -3135,11 +3232,13 @@ async function renderAccounts(id, sub) {
     });
   };
   qa("tr[data-id]").forEach(r => r.onclick = (e) => {
+    if (selectionClick(e, r, rows, acc)) return;   // (selection mode: a click picks it)
     if (regUnlocked || e.target.dataset.st || e.target.closest(".grip")) return;
     qa("tr.sel").forEach(x => x.classList.remove("sel")); r.classList.add("sel");
     entryForm(acc, rows.find(t => t.id == r.dataset.id), () => renderAccounts(id, { q: search }));
   });
   qa("[data-st]").forEach(c => c.onclick = async () => {
+    if (SEL) return;   // (selection mode: the row's click picks it instead)
     const t = rows.find(x => x.id == c.dataset.st);
     const next = await statusStep(t.status);
     if (next === null) return;
@@ -3148,6 +3247,7 @@ async function renderAccounts(id, sub) {
   });
   // A split payment: status applies to all its parts (it's one entry); clicking it shows the parts.
   qa("[data-gst]").forEach(c => c.onclick = async (e) => {
+    if (SEL) return;
     e.stopPropagation();
     const g = rows.filter(x => x.group_id == c.dataset.gst);
     const next = await statusStep(g[0].status);
@@ -3165,6 +3265,7 @@ async function renderAccounts(id, sub) {
   const openStub = gid => paystubDialog(acc, +gid, backTo(gid));
   qa("[data-stubtag]").forEach(t => t.onclick = e => { e.stopPropagation(); openStub(t.dataset.stubtag); });
   qa("tr[data-group]").forEach(r => r.onclick = e => {
+    if (!e.target.closest("[data-tog]") && selectionClick(e, r, rows, acc)) return;
     if (regUnlocked || e.target.closest("[data-tog],[data-gst],[data-move],[data-stubtag],.grip")) return;
     qa("tr.sel").forEach(x => x.classList.remove("sel")); r.classList.add("sel");
     const g = rows.filter(t => t.group_id == r.dataset.group);
@@ -3176,15 +3277,369 @@ async function renderAccounts(id, sub) {
   });
   // The register's lock shows only when two entries share a day (nothing else can be reordered).
   // (its column, headed by the lock, is there only when two entries share a day)
-  if (q("#reg")) q("#reg").classList.toggle("noreorder", !Object.values(regDayCount).some(n => n > 1));
+  if (q("#reg")) q("#reg").classList.toggle("noreorder", !SEL && !Object.values(regDayCount).some(n => n > 1));
   if (q("#loanSetup")) q("#loanSetup").onclick = async () => editLoan(acc, null, await GET(`/api/loans/${acc.id}/suggest`));
   if (loan) {
     q("#loanPay").onclick = () => payLoan(acc.id, loan.bill ? { ...loan.bill, date: loan.bill.next_date } : null);
     q("#loanSched").onclick = () => { const w = q("#schedWrap"); w.style.display = w.style.display === "none" ? "" : "none"; };
     q("#loanWhatIf").onclick = () => loanWhatIf(loan);
   }
-  if (canEdit() && !regUnlocked) entryForm(acc, null, () => renderAccounts(id, { q: search }));
+  // Long press, selection clicks and the right-click menus (only where entries can be changed).
+  if (canEdit() && !acc._shared) wireRegisterActions(acc, rows, sig, rerender, filt);
+  // The entry line: in selection mode, the mass-edit form (always blank: never one entry's values).
+  if (SEL) massEditForm(acc, rows, rerender);
+  else if (canEdit() && !regUnlocked) entryForm(acc, null, () => renderAccounts(id, { q: search }));
 }
+
+// ---------- acting on entries (Package D) ----------
+// Selection mode: a long press (or long click) on an entry starts it with that entry selected (the
+// anchor); checkboxes show in the far-left column; a click or tap then adds or removes an entry,
+// Shift-click adds everything from the anchor, a second long press on touch the same; the header's
+// checkbox selects every entry in view. The entry line at the bottom becomes the mass-edit form.
+// It ends with Clear Selection, Esc, going to another page, or a filter (or search) applied.
+let SEL = null;      // { acct, sig, keys: Set, anchor }
+let regSel = null;   // the selection drawn in the register being drawn
+let regSuppressClick = false;
+const selPicked = t => regSel && regSel.keys.has(selKey(t)) ? " picked" : "";
+const selBox = t => `<input type="checkbox" class="selbox" tabindex="-1" aria-label="${esc(tr("Select"))}" ${regSel.keys.has(selKey(t)) ? "checked" : ""}>`;
+window.addEventListener("hashchange", () => { SEL = null; closeRegMenu(); });
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || !SEL || REG_MENU || FPANEL) return;
+  const dlg = document.getElementById("dlg");
+  if (dlg && dlg.open) return;
+  e.preventDefault();
+  SEL = null;
+  if (location.hash.startsWith("#/accounts/")) render();
+});
+// The selected entries' ids (one per entry: the server takes a split payment whole).
+function selIds(rows) {
+  const out = [];
+  for (const k of (SEL ? SEL.keys : [])) {
+    const t = rows.find(r => selKey(r) === k);
+    if (t) out.push(t.id);
+  }
+  return out;
+}
+function selNet(rows) {
+  let n = 0;
+  for (const k of (SEL ? SEL.keys : [])) n += rows.filter(r => selKey(r) === k).reduce((s, r) => s + r.amount, 0);
+  return n;
+}
+// Selection shown without redrawing the register (the checkboxes, the rows, the count).
+function paintSelection(rows, acc) {
+  if (!SEL) return;
+  qa("#reg tr[data-key]").forEach(r => {
+    const on = SEL.keys.has(r.dataset.key);
+    r.classList.toggle("picked", on);
+    const b = q(".selbox", r); if (b) b.checked = on;
+  });
+  const all = qa("#reg tr[data-key]").map(r => r.dataset.key), n = all.filter(k => SEL.keys.has(k)).length;
+  const h = q("#selAll"); if (h) { h.checked = n > 0 && n === all.length; h.indeterminate = n > 0 && n < all.length; }
+  if (q("#mCount")) {
+    q("#mCount").textContent = `${SEL.keys.size} ${tr(SEL.keys.size === 1 ? "entry selected" : "entries selected")}`;
+    q("#mNet").innerHTML = SEL.keys.size ? `${tr("net")} ${signedAmount(selNet(rows), acc)}` : "";
+    q("#mApply").disabled = !SEL.keys.size;
+  }
+}
+// The entry line as the mass-edit form: what's filled in replaces that field in every selected
+// entry. Amount, Date and Payee stay disabled (one entry at a time), and there is no Delete.
+// Status: leave unchanged, Cleared or Reconciled (never Uncleared in bulk).
+function massEditForm(acc, rows, rerender) {
+  const el = q("#entry");
+  if (!el) return;
+  el.innerHTML = `<div class="massedit"><div class="mhead"><b id="mCount"></b> <span id="mNet" class="small"></span><span class="grow"></span>
+      <button type="button" class="small" id="mClear">Clear Selection</button></div>
+    <div class="mgrid">
+      <div><label>Date</label><input type="date" disabled title="Changed one entry at a time"></div>
+      <div><label>Pay to</label><input disabled placeholder="(each keeps its own)"></div>
+      <div><label>Category</label><select id="mCat">${catOptions("", { full: true, blank: "(leave unchanged)" })}</select></div>
+      <div><label>Amount</label><input class="num" disabled placeholder="(each keeps its own)"></div>
+      <div><label>Num</label><input id="mNum" placeholder="(leave unchanged)"></div>
+      <div class="mmemo"><label>Memo</label><input id="mMemo" placeholder="(leave unchanged)"></div>
+      <div><label>Status</label><select id="mStatus"><option value="">Leave unchanged</option><option value="C">Cleared</option><option value="R">Reconciled</option></select></div>
+    </div>
+    <div class="small muted" style="margin-top:6px">What you fill in replaces that field in every selected entry. Amount, date and payee are changed one entry at a time, and entries are deleted one at a time.</div>
+    <div class="entry-actions"><button type="button" class="primary" id="mApply">Apply to selected…</button></div></div>`;
+  q("#mClear").onclick = () => { SEL = null; rerender(); };
+  q("#mApply").onclick = () => {
+    const ch = {};
+    if (q("#mCat").value) ch.category_id = +q("#mCat").value;
+    if (q("#mNum").value.trim()) ch.number = q("#mNum").value.trim();
+    if (q("#mMemo").value.trim()) ch.memo = q("#mMemo").value.trim();
+    if (q("#mStatus").value) ch.status = q("#mStatus").value;
+    if (!Object.keys(ch).length) { toast(tr("Fill in what to change first"), true); return; }
+    bulkApply(acc, selIds(rows), ch, rerender);
+  };
+  paintSelection(rows, acc);
+}
+// Before a mass change: how many entries change, how many are skipped and why, and the net amount
+// of those that change. Applied as one action (one Undo).
+async function bulkApply(acc, ids, changes, rerender) {
+  if (!ids.length) return;
+  let plan;
+  try { plan = await api("POST", "/api/transactions/bulk", { ids, changes }); } catch (e) { toast(e.message, true); return; }
+  const skipped = Object.entries(plan.skipped || {});
+  const body = `<p><b>${plan.changed}</b> ${tr(plan.changed === 1 ? "entry will change" : "entries will change")}${plan.changed ? `, ${tr("net")} ${signedAmount(plan.total, acc)}` : ""}.</p>
+    ${skipped.length ? `<p>${tr("Skipped (they can't take this change):")}</p><ul>${skipped.map(([k, n]) =>
+      `<li>${n} · ${esc(tr((plan.reasons || {})[k] || k))}</li>`).join("")}</ul>` : ""}`;
+  if (!plan.changed) { await dialog("Nothing to change", body, [{ label: "OK", cls: "primary" }]); return; }
+  await dialog("Change selected entries", body, [{ label: "Cancel" }, { label: "Apply", cls: "primary", action: async () => {
+    await api("POST", "/api/transactions/bulk", { ids, changes, apply: true });
+    toast(`${tr("Changed")} ${plan.changed}`);
+    setTimeout(rerender, 0);
+  } }]);
+}
+// The register's actions: long press, clicks in selection mode, and the right-click menus.
+function wireRegisterActions(acc, rows, sig, rerender, filt) {
+  const keys = qa("#reg tr[data-key]").map(r => r.dataset.key);
+  const lines = k => rows.filter(r => selKey(r) === k);
+  const startSel = k => { SEL = { acct: acc.id, sig, keys: new Set([k]), anchor: k }; rerender(); };
+  let press = null, lastPointer = "mouse";
+  qa("#reg tr[data-key]").forEach(r => {
+    r.addEventListener("pointerdown", e => {
+      lastPointer = e.pointerType || "mouse";
+      if (e.button !== 0 || regUnlocked || e.target.closest("button, a, select, .grip, .grp-tog")) return;
+      clearTimeout(press && press.t);
+      press = { x: e.clientX, y: e.clientY, t: setTimeout(() => {
+        press = null;
+        regSuppressClick = true; setTimeout(() => { regSuppressClick = false; }, 700);
+        const k = r.dataset.key;
+        if (!SEL) startSel(k);
+        else { selRange(keys, SEL.anchor, k).forEach(x => SEL.keys.add(x)); paintSelection(rows, acc); }
+      }, 550) };
+    });
+    r.addEventListener("pointermove", e => {
+      if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) { clearTimeout(press.t); press = null; }
+    });
+    for (const ev of ["pointerup", "pointerleave", "pointercancel"]) r.addEventListener(ev, () => { if (press) { clearTimeout(press.t); press = null; } });
+    // The browser's own menu is replaced on register rows only (touch: no menu at all).
+    r.addEventListener("contextmenu", e => {
+      e.preventDefault();
+      if (lastPointer === "touch" || regUnlocked) return;
+      const k = r.dataset.key, g = lines(k), t = g[0];
+      if (!t) return;
+      const items = regMenu({ status: t.status, payee: t.payee, category: t.category_label, group: !!t.group_id,
+        transfer: g.some(x => x.transfer_id || x.xlink_id), xlink: !!t.xlink_id, other: t.transfer_account_id,
+        sched: g.some(x => x.sched_bill_id) }, { on: !!SEL, picked: !!(SEL && SEL.keys.has(k)), count: SEL ? SEL.keys.size : 0 });
+      if (!items) return;   // (selection mode, an unselected row: nothing happens)
+      const head = SEL && SEL.keys.size >= 2 && SEL.keys.has(k)
+        ? `${SEL.keys.size} ${tr("entries selected")}, ${tr("net")} ${signedAmount(selNet(rows), acc)}` : "";
+      openRegMenu(e.clientX, e.clientY, head, items.map(([id, off]) => ({ id, off, run: () => regMenuAction(id, acc, t, g, r, rows, rerender, filt, startSel, keys) })));
+    });
+  });
+  if (q("#selAll")) q("#selAll").onchange = e => {
+    if (!SEL) return;
+    if (e.target.checked) keys.forEach(k => SEL.keys.add(k)); else SEL.keys.clear();
+    paintSelection(rows, acc);
+  };
+}
+// A click on a row in selection mode: add or remove it (Shift: everything from the anchor).
+function selectionClick(e, row, rows, acc) {
+  if (regSuppressClick) { regSuppressClick = false; return true; }
+  if (!SEL) return false;
+  const k = row.dataset.key, keys = qa("#reg tr[data-key]").map(r => r.dataset.key);
+  if (e.shiftKey && SEL.anchor) selRange(keys, SEL.anchor, k).forEach(x => SEL.keys.add(x));
+  else if (SEL.keys.has(k)) SEL.keys.delete(k);
+  else SEL.keys.add(k);
+  if (!SEL.anchor) SEL.anchor = k;
+  paintSelection(rows, acc);
+  return true;
+}
+const REG_MENU_LABELS = { edit: "Edit", markC: "Mark Cleared", markR: "Mark Reconciled", markU: "Mark Uncleared",
+  filterPayee: "Filter to this Payee", filterCategory: "Filter to this Category", select: "Select", duplicate: "Duplicate",
+  recurring: "Make Recurring", move: "Move to Another Account", delete: "Delete", goOther: "Go to the other account",
+  openBill: "Open in Bills & Deposits", editSelected: "Edit Selected", selectAll: "Select All Filtered",
+  clearSelection: "Clear Selection" };
+let REG_MENU = null;
+function closeRegMenu() { if (REG_MENU) { REG_MENU.remove(); REG_MENU = null; } }
+document.addEventListener("mousedown", e => { if (REG_MENU && !REG_MENU.contains(e.target)) closeRegMenu(); }, true);
+document.addEventListener("keydown", e => { if (REG_MENU && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeRegMenu(); } }, true);
+window.addEventListener("scroll", closeRegMenu, true);
+function openRegMenu(x, y, head, items) {
+  closeRegMenu();
+  const m = document.createElement("div");
+  m.className = "regmenu"; m.setAttribute("role", "menu");
+  m.innerHTML = (head ? `<div class="rm-head">${head}</div>` : "") + items.map((it, i) =>
+    `<button type="button" role="menuitem" data-i="${i}"${it.off ? ` aria-disabled="true" class="off" title="${esc(tr("Cleared or reconciled: mark it Uncleared first"))}"` : ""}>${esc(tr(REG_MENU_LABELS[it.id]))}</button>`).join("");
+  document.body.appendChild(m);
+  REG_MENU = m;
+  const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+  m.style.left = Math.max(4, Math.min(x, vw - m.offsetWidth - 4)) + "px";
+  m.style.top = Math.max(4, Math.min(y, vh - m.offsetHeight - 4)) + "px";
+  qa("button[data-i]", m).forEach(b => b.onclick = () => {
+    const it = items[+b.dataset.i];
+    if (it.off) { toast(tr("Cleared or reconciled: mark it Uncleared first"), true); return; }
+    closeRegMenu(); it.run();
+  });
+  const first = q("button:not(.off)", m); if (first) first.focus();
+}
+async function regMenuAction(id, acc, t, g, row, rows, rerender, filt, startSel, keys) {
+  try {
+    if (id === "edit" || id === "editSelected") {
+      if (id === "editSelected") { const f = q("#mCat"); if (f) { f.scrollIntoView({ block: "center" }); f.focus(); } return; }
+      if (SEL) { SEL = null; await rerender(); }
+      const r = q(`#reg tr[data-key="${selKey(t)}"]`); if (r) r.click();
+    } else if (id === "markC" || id === "markR" || id === "markU") {
+      const to = { markC: "C", markR: "R", markU: "" }[id];
+      if (SEL && SEL.keys.size >= 2 && SEL.keys.has(selKey(t))) return bulkApply(acc, selIds(rows), { status: to }, rerender);
+      if (to === "" && UNCLEAR_Q[t.status] && !(await confirmBox(UNCLEAR_Q[t.status]))) return;
+      for (const x of g) if (x.status !== to) await setEntryStatus(x.id, x.status, to);
+      await rerender();
+    } else if (id === "filterPayee" || id === "filterCategory") {
+      closeFilterPanel();
+      if (id === "filterPayee") filt.payee = [t.payee]; else filt.category = [t.category_label];
+      SEL = null; await rerender();
+    } else if (id === "select") startSel(selKey(t));
+    else if (id === "selectAll") { keys.forEach(k => SEL.keys.add(k)); paintSelection(rows, acc); }
+    else if (id === "clearSelection") { SEL = null; await rerender(); }
+    else if (id === "duplicate") {
+      const r = await api("POST", `/api/transactions/${t.id}/duplicate`);
+      toast(tr("Copied, dated today")); await rerender();
+      const n = q(`#reg tr[data-id="${r.id}"]`); if (n) n.click();
+    } else if (id === "recurring") await makeRecurring(acc, t);
+    else if (id === "move") await moveEntryDialog(acc, t, g, rerender);
+    else if (id === "delete") {
+      if (!(await confirmBox(t.group_id ? "Delete this whole payment (all its parts)?" : "Delete this transaction?"))) return;
+      await api("DELETE", t.group_id ? "/api/transactions/group/" + t.group_id : "/api/transactions/" + t.id);
+      toast(tr("Deleted")); await rerender();
+    } else if (id === "goOther") location.hash = "#/accounts/" + t.transfer_account_id;
+    else if (id === "openBill") { S.openBill = (g.find(x => x.sched_bill_id) || t).sched_bill_id; location.hash = "#/bills"; }
+  } catch (e) { toast(e.message, true); }
+}
+// Make Recurring: the same card Bills & Deposits uses to schedule something, filled in from the
+// entry (who, how much, the account, the category, the memo; a transfer's two accounts; a split
+// payment's total under its biggest part's category). The entry is the latest occurrence: the next
+// date is a period after it, worked out again when How often changes. Nothing about it changes.
+async function makeRecurring(acc, t) {
+  if (t.xlink_id) return scheduleFromEntry(acc, t);
+  const p = await GET(`/api/transactions/${t.id}/recurring?frequency=Monthly`);
+  return editBill(null, p.kind, { ...p, estimate: p.amount, amount_mode: "fixed", _anchor_tx: t.id });
+}
+// Move to Another Account: for an entry put in the wrong account (a split payment or paycheck moves
+// whole). Not offered on transfers; refused on a cleared or reconciled entry; same currency only.
+async function moveEntryDialog(acc, t, g, rerender) {
+  const net = g.reduce((s, x) => s + x.amount, 0);
+  const opts = S.accounts.filter(a => a.id !== acc.id && !a.closed && (a.currency || "USD") === (acc.currency || "USD"));
+  if (!opts.length) { toast(tr("There's no other open account in this currency"), true); return; }
+  const say = dest => `<span translate="no">${esc(t.payee || "")}</span> (${signedAmount(net, acc)}): <b translate="no">${esc(acc.name)}</b> → <b translate="no">${esc(dest.name)}</b>`;
+  const p = dialog("Move to another account", `<div class="form"><div class="wide"><label>Move to</label><select name="dest">${opts.map(a =>
+      `<option value="${a.id}">${esc(a.name)}</option>`).join("")}</select></div></div>
+    <p id="moveSay">${say(opts[0])}</p>
+    <p class="small muted">The entry keeps everything else (an entry from a scheduled item stays entered). Undo puts it back.</p>`,
+    [{ label: "Cancel" }, { label: "Move", cls: "primary", action: async root => {
+      const dest = +formData(root).dest;
+      await api("POST", `/api/transactions/${t.id}/account`, { account_id: dest });
+      toast(tr("Moved")); setTimeout(rerender, 0);
+    } }]);
+  const sel = q("#dlgBody [name=dest]");
+  sel.onchange = () => { q("#moveSay").innerHTML = say(opts.find(a => a.id == sel.value)); };
+  return p;
+}
+
+// ---------- per-tab Undo (Package D) ----------
+// Each tab keeps its own last five actions for this browser session (a bulk change, an edit, a
+// deletion, a move, a Make Recurring save...), whichever tab they land on. Leaving a tab keeps its
+// stack; switching environments or signing out clears them all. Every undo is confirmed and named.
+// A step whose entries were changed since (or got locked) waits, unavailable, with the reason; it
+// comes back by itself when that's undone. Steps touching a deleted account are dropped.
+const undoKey = () => S.me ? "mt-undo-" + S.me.user.id : null;
+function undoLoad() {
+  let v = null;
+  try { v = JSON.parse(sessionStorage.getItem(undoKey()) || "null"); } catch (e) { v = null; }
+  return v && v.env === S.env && v.tabs ? v : { env: S.env, tabs: {} };
+}
+function undoSave(v) { const k = undoKey(); if (k) try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
+const curTab = () => (location.hash || "#/home").slice(2).split("/")[0] || "home";
+function undoRecord(op, method, url, body) {
+  if (!S.me || S.shareCtx) return;
+  const v = undoLoad(), tab = curTab();
+  v.tabs[tab] = undoPush(v.tabs[tab], { op, label: undoLabel(method, url, body) });
+  undoSave(v);
+  setTimeout(refreshUndo, 0);
+}
+function undoClearAll() {
+  try { for (let i = sessionStorage.length - 1; i >= 0; i--) { const k = sessionStorage.key(i); if (/^mt-(undo|nav)-/.test(k)) sessionStorage.removeItem(k); } } catch (e) { }
+}
+// Account deleted: every tab's steps are checked, and those touching it go.
+async function undoPurge() {
+  const v = undoLoad(), ops = Object.values(v.tabs).flat().map(s => s.op);
+  if (!ops.length) return;
+  const st = await api("POST", "/api/history/undo/check", { ops }).catch(() => null);
+  if (!st) return;
+  const v2 = undoLoad();
+  for (const t of Object.keys(v2.tabs)) v2.tabs[t] = v2.tabs[t].filter(s => (st[s.op] || {}).state !== "gone");
+  undoSave(v2);
+  refreshUndo();
+}
+let undoTicket = 0;
+async function refreshUndo() {
+  const slot = q("#undoSlot");
+  if (!slot) return;
+  if (!S.me || !S.env || S.shareCtx) { slot.innerHTML = ""; return; }
+  const v = undoLoad(); undoSave(v);
+  const tab = curTab(), stack = v.tabs[tab] || [];
+  if (!stack.length) { slot.innerHTML = ""; return; }
+  const ticket = ++undoTicket;
+  const states = await api("POST", "/api/history/undo/check", { ops: stack.map(s => s.op) }).catch(() => null);
+  if (!states || ticket !== undoTicket || curTab() !== tab) return;
+  const v2 = undoLoad();
+  const live = (v2.tabs[tab] || []).filter(s => (states[s.op] || {}).state !== "gone");
+  v2.tabs[tab] = live; undoSave(v2);
+  if (!live.length) { slot.innerHTML = ""; return; }
+  const top = live[live.length - 1], st = states[top.op] || {};
+  const line = s => `${tr(s.label)}${(states[s.op] || {}).state === "suspended" ? ` (${tr("unavailable")}: ${tr(states[s.op].reason)})` : ""}`;
+  const list = live.slice().reverse();
+  slot.innerHTML = `<button type="button" class="small undo${st.state === "ok" ? "" : " off"}" id="undoBtn" ${st.state === "ok" ? "" : 'aria-disabled="true"'}
+    title="${esc(list.map((s, i) => (i ? "· " : "↶ ") + line(s)).join("\n"))}"><span aria-hidden="true">↶</span> <span>Undo</span> <span>${esc(tr(top.label))}</span>${
+    st.state === "suspended" ? ` <span class="why">(${esc(tr(st.reason))})</span>` : ""}</button>`;
+  const b = q("#undoBtn");
+  // A long press lists the whole stack (touch has no hover).
+  let t = null, long = false;
+  b.onpointerdown = () => { long = false; t = setTimeout(() => { long = true; undoList(list, line); }, 600); };
+  b.onpointerup = b.onpointerleave = () => clearTimeout(t);
+  b.onclick = async () => {
+    if (long) { long = false; return; }
+    if (st.state !== "ok") { toast(`${tr("Not available now")}: ${tr(st.reason)}`, true); return; }
+    await dialog("Undo", `<p><span>Undo</span> <span>${esc(tr(top.label))}</span>?</p>`, [{ label: "Cancel" }, { label: "Undo", cls: "primary", action: async () => {
+      await api("POST", "/api/history/undo", { op: top.op });
+      const v3 = undoLoad(); v3.tabs[tab] = (v3.tabs[tab] || []).filter(s => s.op !== top.op); undoSave(v3);
+      toast(tr("Undone")); setTimeout(render, 0);
+    } }]);
+  };
+}
+function undoList(list, line) {
+  dialog("Undo on this page", `<ol class="undolist">${list.map(s => `<li>${esc(line(s))}</li>`).join("")}</ol>
+    <p class="small muted">Newest first. Each is undone in turn, newest first.</p>`, [{ label: "Close" }]);
+}
+
+// ---------- the navigation memory (Package D) ----------
+// Within one browser session (never saved anywhere else): each tab with subtabs remembers the last
+// one viewed, per person and environment. Tapping that tab from another one goes back there; a link
+// that names a place always goes to it. A remembered account that's gone (or not visible) is
+// forgotten, and the tab's first page shows.
+const navKey = () => S.me && S.env ? `mt-nav-${S.me.user.id}-${S.env}` : null;
+function navLoad() { try { return JSON.parse(sessionStorage.getItem(navKey()) || "{}") || {}; } catch (e) { return {}; } }
+function navRecord(tab, sub) {
+  const k = navKey();
+  if (!k || !NAV_TABS.includes(tab)) return;
+  try { sessionStorage.setItem(k, JSON.stringify(navRemember(navLoad(), tab, sub))); } catch (e) { }
+}
+function navValid(tab, sub) {
+  if (tab === "accounts") return /^\d+$/.test(sub) && S.accounts.some(a => String(a.id) === sub);
+  if (tab === "settings") return settingsTabs().some(([k]) => k === sub);
+  if (tab === "reports") return reportKinds().includes(sub);
+  return true;
+}
+document.addEventListener("click", e => {
+  const a = e.target.closest && e.target.closest("#tabs a[data-tab]");
+  if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+  const tab = a.dataset.tab;
+  if (tab === curTab()) return;   // (its own tab again: its first page)
+  const to = navTarget(navLoad(), tab, navValid);
+  if (!to) { navRecord(tab, ""); if (tab === "reports") reportState.kind = "spending"; return; }
+  e.preventDefault();
+  location.hash = to;
+}, true);
 
 // Category list for the register: transfers between your own accounts come first
 // ("Transfer to Savings" / "Transfer from Savings"), then the normal categories.
@@ -4015,6 +4470,12 @@ async function editBill(bill, kind, start) {
   const fq = q("#dlgBody [name=frequency]"), ld = q("#dlgBody [name=last_day]"), nd = q("#dlgBody [name=next_date]");
   const lastDayRow = () => { q("#dlgBody .lastday").style.display = MONTH_BASED.includes(fq.value) ? "" : "none"; };
   fq.addEventListener("change", lastDayRow); lastDayRow();
+  // Made from a register entry (Make Recurring): the entry is the latest occurrence, so the next
+  // date is a period after it, worked out again when How often changes.
+  if (b._anchor_tx) fq.addEventListener("change", async () => {
+    try { nd.value = (await GET(`/api/transactions/${b._anchor_tx}/recurring?frequency=${encodeURIComponent(fq.value)}`)).next_date; }
+    catch (e) { }
+  });
   ld.addEventListener("change", () => {
     if (!ld.checked || !nd.value) return;
     const [y, m] = nd.value.split("-").map(Number);
@@ -4717,10 +5178,14 @@ function fitReportTabs() {
   row.hidden = tight;
   sel.style.display = tight ? "block" : "none";
 }
+const REPORT_TABS = [["spending", "Where the money goes"], ["income", "Where the money comes from"], ["monthly", "Income vs. spending"], ["networth", "Net worth over time"], ["forecast", "Looking ahead"], ["tax", "Taxes"]];
+const reportKinds = () => REPORT_TABS.map(t => t[0]);
 async function renderReports() {
+  if (!reportKinds().includes(reportState.kind)) reportState.kind = "spending";
   const st = reportState;
+  navRecord("reports", st.kind);   // (the report last viewed, for this session)
   const allEnvs = reportScopeAll(), sc = scopeQS();
-  const tabs = [["spending", "Where the money goes"], ["income", "Where the money comes from"], ["monthly", "Income vs. spending"], ["networth", "Net worth over time"], ["forecast", "Looking ahead"], ["tax", "Taxes"]];
+  const tabs = REPORT_TABS;
   let body = "";
   if (st.kind === "tax") {
     view().innerHTML = `${reportsHead(tabs, st)}<div id="taxBody"></div>`;
@@ -6357,7 +6822,15 @@ async function render() {
     if (!S.env) { await renderPeople(true); return; }
     if (tab === "accounts" && String(parts[1] || "").startsWith("s")) await renderShared(+parts[1].slice(1));
     else if (tab === "accounts") await renderAccounts(parts[1] ? +parts[1] : null);
-    else if (tab === "bills") await renderBills(parts[1]);
+    else if (tab === "bills") {
+      await renderBills(parts[1]);
+      // "Open in Bills & Deposits" from a register entry: that scheduled item, opened.
+      if (S.openBill) {
+        const id = S.openBill; S.openBill = null;
+        const b = ((await GET("/api/bills").catch(() => ({ bills: [] }))).bills || []).find(x => x.id == id);
+        if (b) billOpen(b); else toast(tr("That scheduled item isn't here any more"), true);
+      }
+    }
     else if (tab === "budget") await renderBudget();
     else if (tab === "reports") { if (parts[1]) reportState.kind = parts[1]; await renderReports(); }
     else if (tab === "files") await renderFiles();
@@ -6365,6 +6838,9 @@ async function render() {
     else if (tab === "quick") await renderQuick();
     else await renderHome();
     document.body.classList.toggle("on-quick", tab === "quick");
+    // This session's memory of where each tab was left (reports: kept by renderReports).
+    if (tab !== "reports") navRecord(tab, tab === "accounts" && !/^\d+$/.test(parts[1] || "") ? "" : parts[1]);
+    refreshUndo();
     // Something in another of my environments (all-environments views): open it there.
     qa("[data-goenv]").forEach(a => a.onclick = async e => {
       e.preventDefault(); await goEnv(+a.dataset.goenv); location.hash = "#/accounts/" + a.dataset.goacct; render();

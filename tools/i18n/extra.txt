@@ -619,3 +619,82 @@
 @MoneyThistle can't see this network's router right now. Connect to your home network and try again.|MoneyThistle ne voit pas le routeur de ce réseau pour l'instant. Connectez-vous à votre réseau domestique et réessayez.|MoneyThistle no ve el router de esta red ahora mismo. Conéctate a la red de tu casa y vuelve a intentarlo.|O MoneyThistle não consegue ver o roteador desta rede agora. Conecte-se à rede de casa e tente de novo.
 @Use the network address shown at the bottom of the page. On Windows, allow Python through Windows Defender Firewall for|Utilisez l'adresse réseau affichée en bas de la page. Sous Windows, autorisez Python dans le pare-feu Windows Defender pour|Usa la dirección de red que aparece al pie de la página. En Windows, permite Python en el Firewall de Windows Defender para|Use o endereço de rede mostrado no rodapé. No Windows, permita o Python no Firewall do Windows Defender para
 @{} can't be attached: only photos and PDFs can, up to 20 MB each.|{} ne peut pas être joint : seuls les photos et les PDF le peuvent, jusqu'à 20 Mo chacun.|{} no se puede adjuntar: solo fotos y PDF, de hasta 20 MB cada uno.|{} não pode ser anexado: só fotos e PDFs, de até 20 MB cada.
+@Clear Selection|Effacer la sélection|Borrar la selección|Limpar a seleção
+@Edit Selected|Modifier la sélection|Editar lo seleccionado|Editar os selecionados
+@Select All Filtered|Tout sélectionner (filtré)|Seleccionar todo lo filtrado|Selecionar todos os filtrados
+@Mark Cleared|Marquer compensé|Marcar como compensado|Marcar como compensado
+@Mark Reconciled|Marquer rapproché|Marcar como conciliado|Marcar como conciliado
+@Mark Uncleared|Marquer non compensé|Marcar como no compensado|Marcar como não compensado
+@Filter to this Payee|Filtrer sur ce bénéficiaire|Filtrar por este beneficiario|Filtrar por este favorecido
+@Filter to this Category|Filtrer sur cette catégorie|Filtrar por esta categoría|Filtrar por esta categoria
+@Select|Sélectionner|Seleccionar|Selecionar
+@Duplicate|Dupliquer|Duplicar|Duplicar
+@Make Recurring|Rendre récurrent|Hacer recurrente|Tornar recorrente
+@Move to Another Account|Déplacer vers un autre compte|Mover a otra cuenta|Mover para outra conta
+@Go to the other account|Aller à l'autre compte|Ir a la otra cuenta|Ir para a outra conta
+@Open in Bills & Deposits|Ouvrir dans Factures et dépôts|Abrir en Facturas y depósitos|Abrir em Contas e depósitos
+@Cleared or reconciled: mark it Uncleared first|Compensée ou rapprochée : marquez-la d'abord non compensée|Compensado o conciliado: márcalo primero como no compensado|Compensado ou conciliado: marque-o primeiro como não compensado
+@entry selected|opération sélectionnée|movimiento seleccionado|lançamento selecionado
+@entries selected|opérations sélectionnées|movimientos seleccionados|lançamentos selecionados
+@Leave unchanged|Ne pas changer|Dejar igual|Deixar como está
+@(leave unchanged)|(ne pas changer)|(dejar igual)|(deixar como está)
+@(each keeps its own)|(chacune garde le sien)|(cada uno conserva el suyo)|(cada um mantém o seu)
+@Changed one entry at a time|Se change une opération à la fois|Se cambia un movimiento a la vez|Muda-se um lançamento por vez
+@What you fill in replaces that field in every selected entry. Amount, date and payee are changed one entry at a time, and entries are deleted one at a time.|Ce que vous remplissez remplace ce champ dans chaque opération sélectionnée. Le montant, la date et le bénéficiaire se changent une opération à la fois, et les opérations se suppriment une à la fois.|Lo que completes reemplaza ese campo en cada movimiento seleccionado. El monto, la fecha y el beneficiario se cambian un movimiento a la vez, y los movimientos se eliminan de a uno.|O que você preencher substitui esse campo em cada lançamento selecionado. Valor, data e favorecido mudam um lançamento por vez, e os lançamentos são excluídos um por vez.
+@Apply to selected…|Appliquer à la sélection…|Aplicar a lo seleccionado…|Aplicar aos selecionados…
+@Fill in what to change first|Remplissez d'abord ce qu'il faut changer|Completa primero lo que hay que cambiar|Preencha primeiro o que mudar
+@entry will change|opération changera|movimiento cambiará|lançamento vai mudar
+@entries will change|opérations changeront|movimientos cambiarán|lançamentos vão mudar
+@Skipped (they can't take this change):|Laissées de côté (elles ne peuvent pas recevoir ce changement) :|Omitidos (no pueden recibir este cambio):|Deixados de lado (não podem receber esta mudança):
+@Nothing to change|Rien à changer|Nada que cambiar|Nada para mudar
+@Change selected entries|Changer les opérations sélectionnées|Cambiar los movimientos seleccionados|Mudar os lançamentos selecionados
+@Changed|Changé|Cambiado|Alterado
+@cleared or reconciled (locked)|compensées ou rapprochées (verrouillées)|compensados o conciliados (bloqueados)|compensados ou conciliados (bloqueados)
+@transfers|transferts|transferencias|transferências
+@split payments|paiements répartis|pagos divididos|pagamentos divididos
+@paychecks|paies|pagos de nómina|salários
+@the other kind (money in or out)|l'autre sorte (argent qui entre ou qui sort)|del otro tipo (dinero que entra o que sale)|do outro tipo (dinheiro que entra ou que sai)
+@Select all entries in view|Sélectionner toutes les opérations affichées|Seleccionar todos los movimientos a la vista|Selecionar todos os lançamentos à vista
+@Copied, dated today|Copiée, datée d'aujourd'hui|Copiado, con fecha de hoy|Copiado, com data de hoje
+@Moved|Déplacée|Movido|Movido
+@There's no other open account in this currency|Il n'y a pas d'autre compte ouvert dans cette devise|No hay otra cuenta abierta en esta moneda|Não há outra conta aberta nesta moeda
+@Move to another account|Déplacer vers un autre compte|Mover a otra cuenta|Mover para outra conta
+@The entry keeps everything else (an entry from a scheduled item stays entered). Undo puts it back.|L'opération garde tout le reste (une opération venue d'un élément planifié reste inscrite). Annuler la remet en place.|El movimiento conserva todo lo demás (uno que vino de un elemento programado sigue registrado). Deshacer lo devuelve.|O lançamento mantém todo o resto (um que veio de um item agendado continua lançado). Desfazer o devolve.
+@Delete this whole payment (all its parts)?|Supprimer tout ce paiement (toutes ses parties)?|¿Eliminar todo este pago (todas sus partes)?|Excluir este pagamento inteiro (todas as partes)?
+@deletion of register entry|la suppression de l'opération|la eliminación del movimiento|a exclusão do lançamento
+@edit of register entry|la modification de l'opération|la edición del movimiento|a edição do lançamento
+@new register entry|la nouvelle opération|el movimiento nuevo|o lançamento novo
+@edit of {} entries|la modification de {} opérations|la edición de {} movimientos|a edição de {} lançamentos
+@Mark Cleared on {} entries|Marquer compensé sur {} opérations|Marcar como compensado en {} movimientos|Marcar como compensado em {} lançamentos
+@Mark Reconciled on {} entries|Marquer rapproché sur {} opérations|Marcar como conciliado en {} movimientos|Marcar como conciliado em {} lançamentos
+@move to another account|le déplacement vers un autre compte|el cambio a otra cuenta|a mudança para outra conta
+@duplicate of register entry|la copie de l'opération|la copia del movimiento|a cópia do lançamento
+@deletion of split payment|la suppression du paiement réparti|la eliminación del pago dividido|a exclusão do pagamento dividido
+@change of split payment|la modification du paiement réparti|el cambio del pago dividido|a mudança do pagamento dividido
+@new scheduled item|le nouvel élément planifié|el elemento programado nuevo|o item agendado novo
+@change of scheduled item|la modification de l'élément planifié|el cambio del elemento programado|a mudança do item agendado
+@deletion of scheduled item|la suppression de l'élément planifié|la eliminación del elemento programado|a exclusão do item agendado
+@entering a scheduled item|l'inscription d'un élément planifié|el registro de un elemento programado|o lançamento de um item agendado
+@skipping a scheduled item|le saut d'un élément planifié|la omisión de un elemento programado|o pulo de um item agendado
+@paystub|le talon de paie|el recibo de nómina|o holerite
+@last change|le dernier changement|el último cambio|a última mudança
+@unavailable|indisponible|no disponible|indisponível
+@Not available now|Pas disponible pour l'instant|No disponible ahora|Indisponível agora
+@Undone|Annulé|Deshecho|Desfeito
+@Undo on this page|Annuler sur cette page|Deshacer en esta página|Desfazer nesta página
+@Newest first. Each is undone in turn, newest first.|Le plus récent d'abord. Chacun s'annule à son tour, le plus récent d'abord.|Lo más reciente primero. Cada uno se deshace a su turno, lo más reciente primero.|O mais recente primeiro. Cada um é desfeito na sua vez, o mais recente primeiro.
+@changed in a register|changé dans un registre|cambiado en un registro|alterado em um extrato
+@changed in Bills & Deposits|changé dans Factures et dépôts|cambiado en Facturas y depósitos|alterado em Contas e depósitos
+@entry is locked|l'opération est verrouillée|el movimiento está bloqueado|o lançamento está bloqueado
+@deleted since|supprimé depuis|eliminado desde entonces|excluído desde então
+@That scheduled item isn't here any more|Cet élément planifié n'est plus là|Ese elemento programado ya no está|Esse item agendado não está mais aqui
+@Entries are marked Uncleared one at a time, never in bulk|Les opérations se marquent non compensées une à la fois, jamais en bloc|Los movimientos se marcan como no compensados de a uno, nunca en bloque|Os lançamentos são marcados como não compensados um por vez, nunca em lote
+@Entries are deleted one at a time, never in bulk|Les opérations se suppriment une à la fois, jamais en bloc|Los movimientos se eliminan de a uno, nunca en bloque|Os lançamentos são excluídos um por vez, nunca em lote
+@A transfer isn't moved this way: edit it instead (both sides change together)|Un transfert ne se déplace pas ainsi : modifiez-le plutôt (les deux côtés changent ensemble)|Una transferencia no se mueve así: edítala (los dos lados cambian juntos)|Uma transferência não se move assim: edite-a (os dois lados mudam juntos)
+@That account is closed|Ce compte est fermé|Esa cuenta está cerrada|Essa conta está fechada
+@It's already in that account|Elle est déjà dans ce compte|Ya está en esa cuenta|Já está nessa conta
+@Choose the account to move it to|Choisissez le compte où la déplacer|Elige la cuenta a la que moverlo|Escolha a conta para onde movê-lo
+@A split payment or paystub is copied from its own form|Un paiement réparti ou un talon de paie se copie depuis son propre formulaire|Un pago dividido o recibo de nómina se copia desde su propio formulario|Um pagamento dividido ou holerite se copia pelo próprio formulário
+@Choose something to change|Choisissez quelque chose à changer|Elige algo que cambiar|Escolha algo para mudar
+@Select entries first|Sélectionnez d'abord des opérations|Selecciona movimientos primero|Selecione lançamentos primeiro
+@Amount, date, payee and account aren't changed in bulk|Le montant, la date, le bénéficiaire et le compte ne se changent pas en bloc|El monto, la fecha, el beneficiario y la cuenta no se cambian en bloque|Valor, data, favorecido e conta não mudam em lote

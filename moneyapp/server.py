@@ -202,6 +202,9 @@ class App:
         r("GET", r"/api/history/(transaction|bill)/(\d+)", lambda q, b, kind, i: history.for_object(
             self.system, self.uid, self.env_id, kind, int(i)))
         r("POST", r"/api/history/undo", lambda q, b: history.undo(self.system, self.uid, str(b.get("op") or "")), "user")
+        # Each tab's Undo (the screen keeps its last actions): can each still be undone, and why not.
+        r("POST", r"/api/history/undo/check", lambda q, b: {str(o): history.state(self.system, self.uid, str(o))
+                                                            for o in (b.get("ops") or [])[:50]}, "user")
         # Moving accounts to another environment (owner of both).
         r("POST", r"/api/accounts/move/plan", lambda q, b: moveacct.plan(self.system, self.uid, self.env_id, b.get("to"),
                                                                         b.get("accounts")))
@@ -215,6 +218,14 @@ class App:
         r("PUT", r"/api/transactions/(\d+)", lambda q, b, i: {"id": self.save_tx(b, int(i))}, share="write")
         r("DELETE", r"/api/transactions/(\d+)", self.delete_tx, share="write")
         r("POST", r"/api/transactions/(\d+)/status", self.set_status, share="write")
+        # Acting on entries faster (Package D): mass edit, move to another account, duplicate,
+        # and what Make Recurring's card starts with.
+        r("POST", r"/api/transactions/bulk", lambda q, b: self.store.bulk_edit(
+            [int(x) for x in (b.get("ids") or [])][:5000], b.get("changes") or {}, bool(b.get("apply"))))
+        r("POST", r"/api/transactions/(\d+)/account", lambda q, b, i: self.store.move_entry(int(i), b.get("account_id")))
+        r("POST", r"/api/transactions/(\d+)/duplicate", lambda q, b, i: {"id": self.store.duplicate_entry(int(i))})
+        r("GET", r"/api/transactions/(\d+)/recurring", lambda q, b, i: self.store.recurring_prefill(
+            int(i), q.get("frequency") or "Monthly"))
         r("POST", r"/api/transactions/(\d+)/move", self.move_tx, share="write")
         # Receipts and other files kept with an entry.
         r("GET", r"/api/transactions/(\d+)/attachments", self.list_attachments, share="read")
@@ -2069,13 +2080,18 @@ def make_handler(app):
                         # Changes made while serving this request are this person's, as one action.
                         history.set_actor(ctx.user["id"] if getattr(ctx, "user", None) else None)
                         ctx.req_envs = q.get("envs")   # which environments a combined view covers
+                        op = None
                         try:
                             res = fn(q, body, *mt.groups())
+                            if method != "GET":
+                                # (an action that can be undone: its id, for the tab's Undo)
+                                op = history.current_undoable(app.system)
                         finally:
                             history.clear_actor()
                         if isinstance(res, Raw):
                             return self._send(200, res.data, res.ctype, res.headers)
-                        return self._json(200, {"ok": True} if res is None else res)
+                        return self._send(200, json.dumps({"ok": True} if res is None else res, default=str),
+                                          extra={"X-MoneyThistle-Op": op} if op else None)
                 return self._json(404, {"error": "Not found"})
             except ApiError as e:
                 return self._json(e.status, {"error": str(e), **({"field": e.field} if e.field else {})})

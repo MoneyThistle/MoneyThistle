@@ -286,6 +286,32 @@ tr.sel td { background: var(--sel); }
 #reg tr[class*="acc-"] > td:last-child { box-shadow: inset -4px 0 0 var(--acc); }
 /* The one Amount column: the sign bold in the direction hue, the digits plain. */
 #reg td.amt { white-space: nowrap; }
+/* Selection mode (Package D): checkboxes in the far-left column; a selected entry is shown in the
+   selection color, which replaces its banding but never its bars. */
+#reg tr.picked > td { background: var(--sel); }
+#reg .selbox, #reg #selAll { margin: 0; width: 16px; height: 16px; cursor: pointer; vertical-align: middle; }
+.register.selecting tr[data-key] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.massedit { border: 1px solid var(--accent); border-radius: 8px; padding: 10px 12px; background: var(--card); }
+.massedit .mhead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.massedit .mhead .grow { flex: 1; }
+.massedit .mgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 10px; }
+.massedit .mgrid > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.massedit .mgrid label { font-size: 12px; color: var(--muted); }
+.massedit .mgrid .mmemo { grid-column: span 2; }
+.massedit input:disabled { opacity: .55; background: var(--surface2); }
+@media (max-width: 760px) { .massedit .mgrid { grid-template-columns: 1fr 1fr; } }
+/* The right-click menus on register rows. */
+.regmenu { position: fixed; z-index: 70; min-width: 220px; background: var(--card); color: var(--text); border: 1px solid var(--line);
+  border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.2); padding: 4px; display: flex; flex-direction: column; }
+.regmenu .rm-head { font-size: 12px; color: var(--muted); padding: 6px 10px 4px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.regmenu button { border: 0; background: none; text-align: left; padding: 6px 10px; border-radius: 5px; color: var(--text); }
+.regmenu button:hover, .regmenu button:focus-visible { background: var(--hover); }
+.regmenu button.off { opacity: .45; cursor: not-allowed; }
+/* Undo (per tab), in the top bar. */
+#envbar .undo { white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+#envbar .undo.off { opacity: .6; cursor: not-allowed; }
+#envbar .undo .why { font-size: 11px; }
+.undolist { padding-left: 20px; margin: 4px 0; }
 #reg .sgn { font-weight: 700; margin-right: 1px; }
 #reg .sgn.in { color: var(--in-line); }
 #reg .sgn.out { color: var(--out-line); }

@@ -61,6 +61,29 @@ I18N.helpText({
           fica um pouco sombreado, para acompanhar a linha de ponta a ponta.</li>
         <li><b>Com data depois de hoje:</b> os lançamentos de dias que ainda vão chegar têm barras amarelas dos dois lados
           e um fundo sombreado, para separar bem o passado do futuro.</li>
+        <li><b>Vários lançamentos de uma vez:</b> mantenha pressionado um lançamento (ou o botão do mouse sobre ele) para
+          começar a selecionar: aparecem caixas à esquerda. Clique ou toque em lançamentos para incluí-los ou tirá-los,
+          Shift+clique para pegar tudo desde o primeiro (no celular, mantenha pressionado um segundo lançamento), ou marque a
+          caixa do topo para todos. A linha de baixo muda todos eles: Categoria, Nº, Observação e Situação (Compensado ou
+          Conciliado). Valor, data e favorecido mudam um lançamento por vez, e nada é excluído em lote. Antes de aplicar,
+          ela diz quantos mudam, quais ficam de fora e por quê (compensados ou conciliados estão bloqueados; transferências,
+          pagamentos divididos e salários mantêm a categoria; uma categoria vai só para lançamentos do seu tipo), e o total.
+          <b>Limpar a seleção</b>, Esc, outra página ou um filtro a encerram.</li>
+        <li><b>Clique direito num lançamento</b> (no computador) para um menu: Editar, Marcar como compensado, conciliado
+          ou não compensado, Filtrar por este favorecido ou categoria, Selecionar, Duplicar (uma cópia com data de hoje),
+          Tornar recorrente (o cartão de Contas e depósitos, preenchido a partir do lançamento, a próxima data um período
+          depois), Mover para outra conta (não para transferências, nem para um lançamento compensado ou conciliado; um que
+          veio de um item agendado continua lançado) e Excluir. Uma transferência também oferece Ir para a outra conta; um
+          lançamento de um item agendado, Abrir em Contas e depósitos. Com vários selecionados, o clique direito num deles
+          mostra o que vale para todos. Tudo o que o menu faz também se faz sem ele.</li>
+        <li><b>Desfazer:</b> o botão no topo desfaz a última ação desta página (até cinco, a mais recente primeiro),
+          depois de perguntar: uma edição, uma exclusão, uma mudança de conta, uma mudança em vários lançamentos, um item
+          agendado criado. Deixe o ponteiro sobre ele para ver os outros. Se algo que ele desfaria mudou desde então, ou agora
+          está compensado ou conciliado, ele espera e diz por quê. Desfazer dura até sair ou trocar de ambiente; para coisas
+          mais antigas, existem os backups.</li>
+        <li><b>Ao voltar:</b> enquanto o navegador ficar aberto, Contas, Relatórios, Contas e depósitos e Configurações
+          abrem onde você os deixou (a última conta, relatório ou seção). Uma nova sessão do navegador começa da primeira
+          página de cada um.</li>
         <li><b>Ordem:</b> "Mais recentes primeiro" inverte a ordem. Lançamentos do mesmo dia podem mudar de ordem: abra o 🔒 no topo da coluna das alças (à esquerda de C) e arraste um lançamento pela alça (no celular, ▲ ▼).</li>
         <li><b>Filtros:</b> o pequeno funil no cabeçalho de uma coluna abre um painel pequeno logo abaixo. Favorecido, Categoria
           e Observação mostram seus valores dos últimos 90 dias: marque os que quer ver (qualquer um deles). Digitar em

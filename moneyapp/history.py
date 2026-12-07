@@ -13,6 +13,7 @@ Kept in the system file (so backups hold it) for a year.
 import datetime as dt
 import json
 import threading
+import traceback
 import uuid
 
 from .store import ApiError
@@ -162,10 +163,88 @@ def for_object(system, uid, env_id, kind, object_id):
     return [o for o in res["ops"] if o["op"] in ops][::-1]
 
 
+def current_undoable(system):
+    """The action being served, when it changed something and all of it can be undone (entries
+    and scheduled items): its id, handed to the screen so its tab can offer Undo."""
+    op = getattr(_actor, "op", None)
+    if not op:
+        return None
+    rows = system.q("SELECT kind, action FROM changes WHERE op=?", (op,))
+    if rows and all(r["kind"] in UNDOABLE and r["action"] != "undo" for r in rows):
+        return op
+    return None
+
+
+# Bookkeeping that doesn't count as a change (and isn't put back).
+SKIP_COLS = ("id", "seq", "created")
+
+
+def _diff(c, table):
+    """The fields one recorded change changed (before and after differ). An undo puts back
+    only these, and only these must still be as the change left them (field level)."""
+    b, a = c["before"] or {}, c["after"] or {}
+    keys = set(b) | set(a)
+    return [k for k in sorted(keys) if k not in SKIP_COLS and not k.startswith("_") and b.get(k) != a.get(k)]
+
+
+def state(system, uid, op):
+    """Whether one action can be undone now: {"state": "ok" | "suspended" | "gone", "reason"}.
+    Suspended: something it touched was changed since (named: where, and by whom when that was
+    someone else), or an entry it would change is cleared or reconciled (the entry lock), until
+    that's put right; it becomes available again by itself. Gone: undone already, not undoable,
+    not this person's to undo, or it involves an account deleted since (purged)."""
+    rows = [_row(c) for c in system.q("SELECT * FROM changes WHERE op=? ORDER BY id", (op,))]
+    if not rows:
+        return {"state": "gone", "reason": "nothing to undo"}
+    if any(c["undone_by"] for c in rows):
+        return {"state": "gone", "reason": "already undone"}
+    roles = {e["id"]: e["role"] for e in system.my_envs(uid)}
+    for c in rows:
+        if c["kind"] not in UNDOABLE or c["action"] == "undo" or roles.get(c["env_id"]) not in ("owner", "editor"):
+            return {"state": "gone", "reason": "can't be undone"}
+    last = {}
+    for c in rows:
+        last[(c["env_id"], c["kind"], c["object_id"])] = c
+    people = None
+    for c in last.values():
+        try:
+            st = system.store(c["env_id"])
+        except ApiError:
+            return {"state": "gone", "reason": "environment gone"}
+        table = UNDOABLE[c["kind"]]
+        # An account deleted since: everything of it is gone, and so is this step.
+        accts = {r["id"] for r in st.q("SELECT id FROM accounts")}
+        for side in (c["before"], c["after"]):
+            for k in ("account_id", "to_account_id"):
+                if side and side.get(k) and side[k] not in accts:
+                    return {"state": "gone", "reason": "account deleted"}
+        cur = st.q1(f"SELECT * FROM {table} WHERE id=?", (c["object_id"],))
+        if c["action"] in ("add", "change"):
+            fields = COMPARE[table] if c["action"] == "add" else _diff(c, table)
+            if not cur or any(cur.get(k) != (c["after"] or {}).get(k) for k in fields):
+                later = system.q1("SELECT kind, user_id FROM changes WHERE env_id=? AND kind=? AND object_id=? AND id>? "
+                                  "ORDER BY id DESC LIMIT 1", (c["env_id"], c["kind"], c["object_id"], c["id"]))
+                where = "in Bills & Deposits" if c["kind"] == "bill" else "in a register"
+                who = ""
+                if later and later["user_id"] and later["user_id"] != uid:
+                    if people is None:
+                        people = {u["id"]: u["display_name"] or u["username"] for u in system.users()}
+                    who = f" by {people.get(later['user_id'], 'someone else')}"
+                return {"state": "suspended", "reason": ("deleted since" if not cur else f"changed{who} {where}")}
+            # The entry lock binds undo too: a cleared or reconciled entry isn't changed or removed,
+            # except stepping its status back (C and R move freely; back to Uncleared is the very
+            # thing this step undid, and its named confirmation is the confirmation asked for).
+            if table == "transactions" and cur.get("status") in ("C", "R"):
+                if c["action"] == "add" or set(_diff(c, table)) - {"status"}:
+                    return {"state": "suspended", "reason": "entry is locked"}
+    return {"state": "ok", "reason": ""}
+
+
 def undo(system, uid, op):
     """Put back what one action changed: added entries go, changed ones return to how they
-    were, deleted ones come back (with their ids, so transfers pair up again). Refused if
-    anything was changed again since, so nothing later is lost."""
+    were (only the fields it changed), deleted ones come back (with their ids, so transfers pair
+    up again). Refused unless everything it touched is as it left it, so nothing later is lost,
+    and refused on a cleared or reconciled entry (the entry lock)."""
     rows = [_row(c) for c in system.q("SELECT * FROM changes WHERE op=? ORDER BY id", (op,))]
     if not rows:
         raise ApiError("Nothing to undo", 404)
@@ -176,19 +255,13 @@ def undo(system, uid, op):
             raise ApiError("Only changes to entries and scheduled items can be undone here; "
                            "for anything else, restore a backup")
         system.require(uid, c["env_id"], "editor")
-    # Check everything first (each thing's last state in this action against how it is
-    # now): undo all of it or none.
-    last = {}
-    for c in rows:
-        last[(c["env_id"], c["kind"], c["object_id"])] = c
-    for c in last.values():
-        st = system.store(c["env_id"])
-        table = UNDOABLE[c["kind"]]
-        cur = st.q1(f"SELECT * FROM {table} WHERE id=?", (c["object_id"],))
-        if c["action"] in ("add", "change"):
-            if not cur or any(cur.get(k) != (c["after"] or {}).get(k) for k in COMPARE[table]):
-                raise ApiError("It was changed again afterwards. Undo the later change first.")
-        # A deleted one whose number has since gone to a new entry comes back under a new number.
+    # Check everything first: undo all of it or none.
+    s = state(system, uid, op)
+    if s["state"] != "ok":
+        if s["reason"] == "entry is locked":
+            raise ApiError("An entry this would change is cleared or reconciled. Mark it Uncleared first.")
+        raise ApiError(f"It was {s['reason']}. Undo the later change first."
+                       if s["reason"].startswith(("changed", "deleted")) else f"It can't be undone: {s['reason']}.")
     new_op = uuid.uuid4().hex[:16]
     stores, idmap, restored = set(), {}, []
     for c in reversed(rows):
@@ -199,6 +272,12 @@ def undo(system, uid, op):
         with st.lock:
             if c["action"] == "add":
                 st.db.execute(f"DELETE FROM {table} WHERE id=?", (c["object_id"],))
+            elif c["action"] == "change" and st.q1(f"SELECT 1 FROM {table} WHERE id=?", (c["object_id"],)):
+                # Only what this change changed goes back; anything else changed since stays.
+                fields = [k for k in _diff(c, table) if k in cols]
+                if fields:
+                    st.db.execute(f"UPDATE {table} SET {','.join(k + '=?' for k in fields)} WHERE id=?",
+                                  [(c["before"] or {}).get(k) for k in fields] + [c["object_id"]])
             else:
                 row = {k: v for k, v in (c["before"] or {}).items() if k in cols}
                 row["id"] = c["object_id"]   # (its number, if it came back under a new one since)
@@ -246,6 +325,13 @@ def undo(system, uid, op):
     for e in stores:
         st = system.store(e)
         with st.lock:
+            # What scheduled items remember as entered follows the entries put back.
+            tids = [c["object_id"] for c in rows if c["env_id"] == e and c["kind"] == "transaction"]
+            tids += [idmap.get((e, "transactions", t)) for t in tids]
+            try:
+                st._sync_history([t for t in tids if t])
+            except Exception:
+                traceback.print_exc()
             st.db.commit()
             st.changed()
     with system.lock:

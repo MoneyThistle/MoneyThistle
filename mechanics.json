@@ -60,6 +60,10 @@
     {"name": "register row bars", "group": "register", "value": "both edges: money in or money out hue (as Bills & Deposits); yellow when dated after today", "source": "person's design (Package C)"},
     {"name": "register banding", "group": "register", "value": "every other entry (a split's lines share one shade)", "source": "person's design (Package C)"},
     {"name": "filter panel Enter", "group": "register", "value": "applies and closes the panel", "source": "person's design (Package C)"},
+    {"name": "undo depth per tab", "group": "register", "value": 5, "source": "person's design (Package D)"},
+    {"name": "mass edit fields", "group": "register", "value": "category, num, memo, status (Cleared or Reconciled only)", "source": "person's design (Package D)"},
+    {"name": "long press to select (ms)", "group": "register", "value": 550, "source": "wireRegisterActions"},
+    {"name": "navigation memory", "group": "navigation", "value": "last account, report, bills view and settings section; browser session only", "source": "person's design (Package D)"},
     {"name": "network check interval seconds", "group": "network", "value": 5, "source": "netlock.NetLock.INTERVAL"}
   ]
 }

@@ -63,6 +63,31 @@ I18N.helpText({
           et qui sort. Une écriture sur deux est un peu teintée, pour suivre une ligne d'un bout à l'autre.</li>
         <li><b>Datées après aujourd'hui :</b> les écritures des jours à venir ont des barres jaunes des deux côtés et un fond
           teinté, pour bien séparer le passé de l'avenir.</li>
+        <li><b>Plusieurs écritures à la fois :</b> appuyez longuement sur une écriture (ou gardez le bouton de la souris
+          enfoncé) pour commencer à sélectionner : des cases apparaissent à gauche. Cliquez ou touchez des écritures pour les
+          ajouter ou les retirer, Maj+clic pour prendre tout depuis la première (sur un téléphone, appui long sur une deuxième
+          écriture), ou cochez la case du haut pour tout. La ligne du bas les change alors toutes : Catégorie, N°, Mémo et
+          État (Compensé ou Rapproché). Le montant, la date et le bénéficiaire se changent une écriture à la fois, et rien ne
+          se supprime en bloc. Avant d'appliquer, elle dit combien changent, lesquelles sont laissées de côté et pourquoi
+          (compensées ou rapprochées : verrouillées; transferts, paiements répartis et paies gardent leur catégorie; une
+          catégorie ne va qu'aux écritures de sa sorte), et leur total. <b>Effacer la sélection</b>, Échap, une autre page
+          ou un filtre y met fin.</li>
+        <li><b>Clic droit sur une écriture</b> (sur un ordinateur) pour un menu : Modifier, Marquer compensé, rapproché ou
+          non compensé, Filtrer sur ce bénéficiaire ou cette catégorie, Sélectionner, Dupliquer (une copie datée
+          d'aujourd'hui), Rendre récurrent (la fiche de Factures et dépôts, remplie depuis l'écriture, sa prochaine date une
+          période plus tard), Déplacer vers un autre compte (pas pour un transfert, ni pour une écriture compensée ou
+          rapprochée; une écriture venue d'un élément planifié reste inscrite) et Supprimer. Un transfert propose aussi Aller
+          à l'autre compte; une écriture d'un élément planifié, Ouvrir dans Factures et dépôts. Avec plusieurs écritures
+          sélectionnées, un clic droit sur l'une d'elles montre ce qui s'applique à toutes. Tout ce que fait le menu se fait
+          aussi sans lui.</li>
+        <li><b>Annuler :</b> le bouton du haut annule la dernière action de cette page (jusqu'à cinq, la plus récente
+          d'abord), après confirmation : une modification, une suppression, un déplacement, un changement de plusieurs
+          écritures, un élément planifié créé. Gardez le pointeur dessus pour voir les autres. Si ce qu'elle annulerait a
+          changé depuis, ou est maintenant compensé ou rapproché, elle attend et dit pourquoi. Annuler dure jusqu'à la
+          déconnexion ou un changement d'environnement; pour plus ancien, il y a les sauvegardes.</li>
+        <li><b>Au retour :</b> tant que le navigateur reste ouvert, Comptes, Rapports, Factures et dépôts et Paramètres
+          s'ouvrent là où vous les avez laissés (le dernier compte, rapport ou section). Une nouvelle session du navigateur
+          repart de la première page de chacun.</li>
         <li><b>Ordre :</b> « Plus récentes d'abord » inverse l'ordre. Les écritures d'une même journée peuvent changer d'ordre : ouvrez le 🔒 en tête de la colonne des poignées (à gauche de C), puis faites glisser une écriture par sa poignée (sur un téléphone, ▲ ▼).</li>
         <li><b>Filtres :</b> le petit entonnoir dans l'en-tête d'une colonne ouvre un petit panneau juste dessous. Bénéficiaire,
           Catégorie et Mémo listent leurs valeurs des 90 derniers jours : cochez celles à montrer (n'importe laquelle). Taper dans

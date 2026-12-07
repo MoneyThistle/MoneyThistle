@@ -63,6 +63,27 @@ const HELP = {
           is shaded a little, to follow a line across.</li>
         <li><b>Dated after today:</b> entries for days still to come have yellow bars on both edges and a soft
           shade, so the past and the future are easy to tell apart.</li>
+        <li><b>Several entries at once:</b> press and hold an entry (or hold the mouse button on it) to start
+          selecting: checkboxes appear on the left. Click or tap entries to add or remove them, Shift-click to take
+          everything from the first one (on a phone, press and hold a second entry), or tick the box at the top for all.
+          The line at the bottom then changes all of them: Category, Num, Memo, and Status (Cleared or Reconciled).
+          Amount, date and payee are changed one entry at a time, and nothing is deleted in bulk. Before applying it
+          says how many change, which are left out and why (cleared or reconciled ones are locked; transfers, split
+          payments and paychecks keep their categories; a category goes only to entries of its kind), and their total.
+          <b>Clear Selection</b>, Esc, another page or a filter ends it.</li>
+        <li><b>Right-click an entry</b> (on a computer) for a menu: Edit, Mark Cleared, Reconciled or Uncleared, Filter
+          to this Payee or Category, Select, Duplicate (a copy dated today), Make Recurring (the Bills &amp; Deposits card,
+          filled in from the entry, its next date one period later), Move to Another Account (not for transfers, nor for a
+          cleared or reconciled entry; one from a scheduled item stays entered) and Delete. A transfer also offers Go to
+          the other account; an entry from a scheduled item, Open in Bills &amp; Deposits. With several selected,
+          right-click one of them for what applies to all. Everything in the menu can also be done without it.</li>
+        <li><b>Undo:</b> the button at the top undoes this page's last action (up to five, newest first), after
+          asking: an edit, a deletion, a move, a change to several entries, a scheduled item made. Hold the pointer on
+          it to see the rest. If something it would undo was changed since, or is now cleared or reconciled, it waits
+          and says why. Undo lasts until you sign out or switch environments; for anything older, there are backups.</li>
+        <li><b>Coming back:</b> while the browser stays open, Accounts, Reports, Bills &amp; Deposits and Settings
+          open where you left them (the last account, report or section). A new browser session starts from the
+          first page of each.</li>
         <li><b>Order:</b> "Newest first" switches the order. Entries on the same day can be put in another order: open the 🔒 at the head of the handles' column (left of C), then drag an entry by its handle (on a phone, ▲ ▼).</li>
         <li><b>Filters:</b> the small funnel in a column's heading opens a little panel under it. Payee, Category and
           Memo list their values from the last 90 days: tick the ones to show (any of them). Typing in <b>Find</b> searches

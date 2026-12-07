@@ -3,6 +3,33 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## Next release (not released yet; its number comes with the release)
+
+Acting on register entries faster, safely (Mike's design, Package D):
+
+- **Selection and mass edit.** Press and hold an entry (or hold the mouse button) to start selecting:
+  checkboxes appear, Shift-click takes a range, the header box takes all. The entry line becomes a
+  blank mass-edit form for Category, Num, Memo and Status (Cleared or Reconciled); Amount, Date and
+  Payee stay one entry at a time, and nothing is deleted or marked Uncleared in bulk. Before applying
+  it says how many entries change, which are skipped and why (cleared or reconciled ones are locked;
+  transfers, split payments and paychecks keep their categories; a category only goes to entries of
+  its kind), and their net total.
+- **Undo, per tab.** A button at the top undoes this page's last action (up to five), after a
+  confirmation that names it: an edit, a deletion, a move, a mass edit, a Make Recurring save. It
+  lasts for the session (not past signing out or switching environments). If something it would
+  undo was changed since or is now cleared or reconciled, it waits and says why, and becomes
+  available again by itself once that's put right. Undo now puts back only the fields an action
+  changed (in Change history too).
+- **Right-click menus** on register rows: Edit, Mark Cleared, Reconciled or Uncleared, Filter to this
+  Payee or Category, Select, Duplicate, Make Recurring, Move to Another Account, Delete, and Go to the
+  other account or Open in Bills & Deposits where they apply; with several selected, a menu for all of
+  them (count and net). Everything is also reachable without the menu.
+- **Make Recurring** opens the Bills & Deposits card filled in from the entry, its next date one
+  period after it. **Duplicate** makes a copy dated today. **Move to Another Account** fixes an entry
+  put in the wrong account (not transfers or locked entries; one from a scheduled item stays entered).
+- **Tabs remember where you were** for the browser session: Accounts reopens the last account,
+  Reports the last report, Settings the last section.
+
 ## 1.0.19 (2026-12-06)
 
 Network lock (security, Mike's ruling 2026-12-06):
