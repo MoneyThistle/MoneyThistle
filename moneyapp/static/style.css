@@ -120,7 +120,6 @@
 }
 :root[data-theme="cb-dark"] .card { box-shadow: none; }
 :root[data-theme="cb-dark"] input[type=date]::-webkit-calendar-picker-indicator { filter: invert(.8); }
-:root[data-theme="cb-dark"] #reg tr.future > td { background: rgba(255, 255, 255, .075); }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: var(--bg); color: var(--text); }
 a { color: var(--link); text-decoration: none; }
@@ -262,16 +261,34 @@ h2 { font-size: 15px; margin: 0 0 10px; color: var(--heading); font-weight: 600;
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-weight: 600; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); padding: 6px 8px; background: var(--surface2); position: sticky; top: 0; }
 td { padding: 6px 8px; border-bottom: 1px solid var(--rowline); vertical-align: middle; }
-/* Entries dated after today: a bar on the left and a soft shade, so the past and the future are
-   easy to tell apart (light: amber; dark: grey, like the night look's other lines) */
-#reg tr.future > td { background: #fffbea; }
-#reg tr.future > td:first-child { box-shadow: inset 4px 0 0 var(--amber); }
-:root[data-theme="dark"] #reg tr.future > td { background: rgba(255, 255, 255, .075); }
-:root[data-theme="dark"] #reg tr.future > td:first-child { box-shadow: inset 4px 0 0 #a3afbf; }
-#reg tr.future.click:hover > td { background: var(--hover); }
-#reg tr.future.sel > td { background: var(--sel); }
 tr.click:hover td { background: var(--hover); cursor: pointer; }
 tr.sel td { background: var(--sel); }
+/* Register rows in three layers (Mike's design, Package C), always on, no setting:
+   1. banding: every other ENTRY a few percent darker (a split payment's or paystub's lines share
+      one shade), straight through the future rows too; display only, no meaning;
+   2. future: entries dated after today get a translucent overlay on top of their banding;
+   3. accents: a bar on both edges naming the direction in the account being viewed, in the hues
+      Bills & Deposits uses for money in and money out; a future row's bars are yellow instead.
+   Hover and selection replace the banding and overlay, never the bars. */
+:root { --band: rgba(28, 75, 138, .045); --future-ov: rgba(240, 190, 40, .14); }
+:root[data-theme="dark"] { --band: rgba(255, 255, 255, .035); --future-ov: rgba(255, 255, 255, .075); }
+:root[data-theme="contrast"] { --band: rgba(0, 0, 0, .06); --future-ov: rgba(255, 200, 0, .2); }
+:root[data-theme="cb-light"] { --band: rgba(0, 60, 120, .045); --future-ov: rgba(240, 228, 66, .2); }
+:root[data-theme="cb-dark"] { --band: rgba(255, 255, 255, .035); --future-ov: rgba(255, 255, 255, .15); }
+#reg tr.band > td { background-color: var(--band); }
+#reg tr.future > td { background-image: linear-gradient(var(--future-ov), var(--future-ov)); }
+#reg tr.click:hover > td { background: var(--hover); }
+#reg tr.sel > td { background: var(--sel); }
+#reg tr.acc-in { --acc: var(--in-line); }
+#reg tr.acc-out { --acc: var(--out-line); }
+#reg tr.acc-future { --acc: var(--amber); }
+#reg tr[class*="acc-"] > td:first-child, #reg.noreorder tr[class*="acc-"] > td:nth-child(2) { box-shadow: inset 4px 0 0 var(--acc); }
+#reg tr[class*="acc-"] > td:last-child { box-shadow: inset -4px 0 0 var(--acc); }
+/* The one Amount column: the sign bold in the direction hue, the digits plain. */
+#reg td.amt { white-space: nowrap; }
+#reg .sgn { font-weight: 700; margin-right: 1px; }
+#reg .sgn.in { color: var(--in-line); }
+#reg .sgn.out { color: var(--out-line); }
 tr.overdue td:first-child { border-left: 3px solid var(--red); }
 .register { max-height: calc(100vh - 330px); overflow: auto; }
 .status { width: 22px; text-align: center; font-weight: 600; color: var(--muted); cursor: pointer; user-select: none; }

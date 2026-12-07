@@ -56,6 +56,10 @@
     {"name": "register text filter opening list", "group": "register", "value": "values from the account's last 90 days; typing searches the whole register", "source": "person's design (1.0.19)"},
     {"name": "register date and amount filter", "group": "register", "value": "one choice, the one touched last; one day is From = To", "source": "person's design (1.0.19)"},
     {"name": "sharing on the network", "group": "network", "value": "only on the home router (default gateway hardware address) once a home is set; elsewhere this computer and Tailscale only", "source": "person's design (1.0.19)"},
+    {"name": "register amount column", "group": "register", "value": "one signed column: + money in, - money out, in the account viewed", "source": "person's design (Package C)"},
+    {"name": "register row bars", "group": "register", "value": "both edges: money in or money out hue (as Bills & Deposits); yellow when dated after today", "source": "person's design (Package C)"},
+    {"name": "register banding", "group": "register", "value": "every other entry (a split's lines share one shade)", "source": "person's design (Package C)"},
+    {"name": "filter panel Enter", "group": "register", "value": "applies and closes the panel", "source": "person's design (Package C)"},
     {"name": "network check interval seconds", "group": "network", "value": 5, "source": "netlock.NetLock.INTERVAL"}
   ]
 }

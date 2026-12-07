@@ -625,7 +625,7 @@ I18N.add("fr", {
 "Enter the take-home pay": "Entrez le salaire net",
 "Enter the take-home pay: what reached your account": "Entrez le salaire net : ce qui est arrivé dans votre compte",
 "Enter the value on that date": "Entrez la valeur à cette date",
-"Enter ticks everything shown.": "Entrée coche tout ce qui est affiché.",
+"Enter ticks everything shown and closes.": "Entrée coche tout ce qui est affiché et ferme.",
 "Enter what happens": "Inscrivez ce qui se passe",
 "Enter what reached each account: the take-home pay is their total. Only have that? It's enough: add the paystub later from the register.": "Entrez ce qui est arrivé dans chaque compte : la paie nette est leur total. Vous n'avez que ça? C'est suffisant : ajoutez le talon de paie plus tard depuis le registre.",
 "Entered": "Inscrit",

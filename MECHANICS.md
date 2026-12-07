@@ -170,6 +170,17 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   Amount: Equals or From/To, the one touched last, by absolute value; In only = money in, Out only
   = money out, neither or both = all. A split payment passes as one (its net total). A filtered
   register shows no running balance.
+- Enter in a filter panel applies and closes it (text panels: Enter ticks everything the finder
+  shows, which is the filter); a click or tap applies and leaves the panel open.
+- Register styling (Mike's design, Package C; always on, no setting): one signed Amount column (+
+  money into the account viewed, - money out; a split payment its net total), the sign bold in the
+  direction hue, the digits plain. Every line has a bar on both edges: money in (Bills & Deposits'
+  money-in hue, --in-line) or money out (its money-out hue, --out-line), judged in the account
+  viewed, so a transfer is out on one side and in on the other; never pink (pink is Bills &
+  Deposits' "transfer" kind). A line dated after today has yellow bars (--amber) and a translucent
+  overlay instead, its sign keeping the direction hue. Under both, every other ENTRY is shaded a few
+  percent (a split payment's lines share a shade), through the future lines too; hover and
+  selection replace the shade, never the bars.
 - The clear symbol (a funnel with a small x, left of the search box, wherever a search filters a
   list): shows only while something filters, and clears the search and every filter at once; Esc in
   the search box too. Files' clear leaves its environment choice alone.

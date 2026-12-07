@@ -55,11 +55,16 @@ I18N.helpText({
         <li><b>Transferências:</b> como categoria, escolha "Transferência para …" outra conta. O lançamento correspondente é
           adicionado sozinho à outra conta.</li>
         <li><b>Lançamentos divididos</b> (um pagamento de empréstimo, um holerite) aparecem como uma linha com as partes embaixo.</li>
-        <li><b>Com data depois de hoje:</b> os lançamentos de dias que ainda vão chegar têm uma barra à esquerda e um fundo sombreado, para separar bem o passado do futuro.</li>
+        <li><b>Valor e cores:</b> uma só coluna Valor: <b>+</b> é dinheiro que entra nesta conta, <b>-</b> dinheiro que
+          sai (uma transferência é + na conta em que chega e - na que deixa). O sinal e as barras dos dois lados de cada
+          linha usam as cores que Contas e depósitos usa para dinheiro que entra e que sai. Um lançamento sim, outro não,
+          fica um pouco sombreado, para acompanhar a linha de ponta a ponta.</li>
+        <li><b>Com data depois de hoje:</b> os lançamentos de dias que ainda vão chegar têm barras amarelas dos dois lados
+          e um fundo sombreado, para separar bem o passado do futuro.</li>
         <li><b>Ordem:</b> "Mais recentes primeiro" inverte a ordem. Lançamentos do mesmo dia podem mudar de ordem: abra o 🔒 no topo da coluna das alças (à esquerda de C) e arraste um lançamento pela alça (no celular, ▲ ▼).</li>
         <li><b>Filtros:</b> o pequeno funil no cabeçalho de uma coluna abre um painel pequeno logo abaixo. Favorecido, Categoria
           e Observação mostram seus valores dos últimos 90 dias: marque os que quer ver (qualquer um deles). Digitar em
-          <b>Encontrar</b> busca todos os valores da conta e só estreita a lista; <b>Enter</b> marca tudo o que aparece, e os
+          <b>Encontrar</b> busca todos os valores da conta e só estreita a lista; <b>Enter</b> marca tudo o que aparece e fecha o painel (em Data e Valor também, Enter aplica e fecha), e os
           valores marcados ficam no topo. Situação marca Compensado, Conciliado ou Não compensado. Data aceita uma só escolha:
           Qualquer data, Últimos 7 dias, Últimos 30 dias, Este mês, Mês passado, um mês, ou De e Até (um só dia: o mesmo dia
           nos dois). Valor aceita Igual a ou De e Até, em qualquer sentido, com Entrada ou Saída para um só sentido. Em Data e

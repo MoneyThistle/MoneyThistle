@@ -57,11 +57,16 @@ const HELP = {
         <li><b>Transfers:</b> as the category, pick "Transfer to …" another account. The matching entry is
           added to the other account by itself.</li>
         <li><b>Split entries</b> (a loan payment, a paystub) show as one line with their parts beneath.</li>
-        <li><b>Dated after today:</b> entries for days still to come have a bar on the left and a soft shade, so the past and the future are easy to tell apart.</li>
+        <li><b>Amount and colors:</b> one Amount column: <b>+</b> is money into this account, <b>-</b> money out of it
+          (a transfer is + in the account it arrives in and - in the one it leaves). The sign and the bars on both
+          edges of each line use the colors Bills &amp; Deposits uses for money in and money out. Every other entry
+          is shaded a little, to follow a line across.</li>
+        <li><b>Dated after today:</b> entries for days still to come have yellow bars on both edges and a soft
+          shade, so the past and the future are easy to tell apart.</li>
         <li><b>Order:</b> "Newest first" switches the order. Entries on the same day can be put in another order: open the 🔒 at the head of the handles' column (left of C), then drag an entry by its handle (on a phone, ▲ ▼).</li>
         <li><b>Filters:</b> the small funnel in a column's heading opens a little panel under it. Payee, Category and
           Memo list their values from the last 90 days: tick the ones to show (any of them). Typing in <b>Find</b> searches
-          every value of the account and only narrows the list; <b>Enter</b> ticks everything it shows, and ticked values
+          every value of the account and only narrows the list; <b>Enter</b> ticks everything it shows and closes the panel (in Date and Amount too, Enter applies and closes), and ticked values
           stay on top. Status ticks Cleared, Reconciled or Uncleared. Date takes one choice: Any date, Last 7 Days,
           Last 30 Days, This Month, Last Month, a month, or From and To (one day: the same day in both). Amount takes
           Equals or From and To, either direction, with In or Out for one direction only. In Date and Amount, the

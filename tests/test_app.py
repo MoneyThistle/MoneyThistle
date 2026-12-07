@@ -4096,6 +4096,101 @@ class RegisterFilterTests(unittest.TestCase):
                                {"in": True, "out": False}])
 
 
+class RegisterStylingTests(unittest.TestCase):
+    """Package C (Mike's design): the register's three layers, one signed Amount column, and Enter
+    closing a filter panel."""
+    setUp, tearDown, day, cat, acct = (OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day,
+                                       OvernightFixTests.cat, OvernightFixTests.acct)
+    app_js = RegisterFilterTests.app_js
+
+    def style_js(self, expr):
+        """Runs the register styling rules of app.js in Node (with a plain money format) and
+        returns what `expr` gives."""
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        js = self.app_js()
+        part = js[js.index("// ---------- register styling"):js.index("// ---------- end of register styling")]
+        script = ('const fmt = (c, plain) => "$" + (Math.abs(c) / 100).toFixed(2);\n' + part
+                  + f"\nconsole.log(JSON.stringify({expr}));")
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_signed_amounts_follow_the_viewed_account(self):
+        st = self.st
+        chk, card = self.acct("Checking"), self.acct("Card", "Credit Card", "0")
+        st.save_transaction({"account_id": chk, "date": self.day(-3), "payee": "Employer", "amount": "800"})   # a deposit
+        st.save_transaction({"account_id": chk, "date": self.day(-2), "payee": "Grocer", "amount": "-45.10"})  # a payment
+        st.save_transaction({"account_id": chk, "date": self.day(-1), "payee": "Pay card", "amount": "-120",
+                             "transfer_account_id": card})
+        amt = lambda acc, payee: next(t["amount"] for t in st.transactions(account_id=acc) if t["payee"] == payee)
+        got = self.style_js(f"[signedAmount({amt(chk, 'Employer')}), signedAmount({amt(chk, 'Grocer')}),"
+                            f"signedAmount({amt(chk, 'Pay card')}), signedAmount({amt(card, 'Pay card')})]")
+        self.assertEqual(got[0], '<span class="sgn in">+</span>$800.00')
+        self.assertEqual(got[1], '<span class="sgn out">-</span>$45.10')
+        # A transfer: money leaving Checking (orange, -), arriving on the card (blue, +).
+        self.assertEqual((got[2], got[3]), ('<span class="sgn out">-</span>$120.00', '<span class="sgn in">+</span>$120.00'))
+        # The sign carries the direction hue; the digits carry none (no class, no underline).
+        for g in got:
+            self.assertEqual(g.count("class="), 1)
+            self.assertNotIn("<u>", g)
+
+    def test_the_three_layers(self):
+        # Future rows: the future bar, whatever their direction; otherwise the direction.
+        self.assertEqual(self.style_js("[regAccent(-500, '2099-01-01', '2026-12-06'), regAccent(500, '2099-01-01', '2026-12-06'),"
+                                       "regAccent(-500, '2026-12-06', '2026-12-06'), regAccent(500, '2026-01-01', '2026-12-06')]"),
+                         ["future", "future", "out", "in"])
+        # Banding counts entries: a split payment's lines share one shade.
+        rows = [{"id": 1}, {"id": 2, "group_id": 7}, {"id": 3, "group_id": 7}, {"id": 4}, {"id": 5, "group_id": 9},
+                {"id": 6, "group_id": 9}, {"id": 7, "date": "2099-01-01"}]
+        self.assertEqual(self.style_js(f"regLineBands({json.dumps(rows)})"), [0, 1, 1, 0, 1, 1, 0])
+        js = self.app_js()
+        self.assertIn('const look = (i, cents, date) => `${i % 2 ? " band" : ""}${date > today ? " future" : ""} acc-${regAccent(cents, date, today)}`;', js)
+        # One Amount column: no Payment or Deposit column left in either register.
+        head = js[js.index("function registerHead("):js.index("// ---------- the filter panel")]
+        self.assertIn('th("amount", "Amount", "num")', head)
+        self.assertNotIn("Payment", head)
+        self.assertNotIn("Deposit", head)
+        self.assertNotIn('<th class="num">Deposit</th>', js)
+        rows_fn = js[js.index("function registerRows("):js.index("function payPills(")]
+        self.assertEqual(rows_fn.count("signedAmount("), 3)
+        # The colors: Bills & Deposits' money in and money out, yellow for the future; never pink.
+        css = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static", "style.css"),
+                   encoding="utf-8").read()
+        for rule in ("#reg tr.acc-in { --acc: var(--in-line); }", "#reg tr.acc-out { --acc: var(--out-line); }",
+                     "#reg tr.acc-future { --acc: var(--amber); }", "#reg .sgn.in { color: var(--in-line); }",
+                     "#reg .sgn.out { color: var(--out-line); }", "td:last-child { box-shadow: inset -4px 0 0 var(--acc); }"):
+            self.assertIn(rule, css)
+        self.assertFalse([l for l in css.splitlines() if l.startswith("#reg") and "--move" in l])
+        for theme in ("dark", "contrast", "cb-light", "cb-dark"):
+            self.assertRegex(css, r':root\[data-theme="%s"\] \{ --band: [^;]+; --future-ov: ' % theme)
+
+    def test_no_setting_for_the_accents(self):
+        self.bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
+        app, base = MoneyTests._serve(self)
+        c = Client(base)
+        c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
+        keys = set(c.call("GET", "/api/settings"))
+        self.assertFalse({k for k in keys if re.search(r"band|zebra|stripe|direction|edge|bar", k)}, keys)
+        self.assertNotIn("regAccents", self.app_js())
+
+    def test_enter_applies_and_closes_the_panel(self):
+        js = self.app_js()
+        # Text panels: Enter ticks everything shown (that is the filter) and closes the panel.
+        self.assertIn("const next = textPanelEnter(P.values, ticked(f[key]), P.find);\n"
+                      "      if (next.length === ticked(f[key]).length) { closeFilterPanel(); return; }\n"
+                      "      f[key] = next; applyFilterPanel(false, true);", js)
+        self.assertIn("  if (close) closeFilterPanel();\n  try { await P.apply(); }", js)
+        vals = {"recent": [], "all": ["Payroll", "PayPal", "Grocer"]}
+        got = RegisterFilterTests.panel_js(self, js, f"textPanelEnter({json.dumps(vals)}, [], 'Pay')")
+        self.assertEqual(got, ["Payroll", "PayPal"])                      # the register filter: what was showing
+        # Date and Amount: Enter applies and closes the same way; mouse and tap leave it open.
+        self.assertIn("set(x.dataset.dm ? month() : range(), true);", js)
+        self.assertIn('x.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); commit(x, true); } };', js)
+        self.assertIn("x.onchange = () => { if (FPANEL && FPANEL.el === el) commit(x); };", js)
+
+
 class _FakeListen:
     """Stands in for an HTTP server in the network-lock tests (no real port is opened, so no
     firewall question and no exposure)."""

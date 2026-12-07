@@ -56,12 +56,17 @@ I18N.helpText({
         <li><b>Transferencias:</b> como categoría, elige "Transferencia a …" otra cuenta. El movimiento correspondiente se agrega
           solo a la otra cuenta.</li>
         <li><b>Movimientos divididos</b> (un pago de préstamo, un recibo de nómina) aparecen como una línea con sus partes abajo.</li>
-        <li><b>Con fecha posterior a hoy:</b> los movimientos de días por venir tienen una barra a la izquierda y un fondo sombreado, para distinguir bien el pasado del futuro.</li>
+        <li><b>Monto y colores:</b> una sola columna Monto: <b>+</b> es dinero que entra a esta cuenta, <b>-</b> dinero
+          que sale (una transferencia es + en la cuenta a la que llega y - en la que deja). El signo y las barras a ambos
+          lados de cada línea usan los colores que Facturas y depósitos usa para el dinero que entra y que sale. Uno de
+          cada dos movimientos va un poco sombreado, para seguir una línea de punta a punta.</li>
+        <li><b>Con fecha posterior a hoy:</b> los movimientos de días por venir tienen barras amarillas a ambos lados y un
+          fondo sombreado, para distinguir bien el pasado del futuro.</li>
         <li><b>Orden:</b> "Más recientes primero" cambia el orden. Los movimientos del mismo día pueden cambiar de orden: abre el 🔒 al principio de la columna de asas (a la izquierda de C) y arrastra un movimiento por su asa (en el teléfono, ▲ ▼).</li>
         <li><b>Filtros:</b> el pequeño embudo en el encabezado de una columna abre un panel pequeño justo debajo. Beneficiario,
           Categoría y Nota muestran sus valores de los últimos 90 días: marca los que quieres ver (cualquiera de ellos). Escribir
           en <b>Buscar</b> busca en todos los valores de la cuenta y solo acota la lista; <b>Enter</b> marca todo lo que se
-          muestra, y los valores marcados quedan arriba. Estado marca Compensado, Conciliado o No compensado. Fecha toma una sola
+          muestra y cierra el panel (en Fecha y Monto también, Enter aplica y cierra), y los valores marcados quedan arriba. Estado marca Compensado, Conciliado o No compensado. Fecha toma una sola
           opción: Cualquier fecha, Últimos 7 días, Últimos 30 días, Este mes, El mes pasado, un mes, o Desde y Hasta (un solo
           día: el mismo día en los dos). Monto toma Igual a o Desde y Hasta, en cualquier sentido, con Entrada o Salida para un
           solo sentido. En Fecha y Monto, la última opción que tocas es el filtro. Las columnas y la búsqueda se aplican juntas.

@@ -57,12 +57,17 @@ I18N.helpText({
         <li><b>Transferts :</b> comme catégorie, choisissez « Transfert vers … » un autre compte. L'écriture correspondante est
           ajoutée toute seule à l'autre compte.</li>
         <li><b>Écritures ventilées</b> (un paiement de prêt, un talon de paie) s'affichent comme une ligne avec leurs parties dessous.</li>
-        <li><b>Datées après aujourd'hui :</b> les écritures des jours à venir ont une barre à gauche et un fond teinté, pour bien séparer le passé de l'avenir.</li>
+        <li><b>Montant et couleurs :</b> une seule colonne Montant : <b>+</b> est l'argent qui entre dans ce compte, <b>-</b>
+          celui qui en sort (un transfert est + dans le compte où il arrive et - dans celui qu'il quitte). Le signe et les
+          barres des deux côtés de chaque ligne prennent les couleurs que Factures et dépôts utilise pour l'argent qui entre
+          et qui sort. Une écriture sur deux est un peu teintée, pour suivre une ligne d'un bout à l'autre.</li>
+        <li><b>Datées après aujourd'hui :</b> les écritures des jours à venir ont des barres jaunes des deux côtés et un fond
+          teinté, pour bien séparer le passé de l'avenir.</li>
         <li><b>Ordre :</b> « Plus récentes d'abord » inverse l'ordre. Les écritures d'une même journée peuvent changer d'ordre : ouvrez le 🔒 en tête de la colonne des poignées (à gauche de C), puis faites glisser une écriture par sa poignée (sur un téléphone, ▲ ▼).</li>
         <li><b>Filtres :</b> le petit entonnoir dans l'en-tête d'une colonne ouvre un petit panneau juste dessous. Bénéficiaire,
           Catégorie et Mémo listent leurs valeurs des 90 derniers jours : cochez celles à montrer (n'importe laquelle). Taper dans
           <b>Trouver</b> cherche toutes les valeurs du compte et ne fait que réduire la liste; <b>Entrée</b> coche tout ce qui est
-          affiché, et les valeurs cochées restent en haut. État coche Compensé, Rapproché ou Non compensé. Date prend un seul
+          affiché et ferme le panneau (dans Date et Montant aussi, Entrée applique et ferme), et les valeurs cochées restent en haut. État coche Compensé, Rapproché ou Non compensé. Date prend un seul
           choix : N'importe quelle date, 7 derniers jours, 30 derniers jours, Ce mois-ci, Le mois dernier, un mois, ou Du et Au
           (un seul jour : le même jour dans les deux). Montant prend Égal à ou Du et Au, dans les deux sens, avec Entrée ou Sortie
           pour un seul sens. Dans Date et Montant, le dernier choix touché est le filtre. Les colonnes et la recherche

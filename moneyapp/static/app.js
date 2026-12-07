@@ -2168,7 +2168,7 @@ function registerHead(f, lockCell) {
   const th = (key, label, cls = "", extra = "") => `<th class="${cls}${key && regColActive(f, key) ? " factive" : ""}"${extra}>${label}${key ? colFilterButton(f, key) : ""}${
     key && regColActive(f, key) ? `<div class="fdesc"${TEXT_COLS.includes(key) ? ' translate="no"' : ""}>${esc(colFilterLabel(f, key))}</div>` : ""}</th>`;
   return `<tr><th class="gripcol">${lockCell}</th>${th("status", "C", "status", ' title="Cleared / Reconciled"')}${th("date", "Date")}<th>Num</th>${th("payee", "Payee")}${
-    th("category", "Category")}${th("memo", "Memo")}${th("amount", "Payment", "num")}${th("", "Deposit", "num")}<th class="num">Balance</th></tr>`;
+    th("category", "Category")}${th("memo", "Memo")}${th("amount", "Amount", "num")}<th class="num">Balance</th></tr>`;
 }
 
 // ---------- the filter panel: small, under the column's funnel ----------
@@ -2215,9 +2215,11 @@ async function openFilterPanel(key, ctx) {
   if (first) first.focus();
 }
 // Apply a change: the register redraws, the panel stays where it was (and shows the new choice).
-async function applyFilterPanel(redraw) {
+// Applied from the keyboard (Enter, the person saying "done"), the panel closes instead.
+async function applyFilterPanel(redraw, close) {
   const P = FPANEL;
   if (!P) return;
+  if (close) closeFilterPanel();
   try { await P.apply(); } catch (e) { toast(e.message, true); }
   if (FPANEL !== P) return;
   if (redraw) drawFilterPanel();
@@ -2236,9 +2238,10 @@ function drawFilterPanel() {
     fi.addEventListener("keydown", e => {
       if (e.key !== "Enter") return;
       e.preventDefault();
+      // Enter: tick everything shown, apply, and close (nothing new to tick: just close).
       const next = textPanelEnter(P.values, ticked(f[key]), P.find);
-      if (next.length === ticked(f[key]).length) return;
-      f[key] = next; drawTextList(); applyFilterPanel(false);
+      if (next.length === ticked(f[key]).length) { closeFilterPanel(); return; }
+      f[key] = next; applyFilterPanel(false, true);
     });
     el.addEventListener("change", e => {
       const b = e.target.closest("[data-val]");
@@ -2273,12 +2276,22 @@ function drawFilterPanel() {
       <div class="fp-row fp-line${on(mode === "range")}"><label>From <input type="date" data-dr="from" value="${mode === "range" ? esc(d.from || "") : ""}"></label>
         <label>To <input type="date" data-dr="to" value="${mode === "range" ? esc(d.to || "") : ""}"></label></div></div>
       <div class="small muted fp-hint">One day: the same day in From and To.</div>`;
-    const set = choice => { if (choice === null) return; if (Object.keys(choice).length) f.date = choice; else delete f.date; applyFilterPanel(true); };
-    qa("[data-drow]", el).forEach(b => b.onclick = () => set(datePanelChoice(b.dataset.drow, { preset: b.dataset.preset })));
+    const set = (choice, close) => {
+      if (choice === null || !FPANEL || FPANEL.el !== el) return;
+      if (Object.keys(choice).length) f.date = choice; else delete f.date;
+      applyFilterPanel(true, close);
+    };
+    // (a row chosen with the keyboard, Enter or Space, counts as Enter: the panel closes)
+    qa("[data-drow]", el).forEach(b => b.onclick = e => set(datePanelChoice(b.dataset.drow, { preset: b.dataset.preset }), e.detail === 0));
     const month = () => datePanelChoice("month", { month: q("[data-dm=month]", el).value, year: q("[data-dm=year]", el).value });
+    const range = () => datePanelChoice("range", { from: q("[data-dr=from]", el).value, to: q("[data-dr=to]", el).value });
     qa("[data-dm]", el).forEach(x => x.onchange = () => set(month()));
-    q("[data-dm=year]", el).onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); set(month()); } };
-    qa("[data-dr]", el).forEach(x => x.onchange = () => set(datePanelChoice("range", { from: q("[data-dr=from]", el).value, to: q("[data-dr=to]", el).value })));
+    qa("[data-dr]", el).forEach(x => x.onchange = () => set(range()));
+    qa("[data-dm], [data-dr]", el).forEach(x => x.onkeydown = e => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      set(x.dataset.dm ? month() : range(), true);
+    });
     return;
   }
   // Amount
@@ -2293,22 +2306,23 @@ function drawFilterPanel() {
       <label class="check"><input type="checkbox" data-am="out" ${a.out ? "checked" : ""}> Out (money out)</label></div></div>
     <div class="small muted fp-hint">Amounts match either direction: 50 finds a $50 payment and a $50 deposit.</div>`;
   const isAmount = s => !filled(s) || /^\s*\$?\s*[\d,]*(\.\d*)?\s*$/.test(s) && /\d/.test(s);
-  const set = (row, v) => {
+  const set = (row, v, close) => {
     const bad = Object.values(v).find(x => typeof x === "string" && !isAmount(x));
     if (bad !== undefined) { toast(tr("Type an amount like 12.50"), true); return; }
     const next = amountPanelChoice(f.amount, row, v);
     if (regColActive({ amount: next }, "amount")) f.amount = next; else delete f.amount;
-    applyFilterPanel(true);
+    applyFilterPanel(true, close);
   };
   const value = n => q(`[data-am=${n}]`, el).value;
-  const commit = x => {
+  const commit = (x, close) => {
     const row = x.dataset.am === "equals" ? "equals" : (x.dataset.am === "from" || x.dataset.am === "to") ? "range" : "dir";
     set(row, row === "equals" ? { equals: value("equals") } : row === "range" ? { from: value("from"), to: value("to") }
-      : { in: q("[data-am=in]", el).checked, out: q("[data-am=out]", el).checked });
+      : { in: q("[data-am=in]", el).checked, out: q("[data-am=out]", el).checked }, close);
   };
   qa("[data-am]", el).forEach(x => {
-    x.onchange = () => commit(x);
-    if (x.type !== "checkbox") x.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); commit(x); } };
+    x.onchange = () => { if (FPANEL && FPANEL.el === el) commit(x); };
+    // Enter: apply and close.
+    if (x.type !== "checkbox") x.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); commit(x, true); } };
   });
 }
 // The text panel's list: ticked values on top, then what the finder shows (at most 300 at a time).
@@ -2322,7 +2336,7 @@ function drawTextList() {
     + shown.map(v => item(v, false)).join("")
     + (!l.pinned.length && !shown.length ? `<div class="small muted">${P.find.trim() ? tr("Nothing matches") : tr("Nothing in the last 90 days. Type to search all of this account.")}</div>` : "");
   q(".fp-hint", P.el).textContent = P.find.trim()
-    ? (l.shown.length > 300 ? tr("Showing the first 300. Type more to narrow it.") : tr("Enter ticks everything shown."))
+    ? (l.shown.length > 300 ? tr("Showing the first 300. Type more to narrow it.") : tr("Enter ticks everything shown and closes."))
     : tr("The last 90 days. Type to search all of this account.");
 }
 // On a phone some columns are hidden: their filters are reached from the Filters button beside
@@ -2348,14 +2362,16 @@ async function statusStep(cur) {
 async function setEntryStatus(id, cur, next) {
   return api("POST", `/api/transactions/${id}/status`, { status: next, ...(next === "" && UNCLEAR_Q[cur] ? { confirm: true } : {}) });
 }
-function registerRows(rows) {
-  // How many register lines (a split payment counts once) share each date.
-  regDayCount = {};
-  const seenGroup = new Set();
-  for (const t of rows) {
-    if (t.group_id) { if (seenGroup.has(t.group_id)) continue; seenGroup.add(t.group_id); }
-    regDayCount[t.date] = (regDayCount[t.date] || 0) + 1;
-  }
+// ---------- register styling (Mike's three layers, Package C) ----------
+// Every row, always (no setting): banding by ENTRY (a split payment's or paystub's lines share one
+// shade; it runs straight through the future rows too), a translucent overlay on entries dated
+// after today, and a bar on both edges naming the direction in the account being viewed: money in
+// or money out, in the hues Bills & Deposits uses for them. A transfer is colored by what it does
+// here (paying a card is "out" in Checking, "in" on the card). The one override: a future-dated
+// row's bars are yellow. The Amount column is one signed column: + money in, - money out, the
+// sign bold in the direction hue, the digits plain.
+// The register's entries in order: one line each, a split payment's (or paystub's) lines together.
+function regEntries(rows) {
   const out = [];
   for (let i = 0; i < rows.length; i++) {
     const t = rows[i];
@@ -2364,15 +2380,41 @@ function registerRows(rows) {
     while (i + 1 < rows.length && rows[i + 1].group_id === t.group_id) parts.push(rows[++i]);
     out.push({ group: parts });
   }
-  // Entries dated after today get a bar and a shade (like a paper register's pencilled-in lines).
+  return out;
+}
+// Banding: each line's shade (0 or 1), counting entries rather than lines.
+function regLineBands(rows) {
+  return regEntries(rows).flatMap((e, i) => (e.one ? [e.one] : e.group).map(() => i % 2));
+}
+// The direction of an amount in the account being viewed (its sign there).
+const regDirection = cents => cents < 0 ? "out" : "in";
+// The bar: the direction, or "future" for an entry dated after today (whatever its direction).
+const regAccent = (cents, date, today) => date > today ? "future" : regDirection(cents);
+// The signed amount: the sign carries the direction hue (bold); the digits carry none.
+function signedAmount(cents, cur) {
+  if (!cents) return fmt(0, true, cur);
+  return `<span class="sgn ${regDirection(cents)}">${cents < 0 ? "-" : "+"}</span>${fmt(Math.abs(cents), true, cur)}`;
+}
+// ---------- end of register styling ----------
+function registerRows(rows) {
+  // How many register lines (a split payment counts once) share each date.
+  regDayCount = {};
+  const seenGroup = new Set();
+  for (const t of rows) {
+    if (t.group_id) { if (seenGroup.has(t.group_id)) continue; seenGroup.add(t.group_id); }
+    regDayCount[t.date] = (regDayCount[t.date] || 0) + 1;
+  }
+  const out = regEntries(rows);
   const today = todayISO();
-  return out.map(r => {
+  // A row's layers: its band, the future overlay, and its bar.
+  const look = (i, cents, date) => `${i % 2 ? " band" : ""}${date > today ? " future" : ""} acc-${regAccent(cents, date, today)}`;
+  return out.map((r, i) => {
     if (r.one) {
       const t = r.one;
-      return `<tr class="click${t.date > today ? " future" : ""}"${t.date > today ? ' title="Dated after today"' : ""} data-id="${t.id}"><td class="gripcol">${regUnlocked ? moveBtns(t) : ""}</td><td class="status ${t.status}" data-st="${t.id}" title="Click: blank → cleared → reconciled">${t.status || "·"}</td>
+      return `<tr class="click${look(i, t.amount, t.date)}"${t.date > today ? ' title="Dated after today"' : ""} data-id="${t.id}"><td class="gripcol">${regUnlocked ? moveBtns(t) : ""}</td><td class="status ${t.status}" data-st="${t.id}" title="Click: blank → cleared → reconciled">${t.status || "·"}</td>
         <td class="small">${niceDate(t.date)}</td><td class="small">${esc(t.number)}</td><td>${esc(t.payee)}${t.attachments ? ` <span class="clip" title="${t.attachments} receipt${t.attachments === 1 ? "" : "s"} or file${t.attachments === 1 ? "" : "s"} attached">${CLIP_ICON}${t.attachments > 1 ? t.attachments : ""}</span>` : ""}${t.auto || payPills(t) ? `<div class="tagrow">${t.auto ? '<span class="pill auto" title="Recorded automatically from an automatic scheduled item">⟳ auto</span>' : ""}${payPills(t)}</div>` : ""}</td>
         <td class="small">${esc(t.category_label)}${otherSide(t)}</td><td class="small muted">${esc(t.memo)}</td>
-        <td class="num">${t.amount < 0 ? fmt(-t.amount, true, t) : ""}</td><td class="num">${t.amount > 0 ? fmt(t.amount, true, t) : ""}</td>
+        <td class="num amt">${signedAmount(t.amount, t)}</td>
         <td class="num">${t.running_balance == null ? "" : fmt(t.running_balance, false, t)}</td></tr>`;
     }
     const g = r.group, top = g[0], sum = g.reduce((s, t) => s + t.amount, 0);
@@ -2387,15 +2429,16 @@ function registerRows(rows) {
       : `<span class="pill">Split</span> ${g.slice().reverse().map(p => esc(label(p))).join(" · ")}`;
     // One line; its parts fold out with ▸ (and stay open while the register is used).
     const open = REG_OPEN.has(String(top.group_id));
-    return `<tr class="click${top.date > today ? " future" : ""}"${top.date > today ? ' title="Dated after today"' : ""} data-group="${top.group_id}"${stub ? ' data-paystub="1"' : ""}><td class="gripcol">${regUnlocked ? moveBtns(top) : ""}</td><td class="status ${top.status}" data-gst="${top.group_id}" title="Click: blank → cleared → reconciled">${top.status || "·"}</td>
+    return `<tr class="click${look(i, sum, top.date)}"${top.date > today ? ' title="Dated after today"' : ""} data-group="${top.group_id}"${stub ? ' data-paystub="1"' : ""}><td class="gripcol">${regUnlocked ? moveBtns(top) : ""}</td><td class="status ${top.status}" data-gst="${top.group_id}" title="Click: blank → cleared → reconciled">${top.status || "·"}</td>
         <td class="small">${niceDate(top.date)}</td><td class="small">${esc(top.number)}</td><td>${esc(top.payee)}
           <button type="button" class="tiny grp-tog" data-tog="${top.group_id}" aria-expanded="${open}" title="Show or hide its parts">${open ? "▾" : "▸"} ${g.length} parts</button>${top.auto ? '<div class="tagrow"><span class="pill auto" title="Recorded automatically from an automatic scheduled item">⟳ auto</span></div>' : ""}</td>
         <td class="small">${summary}</td><td class="small muted"></td>
-        <td class="num">${sum < 0 ? fmt(-sum, true, top) : ""}</td><td class="num">${sum > 0 ? fmt(sum, true, top) : ""}</td>
+        <td class="num amt">${signedAmount(sum, top)}</td>
         <td class="num">${last.running_balance == null ? "" : fmt(last.running_balance, false, last)}</td></tr>` +
-      g.slice().reverse().map(p => `<tr class="small muted grp-part${top.date > today ? " future" : ""}" data-part="${top.group_id}"${open ? "" : " hidden"}><td class="gripcol"></td><td></td><td></td><td></td><td style="padding-left:22px">↳ ${esc(label(p))}</td>
+      // (its parts: the entry's shade and bars; each part's own amount signed as it is)
+      g.slice().reverse().map(p => `<tr class="small muted grp-part${look(i, sum, top.date)}" data-part="${top.group_id}"${open ? "" : " hidden"}><td class="gripcol"></td><td></td><td></td><td></td><td style="padding-left:22px">↳ ${esc(label(p))}</td>
         <td class="small">${esc(p.category_label || "(lender holds it)")}</td><td></td>
-        <td class="num">${p.amount < 0 ? fmt(-p.amount, true, p) : ""}</td><td class="num">${p.amount > 0 ? fmt(p.amount, true, p) : ""}</td><td></td></tr>`).join("");
+        <td class="num amt">${signedAmount(p.amount, p)}</td><td></td></tr>`).join("");
   }).join("");
 }
 
@@ -2946,7 +2989,7 @@ async function renderShared(sid) {
     <div class="toolbar small"><span>Balance <b>${fmt(acc.balance, false, acc)}</b></span><span class="muted">Cleared ${fmt(acc.cleared_balance, true, acc)}</span>${BAL_HELP}
       <span class="muted">This account lives in ${esc(sh.shared_by)}'s ${esc(sh.env_name)}; you see the same register and its categories.</span></div>
     <div class="card flush"><div class="register"><table id="reg" class="noreorder">
-      <tr><th class="gripcol">${lockButton("regLock", regUnlocked)}</th><th class="status" title="Cleared / Reconciled">C</th><th>Date</th><th>Num</th><th>Payee</th><th>Category</th><th>Memo</th><th class="num">Payment</th><th class="num">Deposit</th><th class="num">Balance</th></tr>
+      <tr><th class="gripcol">${lockButton("regLock", regUnlocked)}</th><th class="status" title="Cleared / Reconciled">C</th><th>Date</th><th>Num</th><th>Payee</th><th>Category</th><th>Memo</th><th class="num">Amount</th><th class="num">Balance</th></tr>
       ${registerRows(rows)}
     </table>${rows.length ? "" : `<div class="empty">No transactions yet.</div>`}</div>
     <div class="entry" id="entry"></div></div></div></div>`;

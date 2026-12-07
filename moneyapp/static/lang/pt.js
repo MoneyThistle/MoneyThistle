@@ -625,7 +625,7 @@ I18N.add("pt", {
 "Enter the take-home pay": "Digite o salário líquido",
 "Enter the take-home pay: what reached your account": "Digite o salário líquido: o que chegou na sua conta",
 "Enter the value on that date": "Informe o valor nessa data",
-"Enter ticks everything shown.": "Enter marca tudo o que aparece.",
+"Enter ticks everything shown and closes.": "Enter marca tudo o que aparece e fecha.",
 "Enter what happens": "Registre o que acontece",
 "Enter what reached each account: the take-home pay is their total. Only have that? It's enough: add the paystub later from the register.": "Informe o que chegou em cada conta: o salário líquido é o total delas. Só tem isso? Já basta: adicione o holerite depois pelo extrato.",
 "Entered": "Lançado",
