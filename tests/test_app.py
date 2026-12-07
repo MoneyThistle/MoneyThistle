@@ -4369,6 +4369,106 @@ class RegisterActionTests(unittest.TestCase):
         self.assertEqual(self.req("GET", f"/api/transactions?account={sav}")[0][0]["sched_bill_id"], bid)
 
 
+class DeletionUndoAndCopyTests(unittest.TestCase):
+    """Package D fixes (Nova's audit): undoing a deletion brings the whole entry back (its schedule
+    link, a paystub's record), and Duplicate works for split payments and paystubs."""
+    setUp, tearDown, day, cat, acct, bill, history = (
+        OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day, OvernightFixTests.cat,
+        OvernightFixTests.acct, OvernightFixTests.bill, OvernightFixTests.history)
+    serve, req, row = RegisterActionTests.serve, RegisterActionTests.req, RegisterActionTests.row
+
+    def due_items(self):
+        return [b for b in self.st.bills() if b["next_date"] <= self.day(0)]
+
+    def test_undoing_the_deletion_of_an_entered_occurrence_restores_its_link(self):
+        self.serve()
+        st = self.st
+        chk, sav = self.acct("Checking"), self.acct("Savings", "Savings")
+        due = self.day(-3)   # (past due when not entered)
+        bid = st.save_bill({"kind": "bill", "payee": "Water", "account_id": chk, "amount": "30", "frequency": "Monthly",
+                            "next_date": due})
+        wid = self.req("POST", f"/api/bills/{bid}/enter", {})[0]
+        wid = wid.get("id") or wid.get("transaction_id") if isinstance(wid, dict) else wid
+        if not isinstance(wid, int):
+            wid = st.q1("SELECT transaction_id FROM bill_history WHERE bill_id=?", (bid,))["transaction_id"]
+        entered_next = self.bill(bid)["next_date"]
+        for moved in (False, True):
+            if moved:   # the same for an occurrence moved to another account first
+                self.req("POST", f"/api/transactions/{wid}/account", {"account_id": sav})
+            acct = self.row(wid)["account_id"]
+            _, op = self.req("DELETE", f"/api/transactions/{wid}")
+            self.assertEqual(self.bill(bid)["next_date"], due)                  # deleting it: due again
+            self.req("POST", "/api/history/undo", {"op": op})
+            self.assertEqual(self.row(wid)["account_id"], acct)                # back where it was deleted from
+            h = st.q("SELECT transaction_id, occurrence, account_id FROM bill_history WHERE bill_id=?", (bid,))
+            self.assertEqual([(x["transaction_id"], x["occurrence"], x["account_id"]) for x in h], [(wid, due, acct)])
+            self.assertEqual(len(self.history(bid)), 1)                         # the item's history shows it
+            self.assertEqual(self.bill(bid)["next_date"], entered_next)        # the schedule where it was
+            self.assertNotIn(bid, [b["id"] for b in self.due_items()])          # not offered again, not overdue
+            got = self.req("GET", f"/api/transactions?account={acct}")[0]
+            self.assertEqual(next(r for r in got if r["id"] == wid)["sched_bill_id"], bid)
+
+    def test_undoing_a_paystub_deletion_restores_the_paystub(self):
+        self.serve()
+        chk = self.acct("Checking")
+        res = self.req("POST", "/api/paystubs", {"account_id": chk, "date": self.day(-4), "employer": "Work", "lines": [
+            {"side": "earn", "label": "Gross pay", "amount": "1000", "category_id": self.cat("Wages & Salary : Gross Pay")},
+            {"side": "deduct", "label": "Tax", "amount": "200", "category_id": self.cat("Taxes : Federal Income Tax")}]})[0]
+        gid = res["group_id"]
+        before = self.req("GET", f"/api/paystubs/{gid}")[0]
+        _, op = self.req("DELETE", f"/api/transactions/group/{gid}")
+        self.assertEqual(self.c.status("GET", f"/api/paystubs/{gid}", env=1), 404)
+        self.req("POST", "/api/history/undo", {"op": op})
+        after = self.req("GET", f"/api/paystubs/{gid}")[0]                     # the endpoint answers again
+        self.assertEqual({k: after[k] for k in ("employer", "gross", "net", "lines")},
+                         {k: before[k] for k in ("employer", "gross", "net", "lines")})
+        rows = [r for r in self.req("GET", f"/api/transactions?account={chk}")[0] if r["group_id"] == gid]
+        self.assertTrue(rows and all(r["paystub"] for r in rows))              # shown as a paystub, not a "Split"
+        # The same through the paystub's own Delete.
+        _, op = self.req("DELETE", f"/api/paystubs/{gid}")
+        self.req("POST", "/api/history/undo", {"op": op})
+        self.assertEqual(self.req("GET", f"/api/paystubs/{gid}")[0]["gross"], before["gross"])
+
+    def test_duplicate_a_split_payment_and_a_paystub_from_an_older_one(self):
+        self.serve()
+        st = self.st
+        chk, loan = self.acct("Checking"), self.acct("Car Loan", "Loan", "-5000")
+        groc, fun = self.cat("Groceries"), self.cat("Dining Out")
+        old = self.req("POST", "/api/transactions/split", {"account_id": chk, "date": self.day(-20), "payee": "Market", "lines": [
+            {"amount": "-30", "memo": "Food", "category_id": groc}, {"amount": "-12.50", "memo": "Lunch", "category_id": fun},
+            {"amount": "-100", "memo": "Principal", "transfer_account_id": loan}]})[0]
+        self.req("POST", "/api/transactions/split", {"account_id": chk, "date": self.day(-2), "payee": "Market", "lines": [
+            {"amount": "-1", "memo": "Newer", "category_id": groc}, {"amount": "-2", "memo": "Newer 2", "category_id": fun}]})
+        src = old["ids"][0]
+        for i in old["ids"]:
+            st.set_status(i, "R")                                               # a locked source copies too
+        p = self.req("GET", f"/api/transactions/{src}/copy")[0]
+        self.assertEqual((p["kind"], p["date"], p["payee"]), ("split", self.day(0), "Market"))
+        self.assertEqual([(l["amount"], l["memo"], l["category_id"], l["transfer_account_id"]) for l in p["lines"]],
+                         [(-3000, "Food", groc, None), (-1250, "Lunch", fun, None), (-10000, "Principal", None, loan)])
+        new = self.req("POST", "/api/transactions/split", {"account_id": chk, "date": p["date"], "payee": p["payee"],
+                                                           "lines": [dict(l, amount=f"{l['amount'] / 100:.2f}") for l in p["lines"]]})[0]
+        made = [self.row(i) for i in new["ids"]]
+        self.assertTrue(all(m["status"] == "" and m["date"] == self.day(0) and m["group_id"] == made[0]["group_id"] for m in made))
+        self.assertEqual(sorted(m["amount"] for m in made), [-10000, -3000, -1250])
+        self.assertEqual([self.row(i)["status"] for i in old["ids"]], ["R", "R", "R"])   # the source untouched
+        self.assertEqual(st.account(loan)["balance"], -500000 + 20000)          # both principal parts reached the loan
+        # A paystub: copied from the one picked, not the most recent.
+        mk = lambda d, gross: self.req("POST", "/api/paystubs", {"account_id": chk, "date": d, "employer": "Work", "lines": [
+            {"side": "earn", "label": "Gross pay", "amount": gross, "category_id": self.cat("Wages & Salary : Gross Pay")},
+            {"side": "deduct", "label": "Tax", "amount": "100", "category_id": self.cat("Taxes : Federal Income Tax")}]})[0]
+        older, newer = mk(self.day(-30), "1500"), mk(self.day(-15), "1600")
+        st.set_status(older["ids"][0], "C")
+        q = self.req("GET", f"/api/transactions/{older['ids'][0]}/copy")[0]
+        self.assertEqual((q["kind"], q["group_id"]), ("paystub", older["group_id"]))
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn('if (!existing && start.copyOf) from = await GET("/api/paystubs/" + start.copyOf);', js)
+        self.assertIn('if (p.kind === "paystub") return paystubDialog(acc, null, rerender, { copyOf: p.group_id });', js)
+        self.assertIn('else if (id === "duplicate" && t.group_id) await copyGroupDialog(acc, t, rerender);', js)
+        self.assertEqual(self.req("GET", f"/api/paystubs/{newer['group_id']}")[0]["gross"], 160000)   # (not this one)
+        self.assertEqual(self.req("GET", f"/api/paystubs/{q['group_id']}")[0]["gross"], 150000)
+
+
 class RegisterActionScreenTests(unittest.TestCase):
     """Package D on the screen: selection, the menus, per-tab Undo and the navigation memory (the
     rules run in Node; the wiring is checked in the source)."""

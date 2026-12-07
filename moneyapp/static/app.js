@@ -2437,7 +2437,7 @@ function regMenu(e, sel) {
   if (e.payee) items.push(["filterPayee"]);
   if (e.category && !e.group) items.push(["filterCategory"]);
   items.push(["select"]);
-  if (!e.group && !e.xlink) items.push(["duplicate"]);
+  if (!e.xlink) items.push(["duplicate"]);   // (a split payment or paystub: its own form, filled in from this one)
   if (!e.sched) items.push(["recurring"]);
   if (!e.transfer) items.push(["move", locked]);
   items.push(["delete", locked]);
@@ -2612,7 +2612,9 @@ async function paystubDialog(acc, gid, done, start) {
   start = start || {};
   const existing = gid ? await GET("/api/paystubs/" + gid) : null;
   let from = null;
-  if (!existing) {
+  // Duplicate (start.copyOf): this paystub's details, dated today, as a new one.
+  if (!existing && start.copyOf) from = await GET("/api/paystubs/" + start.copyOf);
+  else if (!existing) {
     const qs = new URLSearchParams({ account: acc.id });
     if (start.employer) qs.set("employer", start.employer);
     if (start.bill_id) qs.set("bill", start.bill_id);
@@ -2640,7 +2642,7 @@ async function paystubDialog(acc, gid, done, start) {
   const body = `<div class="form">
       <div class="wide"><label class="req">Employer (who paid you)</label><input name="employer" list="payeeList" autocomplete="off" value="${esc(p.employer || start.employer || (from && from.employer) || "")}"></div>
       <div><label class="req">Pay date</label><input type="date" name="date" value="${esc(p.date || start.date || todayISO())}"></div>
-      <div class="wide"><label>Memo</label><input name="memo" value="${esc(p.memo || "")}" placeholder="optional, e.g. pay period"></div>
+      <div class="wide"><label>Memo</label><input name="memo" value="${esc(p.memo || (start.copyOf && from && from.memo) || "")}" placeholder="optional, e.g. pay period"></div>
     </div>
     <div class="destbox">
       <div class="destline desthead"><label class="req">Deposited into</label><label class="req num">Amount</label><span></span></div>
@@ -3492,6 +3494,7 @@ async function regMenuAction(id, acc, t, g, row, rows, rerender, filt, startSel,
     } else if (id === "select") startSel(selKey(t));
     else if (id === "selectAll") { keys.forEach(k => SEL.keys.add(k)); paintSelection(rows, acc); }
     else if (id === "clearSelection") { SEL = null; await rerender(); }
+    else if (id === "duplicate" && t.group_id) await copyGroupDialog(acc, t, rerender);
     else if (id === "duplicate") {
       const r = await api("POST", `/api/transactions/${t.id}/duplicate`);
       toast(tr("Copied, dated today")); await rerender();
@@ -3505,6 +3508,37 @@ async function regMenuAction(id, acc, t, g, row, rows, rerender, filt, startSel,
     } else if (id === "goOther") location.hash = "#/accounts/" + t.transfer_account_id;
     else if (id === "openBill") { S.openBill = (g.find(x => x.sched_bill_id) || t).sched_bill_id; location.hash = "#/bills"; }
   } catch (e) { toast(e.message, true); }
+}
+// Duplicate of a split payment or paystub: its own form, filled in from THIS one (all its parts;
+// a paystub from this paystub, not the most recent), dated today. Saved, it's a new Uncleared
+// entry; the one it's copied from is only read (a cleared or reconciled one too).
+async function copyGroupDialog(acc, t, rerender) {
+  const p = await GET(`/api/transactions/${t.id}/copy`);
+  if (p.kind === "paystub") return paystubDialog(acc, null, rerender, { copyOf: p.group_id });
+  const part = (l, i) => {
+    const sel = l.transfer_account_id ? "x:" + l.transfer_account_id : String(l.category_id || "");
+    return `<div class="copyline"><input name="memo_${i}" value="${esc(l.memo)}" placeholder="${esc(tr("Part"))}" aria-label="${esc(tr("Part"))}">
+      <select name="cat_${i}" aria-label="${esc(tr("Category or transfer"))}">${registerCatOptions(acc, l.amount > 0 ? "deposit" : "payment", sel)}</select>
+      <span class="small muted">${l.amount < 0 ? tr("out") : tr("in")}</span>
+      <input name="amt_${i}" class="num" inputmode="decimal" value="${dollars(Math.abs(l.amount))}" aria-label="${esc(tr("Amount"))}"></div>`;
+  };
+  return dialog("Copy split payment", `<div class="form">
+      <div class="wide"><label>Pay to</label><input name="payee" value="${esc(p.payee)}"></div>
+      <div><label>Date</label><input type="date" name="date" value="${esc(p.date)}"></div>
+      <div><label>Num</label><input name="number" value=""></div></div>
+    <div class="copylines">${p.lines.map(part).join("")}</div>
+    <p class="small muted">A new payment with these parts, Uncleared. The one it's copied from doesn't change.</p>`,
+    [{ label: "Cancel" }, { label: "Save", cls: "primary", action: async root => {
+      const f = formData(root);
+      const lines = p.lines.map((l, i) => {
+        const c = String(f["cat_" + i] || "");
+        if (c.startsWith("l:") || c.startsWith("sh:")) throw new Error(tr("Choose a category or one of your accounts for each part"));
+        return { memo: f["memo_" + i], amount: (l.amount < 0 ? "-" : "") + String(f["amt_" + i] || "").replace(/^-/, ""),
+          category_id: c && !c.startsWith("x:") ? +c : null, transfer_account_id: c.startsWith("x:") ? +c.slice(2) : null };
+      });
+      await api("POST", "/api/transactions/split", { account_id: acc.id, date: f.date, payee: f.payee, number: f.number, lines });
+      toast(tr("Copied")); setTimeout(rerender, 0);
+    } }]);
 }
 // Make Recurring: the same card Bills & Deposits uses to schedule something, filled in from the
 // entry (who, how much, the account, the category, the memo; a transfer's two accounts; a split

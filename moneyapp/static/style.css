@@ -312,6 +312,10 @@ tr.sel td { background: var(--sel); }
 #envbar .undo.off { opacity: .6; cursor: not-allowed; }
 #envbar .undo .why { font-size: 11px; }
 .undolist { padding-left: 20px; margin: 4px 0; }
+/* Copying a split payment: one line per part. */
+.copylines { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.copyline { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto 100px; gap: 6px; align-items: center; }
+.copyline select, .copyline input { min-width: 0; }
 #reg .sgn { font-weight: 700; margin-right: 1px; }
 #reg .sgn.in { color: var(--in-line); }
 #reg .sgn.out { color: var(--out-line); }

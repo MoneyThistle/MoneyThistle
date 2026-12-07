@@ -29,6 +29,11 @@ Acting on register entries faster, safely (Mike's design, Package D):
   put in the wrong account (not transfers or locked entries; one from a scheduled item stays entered).
 - **Tabs remember where you were** for the browser session: Accounts reopens the last account,
   Reports the last report, Settings the last section.
+- **Undoing a deletion brings the whole entry back** (Nova's audit): an entry from a scheduled item is
+  entered again (the item isn't offered again or shown overdue, its next date as it was), and a
+  paystub is a paystub again (its form opens, reports see it).
+- **Duplicate works on split payments and paystubs:** it opens their form filled in from the one you
+  picked (a paystub from that paystub, not the most recent), saved as a new Uncleared entry dated today.
 
 ## 1.0.19 (2026-12-06)
 

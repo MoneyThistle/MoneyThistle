@@ -297,6 +297,10 @@ def undo(system, uid, op):
                 if c["action"] == "delete":
                     restored.append((c["env_id"], table, final, c["before"] or {}))
                     if table == "transactions":
+                        # The rest of the entry, kept with its deletion: still entered for its scheduled
+                        # item (the schedule back where it was), a paystub's own record.
+                        st.restore_side(final, (c["before"] or {}).get("_side"))
+                    if table == "transactions":
                         # Its receipts were set aside when it was deleted: they come back with it.
                         from . import attachments
                         attachments.relink(st, c["object_id"], final)
@@ -330,6 +334,12 @@ def undo(system, uid, op):
             tids += [idmap.get((e, "transactions", t)) for t in tids]
             try:
                 st._sync_history([t for t in tids if t])
+                # A paystub whose lines are all gone (its making undone) goes too.
+                gids = {(c[side] or {}).get("group_id") for c in rows if c["env_id"] == e and c["kind"] == "transaction"
+                        for side in ("before", "after")} - {None}
+                for g in gids:
+                    if not st.q1("SELECT 1 FROM transactions WHERE group_id=?", (g,)):
+                        st.db.execute("DELETE FROM paystubs WHERE group_id=?", (g,))
             except Exception:
                 traceback.print_exc()
             st.db.commit()

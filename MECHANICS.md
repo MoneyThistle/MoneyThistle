@@ -198,8 +198,15 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   for all; Select All Filtered; Clear Selection; never Delete, Mark Uncleared or the filters). In
   selection mode a right-click on an unselected row does nothing. Move and Delete are unavailable on
   a cleared or reconciled entry. Touch has no menu: everything is reachable without it.
-- Duplicate: a new entry copied from one, dated today and Uncleared (single lines; a split payment or
-  paystub is copied from its own form); the source is untouched, locked or not.
+- Duplicate: a new entry copied from one, dated today and Uncleared; the source is untouched, locked
+  or not. A split payment opens its copy form filled in from that payment (every part: category or
+  transfer, memo, amount; Store.copy_prefill, saved by Store.save_split); a paystub opens the paystub
+  form filled in from that paystub (not the most recent).
+- A deletion's change record keeps the whole entry (Store._side_of): its scheduled item's record of
+  it (bill_history, with the occurrence and account) and the schedule's place, and a paystub's own
+  record. Undoing the deletion puts all of it back (Store.restore_side): still entered (not offered
+  again, never overdue), the schedule's next date as before (unless it was changed since), a
+  paystub again.
 - Make Recurring: the Bills & Deposits card filled in from the entry (Store.recurring_prefill): its
   kind (money out a bill, money in a deposit, a transfer a scheduled transfer from the account money
   leaves to the one it reaches), payee, amount (a split payment's total, under its biggest part's

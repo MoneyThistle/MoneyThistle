@@ -72,14 +72,16 @@ const HELP = {
           payments and paychecks keep their categories; a category goes only to entries of its kind), and their total.
           <b>Clear Selection</b>, Esc, another page or a filter ends it.</li>
         <li><b>Right-click an entry</b> (on a computer) for a menu: Edit, Mark Cleared, Reconciled or Uncleared, Filter
-          to this Payee or Category, Select, Duplicate (a copy dated today), Make Recurring (the Bills &amp; Deposits card,
+          to this Payee or Category, Select, Duplicate (a copy dated today; for a split payment or paystub, its form filled in from that one),
+          Make Recurring (the Bills &amp; Deposits card,
           filled in from the entry, its next date one period later), Move to Another Account (not for transfers, nor for a
           cleared or reconciled entry; one from a scheduled item stays entered) and Delete. A transfer also offers Go to
           the other account; an entry from a scheduled item, Open in Bills &amp; Deposits. With several selected,
           right-click one of them for what applies to all. Everything in the menu can also be done without it.</li>
         <li><b>Undo:</b> the button at the top undoes this page's last action (up to five, newest first), after
           asking: an edit, a deletion, a move, a change to several entries, a scheduled item made. Hold the pointer on
-          it to see the rest. If something it would undo was changed since, or is now cleared or reconciled, it waits
+          it to see the rest. A deletion undone comes back whole (still entered for its scheduled item, a paystub
+          still a paystub). If something it would undo was changed since, or is now cleared or reconciled, it waits
           and says why. Undo lasts until you sign out or switch environments; for anything older, there are backups.</li>
         <li><b>Coming back:</b> while the browser stays open, Accounts, Reports, Bills &amp; Deposits and Settings
           open where you left them (the last account, report or section). A new browser session starts from the

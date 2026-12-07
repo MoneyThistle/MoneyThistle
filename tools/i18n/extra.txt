@@ -698,3 +698,11 @@
 @Choose something to change|Choisissez quelque chose à changer|Elige algo que cambiar|Escolha algo para mudar
 @Select entries first|Sélectionnez d'abord des opérations|Selecciona movimientos primero|Selecione lançamentos primeiro
 @Amount, date, payee and account aren't changed in bulk|Le montant, la date, le bénéficiaire et le compte ne se changent pas en bloc|El monto, la fecha, el beneficiario y la cuenta no se cambian en bloque|Valor, data, favorecido e conta não mudam em lote
+@Copy split payment|Copier le paiement réparti|Copiar el pago dividido|Copiar o pagamento dividido
+@out|sortie|salida|saída
+@in|entrée|entrada|entrada
+@A new payment with these parts, Uncleared. The one it's copied from doesn't change.|Un nouveau paiement avec ces parties, non compensé. Celui qui est copié ne change pas.|Un pago nuevo con estas partes, no compensado. El que se copia no cambia.|Um pagamento novo com estas partes, não compensado. O que foi copiado não muda.
+@Choose a category or one of your accounts for each part|Choisissez une catégorie ou un de vos comptes pour chaque partie|Elige una categoría o una de tus cuentas para cada parte|Escolha uma categoria ou uma das suas contas para cada parte
+@Only a split payment or paystub is copied through its form|Seul un paiement réparti ou un talon de paie se copie par son formulaire|Solo un pago dividido o un recibo de nómina se copia con su formulario|Só um pagamento dividido ou holerite se copia pelo formulário
+@A payment with a part in another environment can't be copied|Un paiement dont une partie est dans un autre environnement ne peut pas être copié|Un pago con una parte en otro entorno no se puede copiar|Um pagamento com uma parte em outro ambiente não pode ser copiado
+@A split payment has at least two parts|Un paiement réparti a au moins deux parties|Un pago dividido tiene al menos dos partes|Um pagamento dividido tem pelo menos duas partes

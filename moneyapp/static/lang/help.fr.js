@@ -74,7 +74,7 @@ I18N.helpText({
           ou un filtre y met fin.</li>
         <li><b>Clic droit sur une écriture</b> (sur un ordinateur) pour un menu : Modifier, Marquer compensé, rapproché ou
           non compensé, Filtrer sur ce bénéficiaire ou cette catégorie, Sélectionner, Dupliquer (une copie datée
-          d'aujourd'hui), Rendre récurrent (la fiche de Factures et dépôts, remplie depuis l'écriture, sa prochaine date une
+          d'aujourd'hui; pour un paiement réparti ou un talon de paie, son formulaire rempli depuis celui-là), Rendre récurrent (la fiche de Factures et dépôts, remplie depuis l'écriture, sa prochaine date une
           période plus tard), Déplacer vers un autre compte (pas pour un transfert, ni pour une écriture compensée ou
           rapprochée; une écriture venue d'un élément planifié reste inscrite) et Supprimer. Un transfert propose aussi Aller
           à l'autre compte; une écriture d'un élément planifié, Ouvrir dans Factures et dépôts. Avec plusieurs écritures
@@ -82,7 +82,8 @@ I18N.helpText({
           aussi sans lui.</li>
         <li><b>Annuler :</b> le bouton du haut annule la dernière action de cette page (jusqu'à cinq, la plus récente
           d'abord), après confirmation : une modification, une suppression, un déplacement, un changement de plusieurs
-          écritures, un élément planifié créé. Gardez le pointeur dessus pour voir les autres. Si ce qu'elle annulerait a
+          écritures, un élément planifié créé. Gardez le pointeur dessus pour voir les autres. Une suppression annulée revient en entier (toujours
+          inscrite pour son élément planifié, un talon de paie reste un talon de paie). Si ce qu'elle annulerait a
           changé depuis, ou est maintenant compensé ou rapproché, elle attend et dit pourquoi. Annuler dure jusqu'à la
           déconnexion ou un changement d'environnement; pour plus ancien, il y a les sauvegardes.</li>
         <li><b>Au retour :</b> tant que le navigateur reste ouvert, Comptes, Rapports, Factures et dépôts et Paramètres

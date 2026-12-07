@@ -1749,16 +1749,84 @@ class Store:
         with self.lock:
             r = self._snap("transactions", tid)
             p = self._snap("transactions", r["transfer_id"]) if r and r["transfer_id"] else None
+            # The whole entry, for the change history (so undoing the deletion brings back what
+            # makes it what it is, not only its row): its scheduled item's record of it, the
+            # schedule's place, and a paystub's own record.
+            side_r = self._side_of(tid) if r else {}
+            side_p = self._side_of(p["id"]) if p else {}
+            bill_ids = {h["bill_id"] for h in side_r.get("bill_history", []) + side_p.get("bill_history", [])}
+            bills_before = self._bill_states(bill_ids)
             if r and r["transfer_id"]:
                 self.db.execute("DELETE FROM transactions WHERE id=?", (r["transfer_id"],))
             self.db.execute("DELETE FROM transactions WHERE id=?", (tid,))
             if not keep_history:
                 self._sync_history([tid, (p or {}).get("id")])
+            bills_after = self._bill_states(bill_ids)
+            moved = [{"id": i, "before": b, "after": bills_after.get(i)} for i, b in bills_before.items() if b != bills_after.get(i)]
+            if moved:
+                side_r["bills"] = moved
+            if r and side_r:
+                r["_side"] = side_r
+            if p and side_p:
+                p["_side"] = side_p
             self.db.commit()
             self.changed()
         self._log_row("transaction", tid, r, None)
         if p:
             self._log_row("transaction", p["id"], p, None)
+
+    def _side_of(self, tid):
+        """What else makes an entry what it is: its scheduled item's record of it (bill_history)
+        and, for a paystub's line, the paystub's own record."""
+        out = {}
+        h = [dict(x) for x in self.q("SELECT * FROM bill_history WHERE transaction_id=?", (tid,))]
+        if h:
+            out["bill_history"] = h
+        r = self.q1("SELECT group_id FROM transactions WHERE id=?", (tid,))
+        if r and r["group_id"]:
+            ps = self.q1("SELECT * FROM paystubs WHERE group_id=?", (r["group_id"],))
+            if ps:
+                out["paystub"] = dict(ps)
+        return out
+
+    def _bill_states(self, ids):
+        """Where these scheduled items (and their other accounts' items) stand: next date, active."""
+        ids = [i for i in ids if i]
+        if not ids:
+            return {}
+        marks = ",".join("?" * len(ids))
+        return {b["id"]: {"next_date": b["next_date"], "active": b["active"]}
+                for b in self.q(f"SELECT id, next_date, active FROM bills WHERE id IN ({marks}) OR split_of IN ({marks})",
+                                ids + ids)}
+
+    def restore_side(self, tid, side):
+        """Undoing a deletion: put back the entry's side records kept with it (see _side_of), so
+        it's as if it had never been deleted: still entered for its scheduled item (which goes back
+        to where it was, unless it was changed since), a paystub again."""
+        if not side:
+            return
+        cols = [c[1] for c in self.db.execute("PRAGMA table_info(bill_history)")]
+        for h in side.get("bill_history", []):
+            if not self.q1("SELECT 1 FROM bills WHERE id=?", (h["bill_id"],)):
+                continue   # (its scheduled item was deleted since)
+            row = {k: v for k, v in h.items() if k in cols}
+            row["transaction_id"] = tid
+            cur = self.q1("SELECT bill_id, transaction_id FROM bill_history WHERE id=?", (h["id"],))
+            if cur and (cur["bill_id"], cur["transaction_id"]) not in ((h["bill_id"], tid), (h["bill_id"], h["transaction_id"])):
+                row.pop("id")   # (its number went to another record since: a new one)
+            self.db.execute(f"INSERT OR REPLACE INTO bill_history({','.join(row)}) VALUES({','.join('?' * len(row))})",
+                            list(row.values()))
+        for b in side.get("bills", []):
+            cur = self._bill_states([b["id"]]).get(b["id"])
+            if cur and cur == b["after"]:
+                self.db.execute("UPDATE bills SET next_date=?, active=? WHERE id=?",
+                                (b["before"]["next_date"], b["before"]["active"], b["id"]))
+        ps = side.get("paystub")
+        if ps:
+            pcols = [c[1] for c in self.db.execute("PRAGMA table_info(paystubs)")]
+            row = {k: v for k, v in ps.items() if k in pcols}
+            self.db.execute(f"INSERT OR REPLACE INTO paystubs({','.join(row)}) VALUES({','.join('?' * len(row))})",
+                            list(row.values()))
 
     def set_status(self, tid, status, confirm=False):
         """One entry's status. C and R move freely between each other; stepping a cleared or
@@ -1951,6 +2019,53 @@ class Store:
                                       "payee": r["payee"], "category_id": r["category_id"], "memo": r["memo"],
                                       "amount_cents": r["amount"], "status": "",
                                       "transfer_account_id": partner["account_id"] if partner else None})
+
+    def copy_prefill(self, tid):
+        """Duplicate of a split payment or paystub: what its own form starts with, taken from THIS
+        payment (not the most recent): a paystub's group (its form reads it), or a split payment's
+        lines as they are (each a category or a transfer, with its part's memo), dated today. The
+        source is only read, locked or not."""
+        r = self.q1("SELECT * FROM transactions WHERE id=?", (int(tid),))
+        if not r:
+            raise ApiError("No such transaction", 404)
+        if not r["group_id"]:
+            raise ApiError("Only a split payment or paystub is copied through its form")
+        if self.q1("SELECT 1 FROM paystubs WHERE group_id=?", (r["group_id"],)):
+            return {"kind": "paystub", "group_id": r["group_id"], "account_id": r["account_id"]}
+        lines = self.q("SELECT * FROM transactions WHERE group_id=? ORDER BY id", (r["group_id"],))
+        if any(x.get("xlink_id") for x in lines):
+            raise ApiError("A payment with a part in another environment can't be copied")
+        out = []
+        for x in lines:
+            partner = self.q1("SELECT account_id FROM transactions WHERE id=?", (x["transfer_id"],)) if x["transfer_id"] else None
+            out.append({"amount": x["amount"], "memo": x["memo"], "category_id": None if partner else x["category_id"],
+                        "transfer_account_id": partner["account_id"] if partner else None})
+        return {"kind": "split", "account_id": r["account_id"], "payee": r["payee"], "number": "",
+                "date": today().isoformat(), "lines": out}
+
+    def save_split(self, data):
+        """A new split payment: one entry in one account made of several parts (each to a category or
+        another account), Uncleared."""
+        aid = int(data.get("account_id") or 0)
+        if not self.q1("SELECT 1 FROM accounts WHERE id=?", (aid,)):
+            raise ApiError("Choose an account")
+        lines = [ln for ln in (data.get("lines") or []) if isinstance(ln, dict)]
+        if len(lines) < 2:
+            raise ApiError("A split payment has at least two parts")
+        date = parse_date(data.get("date") or today().isoformat(), "Date").isoformat()
+        with self.lock:
+            gid = self.q1("SELECT COALESCE(MAX(group_id),0)+1 AS g FROM transactions")["g"]
+            ids = []
+            for ln in lines:
+                ids.append(self.save_transaction({"account_id": aid, "date": date, "payee": data.get("payee") or "",
+                                                  "number": data.get("number") or "", "memo": ln.get("memo") or "",
+                                                  "amount": ln.get("amount"), "category_id": ln.get("category_id") or None,
+                                                  "transfer_account_id": ln.get("transfer_account_id") or None, "status": ""}))
+            marks = ",".join("?" * len(ids))
+            self.db.execute(f"UPDATE transactions SET group_id=? WHERE id IN ({marks})", [gid] + ids)
+            self.db.commit()
+            self.changed()
+        return {"group_id": gid, "ids": ids}
 
     def recurring_prefill(self, tid, frequency="Monthly"):
         """Make Recurring: what the Bills & Deposits card starts with for a scheduled item made

@@ -224,6 +224,8 @@ class App:
             [int(x) for x in (b.get("ids") or [])][:5000], b.get("changes") or {}, bool(b.get("apply"))))
         r("POST", r"/api/transactions/(\d+)/account", lambda q, b, i: self.store.move_entry(int(i), b.get("account_id")))
         r("POST", r"/api/transactions/(\d+)/duplicate", lambda q, b, i: {"id": self.store.duplicate_entry(int(i))})
+        r("GET", r"/api/transactions/(\d+)/copy", lambda q, b, i: self.store.copy_prefill(int(i)))
+        r("POST", r"/api/transactions/split", lambda q, b: self.store.save_split(b))
         r("GET", r"/api/transactions/(\d+)/recurring", lambda q, b, i: self.store.recurring_prefill(
             int(i), q.get("frequency") or "Monthly"))
         r("POST", r"/api/transactions/(\d+)/move", self.move_tx, share="write")
