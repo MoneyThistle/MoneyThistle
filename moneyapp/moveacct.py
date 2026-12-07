@@ -191,6 +191,13 @@ def move(system, uid, src, dst, account_ids):
             det = json.loads(d.q1("SELECT details FROM accounts WHERE id=?", (new,))["details"] or "{}")
             if det.get("purpose_category_id"):
                 det["purpose_category_id"] = cat(det["purpose_category_id"])
+            if det.get("asset_id"):
+                # A loan's asset: kept when the asset moves too, otherwise the link goes (a loan and
+                # its asset are in the same environment).
+                if det["asset_id"] in amap:
+                    det["asset_id"] = amap[det["asset_id"]]
+                else:
+                    det.pop("asset_id", None)
             if det.get("pay_from_account_id"):
                 if det["pay_from_account_id"] in amap:
                     det["pay_from_account_id"] = amap[det["pay_from_account_id"]]
@@ -318,6 +325,7 @@ def move(system, uid, src, dst, account_ids):
         s.db.execute(f"DELETE FROM loans WHERE account_id IN ({marks})", list(ids))
         s.db.execute(f"DELETE FROM transactions WHERE account_id IN ({marks})", list(ids))
         s.db.execute(f"DELETE FROM accounts WHERE id IN ({marks})", list(ids))
+        s._drop_asset_links(list(ids))   # (loans staying behind lose the link to an asset that moved)
         s.db.commit()
         system.db.commit()
         s.changed()

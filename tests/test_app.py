@@ -4625,6 +4625,170 @@ class SplitsAndLoanReceiptTests(unittest.TestCase):
         self.assertIn('if (stmtEd && stmtTotal != null) { const sp = stmtEd.read(); if (sp.length) f.statement_split = sp; }', js)
 
 
+class LinkedAssetTests(unittest.TestCase):
+    """Package G (Mike's design): assets with their own form, linked to loans and lines of credit,
+    and the equity beside them."""
+    setUp, tearDown, day, cat, acct = (OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day,
+                                       OvernightFixTests.cat, OvernightFixTests.acct)
+    serve, req = RegisterActionTests.serve, RegisterActionTests.req
+
+    def acc(self, aid):
+        return next(a for a in self.req("GET", "/api/accounts")[0] if a["id"] == aid)
+
+    def loan_body(self, name="Home mortgage", **k):
+        return dict({"name": name, "original_amount": "300000", "apr": "6", "payments_per_year": 12, "num_payments": 360,
+                     "first_payment": self.day(-40), "balance_now": "250000"}, **k)
+
+    def test_the_asset_form_details(self):
+        self.serve()
+        house = self.req("POST", "/api/accounts", {"name": "House", "type": "Asset", "opening_balance": "400000",
+                                                   "details": {"asset_kind": "property", "institution": "kept",
+                                                               "website": "https://www.zillow.com/x"}})[0]["id"]
+        d = self.acc(house)["details"]
+        self.assertEqual((d["asset_kind"], d["institution"], d["website"]), ("property", "kept", "https://www.zillow.com/x"))
+        bond = self.req("POST", "/api/accounts", {"name": "Savings bond", "type": "Asset", "opening_balance": "1000",
+                                                  "details": {"asset_kind": "financial", "renewal_date": "2030-06-01",
+                                                              "interest_rate": "3.5"}})[0]["id"]
+        self.assertEqual(self.acc(bond)["details"]["renewal_date"], "2030-06-01")
+        self.assertEqual(self.c.status("POST", "/api/accounts", {"name": "X", "type": "Asset", "details": {"asset_kind": "boat"}}, env=1), 400)
+        js = RegisterFilterTests.app_js(self)
+        for s in ('isLiab(sel.value) ? "Amount owed" : sel.value === "Asset" ? "Current value" : "Opening balance"',
+                  "const ASSET_KINDS = [",
+                  # Fields hidden for a physical asset stay in the form (hidden, not removed), so a save keeps them.
+                  'const physical = type === "Asset" && kind !== "financial";',
+                  'x.style.display = physical ? "none" : "";',
+                  '<label>Expiry or renewal date</label><input type="date" name="d_renewal_date"',
+                  # The link offers: loan setup and line of credit setup (none, existing, create now)...
+                  '${assetLinkHtml((preset && preset.asset_id) || (acc && acc.asset_id), preset && preset._pendingAsset)}',
+                  '${assetLinkHtml((a.details || {}).asset_id, opts.pendingAsset)}',
+                  '<option value="">None (nothing secures it)</option>', '<option value="new">Create a new asset now…</option>',
+                  # ...asset creation (an existing loan or line of credit, or one made right then)...
+                  '<option value="newloan">Yes: create the loan now (after this)</option>',
+                  '<option value="newloc">Yes: create the line of credit now (after this)</option>',
+                  # ...and later from settings, both ways, attach and detach.
+                  'editLoan(null, "", { asset_id: acc.id })', 'editAccount(null, "Line of Credit", { linkAsset: acc.id })',
+                  'await api("POST", `/api/accounts/${b.dataset.detach}/asset-link`, { asset_id: null });'):
+            self.assertTrue(s in js, s)
+
+    def test_link_offers_cardinality_and_equity(self):
+        self.serve()
+        st = self.st
+        chk = self.acct("Checking")
+        # Loan setup: a new asset made with it (both at once), an existing one, or none.
+        lid = self.req("POST", "/api/loans", self.loan_body(new_asset={"name": "House", "opening_balance": "400000",
+                                                                       "details": {"asset_kind": "property"}}))[0]["id"]
+        house = self.acc(lid)["asset_id"]
+        self.assertTrue(house)
+        self.assertEqual(self.acc(house)["type"], "Asset")
+        plain = self.req("POST", "/api/loans", self.loan_body("Personal loan", original_amount="5000", balance_now="4000"))[0]["id"]
+        self.assertIsNone(self.acc(plain)["asset_id"])                       # none: as before
+        # A HELOC on the same house (line of credit setup, attach existing), and a refinance later.
+        heloc = self.req("POST", "/api/accounts", {"name": "HELOC", "type": "Line of Credit", "opening_balance": "-20000",
+                                                   "details": {"asset_id": house}})[0]["id"]
+        refi = self.req("POST", "/api/loans", self.loan_body("Refinance", asset_id=house, balance_now="240000"))[0]["id"]
+        a = self.acc(house)
+        self.assertEqual(sorted(x["id"] for x in a["linked"]), sorted([lid, heloc, refi]))
+        owed = sum(self.acc(i)["balance_today"] for i in (lid, heloc, refi))
+        self.assertEqual(a["equity"], a["balance_today"] + owed)                 # value less what's owed
+        self.assertNotIn("equity", st.q1("SELECT details FROM accounts WHERE id=?", (house,))["details"])   # never stored
+        # One asset per loan: linking it to another moves it.
+        car = self.req("POST", "/api/accounts", {"name": "Car", "type": "Asset", "opening_balance": "20000",
+                                                 "details": {"asset_kind": "vehicle"}})[0]["id"]
+        self.req("POST", f"/api/accounts/{refi}/asset-link", {"asset_id": car})
+        self.assertEqual(self.acc(refi)["asset_id"], car)
+        self.assertNotIn(refi, [x["id"] for x in self.acc(house)["linked"]])
+        # Asset creation: with an existing loan, or the loan made right then (loan form, new_asset).
+        boat = self.req("POST", "/api/accounts", {"name": "Boat", "type": "Asset", "opening_balance": "9000",
+                                                  "details": {"asset_kind": "vehicle"}, "link_to": [plain]})[0]["id"]
+        self.assertEqual(self.acc(plain)["asset_id"], boat)
+        # From settings: a loan's settings make its asset; an asset's settings make its loan.
+        old = self.req("POST", "/api/loans", self.loan_body("Old mortgage"))[0]["id"]
+        cabin = self.req("POST", "/api/accounts", {"name": "Cabin", "type": "Asset", "opening_balance": "90000",
+                                                   "link_to": [old]})[0]["id"]
+        self.assertEqual(self.acc(old)["asset_id"], cabin)
+        van = self.req("POST", "/api/accounts", {"name": "Van", "type": "Asset", "opening_balance": "15000"})[0]["id"]
+        vl = self.req("POST", "/api/loans", self.loan_body("Van loan", original_amount="12000", balance_now="9000", asset_id=van))[0]["id"]
+        self.assertEqual(self.acc(vl)["asset_id"], van)
+        # Net worth is unchanged by links.
+        before = self.req("GET", "/api/summary")[0].get("net_worth")
+        self.req("POST", f"/api/accounts/{heloc}/asset-link", {"asset_id": ""})   # detach from the loan side
+        self.assertEqual(self.req("GET", "/api/summary")[0].get("net_worth"), before)
+        self.assertIsNone(self.acc(heloc)["asset_id"])
+        self.assertTrue(self.acc(house) and self.acc(heloc))                    # both still there
+        # Detach from the asset side (its settings call the same link on the loan): the grouping goes.
+        self.req("POST", f"/api/accounts/{vl}/asset-link", {"asset_id": None})
+        self.assertEqual((self.acc(van)["linked"], self.acc(van)["equity"]), ([], None))
+        # Bad links: not an asset; a loan that isn't linkable target; an account not here.
+        self.assertEqual(self.c.status("POST", f"/api/accounts/{lid}/asset-link", {"asset_id": chk}, env=1), 400)
+        self.assertEqual(self.c.status("POST", f"/api/accounts/{chk}/asset-link", {"asset_id": house}, env=1), 400)
+        self.assertEqual(self.c.status("POST", f"/api/accounts/{lid}/asset-link", {"asset_id": 99999}, env=1), 400)
+        # A new asset that can't be made: neither is written (no half state).
+        n = len(self.req("GET", "/api/accounts")[0])
+        self.assertEqual(self.c.status("POST", "/api/loans", self.loan_body("Bad", new_asset={"name": ""}), env=1), 400)
+        self.assertEqual(self.c.status("POST", "/api/loans", dict(self.loan_body("Bad"), apr="x", new_asset={"name": "Z"}), env=1), 400)
+        self.assertEqual(len(self.req("GET", "/api/accounts")[0]), n)
+
+    def test_lifecycle_and_limits(self):
+        self.serve()
+        st = self.st
+        chk = self.acct("Checking")
+        lid = self.req("POST", "/api/loans", self.loan_body(pay_from_account_id=chk, new_asset={"name": "House", "opening_balance": "400000"}))[0]["id"]
+        house = self.acc(lid)["asset_id"]
+        # Paying the loan doesn't touch the asset.
+        before = self.acc(house)
+        self.req("POST", f"/api/loans/{lid}/pay", {"account_id": chk})
+        after = self.acc(house)
+        self.assertEqual((after["balance_today"], after["details"]), (before["balance_today"], before["details"]))
+        # Deleting the asset leaves the loan as it was (the link goes); deleting a loan leaves the asset.
+        st.delete_account(house)
+        self.assertIsNone(self.acc(lid)["asset_id"])
+        self.assertNotIn("asset_id", json.loads(st.q1("SELECT details FROM accounts WHERE id=?", (lid,))["details"]))
+        car = self.req("POST", "/api/accounts", {"name": "Car", "type": "Asset", "opening_balance": "20000"})[0]["id"]
+        cl = self.req("POST", "/api/loans", self.loan_body("Car loan", original_amount="15000", balance_now="10000", asset_id=car))[0]["id"]
+        st.delete_account(cl)
+        self.assertEqual((self.acc(car)["balance_today"], self.acc(car)["linked"]), (2000000, []))
+        # Another currency: no equity figure.
+        euro = self.req("POST", "/api/loans", self.loan_body("Euro loan", original_amount="1000", balance_now="800",
+                                                              asset_id=car))[0]["id"]
+        st.db.execute("UPDATE accounts SET currency='EUR' WHERE id=?", (euro,))
+        st.db.commit()
+        self.assertEqual(len(self.acc(car)["linked"]), 1)
+        self.assertIsNone(self.acc(car)["equity"])
+
+
+class EnvironmentDropdownTests(unittest.TestCase):
+    """Package G: the Environment dropdown names whose environment it is (finding 38)."""
+
+    def rules(self, expr):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        js = RegisterFilterTests.app_js(self)
+        part = js[js.index("function envOwnerNames("):js.index("// ---------- end of the environment dropdown rules")]
+        out = subprocess.run([node, "-e", part + f"\nconsole.log(JSON.stringify({expr}));"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_labels_and_order(self):
+        mike, ana = {"id": 1, "username": "mike", "display_name": "Mike", "role": "owner"}, \
+            {"id": 2, "username": "ana", "display_name": "Ana", "role": "owner"}
+        envs = [{"id": 1, "name": "Personal", "role": "viewer", "members": [mike, dict(ana, role="viewer")]},
+                {"id": 2, "name": "Household", "role": "owner", "members": [mike, ana]},
+                {"id": 3, "name": "Personal", "role": "owner", "members": [ana]}]
+        e = json.dumps(envs)
+        # As Ana: Mike's Personal is labelled and listed after her own; the co-owned Household stays plain.
+        self.assertEqual(self.rules(f"envOrder({e}).map(x => envLabel(x, 2, 'en'))"),
+                         ["Household", "Personal", "Personal (Mike's)"])
+        self.assertEqual(self.rules(f"envLabel({e}[0], 2, 'fr')"), "Personal (de Mike)")
+        # An editor who isn't an owner gets the label too; someone with only their own environments sees no change.
+        self.assertEqual(self.rules(f"envLabel(Object.assign({{}}, {e}[0], {{role: 'editor'}}), 2, 'en')"), "Personal (Mike's)")
+        own = json.dumps([envs[2], dict(envs[1], id=4, name="Work")])
+        self.assertEqual(self.rules(f"envOrder({own}).map(x => envLabel(x, 2, 'en'))"), ["Personal", "Work"])
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn("${envOrder(S.me.envs).map(e =>", js)
+        self.assertIn("S.env = +item.dataset.env; localStorage.setItem", js)   # switching unchanged
+
+
 class RegisterActionScreenTests(unittest.TestCase):
     """Package D on the screen: selection, the menus, per-tab Undo and the navigation memory (the
     rules run in Node; the wiring is checked in the source)."""

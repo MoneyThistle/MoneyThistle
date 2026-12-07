@@ -321,6 +321,13 @@ tr.sel td { background: var(--sel); }
 .rsplit .rs-line { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto; gap: 6px; margin-bottom: 6px; }
 .rsplit .rs-line select { min-width: 0; }
 .rsplit .rs-msg { color: var(--red); margin-top: 4px; }
+/* Linked assets (Package G): under an asset, what's owed on it and its equity; the link boxes. */
+.equityline { display: flex; flex-wrap: wrap; gap: 2px 10px; padding: 0 8px 6px 30px; color: var(--muted); }
+.equityline b { color: var(--text); font-weight: 600; }
+td .equityline { padding: 2px 0 0; }
+.linkbox { margin-top: 4px; }
+.linkbox .linkrow { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+.linkbox .linkrow button { margin-left: auto; }
 /* Copying a split payment: one line per part. */
 .copylines { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .copyline { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto 100px; gap: 6px; align-items: center; }

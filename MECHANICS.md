@@ -252,6 +252,30 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   the account). Moving an entered occurrence severs nothing (Mike, 2026-12-04).
 - A loan that's paid off (owes nothing) has no more payments scheduled; deleting its last payment
   brings the schedule back.
+- Linked assets (Package G): an Asset account's form says "Current value" (As of stays) and asks
+  "What kind of asset?": property, vehicle, other physical, financial or intangible (details
+  asset_kind). Physical kinds hide Bank or company, Account number, Interest rate and Phone (kept in
+  the form, so a save never wipes them) and call the website "Reference page" (reference only; values
+  are typed with Update value); a property's contact is its Address. The financial kind keeps those
+  fields and adds an expiry or renewal date (details renewal_date). Investment and Retirement keep
+  their own forms. A loan or line of credit may be linked to one asset (details asset_id; an Asset
+  in the same environment); one asset may have several (a mortgage and a HELOC; a refinance is a new
+  loan on the same asset). The offer is made at both creation flows: loan and line of credit setup
+  ask "Is there an asset attached?" (none, an existing one, or a new one made with it, its kind
+  guessed from the name), and a new asset asks "Is there a loan associated with this asset?" (an
+  existing loan or line of credit, or one created right after in its own form). From settings, either
+  side attaches or detaches (detaching only removes the link) or creates the counterpart. Two
+  accounts made together are checked first, then written under one lock (never one without the
+  other). The account lists show under the asset each linked loan's balance and its equity (its
+  current value less what they owe, as of today): worked out for showing, never stored, and only when
+  they share a currency. Loans stay in their own group in the person's order (the ordering rule wins
+  over grouping). The link is informational: no total changes (net worth sums every account as
+  before), paying off a loan never touches the asset, deleting either side leaves the other intact
+  and the link goes with the deleted one; moving accounts keeps a link only when both move.
+- The Environment dropdown (finding 38, built in Package G): an environment the person doesn't own
+  shows whose it is beside its name ("Personal (Mike's)"); one they own, alone or with others, shows
+  its plain name; their own come first, then the shared ones. Ownership decides, not the role.
+  Switching is unchanged (Undo still clears on a switch).
 - A loan payment for its scheduled item (from the loan's Pay button, or entered from Bills &
   Deposits) is linked like any other kind (Mike, 2026-12-07; it wasn't before): a bill_history row
   for the whole payment, written before the schedule moves on. So it's in the item's history, Make

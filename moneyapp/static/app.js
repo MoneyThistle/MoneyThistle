@@ -404,12 +404,32 @@ function drawTopBar() {
   q("#signOut").onclick = async () => { undoClearAll(); await api("POST", "/api/logout"); S.me = null; S.env = null; drawCoffeeNote(); location.hash = "#/home"; renderSignIn(false); };
 }
 
+// ---------- the environment dropdown names whose environment it is (Package G) ----------
+// An environment the person doesn't own shows its owner alongside its name ("Personal (Mike's)");
+// one they own, alone or with others, shows its plain name. Their own come first, then the shared
+// ones. Ownership decides, not the role: a viewer or editor gets the label, a co-owner doesn't.
+function envOwnerNames(e, uid) {
+  return (e.members || []).filter(m => m.role === "owner" && m.id !== uid).map(m => m.display_name || m.username);
+}
+function envLabel(e, uid, lang) {
+  if (e.role === "owner") return e.name;
+  const who = envOwnerNames(e, uid);
+  if (!who.length) return e.name;
+  const names = who.length > 1 ? who.slice(0, -1).join(", ") + " & " + who[who.length - 1] : who[0];
+  const fmtOwner = { fr: n => `de ${n}`, es: n => `de ${n}`, pt: n => `de ${n}` }[lang] || (n => `${n}'s`);
+  return `${e.name} (${fmtOwner(names)})`;
+}
+function envOrder(envs) {
+  return [...envs].sort((a, b) => (a.role === "owner" ? 0 : 1) - (b.role === "owner" ? 0 : 1));   // (stable: id order within)
+}
+// ---------- end of the environment dropdown rules ----------
 // Which environment: a button with a short list (the one you're in is ticked and starts
 // highlighted; the highlight follows the pointer and the arrow keys exactly).
 function envMenu() {
   const cur = S.me.envs.find(e => e.id === S.env) || S.me.envs[0] || {};
-  return `<span class="envmenu"><button type="button" id="envSel" aria-haspopup="listbox" aria-expanded="false" title="Environment" translate="no">${esc(cur.name || "")} ▾</button>
-    <span class="menu" role="listbox" aria-label="Environment" hidden>${S.me.envs.map(e => `<button type="button" role="option" data-env="${e.id}" aria-selected="${e.id === S.env}" translate="no">${e.id === S.env ? "✓ " : ""}${esc(e.name)}</button>`).join("")}</span></span>`;
+  const uid = S.me.user.id, label = e => envLabel(e, uid, typeof LANG === "string" ? LANG : "en");
+  return `<span class="envmenu"><button type="button" id="envSel" aria-haspopup="listbox" aria-expanded="false" title="Environment" translate="no">${esc(cur.name ? label(cur) : "")} ▾</button>
+    <span class="menu" role="listbox" aria-label="Environment" hidden>${envOrder(S.me.envs).map(e => `<button type="button" role="option" data-env="${e.id}" aria-selected="${e.id === S.env}" translate="no">${e.id === S.env ? "✓ " : ""}${esc(label(e))}</button>`).join("")}</span></span>`;
 }
 document.addEventListener("click", async e => {
   if (!e.target.closest) return;
@@ -1307,9 +1327,14 @@ async function customizeHome() {
 }
 
 // ---------- ACCOUNTS ----------
-async function editAccount(acc, newType) {
+// opts (Package G): { pendingAsset } an asset to make together with this line of credit;
+// { linkAsset } an asset to attach it to (made from the asset's settings); { asset } a new asset's
+// details filled in (its kind).
+async function editAccount(acc, newType, opts) {
   if (acc && acc.has_loan) return editLoan(acc);
-  const a = acc || { name: "", type: newType || "Checking", opening_balance: 0, opening_date: todayISO() };
+  opts = opts || {};
+  const a = acc || Object.assign({ name: "", type: newType || "Checking", opening_balance: 0, opening_date: todayISO() },
+    opts.linkAsset ? { details: { asset_id: opts.linkAsset } } : {}, opts.asset || {});
   const isLiab = t => (S.meta.liability_types || []).includes(t);
   // A card can be paid from an account in another environment you own (both yours: the
   // connection is made by itself).
@@ -1319,12 +1344,16 @@ async function editAccount(acc, newType) {
   const body = `<div class="form">
     <div class="wide"><label class="req">Account name</label><input name="name" value="${esc(a.name)}" required></div>
     <div><label>Type</label><select name="type">${S.meta.account_types.map(t => `<option ${t === a.type ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+    <div class="d-assetkind"><label>What kind of asset?</label><select name="d_asset_kind">${ASSET_KINDS.map(([k, l]) =>
+      `<option value="${k}" ${((a.details || {}).asset_kind || "property") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div><label id="obLabel">Opening balance</label><input name="opening_balance" class="num" value="${dollars(isLiab(a.type) ? -a.opening_balance : a.opening_balance)}"></div>
     <div><label>As of</label><input type="date" name="opening_date" value="${esc(a.opening_date)}"></div>
     <div><label>Currency</label><select name="currency" title="The money this account is kept in">${curOptions(a.currency || homeCur())}</select></div>
     <div class="wide"><label>Notes</label><input name="notes" value="${esc(a.notes || "")}"></div>
     <input type="hidden" name="favorite" value="${a.favorite ? "1" : ""}">
     ${acc ? `<div><label class="check"><input type="checkbox" name="closed" ${a.closed ? "checked" : ""}> Account is closed</label></div>` : ""}
+    ${assetLinkHtml((a.details || {}).asset_id, opts.pendingAsset)}
+    ${assetLoansHtml(acc || {})}
   </div><p class="small muted">For credit cards and loans, enter what you owe as a positive number. <span class="req-note"><b>*</b> must be filled in.</span></p>
   ${accountDetailsForm(a, xsrc)}`;
   const btns = [{ label: "Cancel" }];
@@ -1357,6 +1386,24 @@ async function editAccount(acc, newType) {
       let ob = parseAmount(f.opening_balance) || 0;
       if (isLiab(f.type)) ob = -Math.abs(ob);
       f.opening_balance = ob.toFixed(2);
+      // Linked assets: a line of credit's asset (existing, none, or made with it); a new asset's loan.
+      const loanLink = f.loan_link;
+      for (const k of ASSET_LINK_FIELDS.concat(["loan_link"])) delete f[k];
+      if (LINKABLE_TYPES.includes(f.type)) {
+        const l = assetLinkRead(root, opts.pendingAsset);
+        if (l.new_asset) f.new_asset = l.new_asset; else if ("asset_id" in l) f.details.asset_id = l.asset_id;
+      } else delete f.details.asset_id;
+      if (f.type === "Asset" && !acc && (loanLink === "newloan" || loanLink === "newloc")) {
+        // The loan or line of credit is made right after, in its own form; both are saved together then.
+        if (!String(f.name || "").trim()) { const e = new Error(tr("Give the asset a name")); e.field = "name"; throw e; }
+        const pending = { name: f.name.trim(), type: "Asset", opening_balance: f.opening_balance, opening_date: f.opening_date,
+          currency: f.currency, notes: f.notes, details: f.details };
+        setTimeout(() => loanLink === "newloan" ? editLoan(null, "", { _pendingAsset: pending })
+          : editAccount(null, "Line of Credit", { pendingAsset: pending }), 0);
+        return true;
+      }
+      if (f.type === "Asset" && !acc && loanLink && /^\d+$/.test(loanLink)) f.link_to = [+loanLink];
+      if (opts.linkAsset && f.type === "Asset") f.link_to = [opts.linkAsset];
       const r = acc ? await api("PUT", "/api/accounts/" + a.id, f) : await api("POST", "/api/accounts", f);
       await loadBasics(); location.hash = "#/accounts/" + r.id; render(); toast("Account saved");
     }
@@ -1364,7 +1411,7 @@ async function editAccount(acc, newType) {
   const p = dialog(acc ? "Account details" : "New account", body, btns);
   const sel = q("#dlgBody select[name=type]");
   const upd = () => {
-    q("#obLabel").textContent = isLiab(sel.value) ? "Amount owed" : "Opening balance";
+    q("#obLabel").textContent = tr(isLiab(sel.value) ? "Amount owed" : sel.value === "Asset" ? "Current value" : "Opening balance");
     showDetailParts(sel.value);
     if (sel.value === "Loan" && (!acc || !acc.tx_count)) {
       // Loans get their own form: terms, payment split, schedule.
@@ -1375,6 +1422,27 @@ async function editAccount(acc, newType) {
   };
   sel.onchange = upd; upd();
   wireDetailsForm();
+  // Linked assets: the kind drives the asset's fields; a line of credit's asset; an asset's loans.
+  const root = q("#dlgBody");
+  const kindSel = q("[name=d_asset_kind]", root);
+  if (kindSel) kindSel.addEventListener("change", () => showDetailParts(sel.value));
+  wireAssetLink(root, q("[name=name]", root));
+  if (acc && acc.type === "Asset") {
+    const after = async msg => { await loadBasics(); toast(msg); document.getElementById("dlg").close();
+      const fresh = S.accounts.find(x => x.id === acc.id); render(); if (fresh) setTimeout(() => editAccount(fresh), 0); };
+    qa("[data-detach]", root).forEach(b => b.onclick = async () => {
+      try { await api("POST", `/api/accounts/${b.dataset.detach}/asset-link`, { asset_id: null }); await after(tr("Detached")); }
+      catch (e) { toast(e.message, true); }
+    });
+    if (q("#attachBtn", root)) q("#attachBtn", root).onclick = async () => {
+      const v = q("#attachSel", root).value;
+      if (!v) return;
+      try { await api("POST", `/api/accounts/${v}/asset-link`, { asset_id: acc.id }); await after(tr("Attached")); }
+      catch (e) { toast(e.message, true); }
+    };
+    q("#newLoanFor", root).onclick = () => { document.getElementById("dlg").close(); setTimeout(() => editLoan(null, "", { asset_id: acc.id }), 0); };
+    q("#newLocFor", root).onclick = () => { document.getElementById("dlg").close(); setTimeout(() => editAccount(null, "Line of Credit", { linkAsset: acc.id }), 0); };
+  }
   return p;
 }
 
@@ -1435,13 +1503,14 @@ function accountDetailsForm(a, xsrc) {
   // Folded in Simple (remembered per person); a hint says when something in it is filled in.
   return `<details class="acct-more more-fold" data-fold="account" ${foldOpen("account") ? "open" : ""}><summary>More details <span class="small muted">(optional)</span>${has ? ' <span class="fold-hint" title="Something in here is filled in">● filled in</span>' : ""}</summary>
     <div class="form" style="margin-top:8px">
-      <div class="wide"><label>Bank or company</label><input name="d_institution" value="${esc(d.institution || "")}"></div>
-      <div class="wide"><label>Website to sign in or pay</label><input name="d_website" type="url" inputmode="url" placeholder="https://www.example.com" value="${esc(d.website || "")}"></div>
-      <div><label>Account number</label><input name="d_account_number" autocomplete="off" value="${esc(d.account_number || "")}"></div>
+      <div class="wide d-fin"><label>Bank or company</label><input name="d_institution" value="${esc(d.institution || "")}"></div>
+      <div class="wide"><label id="lblWebsite">Website to sign in or pay</label><input name="d_website" type="url" inputmode="url" placeholder="https://www.example.com" value="${esc(d.website || "")}"></div>
+      <div class="d-fin"><label>Account number</label><input name="d_account_number" autocomplete="off" value="${esc(d.account_number || "")}"></div>
       <div class="d-bank"><label>Routing number</label><input name="d_routing_number" inputmode="numeric" maxlength="9" autocomplete="off" value="${esc(d.routing_number || "")}"></div>
-      <div><label>Phone</label><input name="d_phone" type="tel" value="${esc(d.phone || "")}"></div>
-      <div><label>Interest rate (%)</label><input name="d_interest_rate" class="num" value="${d.interest_rate != null ? esc(d.interest_rate) : ""}"></div>
-      <div class="wide" style="grid-column:1/-1"><label>Contact or address</label><input name="d_contact" value="${esc(d.contact || "")}"></div>
+      <div class="d-fin"><label>Phone</label><input name="d_phone" type="tel" value="${esc(d.phone || "")}"></div>
+      <div class="d-fin"><label>Interest rate (%)</label><input name="d_interest_rate" class="num" value="${d.interest_rate != null ? esc(d.interest_rate) : ""}"></div>
+      <div class="d-renew"><label>Expiry or renewal date</label><input type="date" name="d_renewal_date" value="${esc(d.renewal_date || "")}"></div>
+      <div class="wide" style="grid-column:1/-1"><label id="lblContact">Contact or address</label><input name="d_contact" value="${esc(d.contact || "")}"></div>
     </div>
     <div class="d-value">
       <label class="check" style="margin-top:10px"><input type="checkbox" name="d_value_reminder" ${(d.value_reminder != null ? d.value_reminder : VALUE_REMIND_TYPES.includes(a.type || "")) ? "checked" : ""}>
@@ -1655,8 +1724,103 @@ function valueDialog(acc) {
       await loadBasics(); render();
     } }]);
 }
+// ---------- linked assets (Package G) ----------
+// An Asset has its own form: "Current value", and a kind (property, vehicle, another physical thing,
+// financial or intangible) that decides what else it asks. A loan or line of credit may be attached
+// to one asset (several may share one: a mortgage and a HELOC, a refinance); the asset's equity is
+// shown beside it. The link only informs: it changes no totals and nothing else about either account.
+const ASSET_KINDS = [["property", "Property (a home, land)"], ["vehicle", "Vehicle"], ["physical", "Other physical thing"],
+  ["financial", "Financial or intangible"]];
+const LINKABLE_TYPES = ["Loan", "Line of Credit"];
+// The kind a new asset probably is, from what it's for ("Home mortgage" → property, "Car loan" → vehicle).
+function guessAssetKind(text) {
+  const s = String(text || "");
+  if (/mortgage|home|house|heloc|equity|condo|land|property/i.test(s)) return "property";
+  if (/car|auto|vehicle|truck|van|boat|motor|rv\b/i.test(s)) return "vehicle";
+  return "physical";
+}
+// "Is there an asset attached?" on a loan's or line of credit's form: none, one of the assets here,
+// or a new one made with it (its name, kind and current value; saved together with the loan).
+function assetLinkHtml(current, pending) {
+  const assets = S.accounts.filter(a => a.type === "Asset");
+  if (pending) return `<div class="wide linkbox" style="grid-column:1/-1"><label>Asset attached</label>
+    <div class="small">Saving this also adds the asset <b translate="no">${esc(pending.name)}</b>, linked to it.</div></div>`;
+  return `<div class="wide linkbox" style="grid-column:1/-1"><label>Is there an asset attached?</label>
+    <select name="asset_link"><option value="">None (nothing secures it)</option>
+      ${assets.length ? `<optgroup label="${esc(tr("My assets"))}">${assets.map(a => `<option value="${a.id}" ${a.id == current ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</optgroup>` : ""}
+      <option value="new">Create a new asset now…</option></select>
+    <div class="newasset form" hidden style="margin-top:6px">
+      <div class="wide"><label class="req">Asset name</label><input name="asset_name" placeholder="House"></div>
+      <div><label>What kind of asset?</label><select name="asset_kind_new">${ASSET_KINDS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
+      <div><label>Current value</label><input name="asset_value" class="num" placeholder="0.00"></div>
+      <div><label>As of</label><input type="date" name="asset_date" value="${todayISO()}"></div></div>
+    <div class="small muted" style="margin-top:2px">The asset's value less what's owed on it is its equity, shown beside it. It changes no totals.</div></div>`;
+}
+function wireAssetLink(root, nameInput) {
+  const sel = q("[name=asset_link]", root), box = q(".newasset", root);
+  if (!sel) return;
+  const u = () => {
+    box.hidden = sel.value !== "new";
+    if (sel.value === "new" && !box.dataset.picked) {
+      box.dataset.picked = 1;
+      q("[name=asset_kind_new]", box).value = guessAssetKind(nameInput && nameInput.value);
+    }
+  };
+  sel.addEventListener("change", u); u();
+}
+// What the form says about the asset: { asset_id } (an existing one, or "" for none), or { new_asset }.
+function assetLinkRead(root, pending) {
+  if (pending) return { new_asset: pending };
+  const sel = q("[name=asset_link]", root);
+  if (!sel) return {};
+  if (sel.value !== "new") return { asset_id: sel.value };
+  const v = n => q(`[name=${n}]`, root).value;
+  if (!v("asset_name").trim()) { const e = new Error(tr("Give the asset a name")); e.field = "asset_name"; throw e; }
+  return { new_asset: { name: v("asset_name").trim(), type: "Asset", opening_balance: (parseAmount(v("asset_value")) || 0).toFixed(2),
+    opening_date: v("asset_date") || todayISO(), details: { asset_kind: v("asset_kind_new") } } };
+}
+const ASSET_LINK_FIELDS = ["asset_link", "asset_name", "asset_kind_new", "asset_value", "asset_date"];
+// An asset's own settings: the loans and lines of credit on it (each can be detached), attach another
+// one here, or make a new loan or line of credit for it. New asset: "Is there a loan associated?"
+function assetLoansHtml(a) {
+  const linkable = S.accounts.filter(x => LINKABLE_TYPES.includes(x.type) && !x.closed);
+  if (!a.id) return `<div class="wide linkbox d-assetloan" style="grid-column:1/-1"><label>Is there a loan associated with this asset?</label>
+    <select name="loan_link"><option value="">No</option>
+      ${linkable.length ? `<optgroup label="${esc(tr("Yes, one I have"))}">${linkable.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</optgroup>` : ""}
+      <option value="newloan">Yes: create the loan now (after this)</option>
+      <option value="newloc">Yes: create the line of credit now (after this)</option></select></div>`;
+  const on = a.linked || [];
+  const free = linkable.filter(x => !on.some(l => l.id === x.id));
+  return `<div class="wide linkbox d-assetloan" style="grid-column:1/-1"><label>Loans on this asset</label>
+    ${on.length ? on.map(l => `<div class="linkrow"><span translate="no">${esc(l.name)}</span> <span class="small muted">${esc(tr(l.type))} · ${fmt(l.balance_today, true, l)}</span>
+      <button type="button" class="small" data-detach="${l.id}">Detach</button></div>`).join("") : `<div class="small muted">None</div>`}
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+      ${free.length ? `<select id="attachSel" aria-label="${esc(tr("Attach a loan or line of credit"))}"><option value="">Attach a loan or line of credit…</option>${free.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select>
+        <button type="button" class="small" id="attachBtn">Attach</button>` : ""}
+      <button type="button" class="small" id="newLoanFor">Create a loan for it</button>
+      <button type="button" class="small" id="newLocFor">Create a line of credit for it</button></div>
+    <div class="small muted" style="margin-top:2px">Detaching only removes the link: both accounts stay as they are.</div></div>`;
+}
+// Beside an asset in the account lists: what's owed on it, by loan, and its equity (worked out, never stored).
+function equityLine(a) {
+  if (a.type !== "Asset" || !(a.linked || []).length) return "";
+  return `<div class="equityline small">${a.linked.map(l => `<span><span translate="no">${esc(l.name)}</span> ${fmt(l.balance_today, false, l)}</span>`).join("")}
+    ${a.equity != null ? `<b>${esc(tr("Equity"))} ${fmt(a.equity, false, a)}</b>` : `<span class="muted">${esc(tr("(another currency: no equity figure)"))}</span>`}</div>`;
+}
 function showDetailParts(type) {
   const card = q("#dlgBody .d-card"), bank = q("#dlgBody .d-bank"), hsa = q("#dlgBody .d-hsa");
+  // An asset: its kind decides the rest. A physical one hides the bank, number, rate and phone (kept
+  // in the form, so a save never wipes them), calls the website its reference page, and a property's
+  // contact its address; a financial or intangible one keeps them and adds an expiry or renewal date.
+  const kindSel = q("#dlgBody [name=d_asset_kind]");
+  const kind = kindSel ? kindSel.value : "";
+  const physical = type === "Asset" && kind !== "financial";
+  qa("#dlgBody .d-fin").forEach(x => { x.style.display = physical ? "none" : ""; });
+  qa("#dlgBody .d-assetkind, #dlgBody .d-assetloan").forEach(x => { x.style.display = type === "Asset" ? "" : "none"; });
+  const renew = q("#dlgBody .d-renew"); if (renew) renew.style.display = type === "Asset" && kind === "financial" ? "" : "none";
+  const lw = q("#lblWebsite"); if (lw) lw.textContent = tr(type === "Asset" && physical ? "Reference page" : "Website to sign in or pay");
+  const lc = q("#lblContact"); if (lc) lc.textContent = tr(type === "Asset" && kind === "property" ? "Address" : "Contact or address");
+  const lb = q("#dlgBody .linkbox:not(.d-assetloan)"); if (lb) lb.style.display = LINKABLE_TYPES.includes(type) ? "" : "none";
   if (card) card.style.display = CARD_TYPES.includes(type) ? "" : "none";
   if (bank) bank.style.display = BANK_TYPES.includes(type) ? "" : "none";
   if (hsa) hsa.style.display = (S.meta.liability_types || []).includes(type) ? "none" : "";
@@ -1693,6 +1857,12 @@ function accountDetailsLine(acc) {
   const d = acc.details || {};
   const bits = [];
   if (d.hsa) bits.push(`<span class="pill green" title="Health Savings Account: in the tax report">HSA${d.hsa_source === "employer" ? " · employer" : ""}</span>`);
+  // Linked assets: an asset's loans and equity; a loan's or line of credit's asset.
+  if (acc.type === "Asset" && d.asset_kind) bits.push(`<span class="pill">${esc(tr((ASSET_KINDS.find(k => k[0] === d.asset_kind) || [, ""])[1]))}</span>`);
+  if (acc.type === "Asset" && (acc.linked || []).length) bits.push(`${acc.linked.map(l => `<a href="#/accounts/${l.id}" translate="no">${esc(l.name)}</a> ${fmt(l.balance_today, false, l)}`).join(" · ")}${
+    acc.equity != null ? ` · <b>${esc(tr("Equity"))} ${fmt(acc.equity, false, acc)}</b>` : ""}`);
+  if (acc.asset_id) { const as = S.accounts.find(x => x.id === acc.asset_id); if (as) bits.push(`${esc(tr("On"))} <a href="#/accounts/${as.id}" translate="no">${esc(as.name)}</a>`); }
+  if (d.renewal_date) bits.push(`${esc(tr("renews"))} ${niceDate(d.renewal_date)}`);
   const purpose = d.purpose_category_id && (S.cats || []).find(c => c.id == d.purpose_category_id);
   if (purpose) bits.push(`<span class="pill" title="This card is used only for this kind of spending">only ${esc(purpose.full_name)}</span>`);
   if (d.institution) bits.push(esc(d.institution));
@@ -1705,7 +1875,8 @@ function accountDetailsLine(acc) {
   if (d.statement_day) bits.push(`statement closes on ${onDay(d.statement_day)}`);
   if (d.due_day) bits.push(`payment due on ${onDay(d.due_day)}`);
   if (d.phone) bits.push(`<a href="tel:${esc(d.phone.replace(/[^\d+]/g, ""))}">${esc(d.phone)}</a>`);
-  if (webUrl(d.website)) bits.push(`<a href="${esc(webUrl(d.website))}" target="_blank" rel="noopener noreferrer">${CARD_TYPES.includes(acc.type) ? "Pay or sign in online" : "Sign in online"} ↗</a>`);
+  if (webUrl(d.website)) bits.push(`<a href="${esc(webUrl(d.website))}" target="_blank" rel="noopener noreferrer">${CARD_TYPES.includes(acc.type) ? "Pay or sign in online"
+    : acc.type === "Asset" && d.asset_kind !== "financial" ? "Reference page" : "Sign in online"} ↗</a>`);
   return bits.length ? `<div class="toolbar small muted" style="margin-top:-6px;flex-wrap:wrap">${bits.join(" · ")}</div>` : "";
 }
 // "••••1234": enough to recognise an account number without showing it all.
@@ -1751,6 +1922,7 @@ async function editLoan(acc, presetName, preset) {
       ${S.accounts.filter(a => !acc || a.id !== acc.id).map(a => `<option value="${a.id}" ${a.id == L.pay_from_account_id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
     <div><label>Balance owed now</label><input name="balance_now" class="num" placeholder="(calculated)"></div>
     ${autoFields(info && info.bill ? info.bill : {})}
+    ${assetLinkHtml((preset && preset.asset_id) || (acc && acc.asset_id), preset && preset._pendingAsset)}
   </div>
   <div class="notice" id="loanPrev" style="margin:12px 0 0">Fill in the amount, rate and number of payments.</div>
   ${converting ? `<p class="small muted" style="margin-bottom:0">Worked out from this account's register (${(preset && preset.found_payments) || 0} payments):
@@ -1770,10 +1942,13 @@ async function editLoan(acc, presetName, preset) {
     f.escrow_category_id = f.escrow_to.startsWith("c:") ? f.escrow_to.slice(2) : null;
     f.type = "Loan";
     if (!f.balance_now) delete f.balance_now;
+    for (const k of ASSET_LINK_FIELDS) delete f[k];
     return f;
   };
   btns.push({ label: acc ? "Save" : "Add loan", cls: "primary", action: async root => {
     const f = collect(root);
+    // Its asset: none, an existing one, or a new one saved together with the loan.
+    Object.assign(f, assetLinkRead(root, preset && preset._pendingAsset));
     const r = acc ? await api("PUT", "/api/loans/" + acc.id, f) : await api("POST", "/api/loans", f);
     // Automatic payment: kept on the loan's scheduled payment.
     const saved = await GET("/api/loans/" + r.id);
@@ -1783,6 +1958,7 @@ async function editLoan(acc, presetName, preset) {
   const p = dialog(converting ? "Set up loan details" : (acc ? "Loan details" : "New loan"), body, btns);
   const root = q("#dlgBody");
   wireAutoFields();
+  wireAssetLink(root, q("[name=name]", root));
   let timer;
   const refresh = () => {
     clearTimeout(timer);
@@ -3138,7 +3314,7 @@ function accountsList(id, shared, activeSid, others) {
     ${l.map(a => `<a class="acctrow ${a.id == id ? "on" : ""} ${a.closed ? "closed" : ""} ${fav.has(a.id) ? "fav" : ""}" href="#/accounts/${a.id}" data-acct="${a.id}" data-fav="${fav.has(a.id) ? 1 : ""}"${un ? ' draggable="true"' : ""}>
       ${un ? `<span class="grip" aria-hidden="true">⋮⋮</span><span class="mvarrows"><button type="button" class="tiny" data-amove="${a.id}:-1" aria-label="Move up">▲</button><button type="button" class="tiny" data-amove="${a.id}:1" aria-label="Move down">▼</button></span>` : ""}
       <button type="button" class="star" data-star="${a.id}" aria-pressed="${fav.has(a.id)}" title="${fav.has(a.id) ? "Favorite (click to unstar)" : "Make it a favorite"}" aria-label="${fav.has(a.id) ? "Favorite" : "Make it a favorite"}">${fav.has(a.id) ? "★" : "☆"}</button>
-      <span class="aname">${esc(a.name)}</span><span class="num">${fmt(nowBal(a), false, a)}</span></a>`).join("")}</div>`).join("")
+      <span class="aname">${esc(a.name)}</span><span class="num">${fmt(nowBal(a), false, a)}</span></a>${un ? "" : equityLine(a)}`).join("")}</div>`).join("")
     || (shared.length ? "" : `<div class="empty">No accounts yet</div>`)}
     ${sharedGroup(shared, activeSid)}
     ${(others || []).filter(o => o.list.length).map(({ e, list }) => {
@@ -3244,7 +3420,7 @@ async function renderAccounts(id, sub) {
     view().innerHTML = `<div class="pagehead"><h1>Accounts</h1>${scopeSwitch()}</div>
     ${scopeNote("each account is changed in its own environment (choosing one switches there)")}<div class="grid side">${list}<div class="card flush">
       <table><tr><th>Account</th><th>Type</th><th class="num">Transactions</th><th class="num">Cleared</th><th class="num">Current Balance</th><th class="num">Register Balance ${BAL_HELP}</th></tr>
-      ${accs.map(a => `<tr class="click" data-id="${a.id}"><td>${esc(a.name)} ${a.closed ? '<span class="pill">closed</span>' : ""}</td><td>${esc(a.type)}</td>
+      ${accs.map(a => `<tr class="click" data-id="${a.id}"><td>${esc(a.name)} ${a.closed ? '<span class="pill">closed</span>' : ""}${equityLine(a)}</td><td>${esc(a.type)}</td>
       <td class="num">${a.tx_count}</td><td class="num">${fmt(a.cleared_balance, false, a)}</td><td class="num">${fmt(nowBal(a), false, a)}</td><td class="num">${fmt(a.balance, false, a)}</td></tr>`).join("")}
       ${accs.length ? (() => {
         // (counted the way net worth is: open accounts, in the main currency; Current Balance's

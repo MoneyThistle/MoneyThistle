@@ -921,6 +921,21 @@ class Store:
                 r["details"] = {}
             if r["type"] in self.VALUE_TYPES:
                 r["value_date"] = self._value_as_of(r["id"], r["details"], t)
+        # Linked assets: each loan or line of credit's asset, and beside each asset what's owed on it
+        # and its equity (its value less that, as of today). Worked out for showing, never stored; when
+        # a linked account is in another currency there's no equity figure.
+        by_id = {r["id"]: r for r in rows}
+        for r in rows:
+            if r["type"] in self.LINKABLE:
+                a = by_id.get(r["details"].get("asset_id"))
+                r["asset_id"] = a["id"] if a and a["type"] == "Asset" else None
+        for r in rows:
+            if r["type"] == "Asset":
+                linked = [x for x in rows if x.get("asset_id") == r["id"]]
+                r["linked"] = [{"id": x["id"], "name": x["name"], "type": x["type"], "currency": x["currency"],
+                                "balance_today": x["balance_today"], "closed": x["closed"]} for x in linked]
+                same = all(x["currency"] == r["currency"] for x in linked)
+                r["equity"] = (r["balance_today"] + sum(x["balance_today"] for x in linked)) if linked and same else None
         if not include_closed:
             rows = [r for r in rows if not r["closed"]]
         return rows
@@ -948,6 +963,73 @@ class Store:
     VALUE_TYPES = ("Investment", "Retirement", "Asset")
     VALUE_REMIND_TYPES = ("Investment", "Retirement")
     VALUE_CATEGORY = "Change in Value"
+    # Linked assets (Package G): a loan or line of credit may point at one asset (details.asset_id,
+    # in the same environment); one asset may have several (a mortgage and a HELOC, a refinance).
+    # Informational only: the equity shown beside the asset; no total changes.
+    ASSET_KINDS = ("property", "vehicle", "physical", "financial")
+    LINKABLE = ("Loan", "Line of Credit")
+
+    def _asset_target(self, asset_id):
+        """The asset a loan or line of credit is linked to: an Asset account here."""
+        try:
+            asset_id = int(asset_id)
+        except (TypeError, ValueError):
+            raise ApiError("Choose the asset", field="asset_id")
+        a = self.q1("SELECT type FROM accounts WHERE id=?", (asset_id,))
+        if not a or a["type"] != "Asset":
+            raise ApiError("Only an asset account in this environment can be linked", field="asset_id")
+        return asset_id
+
+    def link_asset(self, lid, asset_id):
+        """Attach a loan or line of credit to an asset (replacing any asset it had: one each), or
+        detach it (asset_id None). Only the tether changes; both accounts stay as they are."""
+        r = self.q1("SELECT type FROM accounts WHERE id=?", (int(lid),))
+        if not r:
+            raise ApiError("No such account", 404)
+        if r["type"] not in self.LINKABLE:
+            raise ApiError("Only a loan or a line of credit is linked to an asset")
+        if asset_id in (None, "", 0, "0"):
+            self.set_details(int(lid), {}, remove=("asset_id",))
+        else:
+            self.set_details(int(lid), {"asset_id": self._asset_target(asset_id)})
+
+    def _drop_asset_links(self, gone_ids):
+        """Accounts deleted (or moved away): loans and lines of credit linked to them lose the link."""
+        gone = {int(i) for i in gone_ids}
+        for r in self.q("SELECT id, details FROM accounts WHERE type IN ('Loan','Line of Credit')"):
+            det = json.loads(r["details"] or "{}")
+            if det.get("asset_id") in gone:
+                det.pop("asset_id")
+                self.db.execute("UPDATE accounts SET details=? WHERE id=?", (json.dumps(det), r["id"]))
+
+    def check_account(self, data):
+        """Everything save_account would refuse about a new account, checked without writing (so
+        two accounts made together are checked before either is written)."""
+        if not (data.get("name") or "").strip():
+            raise ApiError("An account needs a name", field="name")
+        typ = data.get("type") or "Checking"
+        if typ not in defaults.ACCOUNT_TYPES:
+            raise ApiError("Unknown account type", field="type")
+        with about("opening_balance"):
+            to_cents(data.get("opening_balance"), "Opening balance")
+        with about("opening_date"):
+            parse_date(data.get("opening_date") or today().isoformat(), "As of")
+        self._clean_details(typ, data.get("details") or {})
+        try:
+            currencies.clean_code(data.get("currency"), self.money_settings()["home"])
+        except ValueError as e:
+            raise ApiError(str(e), field="currency")
+
+    def save_with_asset(self, new_asset, save_other):
+        """A loan or line of credit made together with its asset (or the asset made from a loan's
+        settings): the new asset is checked, then both are written under one lock, so there's never
+        one without the other. save_other(asset_id) writes (and links) the other side."""
+        asset = dict(new_asset or {}, type="Asset")
+        with self.lock:
+            self.check_account(asset)
+            asset_id = self.save_account(asset)
+            other = save_other(asset_id)
+        return asset_id, other
 
     def _clean_details(self, typ, d):
         if not isinstance(d, dict):
@@ -1033,6 +1115,18 @@ class Store:
                 if mode == "fixed" and not amt:
                     raise ApiError("Enter the amount you pay each month (or choose \"It varies\")", field="pay_amount")
                 out["pay_amount"] = amt
+        if typ == "Asset":
+            # What kind of asset (Package G): property, vehicle, another physical thing, or financial
+            # or intangible (which keeps the institution, number and rate, and may have a renewal date).
+            kind = d.get("asset_kind") or ""
+            if kind and kind not in self.ASSET_KINDS:
+                raise ApiError("Choose what kind of asset it is", field="asset_kind")
+            if kind:
+                out["asset_kind"] = kind
+            if d.get("renewal_date") not in (None, ""):
+                out["renewal_date"] = parse_date(d["renewal_date"], "Expiry or renewal date").isoformat()
+        if typ in self.LINKABLE and d.get("asset_id") not in (None, "", 0, "0"):
+            out["asset_id"] = self._asset_target(d["asset_id"])
         if typ in self.VALUE_TYPES:
             # The monthly reminder to update the value: on for investments unless turned off.
             if "value_reminder" in d:
@@ -1375,6 +1469,7 @@ class Store:
                             "(SELECT id FROM transactions WHERE account_id=?)", (name + " (deleted)", aid))
             self.db.execute("DELETE FROM bills WHERE loan_account_id=?", (aid,))
             self.db.execute("DELETE FROM accounts WHERE id=?", (aid,))
+            self._drop_asset_links([aid])   # (a link to it goes with it; the other side stays as it is)
             self.db.commit()
             self.changed()
 

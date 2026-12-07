@@ -23,6 +23,21 @@ Splits and the loan receipt (Mike's design, Package E):
   Deposits): they show in the item's history, Make Recurring is no longer offered on them, and
   deleting one makes that payment due again (undo links it again).
 
+Linked assets and the environment dropdown (Mike's design, Package G):
+
+- **Assets have their own form:** *Current value*, and *What kind of asset?* (property, vehicle,
+  another physical thing, financial or intangible). A physical one keeps a reference page (a listing)
+  instead of bank details; a financial one keeps them and adds an expiry or renewal date.
+- **Link a loan or line of credit to its asset:** setting up a loan or line of credit asks *Is there an
+  asset attached?* (none, one you have, or a new one made with it); a new asset asks *Is there a loan
+  associated?* (one you have, or create it right after). Attach, detach or create the other side
+  later from either one's settings. Several loans can be on one asset (a mortgage and a HELOC, a
+  refinance); a loan is on one asset at most.
+- **Equity:** the account lists show under an asset what's owed on it and its equity (value less
+  that). Nothing about totals changes: net worth is the same.
+- **The Environment dropdown says whose it is:** an environment you don't own shows its owner, like
+  "Personal (Mike's)", and your own come first. Co-owned ones keep their plain name.
+
 ## 1.0.20 (2026-12-07)
 
 Acting on register entries faster, safely (Mike's design, Package D):

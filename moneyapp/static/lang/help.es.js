@@ -358,7 +358,8 @@ I18N.helpText({
           de otros entornos que son tuyos. El pago se guarda donde sale el dinero (por ejemplo la cuenta corriente de Household),
           conectado solo, y también se ve en Facturas y depósitos y en el Inicio de la tarjeta.</li>
         <li><b>Entornos</b> son grupos de cuentas separados (Personal, Negocio, Suegros…). Solo sus miembros los ven. Los dueños
-          agregan miembros como dueño, editor (puede cambiar cosas) o lector (solo mira). Cambia arriba a la derecha.</li>
+          agregan miembros como dueño, editor (puede cambiar cosas) o lector (solo mira). Cambia arriba a la derecha: los tuyos
+          primero, y uno de otra persona dice de quién es, como "Personal (de Mike)".</li>
         <li><b>Cuentas compartidas:</b> muestra una cuenta también en otro entorno (tu cuenta corriente en el entorno de tu pareja):
           un registro, un saldo, visto en ambos, opcionalmente con sus facturas y depósitos.</li>
         <li><b>Conexiones</b> te dejan mover dinero entre entornos: "Transferencia a …" llena el otro lado.</li>
@@ -524,6 +525,16 @@ I18N.helpText({
       <b>Actualizar valor</b>, y escribe cuánto vale según su estado de cuenta o su sitio: la diferencia entra como un movimiento de
       <i>Cambio de valor</i>, fuera de los presupuestos y los informes de gastos. Un valor es para hoy o antes. Las cuentas de inversión y jubilación lo
       recuerdan cada mes (junto a los estados de las tarjetas); apágalo, o enciéndelo para un bien como una casa, en los detalles de la cuenta.` },
+    { q: "¿Cómo muestro mi casa (o mi auto) con su hipoteca (o su préstamo)?", a: `Crea una cuenta de tipo <b>Asset</b> (bien): su
+      formulario pregunta <i>¿Qué tipo de bien?</i> (propiedad, vehículo, otro bien físico, financiero o intangible) y su <i>Valor
+      actual</i>. Un bien físico guarda una página de referencia (un anuncio, por ejemplo) en vez de un banco; los valores se escriben
+      con <b>Actualizar valor</b>. Luego vincúlalo: un bien nuevo pregunta <i>¿Hay un préstamo asociado a este bien?</i> (uno que
+      tienes, o creado justo después), y el formulario de un préstamo o línea de crédito pregunta <i>¿Hay un bien vinculado?</i>
+      (ninguno, uno que tienes, o uno nuevo creado con él). Varios préstamos pueden estar sobre un bien (una hipoteca y una línea sobre
+      el valor de la casa, una refinanciación); un préstamo está sobre un bien como máximo. El bien muestra entonces lo que se debe
+      sobre él y su <b>patrimonio</b> (su valor menos eso) en las listas de cuentas. Vincula o desvincula después desde la configuración
+      de cualquiera de los dos: desvincular solo quita el vínculo. Los vínculos no cambian ningún total: el patrimonio neto es el mismo.
+      Un préstamo y su bien están en el mismo entorno, y el patrimonio se muestra solo en la misma moneda.` },
     { q: "¿Puedo ver qué haría un pago extra a mi préstamo?", a: `Sí. Abre la cuenta del préstamo y elige <b>¿Y si…?</b> en su tarjeta Préstamo.
       Prueba un pago extra al capital una vez (con el pago de la fecha que elijas), un extra en cada pago, o pagar dos veces
       al mes o cada dos semanas en lugar de mensualmente. Muestra cuándo quedaría pagado y cuántos intereses costaría, junto a

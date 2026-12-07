@@ -367,7 +367,8 @@ I18N.helpText({
           chèques de Household), connecté tout seul, et s'affiche aussi dans Factures et dépôts et l'Accueil de la carte.</li>
         <li><b>Environnements</b> : des ensembles de comptes distincts (Personnel, Entreprise, Beaux-parents…). Seuls les membres en
           voient un. Les propriétaires ajoutent des membres comme propriétaire, rédacteur (peut modifier) ou lecteur (consulte
-          seulement). Changez en haut à droite.</li>
+          seulement). Changez en haut à droite : les vôtres d'abord, et celui d'une autre personne dit à qui il est, comme
+          « Personal (de Mike) ».</li>
         <li><b>Comptes partagés :</b> afficher un compte aussi dans un autre environnement (votre compte chèques dans
           l'environnement de votre conjoint) : un registre, un solde, vus des deux côtés, avec ses factures et dépôts au choix.</li>
         <li><b>Connexions</b> : elles permettent de déplacer de l'argent entre environnements; « Transfert vers … » remplit l'autre côté.</li>
@@ -542,6 +543,16 @@ I18N.helpText({
       <b>Mettre la valeur à jour</b>, puis tapez ce qu'il vaut d'après son relevé ou son site : la différence entre comme une
       écriture de <i>Variation de valeur</i>, laissée hors des budgets et des rapports de dépenses. Une valeur est pour aujourd'hui ou avant. Les comptes de placement et de
       retraite le rappellent chaque mois (à côté des relevés de carte); désactivez-le, ou activez-le pour un bien comme une maison, dans les détails du compte.` },
+    { q: "Comment montrer ma maison (ou ma voiture) avec son hypothèque (ou son prêt)?", a: `Créez un compte de type <b>Asset</b> (bien) :
+      son formulaire demande <i>Quel genre de bien?</i> (propriété, véhicule, autre bien physique, financier ou intangible) et sa
+      <i>Valeur actuelle</i>. Un bien physique garde une page de référence (une annonce, par exemple) au lieu d'une banque; les valeurs
+      se tapent avec <b>Mettre à jour la valeur</b>. Puis liez-le : un nouveau bien demande <i>Y a-t-il un prêt associé à ce bien?</i>
+      (un que vous avez, ou créé juste après), et le formulaire d'un prêt ou d'une marge de crédit demande <i>Y a-t-il un bien
+      rattaché?</i> (aucun, un que vous avez, ou un nouveau créé avec lui). Plusieurs prêts peuvent être sur un bien (une hypothèque
+      et une marge sur valeur domiciliaire, un refinancement); un prêt est sur un bien au plus. Le bien montre alors ce qui est dû
+      dessus et sa <b>valeur nette</b> (sa valeur moins cela) dans les listes de comptes. Rattachez ou détachez plus tard depuis les
+      paramètres de l'un ou l'autre : détacher retire seulement le lien. Les liens ne changent aucun total : la valeur nette globale
+      reste la même. Un prêt et son bien sont dans le même environnement, et la valeur nette s'affiche seulement dans la même devise.` },
     { q: "Puis-je voir l'effet d'un paiement supplémentaire sur mon prêt?", a: `Oui. Ouvrez le compte du prêt et choisissez <b>Et si…</b> sur sa carte Prêt.
       Essayez un paiement supplémentaire sur le capital une fois (avec le paiement d'une date choisie), un supplément à chaque
       paiement, ou des paiements deux fois par mois ou aux deux semaines au lieu de mensuels. Vous voyez quand le prêt serait

@@ -252,9 +252,11 @@ class App:
         # Loan terms worked out from an imported loan account's register (nothing saved).
         r("GET", r"/api/loans/(\d+)/suggest", lambda q, b, i: loans.suggest(self.store, int(i)))
         r("GET", r"/api/loans/(\d+)/what-if", lambda q, b, i: self.loan_what_if(int(i), q), share="read")
-        r("POST", r"/api/loans", lambda q, b: {"id": loans.save(self.store, b)})
+        r("POST", r"/api/loans", lambda q, b: {"id": self.save_loan(b)})
         r("GET", r"/api/loans/(\d+)", lambda q, b, i: self.get_loan(int(i)), share="read")
-        r("PUT", r"/api/loans/(\d+)", lambda q, b, i: {"id": loans.save(self.store, b, int(i))})
+        r("PUT", r"/api/loans/(\d+)", lambda q, b, i: {"id": self.save_loan(b, int(i))})
+        # Attach a loan or line of credit to an asset, or detach it (asset_id empty): from either side's settings.
+        r("POST", r"/api/accounts/(\d+)/asset-link", lambda q, b, i: self.store.link_asset(int(i), b.get("asset_id")))
         r("POST", r"/api/loans/(\d+)/pay", lambda q, b, i: self.pay_loan(int(i), b))
         r("GET", r"/api/payees", lambda q, b: self.store.payees(), share="read")
         r("GET", r"/api/categories", lambda q, b: self.store.categories(), share="read")
@@ -1847,6 +1849,57 @@ class App:
         self.store.delete_transaction(int(i))
 
     def save_account(self, b, aid=None):
+        """Save an account, with its linked assets (Package G): a line of credit (or a loan kept
+        without loan terms) made together with a new asset (new_asset), or an asset saved with the
+        loans and lines of credit it's attached to (link_to: existing ones, or the one whose settings
+        made it). Everything is checked before anything is written."""
+        st = self.store
+        na = b.get("new_asset") if isinstance(b.get("new_asset"), dict) else None
+        link_to = [int(x) for x in (b.get("link_to") or []) if str(x).strip()] if b.get("type") == "Asset" else []
+        for lid in link_to:
+            r = st.q1("SELECT type FROM accounts WHERE id=?", (lid,))
+            if not r or r["type"] not in st.LINKABLE:
+                raise ApiError("Only a loan or a line of credit in this environment can be linked", field="link_to")
+        if na and b.get("type") in st.LINKABLE:
+            st.check_account(dict(b, details={k: v for k, v in (b.get("details") or {}).items() if k != "asset_id"}))
+
+            def other(asset_id):
+                return self._save_account(dict(b, details=dict(b.get("details") or {}, asset_id=asset_id)), aid)
+            return st.save_with_asset(na, other)[1]
+        if link_to:
+            with st.lock:
+                st.check_account(b)
+                oid = self._save_account(b, aid)
+                for lid in link_to:
+                    st.link_asset(lid, oid)
+            return oid
+        return self._save_account(b, aid)
+
+    def save_loan(self, b, aid=None):
+        """Save a loan (its terms and schedule) with its asset: an existing one (asset_id; empty
+        detaches) or a new one made with it (new_asset, both written together, checked first)."""
+        st = self.store
+        na = b.get("new_asset") if isinstance(b.get("new_asset"), dict) else None
+        if na:
+            if not (b.get("name") or "").strip():
+                raise ApiError("A loan needs a name")
+            loans._terms(st, b)
+            loans.preview(st, b)
+
+            def other(asset_id):
+                lid = loans.save(st, b, aid)
+                st.link_asset(lid, asset_id)
+                return lid
+            return st.save_with_asset(na, other)[1]
+        if b.get("asset_id") not in (None, "", 0, "0"):
+            st._asset_target(b["asset_id"])   # (checked before the loan is saved)
+        with st.lock:
+            lid = loans.save(st, b, aid)
+            if "asset_id" in b:
+                st.link_asset(lid, b.get("asset_id"))
+        return lid
+
+    def _save_account(self, b, aid=None):
         """Save an account; a card paid from an account in another environment (one this
         person owns, like the others) gets its scheduled payment kept there."""
         det = b.get("details") if isinstance(b.get("details"), dict) else None

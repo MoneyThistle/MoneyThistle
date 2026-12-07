@@ -357,7 +357,8 @@ I18N.helpText({
           ambientes que são seus. O pagamento fica onde o dinheiro sai (por exemplo a conta corrente do Household), conectado
           sozinho, e aparece também em Contas e depósitos e no Início do cartão.</li>
         <li><b>Ambientes</b> são grupos de contas separados (Pessoal, Empresa, Sogros…). Só os membros veem um ambiente. Os donos
-          adicionam membros como dono, editor (pode alterar) ou leitor (só olha). Troque no canto superior direito.</li>
+          adicionam membros como dono, editor (pode alterar) ou leitor (só olha). Troque no canto superior direito: os seus
+          primeiro, e um de outra pessoa diz de quem é, como "Personal (de Mike)".</li>
         <li><b>Contas compartilhadas:</b> mostre uma conta também em outro ambiente (sua conta corrente no ambiente do seu
           cônjuge): um extrato, um saldo, visto nos dois, opcionalmente com as contas e depósitos dela.</li>
         <li><b>Conexões</b> permitem mover dinheiro entre ambientes: "Transferência para …" preenche o outro lado.</li>
@@ -524,6 +525,16 @@ I18N.helpText({
       <b>Atualizar valor</b>, e digite quanto vale pelo extrato ou pelo site: a diferença entra como um lançamento de
       <i>Variação de valor</i>, fora dos orçamentos e dos relatórios de gastos. Um valor é para hoje ou antes. Contas de investimento e aposentadoria lembram
       todo mês (junto às faturas dos cartões); desligue, ou ligue para um bem como uma casa, nos detalhes da conta.` },
+    { q: "Como mostro minha casa (ou meu carro) com o financiamento (ou o empréstimo)?", a: `Crie uma conta do tipo <b>Asset</b>
+      (bem): o formulário pergunta <i>Que tipo de bem?</i> (imóvel, veículo, outro bem físico, financeiro ou intangível) e o <i>Valor
+      atual</i>. Um bem físico guarda uma página de referência (um anúncio, por exemplo) em vez de um banco; os valores são digitados
+      com <b>Atualizar valor</b>. Depois vincule: um bem novo pergunta <i>Há um empréstimo associado a este bem?</i> (um que você
+      tem, ou criado logo depois), e o formulário de um empréstimo ou linha de crédito pergunta <i>Há um bem vinculado?</i> (nenhum,
+      um que você tem, ou um novo criado junto). Vários empréstimos podem estar sobre um bem (um financiamento e um crédito com
+      garantia da casa, um refinanciamento); um empréstimo está sobre um bem no máximo. O bem então mostra o que se deve sobre ele e o
+      seu <b>patrimônio</b> (o valor menos isso) nas listas de contas. Vincule ou desvincule depois pelas configurações de qualquer um
+      dos dois: desvincular só tira o vínculo. Os vínculos não mudam nenhum total: o patrimônio líquido é o mesmo. Um empréstimo e o
+      seu bem ficam no mesmo ambiente, e o patrimônio só aparece na mesma moeda.` },
     { q: "Posso ver o que um pagamento extra faria no meu empréstimo?", a: `Sim. Abra a conta do empréstimo e escolha <b>E se…</b> no cartão Empréstimo.
       Experimente um pagamento extra no principal uma vez (com o pagamento da data que escolher), um extra em cada pagamento,
       ou pagar duas vezes por mês ou a cada duas semanas em vez de mensalmente. Mostra quando seria quitado e quanto de juros

@@ -351,7 +351,8 @@ const HELP = {
           environments you own. The payment is kept where the money leaves (say Household's checking), connected by itself,
           and shows on the card's Bills &amp; Deposits and Home too, to record or change from either side.</li>
         <li><b>Environments</b> are separate sets of accounts (Personal, Business, In-laws…). Only members see one.
-          Owners add members as owner, editor (can change things) or viewer (can only look). Switch at the top right.</li>
+          Owners add members as owner, editor (can change things) or viewer (can only look). Switch at the top right:
+          yours come first, and one someone else owns shows whose it is, like "Personal (Mike's)".</li>
         <li><b>Shared accounts:</b> show one account in another environment too (your checking in your spouse's
           environment): one register, one balance, seen in both, optionally with its bills and deposits.</li>
         <li><b>Connections</b> let you move money between environments: "Transfer to …" fills in the other side.</li>
@@ -513,6 +514,15 @@ const HELP = {
       <b>Update value</b>, then type what it's worth from its statement or website: the difference goes in as one
       <i>Change in value</i> entry, left out of budgets and spending reports. A value is for today or earlier. Investment and retirement accounts are reminded
       about monthly (beside the card statements); turn that off, or on for an asset such as a house, in the account's details.` },
+    { q: "How do I show my house (or car) with its mortgage (or loan)?", a: `Make an account of type <b>Asset</b>: its form asks
+      <i>What kind of asset?</i> (property, vehicle, another physical thing, financial or intangible) and its <i>Current value</i>.
+      A physical one keeps a reference page (a listing, say) instead of a bank; values are typed in with <b>Update value</b>. Then link
+      it: a new asset asks <i>Is there a loan associated with this asset?</i> (one you have, or make it right after), and a loan's or
+      line of credit's form asks <i>Is there an asset attached?</i> (none, one you have, or a new one made with it). Several loans can
+      be on one asset (a mortgage and a home equity line, a refinance); a loan is on one asset at most. The asset then shows what's
+      owed on it and its <b>equity</b> (its value less that) in the account lists. Attach or detach later from either side's
+      settings: detaching only removes the link. Links change no totals: net worth is the same. A loan and its asset are in the same
+      environment, and equity shows only when they're in the same currency.` },
     { q: "Can I see what an extra payment would do to my loan?", a: `Yes. Open the loan's account and choose <b>What if…</b> on its Loan card.
       Try an extra payment toward principal once (with the payment on a date you pick), extra with every payment, or paying
       twice a month or every other week instead of monthly. It shows when the loan would be paid off and the interest it would
