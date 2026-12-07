@@ -3,24 +3,7 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
-## Next release (not released yet; its number comes with the release)
-
-Register styling (Mike's design, Package C), always on, no setting:
-
-- **One Amount column** instead of Payment and Deposit: **+** is money into the account you're
-  looking at, **-** money out of it (a transfer is + where it arrives and - where it leaves; a split
-  payment shows its net total). The sign is bold, in the direction's color; the digits stay plain.
-  The freed width goes to Payee and Memo. The Amount filter and the balance are unchanged.
-- **Bars on both edges of every line** name its direction in that account, in the colors Bills &
-  Deposits uses for money in and money out (blue and orange in the colorblind themes). An entry dated
-  after today gets yellow bars and a soft overlay instead, its sign keeping its direction color.
-- **Every other entry is shaded a little** (a split payment's or paystub's lines share one shade),
-  straight through the future entries too.
-- **Enter closes a filter panel:** in Payee, Category and Memo, Enter still ticks everything Find
-  shows, then closes the panel so the filtered register shows. Enter in the Date and Amount panels
-  applies and closes the same way; clicking and tapping keep the panel open as before.
-
-## 1.0.19 (not released yet)
+## 1.0.19 (2026-12-06)
 
 Network lock (security, Mike's ruling 2026-12-06):
 
@@ -46,6 +29,21 @@ Register filters, reworked (Mike's design, "small and intuitive"):
 - **Amount:** Equals or From and To, the one you touch last, either direction, with In or Out.
 - **The word "Clear" is now a symbol** (a funnel with a small x) to the left of every search box that
   filters a list, shown only while something filters it. It and Esc still clear everything at once.
+
+Register styling (Mike's design, Package C), always on, no setting:
+
+- **One Amount column** instead of Payment and Deposit: **+** is money into the account you're
+  looking at, **-** money out of it (a transfer is + where it arrives and - where it leaves; a split
+  payment shows its net total). The sign is bold, in the direction's color; the digits stay plain.
+  The freed width goes to Payee and Memo. The Amount filter and the balance are unchanged.
+- **Bars on both edges of every line** name its direction in that account, in the colors Bills &
+  Deposits uses for money in and money out (blue and orange in the colorblind themes). An entry dated
+  after today gets yellow bars and a soft overlay instead, its sign keeping its direction color.
+- **Every other entry is shaded a little** (a split payment's or paystub's lines share one shade),
+  straight through the future entries too.
+- **Enter closes a filter panel:** in Payee, Category and Memo, Enter still ticks everything Find
+  shows, then closes the panel so the filtered register shows. Enter in the Date and Amount panels
+  applies and closes the same way; clicking and tapping keep the panel open as before.
 
 ## 1.0.18 (2026-12-05)
 
