@@ -71,6 +71,8 @@
     {"name": "loans that can share one asset", "group": "accounts", "value": "any number", "source": "person's ruling 2026-12-07 (Package G)"},
     {"name": "equity", "group": "accounts", "value": "asset value less linked balances, today, same currency only; never stored", "source": "person's design (Package G)"},
     {"name": "environment dropdown", "group": "environments", "value": "own first; others' labelled with their owner", "source": "person's ruling 2026-12-07"},
+    {"name": "split editor modes", "group": "register", "value": "category split, or paycheck (plain deposits); switchable until first save", "source": "person's design (Package H)"},
+    {"name": "split editor total", "group": "register", "value": "never changes in the editor", "source": "person's design (Package H)"},
     {"name": "network check interval seconds", "group": "network", "value": 5, "source": "netlock.NetLock.INTERVAL"}
   ]
 }

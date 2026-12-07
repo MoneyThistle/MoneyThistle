@@ -759,3 +759,35 @@
 @Only a loan or a line of credit in this environment can be linked|Seul un prêt ou une marge de crédit de cet environnement peut être lié|Solo se puede vincular un préstamo o una línea de crédito de este entorno|Só um empréstimo ou linha de crédito deste ambiente pode ser vinculado
 @Choose what kind of asset it is|Choisissez quel genre de bien c'est|Elige qué tipo de bien es|Escolha que tipo de bem é
 @Choose the asset|Choisissez le bien|Elige el bien|Escolha o bem
+@Split entry|Répartir l'opération|Dividir el movimiento|Dividir o lançamento
+@Edit split|Modifier la répartition|Editar la división|Editar a divisão
+@Split it by category, or (a deposit) give it a paystub|La répartir par catégorie, ou (un dépôt) lui donner un talon de paie|Dividirlo por categoría, o (un depósito) darle un recibo de nómina|Dividir por categoria, ou (um depósito) dar a ele um holerite
+@Change its parts, or make it one plain entry again|Changer ses parties, ou en refaire une seule opération|Cambiar sus partes, o volverlo un solo movimiento|Mudar as partes, ou voltar a um lançamento só
+@Open the split|Ouvrir la répartition|Abrir la división|Abrir a divisão
+@Split it as|La répartir comme|Dividirlo como|Dividir como
+@Category split|Répartition par catégorie|División por categoría|Divisão por categoria
+@Paycheck (a paystub)|Paie (un talon de paie)|Nómina (un recibo)|Salário (um holerite)
+@the parts always add up to it; what you don't place stays in the first line.|les parties y totalisent toujours; ce que vous ne placez pas reste dans la première ligne.|las partes siempre suman eso; lo que no ubicas queda en la primera línea.|as partes sempre somam isso; o que você não distribuir fica na primeira linha.
+@place all of it: the difference must be zero to save.|placez tout : la différence doit être nulle pour enregistrer.|ubica todo: la diferencia debe ser cero para guardar.|distribua tudo: a diferença tem que ser zero para salvar.
+@Changing the total is done by editing the entry.|Pour changer le total, modifiez l'opération.|Para cambiar el total, edita el movimiento.|Para mudar o total, edite o lançamento.
+@Still to place|Reste à placer|Falta ubicar|Falta distribuir
+@Remove the split|Retirer la répartition|Quitar la división|Remover a divisão
+@Make it one plain entry again, at the same total?|En refaire une seule opération, au même total?|¿Volverlo un solo movimiento, por el mismo total?|Voltar a um lançamento só, com o mesmo total?
+@Split removed|Répartition retirée|División quitada|Divisão removida
+@The parts must add up to the amount|Les parties doivent totaliser le montant|Las partes deben sumar el monto|As partes devem somar o valor
+@still to place|reste à placer|falta ubicar|falta distribuir
+@too much|de trop|de más|a mais
+@Split saved|Répartition enregistrée|División guardada|Divisão salva
+@This entry can't be split|Cette opération ne peut pas être répartie|Este movimiento no se puede dividir|Este lançamento não pode ser dividido
+@A loan payment's parts are its principal and interest: they aren't split here|Les parties d'un paiement de prêt sont son capital et ses intérêts : elles ne se répartissent pas ici|Las partes de un pago de préstamo son su capital e intereses: no se dividen aquí|As partes de um pagamento de empréstimo são o principal e os juros: não se dividem aqui
+@A transfer isn't split by category|Un transfert ne se répartit pas par catégorie|Una transferencia no se divide por categoría|Uma transferência não se divide por categoria
+@A statement of a card tracked purchase by purchase isn't split (its purchases are)|Le relevé d'une carte suivie achat par achat ne se répartit pas (ses achats, oui)|El estado de una tarjeta llevada compra por compra no se divide (sus compras sí)|A fatura de um cartão acompanhado compra a compra não se divide (as compras sim)
+@A statement where payments outweigh the charges isn't split|Un relevé où les paiements dépassent les achats ne se répartit pas|Un estado donde los pagos superan los cargos no se divide|Uma fatura em que os pagamentos superam os gastos não se divide
+@Category split instead|Plutôt une répartition par catégorie|Mejor una división por categoría|Melhor uma divisão por categoria
+@Remove the paystub|Retirer le talon de paie|Quitar el recibo de nómina|Remover o holerite
+@Take the paystub off? The entry stays, as a plain deposit at the same amount.|Retirer le talon de paie? L'opération reste, comme simple dépôt au même montant.|¿Quitar el recibo de nómina? El movimiento queda, como un depósito simple por el mismo monto.|Remover o holerite? O lançamento fica, como um depósito simples no mesmo valor.
+@Paystub removed|Talon de paie retiré|Recibo de nómina quitado|Holerite removido
+@Changing the date moves every part of the payment. To change its parts, choose Edit split (or click Split in the register).|Changer la date déplace toutes les parties du paiement. Pour changer ses parties, choisissez Modifier la répartition (ou cliquez Split dans le registre).|Cambiar la fecha mueve todas las partes del pago. Para cambiar sus partes, elige Editar la división (o haz clic en Split en el registro).|Mudar a data move todas as partes do pagamento. Para mudar as partes, escolha Editar a divisão (ou clique em Split no extrato).
+@This is a paystub: change it in the paystub|C'est un talon de paie : modifiez-le dans le talon|Es un recibo de nómina: cámbialo en el recibo|É um holerite: altere no holerite
+@This entry has no paystub|Cette opération n'a pas de talon de paie|Este movimiento no tiene recibo de nómina|Este lançamento não tem holerite
+@This paystub also sends part of the pay to another account: change it in the paystub instead|Ce talon envoie aussi une partie de la paie vers un autre compte : modifiez-le plutôt dans le talon|Este recibo también envía parte del pago a otra cuenta: cámbialo en el recibo|Este holerite também manda parte do pagamento para outra conta: altere no holerite

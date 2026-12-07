@@ -38,6 +38,19 @@ Linked assets and the environment dropdown (Mike's design, Package G):
 - **The Environment dropdown says whose it is:** an environment you don't own shows its owner, like
   "Personal (Mike's)", and your own come first. Co-owned ones keep their plain name.
 
+The split editor (Mike's design, Package H):
+
+- **Split an entry, or change its split, any time:** *Split entry* on an entry's line at the bottom (or
+  clicking *Split* on a split payment in the register, as *Paystub* opens a paystub) opens one editor.
+  Split a bill, deposit or card statement by category after the fact, or add, remove and change a
+  split's parts; the total stays the same, and *Remove the split* makes it one plain entry again.
+- **A paystub on an existing deposit:** choose *Paycheck* in the same editor; from then on it's a
+  paycheck (its take-home pay is the entry's amount). *Remove the paystub* makes it a plain deposit
+  again. Until you save you can switch between a category split and a paystub; after that the kind
+  stays.
+- Not for cleared or reconciled entries, transfers or loan payments; a scheduled item isn't changed
+  by editing one of its entries.
+
 ## 1.0.20 (2026-12-07)
 
 Acting on register entries faster, safely (Mike's design, Package D):

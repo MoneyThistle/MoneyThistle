@@ -110,6 +110,15 @@ const HELP = {
               <li><b>New:</b> one button for any new account: choose a banking account, a credit card, a loan, an investment or retirement account, or property.</li>
         <li><b>Reordering is a mode:</b> while a 🔒 is open, the items themselves rest (no entry opens, stars and the C/R mark don't change); only the handles (▲ ▼ on a phone) move things. Lock it again, press Escape or leave the page to end it.</li>
         <li><b>A split payment</b> (a loan payment's principal and interest, a split) shows in the line at the bottom like any entry; <b>Open payment</b> shows its parts and date.</li>
+        <li><b>Split entry</b> (on an entry's line at the bottom), or clicking <b>Split</b> on a split payment in the register,
+          opens the split editor. Split a bill, deposit or card statement by category after the fact, or change a split's
+          parts: add, remove, change a category or an amount. The total stays the same (change it by editing the entry);
+          what you don't place stays in the first line, or, for a split typed part by part, the difference must be zero.
+          <b>Remove the split</b> makes it one plain entry again. A plain deposit can be given a <b>paystub</b> the same way
+          (choose Paycheck): from then on it's a paycheck, and <b>Remove the paystub</b> in the paystub makes it a plain
+          deposit again. Until you save, you can switch between the two; after that, the kind stays. A scheduled item
+          isn't changed by editing one of its entries. Not for cleared or reconciled entries, transfers or loan payments
+          (a loan payment's parts are its principal and interest).</li>
       </ul>` },
     { id: "balances", title: "Balance and Cleared", tab: "accounts", body: `
       <p>An account has three figures.</p>

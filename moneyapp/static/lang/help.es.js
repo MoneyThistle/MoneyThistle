@@ -110,6 +110,15 @@ I18N.helpText({
               <li><b>Nuevo:</b> un solo botón para cualquier cuenta nueva: elige una cuenta bancaria, una tarjeta de crédito, un préstamo, una cuenta de inversión o jubilación, o una propiedad.</li>
         <li><b>Cambiar el orden es un modo:</b> mientras un 🔒 está abierto, los elementos no responden (no se abre ningún movimiento, las estrellas y la marca C/R no cambian); solo las asas (▲ ▼ en el teléfono) mueven. Ciérralo de nuevo, pulsa Esc o sal de la página para terminar.</li>
         <li><b>Un pago dividido</b> (capital e intereses de un préstamo, una división) se muestra en la línea de abajo como cualquier movimiento; <b>Abrir el pago</b> muestra sus partes y su fecha.</li>
+        <li><b>Dividir el movimiento</b> (en la línea de abajo de un movimiento), o un clic en <b>Split</b> de un pago dividido en
+          el registro, abre el editor de división. Divide después una factura, un depósito o un estado de tarjeta por categoría, o
+          cambia las partes de una división: agregar, quitar, cambiar una categoría o un monto. El total queda igual (cámbialo
+          editando el movimiento); lo que no ubicas queda en la primera línea, o, en una división escrita parte por parte, la
+          diferencia debe ser cero. <b>Quitar la división</b> lo vuelve un solo movimiento. Un depósito simple puede recibir un
+          <b>recibo de nómina</b> igual (elige Nómina): desde entonces es una nómina, y <b>Quitar el recibo de nómina</b> en el
+          recibo lo vuelve un depósito simple. Antes de guardar puedes cambiar entre los dos; después, el tipo queda. Editar un
+          movimiento de un elemento programado no cambia el elemento. No para movimientos compensados o conciliados,
+          transferencias ni pagos de préstamo (sus partes son capital e intereses).</li>
       </ul>` },
     balances: { title: "Saldo y saldo compensado", body: `
       <p>Una cuenta tiene tres montos.</p>

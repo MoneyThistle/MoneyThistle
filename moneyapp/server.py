@@ -228,6 +228,14 @@ class App:
         r("POST", r"/api/transactions/(\d+)/account", lambda q, b, i: self.store.move_entry(int(i), b.get("account_id")))
         r("POST", r"/api/transactions/(\d+)/duplicate", lambda q, b, i: {"id": self.store.duplicate_entry(int(i))})
         r("GET", r"/api/transactions/(\d+)/copy", lambda q, b, i: self.store.copy_prefill(int(i)))
+        # The split editor (Package H): what it opens with; saving a category split or removing it;
+        # taking a paystub off its entry.
+        r("GET", r"/api/transactions/(\d+)/split", lambda q, b, i: self.store.split_info(int(i)))
+        r("POST", r"/api/transactions/(\d+)/split", lambda q, b, i: self.store.resplit(int(i), b.get("lines") or [],
+                                                                                        bool(b.get("remove"))))
+        r("POST", r"/api/transactions/(\d+)/unstub", lambda q, b, i: self.store.remove_paystub(int(i)))
+        r("POST", r"/api/paystubs/(\d+)/detach", lambda q, b, g: self.store.remove_paystub(
+            (self.store.q1("SELECT MIN(id) AS i FROM transactions WHERE group_id=?", (int(g),)) or {}).get("i") or 0))
         r("POST", r"/api/transactions/split", lambda q, b: self.store.save_split(b))
         r("GET", r"/api/transactions/(\d+)/recurring", lambda q, b, i: self.store.recurring_prefill(
             int(i), q.get("frequency") or "Monthly"))

@@ -2784,7 +2784,9 @@ function registerRows(rows) {
     const stub = g.some(p => p.paystub);
     const summary = stub
       ? `<button type="button" class="pill green pillbtn" data-stubtag="${top.group_id}" title="Open the paystub">Paystub</button> gross ${fmt(g.filter(p => p.amount > 0).reduce((s, p) => s + p.amount, 0), true, top)} · ${g.filter(p => p.amount < 0).length} taxes &amp; deductions${payPills(g.find(p => p.pay_flag) || {})}`
-      : `<span class="pill">Split</span> ${g.slice().reverse().map(p => esc(label(p))).join(" · ")}`;
+      // ("Split" opens the split editor, as "Paystub" opens the paystub; a loan payment's stays a label)
+      : `${g.some(p => p.transfer_id || p.xlink_id) ? '<span class="pill">Split</span>'
+        : `<button type="button" class="pill pillbtn" data-splittag="${top.id}" title="Open the split">Split</button>`} ${g.slice().reverse().map(p => esc(label(p))).join(" · ")}`;
     // One line; its parts fold out with ▸ (and stay open while the register is used).
     const open = REG_OPEN.has(String(top.group_id));
     return `<tr class="click${look(i, sum, top.date)}${selPicked(top)}"${top.date > today ? ' title="Dated after today"' : ""} data-group="${top.group_id}" data-key="${selKey(top)}"${stub ? ' data-paystub="1"' : ""}><td class="gripcol">${regSel ? selBox(top) : regUnlocked ? moveBtns(top) : ""}</td><td class="status ${top.status}" data-gst="${top.group_id}" title="Click: blank → cleared → reconciled">${top.status || "·"}</td>
@@ -2816,7 +2818,9 @@ async function groupDialog(rows, gid, done, acc) {
     <table>${g.slice().reverse().map(p => `<tr><td>${esc(p.memo.split(" · ")[0])}</td><td class="small">${esc(p.category_label || "(lender holds it)")}</td><td class="num">${fmt(p.amount, false, p)}</td></tr>`).join("")}
     <tr><td><b>Total</b></td><td></td><td class="num"><b>${fmt(total)}</b></td></tr></table>
     <div class="form" style="margin-top:10px"><div><label>Date paid</label><input type="date" name="date" value="${esc(g[0].date)}"></div></div>
-    <p class="small muted">Changing the date moves every part of the payment. To change the amounts, delete this payment and record it again.</p>`,
+    <p class="small muted">${g.some(p => p.transfer_id || p.xlink_id)
+      ? "Changing the date moves every part of the payment. To change the amounts, delete this payment and record it again."
+      : "Changing the date moves every part of the payment. To change its parts, choose Edit split (or click Split in the register)."}</p>`,
     [{ label: "Delete payment", cls: "danger", action: async () => {
       if (!(await confirmBox("Delete this whole payment (all parts, including the loan side)?"))) return false;
       await api("DELETE", "/api/transactions/group/" + gid); toast("Payment deleted"); done(); } },
@@ -2983,6 +2987,15 @@ async function paystubDialog(acc, gid, done, start) {
     const n = existing ? 0 : await held.send(r.ids && r.ids[0]);
     toast(`Paystub saved${filesNote(n)}: ${fmt(r.net, true)} take-home of ${fmt(r.gross, true)}${t.other ? ` (${fmt(t.other, true)} in other deductions)` : ""}`);
     await loadBasics(); done && done();
+  } });
+  // From the split editor (Package H): until it's saved, a category split instead; once saved, the
+  // paystub can be taken off again (the entry becomes a plain deposit at the same amount).
+  if (start.splitTx && !existing) btns.unshift({ label: "Category split instead", action: () => {
+    setTimeout(() => splitEntryEditor(acc, start.splitTx, done, "split"), 0); return true; } });
+  if (existing && canEdit()) btns.unshift({ label: "Remove the paystub", cls: "danger", action: async () => {
+    if (!(await confirmBox("Take the paystub off? The entry stays, as a plain deposit at the same amount."))) return false;
+    await api("POST", `/api/paystubs/${gid}/detach`);
+    toast(tr("Paystub removed")); await loadBasics(); done && done(); return true;
   } });
   const pr = dialog(existing ? "Paystub: " + (p.employer || "") : (start.replace_tx ? "Paystub details" : "Paycheck"), body, btns);
   const root = q("#dlgBody");
@@ -3534,6 +3547,12 @@ async function renderAccounts(id, sub) {
   };
   const openStub = gid => paystubDialog(acc, +gid, backTo(gid));
   qa("[data-stubtag]").forEach(t => t.onclick = e => { e.stopPropagation(); openStub(t.dataset.stubtag); });
+  qa("[data-splittag]").forEach(t => t.onclick = e => {
+    e.stopPropagation();
+    if (SEL) return;
+    const top = rows.find(x => x.id == t.dataset.splittag);
+    if (top) splitEntryEditor(acc, top, () => renderAccounts(id, { q: search }));
+  });
   qa("tr[data-group]").forEach(r => r.onclick = e => {
     if (!e.target.closest("[data-tog]") && selectionClick(e, r, rows, acc)) return;
     if (regUnlocked || e.target.closest("[data-tog],[data-gst],[data-move],[data-stubtag],.grip")) return;
@@ -3776,6 +3795,58 @@ async function regMenuAction(id, acc, t, g, row, rows, rerender, filt, startSel,
     } else if (id === "goOther") location.hash = "#/accounts/" + t.transfer_account_id;
     else if (id === "openBill") { S.openBill = (g.find(x => x.sched_bill_id) || t).sched_bill_id; location.hash = "#/bills"; }
   } catch (e) { toast(e.message, true); }
+}
+// ---------- the split editor (Mike's design, Package H): one editor, two modes ----------
+// Opened from an entry's "Split entry" button or its "Split" label. A category split (the remainder
+// model: what isn't placed stays in the remainder line; with no remainder line, the parts must add up
+// exactly) or, for a plain deposit, a paycheck (the paystub editor, its take-home pay the entry's
+// amount). Until the first save the mode can be switched (starting the other one fresh); after that
+// it's fixed. The total never changes here. Locked entries, loan payments and transfers aren't split.
+const SPLIT_WHY = { locked: "Cleared or reconciled: mark it Uncleared first",
+  loan: "A loan payment's parts are its principal and interest: they aren't split here",
+  transfer: "A transfer isn't split by category",
+  "tracked card": "A statement of a card tracked purchase by purchase isn't split (its purchases are)",
+  "negative statement": "A statement where payments outweigh the charges isn't split" };
+async function splitEntryEditor(acc, tx, done, startMode) {
+  let info;
+  try { info = await GET(`/api/transactions/${tx.id}/split`); } catch (e) { toast(e.message, true); return; }
+  if (!info.offered) { toast(tr(SPLIT_WHY[info.why] || "This entry can't be split"), true); return; }
+  if (info.mode === "paystub") return paystubDialog(acc, info.group_id, done);
+  if (startMode === "paycheck" && info.paycheck_offered)
+    return paystubDialog(acc, null, done, { replace_tx: tx.id, employer: tx.payee, date: tx.date, net: info.total, splitTx: tx });
+  const chooser = info.paycheck_offered ? `<div class="splitmode"><span class="small">${esc(tr("Split it as"))}</span>
+      <label class="check"><input type="radio" name="smode" value="split" checked> Category split</label>
+      <label class="check"><input type="radio" name="smode" value="paycheck"> Paycheck (a paystub)</label></div>` : "";
+  const lines = info.lines.map(l => ({ category_id: l.category_id, amount: dollars(l.amount) }));
+  const p = dialog(info.mode === "split" ? "Edit split" : "Split entry", `${chooser}
+    <p class="small muted">${esc(tr("Total"))} <b>${fmt(info.sign * info.total, true, acc)}</b>: ${esc(tr(info.remainder
+      ? "the parts always add up to it; what you don't place stays in the first line."
+      : "place all of it: the difference must be zero to save."))} ${esc(tr("Changing the total is done by editing the entry."))}</p>
+    ${splitEditorHtml("editSplit", info.remainder ? catLabel(info.remainder_category_id) : tr("Still to place"), lines, true)}`,
+    [{ label: "Cancel" },
+     ...(info.mode === "split" ? [{ label: "Remove the split", cls: "danger", action: async () => {
+       if (!(await confirmBox("Make it one plain entry again, at the same total?"))) return false;
+       await api("POST", `/api/transactions/${tx.id}/split`, { remove: true });
+       toast(tr("Split removed")); setTimeout(done, 0);
+     } }] : []),
+     { label: "Save", cls: "primary", action: async () => {
+       const parts = ed.read();
+       if (!info.remainder) {
+         const left = carveLeft(info.total, parts.map(x => Math.round((parseAmount(x.amount) || 0) * 100)));
+         if (left) { const e = new Error(`${tr("The parts must add up to the amount")}: ${fmt(Math.abs(left), true, acc)} ${tr(left > 0 ? "still to place" : "too much")}`); e.field = "split"; throw e; }
+       }
+       await api("POST", `/api/transactions/${tx.id}/split`, { lines: parts });
+       toast(tr("Split saved")); setTimeout(done, 0);
+     } }]);
+  const ed = wireSplitEditor("editSplit", () => info.total, acc);
+  if (!info.remainder) { const m = q("#editSplit .rs-default .muted"); if (m) m.remove(); }
+  // (switching mode before the first save: the other one starts fresh; nothing was saved)
+  qa("#dlgBody [name=smode]").forEach(r => r.onchange = () => {
+    if (r.value !== "paycheck" || !r.checked) return;
+    document.getElementById("dlg").close();
+    setTimeout(() => splitEntryEditor(acc, tx, done, "paycheck"), 0);
+  });
+  return p;
 }
 // Duplicate of a split payment or paystub: its own form, filled in from THIS one (all its parts;
 // a paystub from this paystub, not the most recent), dated today. Saved, it's a new Uncleared
@@ -4273,16 +4344,21 @@ function splitEntryView(acc, g, openIt, back, close) {
   const top = g[0], total = g.reduce((s, t) => s + t.amount, 0);
   const files = g.reduce((s, t) => s + (t.attachments || 0), 0);
   const label = p => p.memo.split(" · ")[0] || p.category_label || "Part";
+  // Its parts are edited in the split editor (Package H), except a loan payment's (computed) or a transfer's.
+  const editable = canEdit() && !acc._shared && !S.shareCtx && !g.some(p => p.transfer_id || p.xlink_id);
+  const locked = g.some(p => p.status === "C" || p.status === "R");
   el.classList.add("viewing");
   el.innerHTML = `<div class="kind"><span class="small muted" style="align-self:center">Viewing a split payment</span></div>
     <div class="row"><div><label>Date</label><input type="date" value="${esc(top.date)}" disabled></div>
       <div style="grid-column:span 2"><label>${total > 0 ? "From (payer)" : "Pay to"}</label><input value="${esc(top.payee)}" disabled></div>
       <div style="grid-column:span 2"><label>Parts</label><input value="${esc(g.slice().reverse().map(p => `${label(p)} ${fmt(Math.abs(p.amount), true, p)}`).join(" · "))}" disabled></div>
       <div><label>Amount</label><input class="num" value="${dollars(Math.abs(total))}" disabled></div></div>
-    <div class="entry-actions"><button class="primary" id="e_opensplit" title="Its parts and its date">Open payment</button>
+    <div class="entry-actions">${editable ? `<button class="primary" id="e_editsplit" ${locked ? `disabled title="${esc(tr(SPLIT_WHY.locked))}"` : 'title="Change its parts, or make it one plain entry again"'}>Edit split</button>` : ""}
+      <button ${editable ? "" : 'class="primary" '}id="e_opensplit" title="Its parts and its date">Open payment</button>
       <button id="e_att" title="Photos of the receipt, PDFs">${CLIP_ICON} Receipts${files ? ` (${files})` : ""}</button>
       <button id="e_hist" title="Who entered and changed it, and when">History</button><button id="e_new">Close</button></div>`;
   q("#e_opensplit", el).onclick = openIt;
+  if (q("#e_editsplit", el)) q("#e_editsplit", el).onclick = () => splitEntryEditor(acc, top, close);
   q("#e_att", el).onclick = () => attachDialog({ tx: g.find(t => t.attachments) || top }, back);
   q("#e_hist", el).onclick = () => entryHistoryDialog("transaction", top.id, back);
   q("#e_new", el).onclick = close;
@@ -4329,7 +4405,10 @@ function entryForm(acc, tx, done) {
           ? `${tx.paycheck != null && canEdit() ? `<button id="e_paydet" title="Gross pay, taxes and deductions from the pay slip">Add paystub details</button>${tx.pay_flag
               ? `<button id="e_paydone" title="This paycheck won't get more detail: stop flagging it">Complete as is</button>`
               : (tx.paycheck === 2 ? `<button id="e_paydone" data-undo="1" title="Marked complete as is: flag it again if it's missing what's usual">Flag if incomplete</button>` : "")}` : ""}<button id="e_att" title="Photos of the receipt, PDFs">${CLIP_ICON} Receipts${tx.attachments ? ` (${tx.attachments})` : ""}</button>${canEdit() && !acc._shared && !S.shareCtx
-            ? `<button id="e_sched" title="Make a scheduled bill, deposit or transfer from this entry (Bills &amp; Deposits)">Schedule…</button>` : ""}<button id="e_hist" title="Who entered and changed it, and when">History</button><button class="primary" id="e_edit" title="Change this transaction">✎ Edit transaction</button><button id="e_new" title="Close it and start a new transaction">Close</button>`
+            ? `<button id="e_sched" title="Make a scheduled bill, deposit or transfer from this entry (Bills &amp; Deposits)">Schedule…</button>` : ""}${
+            // Split entry (Package H): by category, or (a deposit) a paystub. Never a transfer; locked: shown, unavailable.
+            canEdit() && !acc._shared && !S.shareCtx && !tx.transfer_id && !tx.xlink_id
+              ? `<button id="e_split" ${locked ? `disabled title="${esc(tr(SPLIT_WHY.locked))}"` : 'title="Split it by category, or (a deposit) give it a paystub"'}>Split entry</button>` : ""}<button id="e_hist" title="Who entered and changed it, and when">History</button><button class="primary" id="e_edit" title="Change this transaction">✎ Edit transaction</button><button id="e_new" title="Close it and start a new transaction">Close</button>`
           : `<button class="primary" id="e_save">Save changes</button><button id="e_cancel" title="Leave it as it was (Esc)">Cancel</button>
              ${locked ? "" : `<button class="danger trash" id="e_del" title="Delete this transaction" aria-label="Delete this transaction">${TRASH_ICON} Delete</button>`}`}</div>`}<datalist id="payeeList">${S.payees.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>`;
     const cat = q("#e_cat", el), payee = q("#e_payee", el), amtEl = q("#e_amt", el);
@@ -4443,6 +4522,7 @@ function entryForm(acc, tx, done) {
     if (q("#e_edit", el)) q("#e_edit", el).onclick = () => { editing = true; draw(); q("#e_payee", el).focus(); };
     if (q("#e_hist", el)) q("#e_hist", el).onclick = () => entryHistoryDialog("transaction", tx.id, done);
     if (q("#e_sched", el)) q("#e_sched", el).onclick = () => scheduleFromEntry(acc, tx);
+    if (q("#e_split", el)) q("#e_split", el).onclick = () => splitEntryEditor(acc, tx, done);
     if (q("#e_new", el)) q("#e_new", el).onclick = () => {
       tx = null; editing = true; kind = "payment"; catVal = ""; qa("tr.sel").forEach(x => x.classList.remove("sel")); draw();
     };

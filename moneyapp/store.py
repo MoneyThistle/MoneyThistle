@@ -2172,6 +2172,179 @@ class Store:
                                       "amount_cents": r["amount"], "status": "",
                                       "transfer_account_id": partner["account_id"] if partner else None})
 
+    # ----- the split editor (Package H): one editor, two modes ------------------------------
+    # From the register, an entry can be split by category after the fact, its split edited or
+    # removed, or a plain deposit given a paystub. The total never changes in the editor. The entry
+    # lock binds first; loan payment groups and transfers are never split here.
+    def _entry_lines(self, tid):
+        r = self.q1("SELECT * FROM transactions WHERE id=?", (int(tid),))
+        if not r:
+            raise ApiError("No such transaction", 404)
+        return self.q("SELECT * FROM transactions WHERE group_id=? ORDER BY id", (r["group_id"],)) if r["group_id"] else [r]
+
+    def _statement_of(self, line):
+        """The card an entry is the statement entry of (None: not a statement entry)."""
+        acc = self.q1("SELECT * FROM accounts WHERE id=?", (line["account_id"],))
+        if not acc or acc["type"] not in self.CARD_TYPES:
+            return None
+        if not (str(line.get("payee") or "").endswith(" statement") and str(line.get("memo") or "").startswith("Statement balance")):
+            return None
+        acc = dict(acc, details=json.loads(acc["details"] or "{}"))
+        return acc
+
+    def split_info(self, tid):
+        """What the split editor opens with for an entry: its mode (plain, split or paystub), its total
+        (cents, positive), its lines, the remainder line's category (None: every line typed, so the
+        parts must add up exactly), whether it can be split here and, if not, why."""
+        lines = self._entry_lines(tid)
+        top = lines[0]
+        net = sum(x["amount"] for x in lines)
+        gid = top["group_id"]
+        paystub = bool(gid and self.q1("SELECT 1 FROM paystubs WHERE group_id=?", (gid,)))
+        mode = "paystub" if paystub else ("split" if gid else "plain")
+        why = None
+        if any(x["status"] in self.LOCKED for x in lines):
+            why = "locked"
+        elif any(x["transfer_id"] or x.get("xlink_id") for x in lines) and not paystub:
+            loan = any(self.q1("SELECT 1 FROM loans l JOIN transactions q ON q.account_id=l.account_id WHERE q.id=?",
+                               (x["transfer_id"],)) for x in lines if x["transfer_id"])
+            why = "loan" if loan else "transfer"
+        card = self._statement_of(top)
+        if card is not None and not why:
+            if self.card_statement_fields(dict(card, balance=0))["card_mode"] != "statement":
+                why = "tracked card"
+            elif net >= 0:
+                why = "negative statement"
+        # The remainder line: a scheduled item's own category, the card's category for a statement, a
+        # plain entry's own category; a split typed line by line has none.
+        sched = self.scheduled_link(top["id"])
+        remainder, has_remainder = None, True
+        if card is not None:
+            last = card["details"].get("last_statement") or {}
+            remainder = last.get("category_id") if last.get("tid") in [x["id"] for x in lines] and "category_id" in last \
+                else card["details"].get("purpose_category_id")
+        elif sched:
+            b = self.q1("SELECT category_id FROM bills WHERE id=?", (sched,))
+            remainder = b["category_id"] if b else None
+        elif mode == "plain":
+            remainder = top["category_id"]
+        else:
+            has_remainder = False
+        parts = [{"id": x["id"], "category_id": x["category_id"], "amount": abs(x["amount"])} for x in lines]
+        if has_remainder and mode == "split":
+            # (the remainder line itself isn't typed into: the first line in its category holds the rest)
+            rest = next((p for p in parts if p["category_id"] == remainder), None)
+            carved = [p for p in parts if p is not rest]
+        else:
+            carved = [] if mode == "plain" else parts
+        return {"mode": mode, "total": abs(net), "sign": -1 if net < 0 else 1, "group_id": gid,
+                "remainder": has_remainder, "remainder_category_id": remainder if has_remainder else None,
+                "lines": carved, "statement": card is not None, "scheduled": bool(sched),
+                "paycheck_offered": mode == "plain" and net > 0 and not why and card is None,
+                "offered": not why, "why": why}
+
+    def _rewrite_line(self, tid, **fields):
+        """Change one line's columns in place, recorded in the change history (so Undo puts it back)."""
+        before = self._snap("transactions", tid)
+        cols = ",".join(f"{k}=?" for k in fields)
+        self.db.execute(f"UPDATE transactions SET {cols} WHERE id=?", list(fields.values()) + [tid])
+        self._log_row("transaction", tid, before, self._snap("transactions", tid))
+
+    def resplit(self, tid, lines, remove=False):
+        """Save the split editor's category split for an entry (plain or already split): the parts
+        carved out of the remainder line (or, with no remainder line, parts that add up exactly), at
+        the same total; remove=True makes it a plain entry again (in the remainder line's category, or
+        the biggest part's). Its first line keeps its id (its schedule link, its receipts); a scheduled
+        item stays as it is; a statement's split is kept for its re-entry review."""
+        info = self.split_info(tid)
+        if not info["offered"]:
+            reasons = {"locked": None, "loan": "A loan payment's parts are its principal and interest: they aren't split here",
+                       "transfer": "A transfer isn't split by category", "tracked card": "A statement of a card tracked purchase "
+                       "by purchase isn't split (its purchases are)", "negative statement": "A statement where payments "
+                       "outweigh the charges isn't split"}
+            if info["why"] == "locked":
+                self.assert_unlocked([x["id"] for x in self._entry_lines(tid)])
+            raise ApiError(reasons[info["why"]], 409)
+        if info["mode"] == "paystub":
+            raise ApiError("This is a paystub: change it in the paystub", 409)
+        total, sign = info["total"], info["sign"]
+        old = self._entry_lines(tid)
+        if remove:
+            cat = info["remainder_category_id"] if info["remainder"] else max(old, key=lambda x: abs(x["amount"]))["category_id"]
+            new = [(cat, total)]
+        elif info["remainder"]:
+            new = self.carve(total, info["remainder_category_id"], lines)
+        else:
+            new = []
+            for ln in lines or []:
+                if not isinstance(ln, dict) or ln.get("amount") in (None, ""):
+                    continue
+                with about("split"):
+                    amt = abs(to_cents(ln["amount"], "Amount"))
+                if amt:
+                    cat = int(ln.get("category_id") or 0) or None
+                    if not cat:
+                        raise ApiError("Choose a category for each part", field="split")
+                    new.append((cat, amt))
+            left = total - sum(a for _, a in new)
+            if left:
+                raise ApiError(f"The parts must add up to the amount: {abs(left) / 100:,.2f} "
+                               f"{'still to place' if left > 0 else 'too much'}", field="split")
+        if not new:
+            raise ApiError("Choose a category for each part", field="split")
+        with self.lock:
+            top = old[0]
+            gid = top["group_id"] if len(new) > 1 else None
+            if len(new) > 1 and not gid:
+                gid = self.q1("SELECT COALESCE(MAX(group_id),0)+1 AS g FROM transactions")["g"]
+            ids = [x["id"] for x in old]
+            for i, (cat, amt) in enumerate(new):
+                if i < len(ids):
+                    self._rewrite_line(ids[i], category_id=cat, amount=sign * amt, group_id=gid)
+                else:
+                    nid = self.save_transaction({"account_id": top["account_id"], "date": top["date"], "payee": top["payee"],
+                                                 "number": top["number"], "memo": top["memo"], "category_id": cat,
+                                                 "amount_cents": sign * amt, "status": top["status"]})
+                    self._rewrite_line(nid, group_id=gid)
+            for extra in ids[len(new):]:
+                self.delete_transaction(extra, keep_history=True)
+            card = self._statement_of(top)
+            if card is not None:
+                last = card["details"].get("last_statement") or {}
+                if last.get("tid") == top["id"]:
+                    rem = info["remainder_category_id"]
+                    last["split"] = [{"category_id": c, "amount": f"{a / 100:.2f}"} for c, a in new
+                                     if not (c == rem and (c, a) == new[0] and info["remainder"])]
+                    det = dict(card["details"], last_statement=last)
+                    self.db.execute("UPDATE accounts SET details=? WHERE id=?", (json.dumps(det), card["id"]))
+            self.db.commit()
+            self.changed()
+        return {"lines": len(new), "group_id": gid}
+
+    def remove_paystub(self, tid):
+        """Take a paystub off its entry: the entry becomes a plain deposit at what reached the
+        account (in the paystub's take-home category), its other lines go. Nothing else changes."""
+        info = self.split_info(tid)
+        if info["mode"] != "paystub":
+            raise ApiError("This entry has no paystub")
+        lines = self._entry_lines(tid)
+        self.assert_unlocked([x["id"] for x in lines])
+        if any(x["transfer_id"] or x.get("xlink_id") for x in lines):
+            raise ApiError("This paystub also sends part of the pay to another account: change it in the paystub instead", 409)
+        gid = lines[0]["group_id"]
+        ps = self.q1("SELECT * FROM paystubs WHERE group_id=?", (gid,))
+        with self.lock:
+            net = sum(x["amount"] for x in lines)
+            keep = lines[0]["id"]
+            # (the paystub's record goes with the last of its other lines, so Undo brings it back)
+            for x in lines[1:]:
+                self.delete_transaction(x["id"], keep_history=True)
+            self._rewrite_line(keep, amount=net, category_id=(ps or {}).get("net_category_id"), group_id=None, paycheck=None)
+            self.db.execute("DELETE FROM paystubs WHERE group_id=?", (gid,))
+            self.db.commit()
+            self.changed()
+        return {"id": keep}
+
     def copy_prefill(self, tid):
         """Duplicate of a split payment or paystub: what its own form starts with, taken from THIS
         payment (not the most recent): a paystub's group (its form reads it), or a split payment's

@@ -110,6 +110,15 @@ I18N.helpText({
               <li><b>Novo:</b> um só botão para qualquer conta nova: escolha uma conta bancária, um cartão de crédito, um empréstimo, uma conta de investimento ou aposentadoria, ou um imóvel.</li>
         <li><b>Mudar a ordem é um modo:</b> enquanto um 🔒 está aberto, os itens não respondem (nenhum lançamento abre, as estrelas e a marca C/R não mudam); só as alças (▲ ▼ no celular) movem. Feche de novo, aperte Esc ou saia da página para terminar.</li>
         <li><b>Um pagamento dividido</b> (principal e juros de um empréstimo, uma divisão) aparece na linha de baixo como qualquer lançamento; <b>Abrir o pagamento</b> mostra as partes e a data.</li>
+        <li><b>Dividir o lançamento</b> (na linha de baixo de um lançamento), ou um clique em <b>Split</b> de um pagamento
+          dividido no extrato, abre o editor de divisão. Divida depois uma conta, um depósito ou uma fatura de cartão por
+          categoria, ou mude as partes de uma divisão: incluir, remover, mudar uma categoria ou um valor. O total fica igual
+          (mude-o editando o lançamento); o que você não distribuir fica na primeira linha, ou, numa divisão digitada parte por
+          parte, a diferença tem que ser zero. <b>Remover a divisão</b> volta a um lançamento só. Um depósito simples pode
+          receber um <b>holerite</b> do mesmo jeito (escolha Salário): a partir daí é um salário, e <b>Remover o holerite</b> no
+          holerite volta a um depósito simples. Antes de salvar, dá para trocar entre os dois; depois, o tipo fica. Editar um
+          lançamento de um item agendado não muda o item. Não para lançamentos compensados ou conciliados, transferências nem
+          pagamentos de empréstimo (as partes são o principal e os juros).</li>
       </ul>` },
     balances: { title: "Saldo e saldo compensado", body: `
       <p>Uma conta tem três valores.</p>

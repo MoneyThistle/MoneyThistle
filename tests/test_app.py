@@ -4756,6 +4756,167 @@ class LinkedAssetTests(unittest.TestCase):
         self.assertIsNone(self.acc(car)["equity"])
 
 
+class SplitEditorTests(unittest.TestCase):
+    """Package H (Mike's design): one split editor, two modes, from the register."""
+    setUp, tearDown, day, cat, acct, bill, history = (
+        OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day, OvernightFixTests.cat,
+        OvernightFixTests.acct, OvernightFixTests.bill, OvernightFixTests.history)
+    serve, req, row = RegisterActionTests.serve, RegisterActionTests.req, RegisterActionTests.row
+    lines = SplitsAndLoanReceiptTests.lines
+
+    def info(self, tid):
+        return self.req("GET", f"/api/transactions/{tid}/split")[0]
+
+    def save(self, tid, lines=None, remove=False):
+        return self.req("POST", f"/api/transactions/{tid}/split", {"lines": lines or [], "remove": remove})[0]
+
+    def test_statement_split_edited_and_made_later(self):
+        self.serve()
+        st = self.st
+        groc, fun, travel = self.cat("Groceries"), self.cat("Dining Out"), self.cat("Household")
+        card = st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60),
+                                "details": {"card_mode": "statement", "purpose_category_id": groc}})
+        d = self.day(-10)
+        self.req("POST", f"/api/accounts/{card}/statement", {"date": d, "balance": "500", "split": [{"category_id": fun, "amount": "120"}]})
+        tid = st.account(card)["details"]["last_statement"]["tid"]
+        i = self.info(tid)
+        self.assertEqual((i["mode"], i["total"], i["remainder_category_id"]), ("split", 50000, groc))
+        self.assertEqual([(l["category_id"], l["amount"]) for l in i["lines"]], [(fun, 12000)])
+        # Add a line, change one, remove one: the total never moves; the card still owes the statement.
+        self.save(tid, [{"category_id": fun, "amount": "100"}, {"category_id": travel, "amount": "50"}])
+        self.assertEqual(sorted(self.lines(tid)), sorted([(groc, -35000), (fun, -10000), (travel, -5000)]))
+        self.save(tid, [{"category_id": travel, "amount": "80"}])
+        self.assertEqual(sorted(self.lines(tid)), sorted([(groc, -42000), (travel, -8000)]))
+        self.assertEqual(st.account(card)["balance"], -50000)
+        self.assertEqual(self.c.status("POST", f"/api/transactions/{tid}/split", {"lines": [{"category_id": travel, "amount": "600"}]}, env=1), 400)
+        # The re-entry path (Package E) still reopens the latest statement's split.
+        p = self.req("GET", f"/api/accounts/{card}/statement/preview?date={d}&balance=500")[0]
+        self.assertEqual([x["category_id"] for x in p["previous"]["split"]], [travel])
+        # Removing the split: one plain entry at the same total, in the card's category.
+        self.save(tid, remove=True)
+        self.assertEqual(self.lines(tid), [(groc, -50000)])
+        self.assertIsNone(self.row(tid)["group_id"])
+        # Split later: the plain statement entry gains a split from the register.
+        self.assertEqual(self.info(tid)["mode"], "plain")
+        self.save(tid, [{"category_id": fun, "amount": "75"}])
+        self.assertEqual(sorted(self.lines(tid)), sorted([(groc, -42500), (fun, -7500)]))
+        # A card tracked purchase by purchase: its statement entry isn't offered.
+        tracked = st.save_account({"name": "Tracked", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60),
+                                   "details": {"card_mode": "purchases"}})
+        st.enter_statement(tracked, d, "40")
+        t2 = st.account(tracked)["details"]["last_statement"]["tid"]
+        self.assertEqual((self.info(t2)["offered"], self.info(t2)["why"]), (False, "tracked card"))
+        self.assertEqual(self.c.status("POST", f"/api/transactions/{t2}/split", {"lines": [{"category_id": fun, "amount": "5"}]}, env=1), 409)
+
+    def test_bill_and_register_splits(self):
+        self.serve()
+        st = self.st
+        chk = self.acct("Checking")
+        groc, house, fun = self.cat("Groceries"), self.cat("Household"), self.cat("Dining Out")
+        # An entered occurrence: its split edited; the item stays as it is.
+        bid = st.save_bill({"kind": "bill", "payee": "Costco", "account_id": chk, "amount": "200", "frequency": "Monthly",
+                            "next_date": self.day(-1), "category_id": groc})
+        tid = st.enter_bill(bid, {"amount": "200", "split": [{"category_id": house, "amount": "45"}]})
+        memory = self.bill(bid)["split_cats"]
+        i = self.info(tid)
+        self.assertEqual((i["remainder_category_id"], i["scheduled"]), (groc, True))
+        self.save(tid, [{"category_id": house, "amount": "60"}, {"category_id": fun, "amount": "10"}])
+        self.assertEqual(sorted(self.lines(tid)), sorted([(groc, -13000), (house, -6000), (fun, -1000)]))
+        b = self.bill(bid)
+        self.assertEqual((b["category_id"], b["split_cats"], b["amount"]), (groc, memory, 20000))   # item untouched
+        self.assertEqual([h["amount"] for h in self.history(bid)], [20000])
+        # A plain register entry: its own category is the remainder.
+        plain = st.save_transaction({"account_id": chk, "date": self.day(-3), "payee": "Market", "amount": "-80", "category_id": groc})
+        self.assertEqual((self.info(plain)["mode"], self.info(plain)["remainder_category_id"]), ("plain", groc))
+        self.save(plain, [{"category_id": fun, "amount": "20"}])
+        self.assertEqual(sorted(self.lines(plain)), sorted([(groc, -6000), (fun, -2000)]))
+        # A split whose lines were all typed (no remainder line): the parts must add up exactly.
+        ids = [st.save_transaction({"account_id": chk, "date": self.day(-2), "payee": "Mixed", "amount": a, "category_id": c})
+               for a, c in (("-30", groc), ("-20", fun))]
+        st.db.execute(f"UPDATE transactions SET group_id=999 WHERE id IN ({ids[0]},{ids[1]})")
+        st.db.commit()
+        i = self.info(ids[0])
+        self.assertEqual((i["remainder"], i["total"], len(i["lines"])), (False, 5000, 2))
+        self.assertEqual(self.c.status("POST", f"/api/transactions/{ids[0]}/split", {"lines": [
+            {"category_id": groc, "amount": "30"}, {"category_id": fun, "amount": "10"}]}, env=1), 400)   # 10.00 still to place
+        self.save(ids[0], [{"category_id": groc, "amount": "25"}, {"category_id": fun, "amount": "25"}])
+        self.assertEqual(sorted(self.lines(ids[0])), sorted([(groc, -2500), (fun, -2500)]))
+        # The lock binds first; a loan payment group and a transfer are never split here.
+        st.set_status(ids[0], "C")
+        self.assertEqual((self.info(ids[0])["offered"], self.info(ids[0])["why"]), (False, "locked"))
+        self.assertEqual(self.c.status("POST", f"/api/transactions/{ids[0]}/split", {"remove": True}, env=1), 409)
+        sav = self.acct("Savings", "Savings")
+        x = st.save_transaction({"account_id": chk, "date": self.day(-2), "payee": "Save", "amount": "-10", "transfer_account_id": sav})
+        self.assertEqual(self.info(x)["why"], "transfer")
+        loan = self.req("POST", "/api/loans", {"name": "Car", "original_amount": "10000", "apr": "5", "payments_per_year": 12,
+                                               "num_payments": 48, "first_payment": self.day(-5), "pay_from_account_id": chk})[0]["id"]
+        pay = self.req("POST", f"/api/loans/{loan}/pay", {"account_id": chk})[0]
+        self.assertEqual(self.info(pay["ids"][0])["why"], "loan")
+        self.assertEqual(self.c.status("POST", f"/api/transactions/{pay['ids'][0]}/split", {"remove": True}, env=1), 409)
+
+    def test_a_paystub_on_an_existing_deposit_and_removing_it(self):
+        self.serve()
+        st = self.st
+        chk = self.acct("Checking")
+        net = self.cat("Wages & Salary : Net Pay")
+        tid = st.save_transaction({"account_id": chk, "date": self.day(-4), "payee": "Paycheck", "amount": "800", "category_id": net})
+        self.assertTrue(self.info(tid)["paycheck_offered"])
+        stub = {"account_id": chk, "date": self.day(-4), "employer": "Paycheck", "replace_tx": tid, "lines": [
+            {"side": "earn", "label": "Gross pay", "amount": "1000", "category_id": self.cat("Wages & Salary : Gross Pay")},
+            {"side": "deduct", "label": "Tax", "amount": "200", "category_id": self.cat("Taxes : Federal Income Tax")}]}
+        # Its take-home pay must be the entry's amount.
+        self.assertEqual(self.c.status("POST", "/api/paystubs", dict(stub, lines=stub["lines"][:1]), env=1), 400)
+        res = self.req("POST", "/api/paystubs", stub)[0]
+        gid = res["group_id"]
+        self.assertEqual(self.req("GET", f"/api/paystubs/{gid}")[0]["gross"], 100000)
+        rows = [r for r in self.req("GET", f"/api/transactions?account={chk}")[0] if r["group_id"] == gid]
+        self.assertTrue(rows and all(r["paystub"] for r in rows))                 # a paycheck now
+        self.assertEqual(sum(r["amount"] for r in rows), 80000)
+        self.assertEqual(self.info(res["ids"][0])["mode"], "paystub")             # reopens as a paystub
+        # A saved paystub isn't reopened as a category split (and the reverse).
+        self.assertEqual(self.c.status("POST", f"/api/transactions/{res['ids'][0]}/split",
+                                       {"lines": [{"category_id": net, "amount": "5"}]}, env=1), 409)
+        plain = st.save_transaction({"account_id": chk, "date": self.day(-3), "payee": "Bonus", "amount": "100", "category_id": net})
+        self.save(plain, [{"category_id": self.cat("Wages & Salary : Gross Pay"), "amount": "40"}])
+        self.assertFalse(self.info(plain)["paycheck_offered"])
+        self.assertEqual(self.c.status("POST", "/api/paystubs", dict(stub, replace_tx=plain), env=1), 404)
+        # Removing the paystub: a plain deposit at the same amount.
+        self.req("POST", f"/api/transactions/{res['ids'][0]}/unstub")
+        r = self.row(res["ids"][0])
+        self.assertEqual((r["amount"], r["group_id"], r["category_id"]), (80000, None, net))
+        self.assertEqual(self.c.status("GET", f"/api/paystubs/{gid}", env=1), 404)
+
+
+class SplitEditorScreenTests(unittest.TestCase):
+    """Package H on the screen: the doors (the button, the label) and the modes."""
+
+    def test_doors_modes_and_wording(self):
+        js = RegisterFilterTests.app_js(self)
+        checks = (
+            # One door on the entry line (never a transfer; locked: shown, unavailable), and on a split's view.
+            "canEdit() && !acc._shared && !S.shareCtx && !tx.transfer_id && !tx.xlink_id",
+            '<button id="e_split" ${locked ? `disabled title="${esc(tr(SPLIT_WHY.locked))}"`',
+            'q("#e_split", el).onclick = () => splitEntryEditor(acc, tx, done);',
+            'q("#e_editsplit", el).onclick = () => splitEntryEditor(acc, top, close);',
+            # "Split" opens the editor as "Paystub" opens the paystub (a loan payment's stays a label).
+            '<button type="button" class="pill pillbtn" data-splittag="${top.id}" title="Open the split">Split</button>',
+            "if (top) splitEntryEditor(acc, top, () => renderAccounts(id, { q: search }));",
+            # The modes: a saved paystub reopens as a paystub; until saved, switching starts the other fresh.
+            'if (info.mode === "paystub") return paystubDialog(acc, info.group_id, done);',
+            'setTimeout(() => splitEntryEditor(acc, tx, done, "paycheck"), 0);',
+            'setTimeout(() => splitEntryEditor(acc, start.splitTx, done, "split"), 0); return true; } });',
+            'if (start.splitTx && !existing) btns.unshift({ label: "Category split instead"',
+            # Removing a split or a paystub.
+            'await api("POST", `/api/transactions/${tx.id}/split`, { remove: true });',
+            'await api("POST", `/api/paystubs/${gid}/detach`);',
+            # Wording: the "delete and record it again" sentence stays only for loan payments.
+            "To change its parts, choose Edit split (or click Split in the register).",
+        )
+        for s in checks:
+            self.assertTrue(s in js, s)
+        self.assertEqual(js.count("To change the amounts, delete this payment and record it again."), 1)
+
+
 class EnvironmentDropdownTests(unittest.TestCase):
     """Package G: the Environment dropdown names whose environment it is (finding 38)."""
 

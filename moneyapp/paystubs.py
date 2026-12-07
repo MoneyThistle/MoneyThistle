@@ -186,9 +186,15 @@ def save(store, data, gid=None):
     with store.lock:
         status, bill_id, old_first, old_ids = "", None, None, []
         if data.get("replace_tx") and not gid:
-            t = store.q1("SELECT * FROM transactions WHERE id=? AND paycheck IS NOT NULL", (int(data["replace_tx"]),))
+            # A paycheck recorded with only its take-home pay, or (Package H) any plain deposit given a
+            # paystub from the register's split editor: its take-home pay must be the entry's amount.
+            t = store.q1("SELECT * FROM transactions WHERE id=? AND (paycheck IS NOT NULL OR (group_id IS NULL AND "
+                         "transfer_id IS NULL AND xlink_id IS NULL AND amount>0))", (int(data["replace_tx"]),))
             if not t:
                 raise ApiError("That paycheck isn't there any more", 404)
+            if t["paycheck"] is None and p["deposit"] != t["amount"]:
+                raise ApiError(f"The take-home pay must be the entry's amount ({t['amount'] / 100:,.2f}): the paystub "
+                               f"comes to {p['deposit'] / 100:,.2f}", field="net")
             bh = store.q1("SELECT bill_id FROM bill_history WHERE transaction_id=?", (t["id"],))
             gid = store.q1("SELECT COALESCE(MAX(group_id),0)+1 AS g FROM transactions")["g"]
             status, old_first, bill_id = t["status"], t["id"], (bh["bill_id"] if bh else None)

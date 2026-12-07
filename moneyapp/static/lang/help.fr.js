@@ -114,6 +114,16 @@ I18N.helpText({
               <li><b>Nouveau :</b> un seul bouton pour tout nouveau compte : choisissez un compte bancaire, une carte de crédit, un prêt, un compte de placement ou de retraite, ou un bien.</li>
         <li><b>Changer l'ordre est un mode :</b> tant qu'un 🔒 est ouvert, les éléments eux-mêmes ne réagissent pas (aucune opération ne s'ouvre, les étoiles et la marque C/R ne changent pas); seules les poignées (▲ ▼ sur un téléphone) déplacent. Verrouillez de nouveau, appuyez sur Échap ou quittez la page pour en sortir.</li>
         <li><b>Un paiement réparti</b> (capital et intérêts d'un prêt, une répartition) s'affiche dans la ligne du bas comme toute opération; <b>Ouvrir le paiement</b> montre ses parties et sa date.</li>
+        <li><b>Répartir l'opération</b> (sur la ligne du bas d'une opération), ou un clic sur <b>Split</b> d'un paiement réparti
+          dans le registre, ouvre l'éditeur de répartition. Répartissez après coup une facture, un dépôt ou un relevé de carte par
+          catégorie, ou changez les parties d'une répartition : en ajouter, en retirer, changer une catégorie ou un montant. Le
+          total reste le même (changez-le en modifiant l'opération); ce que vous ne placez pas reste dans la première ligne, ou,
+          pour une répartition tapée partie par partie, la différence doit être nulle. <b>Retirer la répartition</b> en refait une
+          seule opération. Un simple dépôt peut recevoir un <b>talon de paie</b> de la même façon (choisissez Paie) : il devient
+          alors une paie, et <b>Retirer le talon de paie</b> dans le talon le refait simple dépôt. Avant d'enregistrer, vous
+          pouvez passer de l'un à l'autre; ensuite, le genre reste. Modifier une opération d'un élément planifié ne change pas
+          l'élément. Pas pour les opérations compensées ou rapprochées, les transferts ni les paiements de prêt (leurs parties
+          sont le capital et les intérêts).</li>
       </ul>` },
     balances: { title: "Solde et solde compensé", body: `
       <p>Un compte a trois montants.</p>

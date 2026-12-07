@@ -252,6 +252,25 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   the account). Moving an entered occurrence severs nothing (Mike, 2026-12-04).
 - A loan that's paid off (owes nothing) has no more payments scheduled; deleting its last payment
   brings the schedule back.
+- The split editor (Package H; Store.split_info, resplit, remove_paystub): this EXTENDS splitting a
+  bill or deposit and splitting a card statement at entry: the same remainder-model split can now be
+  created and edited later from the register, under the same totals invariant and the same
+  boundaries. One editor, two modes, opened from the entry line's "Split entry" button and from the
+  "Split" label (as "Paystub" opens the paystub): a category split, or (a plain deposit) a paycheck
+  (the paystub editor; its take-home pay must equal the entry's amount). Until the first save the mode
+  can be switched (the other starts fresh); once saved it's fixed (no converting a split into a
+  paystub or back). An entry has one sub-record: a split or a paystub. The total never changes in the
+  editor. The remainder line: a scheduled item's own category, a statement's category (the card's
+  "What is this card used for?" unless another was chosen), a plain entry's own category; a split
+  whose lines were all typed has none, and its parts must add up exactly (a live difference; saving
+  refused until it's zero). Lines can be added, removed and changed; "Remove the split" makes one
+  plain entry at the same total in the remainder line's category (the biggest part's when there's
+  none); "Remove the paystub" makes a plain deposit at what reached the account (a paystub sending part
+  of the pay to another account is changed in the paystub instead). The entry's first line keeps its
+  id (schedule link, receipts); a scheduled item is never changed (one category, its split memory);
+  the latest statement's split is kept for its re-entry review. Refused, in the store: a cleared or
+  reconciled entry (any locked line), a loan payment group, a transfer, a statement of a card tracked
+  purchase by purchase, a negative statement. Recorded in the change history (Undo works).
 - Linked assets (Package G): an Asset account's form says "Current value" (As of stays) and asks
   "What kind of asset?": property, vehicle, other physical, financial or intangible (details
   asset_kind). Physical kinds hide Bank or company, Account number, Interest rate and Phone (kept in
