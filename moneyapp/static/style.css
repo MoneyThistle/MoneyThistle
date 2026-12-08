@@ -361,6 +361,16 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px
    sits at the boxes' level. */
 .form { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); align-items: start; }
 .form .wide { grid-column: span 2; }
+/* Reports, Looking ahead: the list of what's coming takes its card's full height, with no
+   scroll window of its own (Package I, finding 48). */
+.fc-events { max-height: none; overflow: visible; }
+/* Settings, Email (SMTP): the port is at most 5 digits, so its box is about 6 characters wide and
+   the room goes to the App Password, whose whole placeholder shows (Package I, finding 45). */
+.form.smtpform { grid-template-columns: minmax(150px, 1.2fr) 7ch minmax(150px, 1fr) minmax(130px, 1fr) minmax(250px, 1.6fr) minmax(150px, 1fr); }
+.form.smtpform .smtp-port input { width: 7ch; }
+.form.smtpform .wide { grid-column: 1 / -1; }
+@media (max-width: 1100px) { .form.smtpform { grid-template-columns: minmax(150px, 1fr) 7ch minmax(150px, 1fr); }
+  .form.smtpform .smtp-pass { grid-column: span 2; } }
 .form > button, .form > :has(> button:only-child) { align-self: end; }
 .form input, .form select { width: 100%; }
 .check { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text); margin: 6px 0; }

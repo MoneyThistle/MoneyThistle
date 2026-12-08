@@ -4551,7 +4551,7 @@ class SplitsAndLoanReceiptTests(unittest.TestCase):
         self.assertEqual(self.lines(t)[0], (None, -7000))
         # Payments outweighing charges: no split (one line).
         st.save_transaction({"account_id": plain, "date": self.day(-5), "payee": "Refund", "amount": "100"})
-        p = self.req("GET", f"/api/accounts/{plain}/statement/preview?date={self.day(-3)}&balance=-20")[0]
+        p = self.req("GET", f"/api/accounts/{plain}/statement/preview?date={self.day(-3)}&balance=20&in_favor=1")[0]
         self.assertFalse(p["split_offered"])
         # A card tracked purchase by purchase: no split.
         tracked = st.save_account({"name": "Tracked", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60),
@@ -5717,6 +5717,306 @@ class DataFolderTests(unittest.TestCase):
         os.environ["DATA_DIR"] = os.path.join(tmp, "elsewhere")
         self.addCleanup(os.environ.pop, "DATA_DIR", None)
         self.assertEqual(main.default_data_dir(), os.path.join(tmp, "elsewhere"))
+
+
+class PackageITests(unittest.TestCase):
+    """Package I, Nova's audit of 1.0.21: value snapshots (41), import corrections (42), direction is
+    chosen never signed (47/49), times in UTC shown in each person's zone (46), the SMTP row (45)
+    and the Looking ahead list (48)."""
+    setUp, tearDown, day, cat, acct, serve, req = (
+        OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day, OvernightFixTests.cat,
+        OvernightFixTests.acct, RegisterActionTests.serve, RegisterActionTests.req)
+
+    def value_acct(self, name="Brokerage", opening="1000"):
+        return self.st.save_account({"name": name, "type": "Investment", "opening_balance": opening,
+                                     "opening_date": self.day(-60)})
+
+    def bal(self, aid):
+        return next(a for a in self.st.accounts() if a["id"] == aid)
+
+    def node(self, script):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    # ----- 1. value accounts hold snapshots --------------------------------------------------
+    def test_backdated_value_leaves_the_latest_dated_value(self):
+        st = self.st
+        acc = self.value_acct()
+        st.update_value(acc, self.day(-1), "2100")
+        st.update_value(acc, self.day(-10), "1900")        # typed later, dated earlier
+        self.assertEqual(self.bal(acc)["balance_today"], 210000)   # not 2,000: the latest-dated value
+        self.assertEqual(self.bal(acc)["balance"], 210000)
+        self.assertEqual(st.balance_on(acc, self.day(-5)), 190000)
+        self.assertEqual(st.balance_on(acc, self.day(-30)), 100000)
+        self.assertEqual(self.bal(acc)["value_date"], self.day(-1))
+        # The entries state values; nothing derived is stored (amount 0), the change is worked out when shown.
+        rows = st.q("SELECT date, amount, value_cents FROM transactions WHERE account_id=? ORDER BY date", (acc,))
+        self.assertEqual([(r["amount"], r["value_cents"]) for r in rows], [(0, 190000), (0, 210000)])
+        reg = {r["date"]: r for r in st.transactions(account_id=acc)}
+        self.assertEqual((reg[self.day(-10)]["value"], reg[self.day(-10)]["amount"], reg[self.day(-10)]["running_balance"]),
+                         (190000, 90000, 190000))
+        self.assertEqual((reg[self.day(-1)]["amount"], reg[self.day(-1)]["running_balance"]), (20000, 210000))
+        # Chart (net worth over time) reads the same snapshots.
+        self.assertEqual(st.net_worth_history(1, [acc])[-1]["net_worth"], 210000)
+        # Money moved in after the latest value counts on top of it.
+        st.save_transaction({"account_id": acc, "date": self.day(0), "payee": "Contribution", "amount": "50"})
+        self.assertEqual(self.bal(acc)["balance_today"], 215000)
+        # The same date again replaces that date's value; a future value is refused.
+        st.update_value(acc, self.day(-1), "2200")
+        self.assertEqual(st.q1("SELECT COUNT(*) n FROM transactions WHERE account_id=? AND date=? AND value_cents IS NOT NULL",
+                               (acc, self.day(-1)))["n"], 1)
+        self.assertEqual(self.bal(acc)["balance_today"], 225000)
+        with self.assertRaises(ApiError):
+            st.update_value(acc, self.day(1), "5000")
+        # A register entry in Change in Value is refused there: values go through Update value.
+        with self.assertRaises(ApiError):
+            st.save_transaction({"account_id": acc, "date": self.day(-2), "amount": "-5", "category_id": st._value_category()})
+        # Editing a value entry changes the value it states (a value, never a sign).
+        vid = st.q1("SELECT id FROM transactions WHERE account_id=? AND date=? AND value_cents IS NOT NULL", (acc, self.day(-10)))["id"]
+        st.save_transaction({"account_id": acc, "value": "-1800"}, vid)
+        self.assertEqual(st.balance_on(acc, self.day(-5)), 180000)
+
+    def test_two_values_on_the_newest_date_take_the_one_recorded_last(self):
+        st = self.st
+        acc = self.value_acct()
+        cid = st._value_category()
+        for v in (300000, 310000):   # (two on one date: as an import or an undo could leave them)
+            st.db.execute("INSERT INTO transactions(account_id,date,payee,category_id,amount,created,value_cents) "
+                          "VALUES(?,?,'',?,0,'',?)", (acc, self.day(-2), cid, v))
+        st.db.commit()
+        self.assertEqual(self.bal(acc)["balance_today"], 310000)
+        self.assertEqual(st.balance_on(acc, self.day(-2)), 310000)
+
+    def test_upgrade_converts_delta_entries_unchanged_to_the_cent(self):
+        import sqlite3
+        if sqlite3.sqlite_version_info < (3, 35):
+            self.skipTest("this SQLite can't drop a column to make an old file")
+        st = self.st
+        acc = self.value_acct("Old brokerage", "1000.00")
+        asset = st.save_account({"name": "House", "type": "Asset", "opening_balance": "250000", "opening_date": self.day(-60)})
+        cid = st._value_category()
+        rows = [(acc, -50, 12345, cid), (acc, -40, 5000, None), (acc, -40, -3333, cid), (acc, -20, 777, cid),
+                (acc, -5, -2500, None), (acc, 3, 1111, cid), (asset, -30, 1500000, cid), (asset, -1, -250001, cid)]
+        for a, d, amt, c in rows:   # written the old way: each value entry holds a difference
+            st.db.execute("INSERT INTO transactions(account_id,date,payee,category_id,amount,created) VALUES(?,?,?,?,?,'')",
+                          (a, self.day(d), "" if c else "Contribution", c, amt))
+        st.db.commit()
+        dates = [self.day(n) for n in range(-62, 6)]
+        before = {a: ([st.balance_on(a, d) for d in dates], self.bal(a)["balance"], self.bal(a)["balance_today"],
+                      [r["running_balance"] for r in st.transactions(account_id=a)]) for a in (acc, asset)}
+        path = st.path
+        self.system.close()
+        db = sqlite3.connect(path)
+        db.execute("ALTER TABLE transactions DROP COLUMN value_cents")
+        db.commit()
+        db.close()
+        self.system = System(self.dir)
+        self.st = st = self.system.store(1)
+        for a in (acc, asset):
+            after = ([st.balance_on(a, d) for d in dates], self.bal(a)["balance"], self.bal(a)["balance_today"],
+                     [r["running_balance"] for r in st.transactions(account_id=a)])
+            self.assertEqual(after, before[a])
+        # They are snapshots now: the value in effect, the change worked out for showing.
+        conv = st.q("SELECT amount, value_cents FROM transactions WHERE account_id=? AND category_id=? ORDER BY date", (acc, cid))
+        self.assertEqual([r["amount"] for r in conv], [0, 0, 0, 0])
+        self.assertEqual(conv[0]["value_cents"], 100000 + 12345)
+        self.assertEqual([r["amount"] for r in st.transactions(account_id=acc) if r.get("value") is not None][::-1],
+                         [12345, -3333, 777, 1111])
+
+    # ----- 2. an import correction touches only its own entry --------------------------------
+    def test_import_correction_leaves_the_other_leg_alone(self):
+        from moneyapp import fileio
+        st = self.st
+        usd = self.acct("USD checking")
+        eur = st.save_account({"name": "Euro savings", "type": "Savings", "opening_balance": "0", "opening_date": self.day(-60),
+                               "currency": "EUR"})
+        tid = st.save_transaction({"account_id": usd, "date": self.day(-3), "payee": "Transfer savings", "amount": "-100",
+                                   "transfer_account_id": eur, "received": "92"})
+        st.db.execute("UPDATE transactions SET auto=1 WHERE id=?", (tid,))
+        st.db.commit()
+        rows = [{"date": self.day(-3), "amount": -10500, "payee": "Transfer savings"}]
+        plan = fileio.plan_import(st, usd, rows)
+        self.assertEqual(plan[0]["action"], "correct")
+        fileio.apply_import(st, usd, rows, plan)
+        t = st.q1("SELECT amount, transfer_id FROM transactions WHERE id=?", (tid,))
+        self.assertEqual(t["amount"], -10500)
+        other = st.q1("SELECT account_id, amount FROM transactions WHERE id=?", (t["transfer_id"],))
+        self.assertEqual((other["account_id"], other["amount"]), (eur, 9200))   # 92.00 EUR, untouched
+        # Same currency: the correction still applies to its own entry, and only to it.
+        sav = self.acct("USD savings")
+        tid2 = st.save_transaction({"account_id": usd, "date": self.day(-2), "payee": "Sweep out", "amount": "-40",
+                                    "transfer_account_id": sav})
+        st.db.execute("UPDATE transactions SET auto=1 WHERE id=?", (tid2,))
+        st.db.commit()
+        rows = [{"date": self.day(-2), "amount": -4250, "payee": "Sweep out"}]
+        fileio.apply_import(st, usd, rows, fileio.plan_import(st, usd, rows))
+        t2 = st.q1("SELECT amount, transfer_id FROM transactions WHERE id=?", (tid2,))
+        self.assertEqual(t2["amount"], -4250)
+        self.assertEqual(st.q1("SELECT amount FROM transactions WHERE id=?", (t2["transfer_id"],))["amount"], 4000)
+
+    # ----- 3. direction is chosen, never signed ----------------------------------------------
+    def test_statement_owed_and_in_my_favor(self):
+        st = self.st
+        card = st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60)})
+        st.save_transaction({"account_id": card, "date": self.day(-20), "payee": "Shop", "amount": "-450"})
+        st.enter_statement(card, self.day(-10), "450")             # owed: typed as a value
+        self.assertEqual(st.balance_on(card, self.day(-10)), -45000)
+        st.enter_statement(card, self.day(-10), "-450")            # a typed minus doesn't flip it
+        self.assertEqual(st.balance_on(card, self.day(-10)), -45000)
+        # Mike's laptop: bought and paid off, then $250 of purchases, then the $1,000 laptop returned.
+        lap = st.save_account({"name": "Amex", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-90)})
+        for d, payee, amt in ((-80, "Laptop", "-1000"), (-60, "Payment", "1000"), (-40, "Groceries", "-250"),
+                              (-30, "Laptop return", "1000")):
+            st.save_transaction({"account_id": lap, "date": self.day(d), "payee": payee, "amount": amt})
+        self.assertEqual(st.balance_on(lap, self.day(-25)), 75000)
+        st.enter_statement(lap, self.day(-25), "750", in_favor=True)
+        self.assertEqual(st.balance_on(lap, self.day(-25)), 75000)   # exactly the credit
+        st.enter_statement(lap, self.day(-25), "735", in_favor=True)   # (a fee not entered yet)
+        self.assertEqual(st.balance_on(lap, self.day(-25)), 73500)
+        self.assertEqual(st.account(lap)["details"]["last_statement"]["balance"], -73500)
+        p = st.statement_preview(lap, self.day(-25), "750", in_favor=True)
+        self.assertEqual(p["entry"], 0)   # (the entry it would replace left out: back to exactly the credit)
+        self.assertFalse(p["split_offered"])
+
+    def test_api_deposit_and_payment_are_magnitudes(self):
+        self.serve()
+        chk = self.acct("Checking")
+        tid = self.req("POST", "/api/transactions", {"account_id": chk, "date": self.day(-1), "payee": "Odd", "payment": "-50"})[0]["id"]
+        self.assertEqual(self.st.q1("SELECT amount FROM transactions WHERE id=?", (tid,))["amount"], -5000)   # money out, not in
+        tid = self.req("POST", "/api/transactions", {"account_id": chk, "date": self.day(-1), "payee": "Odd", "deposit": "-50"})[0]["id"]
+        self.assertEqual(self.st.q1("SELECT amount FROM transactions WHERE id=?", (tid,))["amount"], 5000)
+        card = self.st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60)})
+        self.st.save_transaction({"account_id": card, "date": self.day(-20), "payee": "Shop", "amount": "-450"})
+        self.req("POST", f"/api/accounts/{card}/statement", {"date": self.day(-10), "balance": "-50"})
+        self.assertEqual(self.st.balance_on(card, self.day(-10)), -5000)       # owes 50, never +50
+        self.req("POST", f"/api/accounts/{card}/statement", {"date": self.day(-10), "balance": "50", "in_favor": True})
+        self.assertEqual(self.st.balance_on(card, self.day(-10)), 5000)
+
+    def test_amount_fields_take_values_only(self):
+        js = RegisterFilterTests.app_js(self)
+        part = js[js.index("const AMOUNT_SEL"):js.index("const isAmountField")]
+        got = self.node(part + "\nconsole.log(JSON.stringify(['-50', '+1,234.56', '$ 1 234.56-', '(45.00)', '12,50', 'abc']"
+                               ".map(amountClean)));")
+        self.assertEqual(got, ["50", "1,234.56", "1234.56", "45.00", "12,50", ""])
+        for s in ('document.addEventListener("beforeinput", e => {',
+                  '/[^\\d.,]/.test(e.data)) e.preventDefault();',
+                  'document.addEventListener("paste", e => {',
+                  'el.setRangeText(text, el.selectionStart, el.selectionEnd, "end");',
+                  '<input name="opening_balance" class="num" data-signed',
+                  # Every listed surface is an amount box the rule covers.
+                  '<input id="e_amt" class="num"',                         # the register entry form (new and edit)
+                  '<input name="amount" class="num" value="${occ.amount ? dollars(occ.amount) : ""}"',   # Bills & Deposits
+                  'class="sp-amt num"',                                    # amount overrides / splits on a card
+                  '<input id="e_recv" class="num"',                        # transfer amounts
+                  '<input data-rs-amt class="num"',                        # the split editor
+                  'class="ln-amt num"',                                    # the paystub editor
+                  '<input name="balance" class="num" inputmode="decimal"', # the statement dialog
+                  '<input type="checkbox" name="in_favor"> In my favor (a credit)',
+                  'f.in_favor = !!q("[name=in_favor]", root).checked;'):
+            self.assertIn(s, js)
+        self.assertIn('input.num:not([data-signed])', js)
+
+    # ----- 4. times in UTC, shown in each person's timezone ----------------------------------
+    def test_times_are_stored_in_utc_and_converted_once(self):
+        from moneyapp import timez
+        st = self.st
+        chk = self.acct("Checking")
+        tid = st.save_transaction({"account_id": chk, "date": self.day(-1), "payee": "Now", "amount": "-1"})
+        made = dt.datetime.fromisoformat(st.q1("SELECT created FROM transactions WHERE id=?", (tid,))["created"])
+        self.assertLess(abs((made - dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)).total_seconds()), 30)
+        # An old file: a stamp on the install's clock, not converted yet.
+        local = dt.datetime(2026, 7, 4, 9, 30, 0)
+        st.db.execute("UPDATE transactions SET created=? WHERE id=?", (local.isoformat(), tid))
+        st.db.execute("DELETE FROM settings WHERE key=?", (timez.DONE_KEY,))
+        st.db.commit()
+        self.system.db.execute("INSERT INTO changes(at,op,user_id,env_id,kind,object_id,action,summary) "
+                               "VALUES(?,?,NULL,1,'transaction',?,'add','old')", (local.isoformat(), "oldop", tid))
+        self.system.db.execute("DELETE FROM app_settings WHERE key=?", (timez.DONE_KEY,))
+        self.system.db.commit()
+        self.system.close()
+        self.system = System(self.dir)
+        self.st = st = self.system.store(1)
+        want = local.astimezone(dt.timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
+        self.assertEqual(st.q1("SELECT created FROM transactions WHERE id=?", (tid,))["created"], want)
+        self.assertEqual(self.system.q1("SELECT at FROM changes WHERE op='oldop'")["at"], want)
+        # Once only: opening it again changes nothing more.
+        self.system.close()
+        self.system = System(self.dir)
+        self.st = self.system.store(1)
+        self.assertEqual(self.st.q1("SELECT created FROM transactions WHERE id=?", (tid,))["created"], want)
+        # SQLite's own UTC stamps keep their instant; a backup's name keeps the install's clock.
+        self.assertEqual(timez.local_to_utc("2026-07-04 09:30:00"), "2026-07-04T09:30:00")
+        self.assertTrue(timez.local_naive_to_utc_iso(local).endswith("Z"))
+
+    def test_times_shown_in_the_viewers_zone_with_its_name(self):
+        js = RegisterFilterTests.app_js(self)
+        part = js[js.index("// Dates are not times (rule 127)"):js.index("// ---------- end of the time helpers")]
+        pre = ("const LOCALE = 'en-US'; const S = { ui: { timezone: 'America/Los_Angeles' }, "
+               "me: { timezone_default: 'America/New_York', install_offset: -300 } };\n")
+        got = self.node(pre + part + "\nconsole.log(JSON.stringify([niceTime('2026-12-08T15:30:00'), userDay('2026-12-08T03:00:00'),"
+                                     " (S.ui.timezone = '', niceTime('2026-12-08T15:30:00')), userTZ()]));")
+        self.assertIn("7:30", got[0])
+        self.assertIn("PST", got[0])                     # converted, and the zone named
+        self.assertEqual(got[1], "2026-12-07")           # the viewer's own day
+        self.assertIn("10:30", got[2])
+        self.assertIn("EST", got[2])                     # the default for everyone here
+        self.assertEqual(got[3], "America/New_York")
+        # Today follows the install's clock, not the viewer's zone.
+        got = self.node(pre + part + "\nconst a = todayISO(); S.me.install_offset = 840; const b = todayISO();"
+                        "\nconsole.log(JSON.stringify([a, b, new Date(Date.now() - 300 * 60000).toISOString().slice(0, 10),"
+                        " new Date(Date.now() + 840 * 60000).toISOString().slice(0, 10)]));")
+        self.assertEqual(got[:2], got[2:])
+        for s in ('${esc(niceTime(b.when))}', '"Backed up " + niceTime(st.last_ok.at', '${esc(niceTime(l.at))}',
+                  'const when = niceTime(b.dataset.when);', '${esc(niceTime(o.at))}', '<select id="timezone"'):
+            self.assertIn(s, js)
+        self.assertNotIn("toLocaleString(LOCALE)", js)
+
+    def test_dates_follow_the_install_clock_whatever_the_viewers_zone(self):
+        from moneyapp import timez
+        self.serve()
+        self.req("PUT", "/api/settings", {"timezone": "Pacific/Kiritimati"})   # UTC+14
+        me = self.req("GET", "/api/me")[0]
+        self.assertEqual(me["install_offset"], timez.install_offset_minutes())
+        self.assertEqual(self.req("GET", "/api/settings")[0]["timezone"], "Pacific/Kiritimati")
+        summary = self.req("GET", "/api/summary")[0]
+        self.assertEqual(summary["today"], dt.date.today().isoformat())
+        chk = self.acct("Checking")
+        bid = self.st.save_bill({"kind": "bill", "payee": "Power", "account_id": chk, "amount": "90", "frequency": "Monthly",
+                                 "next_date": dt.date.today().isoformat()})
+        due = [u for u in self.st.upcoming(1) if u.get("id") == bid]
+        self.assertEqual([(u["date"], u["overdue"]) for u in due][:1], [(dt.date.today().isoformat(), False)])
+        b = self.st.budget()
+        if isinstance(b, dict) and "month" in b:
+            self.assertEqual(b["month"], dt.date.today().strftime("%Y-%m"))
+        with self.assertRaises(Exception):
+            self.req("PUT", "/api/settings", {"timezone": "Not a zone!"})
+
+    # ----- 5 and 6. the SMTP row and Looking ahead -------------------------------------------
+    def test_smtp_row_and_help(self):
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn('${secret("email", "password", "App Password")', js)
+        self.assertNotIn("Password (an app password is best)", js)
+        self.assertIn('<div class="smtp-port"><label>Port</label><input name="email.port" class="num" inputmode="numeric" maxlength="5"', js)
+        self.assertIn('"saved (leave empty to keep)"', js)
+        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
+        with open(os.path.join(static, "style.css"), encoding="utf-8") as f:
+            css = f.read()
+        self.assertIn(".form.smtpform .smtp-port input { width: 7ch; }", css)
+        self.assertIn(".fc-events { max-height: none; overflow: visible; }", css)
+        texts = {"help.js": "app password", "lang/help.fr.js": "mot de passe d'application",
+                 "lang/help.es.js": "contraseña de aplicación", "lang/help.pt.js": "senha de app"}
+        for f, needle in texts.items():
+            with open(os.path.join(static, f), encoding="utf-8") as fh:
+                self.assertIn(needle, fh.read().lower(), f)
+
+    def test_looking_ahead_list_takes_the_card_height(self):
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn('<div class="card flush"><div class="fc-events"><table><tr><th>Date</th><th>What</th>', js)
+        self.assertNotIn('<div style="max-height:420px;overflow:auto"><table><tr><th>Date</th><th>What</th>', js)
 
 
 if __name__ == "__main__":

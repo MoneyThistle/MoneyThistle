@@ -443,6 +443,11 @@ I18N.helpText({
       <p>Configuración → Notificaciones envía un resumen diario (lo que vence, lo que se registró automáticamente, problemas de
       respaldo) por correo, Pushover, ntfy o Gotify. Cada persona configura el suyo; el correo puede usar la configuración
       compartida que ingresó un administrador, o la propia.</p>
+      <p><b>Correo: por qué una contraseña de aplicación.</b> En la configuración de Correo (SMTP), conviene llenar la casilla
+      <i>App Password</i> con una contraseña de aplicación: una contraseña aparte que su proveedor de correo crea para un solo programa
+      (Gmail, Outlook, iCloud y Yahoo las ofrecen en la configuración de seguridad de la cuenta). Solo sirve para enviar correo, se puede
+      retirar por sí sola sin cambiar su contraseña real, y sigue funcionando cuando la cuenta usa el inicio de sesión en dos pasos, que
+      rechazaría su contraseña habitual. Una vez guardada no se vuelve a mostrar: deje la casilla vacía para conservarla.</p>
       <p><b>Pushover para la familia:</b> un administrador puede compartir su Pushover: cada teléfono de la familia se agrega como dispositivo
       de la cuenta Pushover del administrador, y los demás eligen <i>Usar el Pushover que compartió un administrador</i> y su propio
       dispositivo (<b>Buscar dispositivos</b> los muestra). No necesitan una cuenta Pushover propia; su propia configuración también funciona.
@@ -531,9 +536,20 @@ I18N.helpText({
       presupuesto y los recibos; las personas, inicios de sesión, la configuración de respaldos y los otros entornos se quedan, y
       se guarda una copia de lo que había en la carpeta de datos de MoneyThistle.` },
     { q: "¿Cómo mantengo al día el valor de una inversión?", a: `MoneyThistle no busca valores. Abre la cuenta y elige
-      <b>Actualizar valor</b>, y escribe cuánto vale según su estado de cuenta o su sitio: la diferencia entra como un movimiento de
-      <i>Cambio de valor</i>, fuera de los presupuestos y los informes de gastos. Un valor es para hoy o antes. Las cuentas de inversión y jubilación lo
+      <b>Actualizar valor</b>, y escribe cuánto vale en una fecha según su estado de cuenta o su sitio: ese mismo valor queda anotado para esa
+      fecha (una instantánea), fuera de los presupuestos y los informes de gastos. Anotar otra vez la misma fecha lo reemplaza. La cuenta vale
+      su último valor por fecha, sin importar el orden en que los escribiste, así que un valor olvidado del mes pasado se puede agregar después
+      sin descuadrar nada; el registro muestra cuánto cambió cada valor, calculado al mostrarlo. Un valor es para hoy o antes. Las cuentas de inversión y jubilación lo
       recuerdan cada mes (junto a los estados de las tarjetas); apágalo, o enciéndelo para un bien como una casa, en los detalles de la cuenta.` },
+    { q: "¿Por qué no puedo escribir un signo menos en un importe?", a: `Los importes son valores: escribe solo la cifra (a una cifra
+      pegada se le quitan los signos y símbolos). La dirección sale de lo que eliges: Retiro o Depósito, una factura o un depósito, hacia
+      dónde va una transferencia. Para un estado de tarjeta que muestra un saldo a favor (una devolución mayor que lo que debes), marca
+      <b>A mi favor</b>: la tarjeta queda exactamente en ese saldo a favor. Importar un archivo del banco es distinto: los signos del
+      archivo se leen tal como el banco los escribió.` },
+    { q: "¿En qué zona horaria están las horas?", a: `Las horas (copias de seguridad, el historial de cambios, cuándo se agregó algo)
+      se guardan en UTC y se muestran en tu propia zona horaria, con su nombre. Elige la tuya en Configuración → Idioma, dinero y fechas;
+      empieza como la elegida para todos aquí (un administrador puede fijarla), o si no la de este MoneyThistle. Las fechas no son horas: lo
+      que vence hoy, el mes del presupuesto y los movimientos automáticos siguen el reloj de este MoneyThistle, el mismo para todos.` },
     { q: "¿Cómo muestro mi casa (o mi auto) con su hipoteca (o su préstamo)?", a: `Crea una cuenta de tipo <b>Asset</b> (bien): su
       formulario pregunta <i>¿Qué tipo de bien?</i> (propiedad, vehículo, otro bien físico, financiero o intangible) y su <i>Valor
       actual</i>. Un bien físico guarda una página de referencia (un anuncio, por ejemplo) en vez de un banco; los valores se escriben

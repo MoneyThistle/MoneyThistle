@@ -442,6 +442,11 @@ I18N.helpText({
       <p>Configurações → Notificações envia um resumo diário (o que vence, o que foi lançado automaticamente, problemas de backup)
       por e-mail, Pushover, ntfy ou Gotify. Cada pessoa configura o seu; o e-mail pode usar as configurações compartilhadas que um
       administrador informou, ou as da própria pessoa.</p>
+      <p><b>E-mail: por que uma senha de app.</b> Nas configurações de E-mail (SMTP), o campo <i>App Password</i> fica melhor com uma
+      senha de app: uma senha separada que o seu provedor de e-mail cria para um único programa (Gmail, Outlook, iCloud e Yahoo oferecem
+      isso nas configurações de segurança da conta). Ela serve só para enviar e-mail, pode ser revogada sozinha sem mudar a sua senha de
+      verdade, e continua funcionando quando a conta usa a verificação em duas etapas, que recusaria a sua senha de sempre. Depois de
+      salva, não aparece de novo: deixe o campo vazio para mantê-la.</p>
       <p><b>Pushover para a família:</b> um administrador pode compartilhar o Pushover dele: cada celular da família entra como aparelho
       da conta Pushover do administrador, e os outros escolhem <i>Usar o Pushover que um administrador compartilhou</i> e o próprio
       aparelho (<b>Buscar aparelhos</b> lista todos). Não precisam de conta Pushover própria; a configuração própria também funciona.
@@ -531,9 +536,19 @@ I18N.helpText({
       os recibos; pessoas, logins, configurações de backup e outros ambientes ficam, e uma cópia do que havia fica guardada na
       pasta de dados do MoneyThistle.` },
     { q: "Como mantenho o valor de um investimento em dia?", a: `O MoneyThistle não busca valores. Abra a conta e escolha
-      <b>Atualizar valor</b>, e digite quanto vale pelo extrato ou pelo site: a diferença entra como um lançamento de
-      <i>Variação de valor</i>, fora dos orçamentos e dos relatórios de gastos. Um valor é para hoje ou antes. Contas de investimento e aposentadoria lembram
+      <b>Atualizar valor</b>, e digite quanto vale numa data pelo extrato ou pelo site: esse próprio valor fica registrado para essa
+      data (um retrato), fora dos orçamentos e dos relatórios de gastos. Registrar de novo a mesma data o substitui. A conta vale o seu último
+      valor por data, seja qual for a ordem em que você digitou, então um valor esquecido do mês passado pode ser incluído depois sem
+      desequilibrar nada; o registro mostra quanto cada valor mudou, calculado na hora de mostrar. Um valor é para hoje ou antes. Contas de investimento e aposentadoria lembram
       todo mês (junto às faturas dos cartões); desligue, ou ligue para um bem como uma casa, nos detalhes da conta.` },
+    { q: "Por que não consigo digitar um sinal de menos num valor?", a: `Valores são valores: digite só o número (de um número colado
+      saem os sinais e símbolos). O sentido vem do que você escolhe: Saque ou Depósito, uma conta ou um depósito, para onde vai uma
+      transferência. Para uma fatura de cartão que mostra crédito (uma devolução maior do que você deve), marque <b>A meu favor</b>: o
+      cartão fica exatamente nesse crédito. Importar um arquivo do banco é diferente: os sinais do arquivo são lidos como o banco escreveu.` },
+    { q: "Em que fuso horário ficam os horários?", a: `Os horários (backups, o histórico de alterações, quando algo foi incluído) ficam
+      guardados em UTC e aparecem no seu próprio fuso, com o nome dele. Escolha o seu em Configurações → Idioma, dinheiro e datas; ele começa
+      como o escolhido para todos aqui (um administrador pode definir), ou então o deste MoneyThistle. Datas não são horários: o que vence
+      hoje, o mês do orçamento e os lançamentos automáticos seguem o relógio deste MoneyThistle, o mesmo para todos.` },
     { q: "Como mostro minha casa (ou meu carro) com o financiamento (ou o empréstimo)?", a: `Crie uma conta do tipo <b>Asset</b>
       (bem): o formulário pergunta <i>Que tipo de bem?</i> (imóvel, veículo, outro bem físico, financeiro ou intangível) e o <i>Valor
       atual</i>. Um bem físico guarda uma página de referência (um anúncio, por exemplo) em vez de um banco; os valores são digitados

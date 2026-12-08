@@ -3,6 +3,35 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## Next release (not released yet; its number comes with the release)
+
+Fixes from Nova's audit of 1.0.21 (Package I):
+
+- **Investment and asset values are snapshots now.** Update value records the value itself for its
+  date (the same date again replaces it); the account is worth its latest dated value, whatever
+  order you typed them in. Before, a value typed later for an earlier date left a balance nobody
+  entered. Existing values were converted on upgrade so every balance and history reads exactly as
+  before, to the cent. The register still shows how much each value changed things, worked out when
+  shown.
+- **Amounts are values, never signed.** Every amount box (the register, Bills & Deposits cards and
+  overrides, transfers, the split and paystub editors, the statement dialog) takes digits and the
+  decimal mark only; a minus sign doesn't register and pasted figures lose their signs and symbols.
+  The direction comes from what you choose. The statement dialog gains **In my favor** for a card
+  statement that shows a credit (a return bigger than what's owed): the card lands on exactly that
+  credit. A typed minus can no longer flip a card's balance, and the API's payment and deposit
+  fields can no longer add or remove money by a sign. Bank files are still read with their own signs.
+- **Times in your own timezone.** Times are stored in UTC and shown in your timezone, with the zone
+  named: backups, the backup log and status line, the restore picker and the change history. Choose
+  yours in Settings (Language, money and dates); an administrator can set the default for everyone.
+  Existing times were converted once on upgrade. Dates such as what's due today and the budget month
+  still follow this MoneyThistle's own clock, the same for everyone.
+- **An import correction changes only its own entry.** Correcting an automatic transfer from a bank
+  file no longer rewrites the other side (a euro account's 92.00 EUR stays 92.00 EUR).
+- **Settings, Email (SMTP):** the password box is labelled *App Password*, the Port box is narrower
+  and the password box's full hint shows; why an app password is best is now in Help (Notifications).
+- **Reports, Looking ahead:** the list of what's coming uses its card's full height, without a
+  scroll window of its own.
+
 ## 1.0.21 (2026-12-07)
 
 Splits and the loan receipt (Mike's design, Package E):

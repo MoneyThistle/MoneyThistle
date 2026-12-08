@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-from . import crypt
+from . import crypt, timez
 from .store import DEFAULT_BACKUP, ApiError
 
 # .zip: everything (since environments); .zip.enc: the same, encrypted with the backup
@@ -495,8 +495,10 @@ class BackupManager:
                 for b in found:
                     m = NAME_RE.match(b["name"])
                     stamp = dt.datetime.strptime(m.group(2), "%Y%m%d-%H%M%S")
+                    # (the name keeps the install's clock, as it always has; `when` is that instant in
+                    # UTC, for the screens to show in each person's timezone: rule 127)
                     out.append({**b, "destination": t.label, "kind": m.group(1),
-                                "when": stamp.isoformat(timespec="seconds"),
+                                "when": timez.local_naive_to_utc_iso(stamp),
                                 "kept_as": "kept until you delete it" if m.group(1) == "manual"
                                 else why.get(b["name"], "next to be cleared")})
             except Exception as e:
@@ -585,7 +587,7 @@ class BackupManager:
         rows = [b for b in t.list() if NAME_RE.match(b["name"])]
         rows.sort(key=lambda b: _when(b["name"]) or dt.datetime.min, reverse=True)
         return [{**b, "kind": NAME_RE.match(b["name"]).group(1),
-                 "when": _when(b["name"]).isoformat(timespec="seconds")} for b in rows]
+                 "when": timez.local_naive_to_utc_iso(_when(b["name"]))} for b in rows]
 
     def restore_from_webdav(self, url, user, password, name, backup_password=None):
         """Setting up from Nextcloud: fetch one backup, put it back, and keep backing up to

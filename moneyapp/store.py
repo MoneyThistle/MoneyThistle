@@ -164,7 +164,15 @@ def db_bytes(conn):
 
 
 def today():
+    # Dates (what counts as today: bills due, the budget month, automatic entries) follow the
+    # install's own clock, never a viewer's timezone (rule 127: only displayed times convert).
     return dt.date.today()
+
+
+def utc_stamp():
+    """A time to store (rule 127): UTC (see timez). Shown converted to each viewer's timezone."""
+    from .timez import utc_stamp as now
+    return now()
 
 
 def web_address(w, field="website"):
@@ -705,6 +713,37 @@ class Store:
                          "WHERE h.transaction_id IS NOT NULL AND x.id IS NULL")
         if orphans:
             self._unrecord(orphans)
+        # Value accounts hold snapshots (Package I, finding 41): a value entry states what the account
+        # was worth on its date (value_cents; its amount is 0). Entries written under the old model
+        # held the difference from the balance before them: each becomes the snapshot of the balance
+        # in effect at its place in the register, so nothing reads differently after the upgrade.
+        if "value_cents" not in cols("transactions"):
+            self.db.execute("ALTER TABLE transactions ADD COLUMN value_cents INTEGER")
+            self._values_to_snapshots()
+            self.db.commit()
+        # Times are stored in UTC (rule 127): stamps written before on the install's clock are
+        # converted once, so each still reads at the same instant.
+        from . import timez
+        timez.migrate(self.db, lambda: self.get_setting(timez.DONE_KEY),
+                      lambda: self.set_setting(timez.DONE_KEY, True))
+
+    def _values_to_snapshots(self):
+        """The one-time conversion of delta "Change in Value" entries into snapshots."""
+        cats = [r["id"] for r in self.q("SELECT id FROM categories WHERE name=? COLLATE NOCASE AND parent_id IS NULL",
+                                         (self.VALUE_CATEGORY,))]
+        if not cats:
+            return
+        marks = ",".join("?" * len(cats))
+        accs = self.q(f"SELECT DISTINCT a.id, a.opening_balance FROM accounts a JOIN transactions t ON t.account_id=a.id "
+                      f"WHERE a.type IN ({','.join('?' * len(self.VALUE_TYPES))}) AND t.category_id IN ({marks}) "
+                      f"AND t.value_cents IS NULL", list(self.VALUE_TYPES) + cats)
+        for a in accs:
+            running = a["opening_balance"]
+            for r in self.q("SELECT id, amount, category_id, transfer_id, group_id FROM transactions WHERE account_id=? "
+                            "ORDER BY date, seq, id", (a["id"],)):
+                running += r["amount"]
+                if r["category_id"] in cats and not r["transfer_id"] and not r["group_id"]:
+                    self.db.execute("UPDATE transactions SET value_cents=?, amount=0 WHERE id=?", (running, r["id"]))
 
     def close(self):
         with self.lock:
@@ -913,12 +952,17 @@ class Store:
                       "(SELECT COUNT(*) FROM transactions t WHERE t.account_id=a.id) AS tx_count, "
                       "EXISTS(SELECT 1 FROM loans l WHERE l.account_id=a.id) AS has_loan "
                       "FROM accounts a ORDER BY a.closed, a.favorite DESC, a.name COLLATE NOCASE", (t, t, t))
+        snap = self._snapshot_accounts()
         for r in rows:
             r["liability"] = r["type"] in defaults.LIABILITY_TYPES
             try:
                 r["details"] = json.loads(r.get("details") or "{}")
             except ValueError:
                 r["details"] = {}
+            if r["id"] in snap:   # (a value account: read from its snapshots, worked out now)
+                r["balance"] = self.value_balance(r["id"], None, opening=r)
+                r["cleared_balance"] = self.value_balance(r["id"], t, cleared=True, opening=r)
+                r["balance_today"] = self.value_balance(r["id"], t, opening=r)
             if r["type"] in self.VALUE_TYPES:
                 r["value_date"] = self._value_as_of(r["id"], r["details"], t)
         # Linked assets: each loan or line of credit's asset, and beside each asset what's owed on it
@@ -1146,11 +1190,38 @@ class Store:
         d = t.replace(day=min(day, calendar.monthrange(t.year, t.month)[1]))
         return d if d <= t else add_months(t.replace(day=1), -1, day)
 
+    def _snapshot_accounts(self):
+        """The accounts holding value snapshots (their balances read from them)."""
+        return {r["account_id"] for r in self.q("SELECT DISTINCT account_id FROM transactions WHERE value_cents IS NOT NULL")}
+
+    def value_balance(self, aid, date=None, cleared=False, opening=None):
+        """A value account's balance at the end of `date` (None: every entry, any date), read from
+        its snapshots (Package I): the value of the latest snapshot dated then or earlier (two on
+        that date: the one recorded last), plus what came in or went out after it in the register
+        (a transfer in, a withdrawal). No snapshot yet: the opening balance and the entries, as for
+        any account. Nothing here is stored: it's worked out each time it's shown. `cleared`: only
+        cleared entries after the snapshot count (the cleared balance)."""
+        a = opening or self.q1("SELECT opening_balance, opening_date FROM accounts WHERE id=?", (aid,))
+        d = date or "9999-12-31"
+        st = " AND status!=''" if cleared else ""
+        s = self.q1("SELECT id, date, seq, value_cents FROM transactions WHERE account_id=? AND value_cents IS NOT NULL "
+                    "AND date<=? ORDER BY date DESC, id DESC LIMIT 1", (aid, d))
+        if s:
+            return s["value_cents"] + self.q1(
+                "SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? AND value_cents IS NULL AND date<=? "
+                "AND (date>? OR (date=? AND (seq>? OR (seq=? AND id>?))))" + st,
+                (aid, d, s["date"], s["date"], s["seq"], s["seq"], s["id"]))["s"]
+        start = a["opening_balance"] if (date is None or a["opening_date"] <= d) else 0
+        return start + self.q1("SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? "
+                               "AND value_cents IS NULL AND date<=?" + st, (aid, d))["s"]
+
     def balance_on(self, aid, date):
         """An account's balance at the end of a day."""
         a = self.q1("SELECT opening_balance, opening_date FROM accounts WHERE id=?", (aid,))
         if not a:
             raise ApiError("No such account", 404)
+        if self.q1("SELECT 1 FROM transactions WHERE account_id=? AND value_cents IS NOT NULL LIMIT 1", (aid,)):
+            return self.value_balance(aid, date, opening=a)
         start = a["opening_balance"] if a["opening_date"] <= date else 0
         return start + self.q1("SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? AND date<=?",
                                (aid, date))["s"]
@@ -1172,7 +1243,14 @@ class Store:
         return self.q("SELECT id, status FROM transactions WHERE group_id=?", (r["group_id"],)) if r["group_id"] \
             else self.q("SELECT id, status FROM transactions WHERE id=?", (r["id"],))
 
-    def statement_preview(self, aid, date, balance, pay_date=None):
+    @staticmethod
+    def _stated(balance, in_favor, field="statement balance"):
+        """A statement balance as typed: a value, never a sign (Package I, findings 47/49). It's owed
+        (what the card owes), or with `in_favor` a credit in the person's favor (negative here)."""
+        v = abs(to_cents(balance, field))
+        return -v if in_favor else v
+
+    def statement_preview(self, aid, date, balance, pay_date=None, in_favor=False):
         """What a statement entry would be: its amount (cents, signed as entered in the card), and
         whether it can be split by category (a card kept by statement balance, with new charges:
         a negative entry, where payments and refunds outweigh them, isn't split). A statement
@@ -1183,7 +1261,7 @@ class Store:
             pd = parse_date(pay_date, "date")
             date = (self.last_closing(det["statement_day"], pd) if det.get("statement_day") else pd).isoformat()
         d = parse_date(date, "statement date").isoformat()
-        owed = to_cents(balance, "statement balance") if balance not in (None, "") else None
+        owed = self._stated(balance, in_favor) if balance not in (None, "") else None
         last = det.get("last_statement") or {}
         lines = self._statement_entry(aid, last, d)
         # (what the card owed that day without the entry this would replace)
@@ -1197,7 +1275,7 @@ class Store:
                 "default_category_id": det.get("purpose_category_id"),
                 "previous": last if last.get("date") == d else None}
 
-    def enter_statement(self, aid, date, balance, category_id=None, split=None):
+    def enter_statement(self, aid, date, balance, category_id=None, split=None, in_favor=False):
         """For a card kept by statement balance: one entry on the statement date that
         makes the card owe exactly the statement balance on that day (the purchases in
         one line). Entering it again for the same date replaces it. Returns the entry
@@ -1212,7 +1290,9 @@ class Store:
         if acc["type"] not in self.CARD_TYPES:
             raise ApiError("Statement balances are for credit cards and lines of credit")
         d = parse_date(date, "statement date").isoformat()
-        owed = to_cents(balance, "statement balance")   # what the card owes (a credit is negative)
+        # A value, never signed: what the card owes, or with `in_favor` (the statement shows a credit)
+        # what it holds in the person's favor; either way the card lands on exactly the stated balance.
+        owed = self._stated(balance, in_favor)   # what the card owes (a credit is negative)
         det = dict(acc["details"])
         if category_id is None:
             category_id = det.get("purpose_category_id")
@@ -1233,7 +1313,7 @@ class Store:
             kept = []
             if change:
                 tx = {"account_id": aid, "date": d, "payee": f"{acc['name']} statement",
-                      "memo": f"Statement balance {owed / 100:,.2f}"}
+                      "memo": f"Statement balance {abs(owed) / 100:,.2f}" + (" in my favor" if owed < 0 else "")}
                 if split and change < 0:
                     lines = self.carve(-change, int(category_id) if category_id else None, split)
                     tid = self._enter_lines(tx, lines, -1)
@@ -1262,11 +1342,14 @@ class Store:
 
     def update_value(self, aid, date, value):
         """An investment, retirement or asset account is worth `value` on `date` (from its
-        statement or website): one "Change in Value" entry that day makes its balance that.
-        Updating the same date again replaces it. MoneyThistle never looks values up. A value
-        dated before the account's opening date is kept as the last value but changes nothing
-        (the opening balance already covers that day). A value is a measurement, not a plan: one
-        dated after today is refused (values already dated ahead count when their date comes)."""
+        statement or website): one value entry that day states it (a snapshot: the value
+        itself, never a difference; Package I). Recording the same date again replaces it. The
+        account's value is the latest snapshot dated today or earlier, whatever order they were
+        typed in. MoneyThistle never looks values up. A value dated before the account's opening
+        date is kept as the last value but changes nothing (the opening balance already covers
+        that day). A value is a measurement, not a plan: one dated after today is refused (values
+        already dated ahead count when their date comes). `change` in the answer is worked out
+        for the message only: what the value was before on that date."""
         acc = self.account(aid)
         if acc["type"] not in self.VALUE_TYPES:
             raise ApiError("Values are updated for investment, retirement and asset accounts")
@@ -1281,19 +1364,29 @@ class Store:
         vals = [x for x in (det.get("values") or []) if isinstance(x, dict) and x.get("date")]
         if not vals and isinstance(det.get("last_value"), dict) and det["last_value"].get("date"):
             vals = [det["last_value"]]
-        same = next((x for x in vals if x["date"] == d), None)
+        if v < 0:
+            raise ApiError("Enter the value as a figure (no sign)", field="value")
         with self.lock:
-            old_tid = (same or {}).get("tid")
-            if old_tid and self.q1("SELECT 1 FROM transactions WHERE id=? AND account_id=?", (old_tid, aid)):
-                st = self.q1("SELECT status FROM transactions WHERE id=?", (old_tid,))["status"]
-                if st in self.LOCKED:
-                    raise self._locked_error(st, f"The value entry already recorded for {d}")
-                self.delete_transaction(old_tid)
-            change = 0 if self.before_opening(aid, d) else v - self.balance_on(aid, d)
-            tid = None
-            if change:
-                tid = self.save_transaction({"account_id": aid, "date": d, "payee": "", "memo": "",
-                                             "amount_cents": change, "category_id": self._value_category()})
+            # That date's value entries (the one recorded, and any other on that date) are replaced.
+            olds = [r for r in self.q("SELECT id, status FROM transactions WHERE account_id=? AND date=? AND "
+                                      "value_cents IS NOT NULL", (aid, d))]
+            st = next((r["status"] for r in olds if r["status"] in self.LOCKED), "")
+            if st:
+                raise self._locked_error(st, f"The value entry already recorded for {d}")
+            before = self.balance_on(aid, d)
+            for r in olds:
+                self.delete_transaction(r["id"])
+            change, tid = 0, None
+            if not self.before_opening(aid, d):
+                change = v - before
+                seq = self.q1("SELECT COALESCE(MAX(seq),0) m FROM transactions WHERE account_id=? AND date=?", (aid, d))["m"]
+                tid = self.db.execute(
+                    "INSERT INTO transactions(account_id,date,number,payee,category_id,memo,amount,status,created,seq,"
+                    "value_cents) VALUES(?,?,'','',?,'',0,'',?,?,?)",
+                    (aid, d, self._value_category(), utc_stamp(),
+                     seq + 10 if seq else 0, v)).lastrowid
+                self.db.commit()
+                self._log_row("transaction", tid, None, self._snap("transactions", tid))
             det["last_value"] = {"date": d, "value": v, "tid": tid}
             det["values"] = sorted([x for x in vals if x["date"] != d] + [det["last_value"]], key=lambda x: x["date"])[-120:]
             self.db.execute("UPDATE accounts SET details=? WHERE id=?", (json.dumps(det), aid))
@@ -1491,7 +1584,28 @@ class Store:
                  "LEFT JOIN transactions o ON o.id=t.transfer_id "
                  "LEFT JOIN accounts oa ON oa.id=o.account_id ")
 
+    def _value_changes(self, aids):
+        """For showing value entries (snapshots): how much each changed the account, from the
+        balance just before it in the register. Worked out when shown, never stored."""
+        out = {}
+        for aid in aids:
+            a = self.q1("SELECT opening_balance FROM accounts WHERE id=?", (aid,))
+            bal = a["opening_balance"] if a else 0
+            for r in self.q("SELECT id, amount, value_cents FROM transactions WHERE account_id=? ORDER BY date, seq, id", (aid,)):
+                if r["value_cents"] is None:
+                    bal += r["amount"]
+                else:
+                    out[r["id"]] = r["value_cents"] - bal
+                    bal = r["value_cents"]
+        return out
+
     def _decorate(self, rows):
+        vals = [r for r in rows if r.get("value_cents") is not None]
+        if vals:   # a value entry shows the value it states, and (worked out) how much that changed things
+            ch = self._value_changes({r["account_id"] for r in vals})
+            for r in vals:
+                r["value"] = r["value_cents"]
+                r["amount"] = ch.get(r["id"], 0)
         for r in rows:
             if r["transfer_account_name"]:
                 r["category_label"] = ("Transfer to " if r["amount"] < 0 else "Transfer from ") + r["transfer_account_name"]
@@ -1530,7 +1644,7 @@ class Store:
                 bal = None
             for r in rows:
                 if bal is not None:
-                    bal += r["amount"]
+                    bal = r["value"] if r.get("value") is not None else bal + r["amount"]
                 r["running_balance"] = bal
         rows.reverse()
         return rows[:limit]
@@ -1584,13 +1698,27 @@ class Store:
         aid = int(data.get("account_id") or 0)
         if not aid or not self.q1("SELECT id FROM accounts WHERE id=?", (aid,)):
             raise ApiError("Choose an account")
+        if tid:
+            was = self.q1("SELECT value_cents FROM transactions WHERE id=?", (tid,))
+            if was and was["value_cents"] is not None:
+                return self._save_value_entry(tid, data)
         date = parse_date(data.get("date") or today().isoformat()).isoformat()
         if data.get("amount_cents") is not None:
             amount = int(data["amount_cents"])
         elif "amount" in data and data.get("amount") not in (None, ""):
             amount = to_cents(data.get("amount"))
         else:
-            amount = to_cents(data.get("deposit")) - to_cents(data.get("payment"))
+            # Deposit and payment are amounts, never signed (Package I, finding 49): the field says
+            # the direction, so "-50" as a payment still takes 50 out.
+            amount = abs(to_cents(data.get("deposit"))) - abs(to_cents(data.get("payment")))
+        cat0 = data.get("category_id")
+        if cat0 and not data.get("transfer_account_id"):
+            vc = self.q1("SELECT 1 FROM categories c, accounts a WHERE c.id=? AND a.id=? AND c.parent_id IS NULL "
+                         "AND c.name=? COLLATE NOCASE AND a.type IN (?,?,?)",
+                         (cat0, aid, self.VALUE_CATEGORY) + tuple(self.VALUE_TYPES))
+            if vc:
+                raise ApiError("A value is recorded with Update value: it states what the account is worth on a date",
+                               field="category_id")
         if amount == 0:
             raise ApiError("Enter an amount")
         status = data.get("status") or ""
@@ -1616,7 +1744,7 @@ class Store:
                     cat = json.loads(row["details"] or "{}").get("purpose_category_id") or None
                 except ValueError:
                     cat = None
-        now = dt.datetime.now().isoformat(timespec="seconds")
+        now = utc_stamp()
         with self.lock:
             old = self.q1("SELECT * FROM transactions WHERE id=?", (tid,)) if tid else None
             if tid and not old:
@@ -1669,6 +1797,40 @@ class Store:
                               self._snap("transactions", pid) if pid else None)
         return tid
 
+    def _save_value_entry(self, tid, data):
+        """A value entry changed in the register: its date, memo, status and the value it states
+        (`value`, or the amount typed in its box: a value, never a sign). It stays a snapshot in its
+        account; another value already on its new date is replaced by it (one value per date)."""
+        old = self.q1("SELECT * FROM transactions WHERE id=?", (tid,))
+        d = parse_date(data.get("date") or old["date"], "date").isoformat()
+        if d > today().isoformat() and d != old["date"]:
+            raise ApiError("A value can only be recorded for today or earlier", field="date")
+        v = old["value_cents"]
+        raw = data.get("value") if data.get("value") not in (None, "") else (
+            data.get("amount") if data.get("amount_cents") is None else None)
+        if raw not in (None, ""):
+            with about("amount"):
+                v = abs(to_cents(raw, "Value"))
+        status = data.get("status") if data.get("status") is not None else old["status"]
+        if status not in ("", "C", "R"):
+            raise ApiError("status must be '', C or R")
+        memo = (data.get("memo") if data.get("memo") is not None else old["memo"]).strip()
+        payee = (data.get("payee") if data.get("payee") is not None else old["payee"]).strip()
+        if old["status"] in self.LOCKED and (d, v, memo, payee) != (old["date"], old["value_cents"], old["memo"], old["payee"]):
+            raise self._locked_error(old["status"], "This value entry")
+        with self.lock:
+            for r in self.q("SELECT id, status FROM transactions WHERE account_id=? AND date=? AND value_cents IS NOT NULL "
+                            "AND id<>?", (old["account_id"], d, tid)) if d != old["date"] else []:
+                if r["status"] in self.LOCKED:
+                    raise self._locked_error(r["status"], f"The value entry already recorded for {d}")
+                self.delete_transaction(r["id"])
+            self.db.execute("UPDATE transactions SET date=?, value_cents=?, memo=?, payee=?, status=?, amount=0 WHERE id=?",
+                            (d, v, memo, payee, status, tid))
+            self.db.commit()
+            self.changed()
+            self._log_row("transaction", tid, old, self._snap("transactions", tid))
+        return tid
+
     def _received(self, aid, xfer, amount, received, partner=None):
         """The other side of a transfer: the same amount, or, between two currencies, what
         arrived (`received`, in the other account's currency; kept as it was when an entry
@@ -1693,7 +1855,8 @@ class Store:
 
     # ----- change history --------------------------------------------------------------
     audit = None   # set by the System: records a change (kind, id, action, before, after, summary)
-    LOG_FIELDS = {"transaction": ("account_id", "date", "number", "payee", "category_id", "memo", "amount", "status"),
+    LOG_FIELDS = {"transaction": ("account_id", "date", "number", "payee", "category_id", "memo", "amount", "status",
+                                  "value_cents"),
                   "bill": ("kind", "payee", "account_id", "to_account_id", "category_id", "amount", "frequency",
                            "next_date", "anchor_day", "memo", "active", "auto", "auto_enter"),
                   "account": ("name", "type", "opening_balance", "opening_date", "closed", "favorite", "notes", "details",
@@ -1712,6 +1875,8 @@ class Store:
         acct = lambda i: (self.q1("SELECT name FROM accounts WHERE id=?", (i,)) or {}).get("name", "") if i else ""
         money = lambda c: f"{'-' if c < 0 else ''}{abs(c) / 100:,.2f}"
         if kind == "transaction":
+            if r.get("value_cents") is not None:
+                return f"Value {money(r['value_cents'])} · {r['date']} · {acct(r['account_id'])}"
             return f"{r.get('payee') or '(no payee)'} · {money(r['amount'])} · {r['date']} · {acct(r['account_id'])}"
         if kind == "bill":
             return f"{r.get('payee') or r.get('kind', '').title()} · {money(r['amount'])} · {r.get('frequency', '')} · {acct(r['account_id'])}"
@@ -2130,6 +2295,8 @@ class Store:
         lines = self.q("SELECT * FROM transactions WHERE group_id=?", (r["group_id"],)) if r["group_id"] else [r]
         if any(x["transfer_id"] or x.get("xlink_id") for x in lines):
             raise ApiError("A transfer isn't moved this way: edit it instead (both sides change together)")
+        if r.get("value_cents") is not None:
+            raise ApiError("A value belongs to its own account: record it there with Update value")
         ids = [x["id"] for x in lines]
         self.assert_unlocked(ids)
         src = self.q1("SELECT id, name, currency FROM accounts WHERE id=?", (r["account_id"],))
@@ -2164,6 +2331,8 @@ class Store:
             raise ApiError("No such transaction", 404)
         if r["group_id"]:
             raise ApiError("A split payment or paystub is copied from its own form")
+        if r.get("value_cents") is not None:
+            raise ApiError("A value is recorded with Update value, for its own date")
         if r.get("xlink_id"):
             raise ApiError("A transfer with another environment is entered from its own register")
         partner = self.q1("SELECT account_id FROM transactions WHERE id=?", (r["transfer_id"],)) if r["transfer_id"] else None
@@ -3702,8 +3871,9 @@ class Store:
     def net_worth_history(self, months=12, account_ids=None):
         extra_a, ids_a = self._acct_filter(account_ids, "id")
         extra_t, ids_t = self._acct_filter(account_ids, "account_id")
-        accs = self.q("SELECT id, opening_balance, opening_date, fx(opening_balance, id) AS opening_home "
+        accs = self.q("SELECT id, opening_balance, opening_date, currency, fx(opening_balance, id) AS opening_home "
                       "FROM accounts WHERE 1=1" + extra_a, ids_a)
+        snap = self._snapshot_accounts() & {a["id"] for a in accs}
         out = []
         first = today().replace(day=1)
         for i in range(months - 1, -1, -1):
@@ -3711,10 +3881,15 @@ class Store:
             mend = add_months(mstart, 1, 1) - dt.timedelta(days=1)
             if mend > today():
                 mend = today()
-            # Other currencies at their rough rate; left out without one.
-            total = sum(a["opening_home"] or 0 for a in accs if a["opening_date"] <= mend.isoformat())
-            total += self.q1("SELECT COALESCE(SUM(fx(amount, account_id)),0) s FROM transactions WHERE date<=?" + extra_t,
-                             [mend.isoformat()] + ids_t)["s"]
+            # Other currencies at their rough rate; left out without one. A value account (snapshots)
+            # counts at its value in effect that day, read from its snapshots.
+            total = sum(a["opening_home"] or 0 for a in accs if a["opening_date"] <= mend.isoformat() and a["id"] not in snap)
+            total += self.q1("SELECT COALESCE(SUM(fx(amount, account_id)),0) s FROM transactions WHERE date<=?" + extra_t +
+                             (f" AND account_id NOT IN ({','.join('?' * len(snap))})" if snap else ""),
+                             [mend.isoformat()] + ids_t + sorted(snap))["s"]
+            for a in accs:
+                if a["id"] in snap:
+                    total += self.to_home(self.value_balance(a["id"], mend.isoformat(), opening=a), a["currency"]) or 0
             out.append({"month": mstart.strftime("%Y-%m"), "net_worth": total})
         return out
 
@@ -3803,8 +3978,7 @@ class Store:
     def log_backup(self, kind, destination, name, ok, message=""):
         with self.lock:
             self.db.execute("INSERT INTO backup_log(at,kind,destination,name,ok,message) VALUES(?,?,?,?,?,?)",
-                            (dt.datetime.now().isoformat(timespec="seconds"), kind, destination, name,
-                             int(ok), message[:500]))
+                            (utc_stamp(), kind, destination, name, int(ok), message[:500]))
             self.db.execute("DELETE FROM backup_log WHERE id NOT IN (SELECT id FROM backup_log "
                             "ORDER BY id DESC LIMIT 200)")
             self.db.commit()

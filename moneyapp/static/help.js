@@ -433,6 +433,11 @@ const HELP = {
       <p>Settings → Notifications sends a daily summary (what's due, what was recorded automatically, backup
       problems) by email, Pushover, ntfy or Gotify. Each person sets up their own; email can use the shared mail
       settings an administrator entered, or the person's own.</p>
+      <p><b>Email: why an app password.</b> In the Email (SMTP) settings, the <i>App Password</i> box is best filled with an app password:
+      a separate password your email provider makes for one program (Gmail, Outlook, iCloud and Yahoo all offer them under the account's
+      security settings). It works only for sending mail, it can be withdrawn on its own without changing your real password, and it keeps
+      working when your account uses two-step sign-in, where your usual password would be refused. Once saved it isn't shown again: leave the
+      box empty to keep it.</p>
       <p><b>Pushover for the family:</b> an administrator can share their Pushover: every family phone is added as a device on the
       administrator's Pushover account, and everyone else chooses <i>Use the Pushover an administrator shared</i> and picks their
       own device (<b>Find devices</b> lists them). They need no Pushover account of their own; their own setup still works instead.
@@ -520,9 +525,19 @@ const HELP = {
       (its name typed to confirm): accounts, entries, the schedule, the budget and receipts go; people, sign-ins, backup settings
       and other environments stay, and a copy of what was there is kept in MoneyThistle's data folder.` },
     { q: "How do I keep an investment's value current?", a: `MoneyThistle doesn't look values up. Open the account and choose
-      <b>Update value</b>, then type what it's worth from its statement or website: the difference goes in as one
-      <i>Change in value</i> entry, left out of budgets and spending reports. A value is for today or earlier. Investment and retirement accounts are reminded
+      <b>Update value</b>, then type what it's worth on a date from its statement or website: that value itself is recorded for that
+      date (a snapshot), left out of budgets and spending reports. Recording the same date again replaces it. The account is worth its
+      latest dated value, whatever order you typed them in, so a forgotten value from last month can be added later without upsetting
+      anything; the register shows how much each value changed things, worked out when it's shown. A value is for today or earlier. Investment and retirement accounts are reminded
       about monthly (beside the card statements); turn that off, or on for an asset such as a house, in the account's details.` },
+    { q: "Why can't I type a minus sign in an amount?", a: `Amounts are values: type the figure only (a pasted figure has its
+      signs and symbols taken out). The direction comes from what you choose: Withdrawal or Deposit, a bill or a deposit, which way a
+      transfer goes. For a card statement that shows a credit (a return bigger than what you owe), tick <b>In my favor</b>: the card then
+      stands at exactly that credit. Importing a bank file is different: the file's own signs are read as the bank wrote them.` },
+    { q: "Which timezone are the times in?", a: `Times (backups, the change history, when something was added) are kept in UTC and shown
+      in your own timezone, with the zone named. Choose yours under Settings → Language, money and dates; it starts as the one chosen for
+      everyone here (an administrator can set it), else this MoneyThistle's own. Dates are not times: what's due today, the budget month
+      and the automatic entries follow this MoneyThistle's own clock, the same for everyone.` },
     { q: "How do I show my house (or car) with its mortgage (or loan)?", a: `Make an account of type <b>Asset</b>: its form asks
       <i>What kind of asset?</i> (property, vehicle, another physical thing, financial or intangible) and its <i>Current value</i>.
       A physical one keeps a reference page (a listing, say) instead of a bank; values are typed in with <b>Update value</b>. Then link

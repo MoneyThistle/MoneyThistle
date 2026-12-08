@@ -175,7 +175,51 @@ function otherSide(t) {
   return ` <span class="pill" title="${esc(tr("The other account is in another currency"))}">${fmt(Math.abs(t.transfer_amount), true, t.transfer_currency)} ${t.amount < 0 ? tr("arrived") : tr("left")}</span>`;
 }
 function dollars(c) { return ((c || 0) / 100).toFixed(2); }
-function todayISO() { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+// Dates are not times (rule 127): what counts as today follows the install's clock (its offset
+// from UTC, from the server), the same for everyone whatever zone they view times in.
+function todayISO() {
+  const d = new Date();
+  const off = S && S.me && typeof S.me.install_offset === "number" ? S.me.install_offset : -d.getTimezoneOffset();
+  return new Date(d.getTime() + off * 60000).toISOString().slice(0, 10);
+}
+// Times (rule 127): stored in UTC, shown in this person's timezone with the zone named.
+function tzOk(z) { try { new Intl.DateTimeFormat("en-US", { timeZone: z }); return true; } catch (e) { return false; } }
+function browserTZ() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (e) { return "UTC"; } }
+function userTZ() {
+  const want = (S && S.ui && S.ui.timezone) || (S && S.me && S.me.timezone_default) || "";
+  return want && tzOk(want) ? want : browserTZ();
+}
+function utcDate(stamp) {
+  if (!stamp) return null;
+  const s = String(stamp).replace(" ", "T");
+  const d = new Date(/(Z|[+-]\d\d:?\d\d)$/.test(s) ? s : s + "Z");
+  return isNaN(d) ? null : d;
+}
+function niceTime(stamp, opts) {
+  const d = utcDate(stamp);
+  if (!d) return "";
+  const o = Object.assign({ year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }, opts || {},
+    { timeZone: userTZ(), timeZoneName: "short" });
+  try { return d.toLocaleString(typeof LOCALE === "string" ? LOCALE : undefined, o); }
+  catch (e) { return d.toISOString().replace("T", " ").slice(0, 16) + " UTC"; }
+}
+// The timezones a person can pick (the browser's list), with a first "default" option.
+function tzOptions(cur, firstLabel) {
+  let zones = [];
+  try { zones = Intl.supportedValuesOf("timeZone"); } catch (e) { zones = []; }
+  if (!zones.includes("UTC")) zones = ["UTC", ...zones];
+  if (cur && !zones.includes(cur)) zones = [cur, ...zones];
+  return `<option value="" ${cur ? "" : "selected"}>${esc(firstLabel)}</option>` +
+    zones.map(z => `<option value="${esc(z)}" ${z === cur ? "selected" : ""}>${esc(z.replace(/_/g, " "))}</option>`).join("");
+}
+// The day a stored time fell on, in this person's timezone (YYYY-MM-DD).
+function userDay(stamp) {
+  const d = utcDate(stamp);
+  if (!d) return "";
+  try { return new Intl.DateTimeFormat("en-CA", { timeZone: userTZ(), year: "numeric", month: "2-digit", day: "2-digit" }).format(d); }
+  catch (e) { return d.toISOString().slice(0, 10); }
+}
+// ---------- end of the time helpers
 function niceDate(iso) {
   if (!iso) return "";
   const style = (S.ui && S.ui.date_style) || "system";
@@ -264,6 +308,40 @@ function rememberFold(key, open) {
   clearTimeout(foldTimer);
   foldTimer = setTimeout(() => { const f = foldPending; foldPending = {}; api("PUT", "/api/settings", { folds: f }).catch(() => {}); }, 500);
 }
+// ---------- direction is chosen, never signed (Package I, findings 47/49) ----------
+// Every amount box takes a value only: digits and the decimal mark (a point, or the comma that
+// is one in French, Spanish and Portuguese). A typed sign or other symbol doesn't register;
+// pasted text is stripped to the same, so a figure copied from a statement or a bank page still
+// works. The direction comes from the kind (Withdrawal or Deposit, bill or deposit, a transfer's
+// way) or an explicit choice (the statement's "in my favor"), never from a sign. Two figures
+// stated as the bank shows them, not entries, keep their sign (data-signed): an account's
+// opening balance and a statement's ending balance when balancing.
+const AMOUNT_SEL = "input.num:not([data-signed]):not([type=checkbox]):not([type=date]), input[inputmode=decimal]:not([data-signed])";
+const amountClean = s => String(s == null ? "" : s).replace(/[^\d.,]/g, "");
+const isAmountField = el => !!(el && el.matches && el.matches(AMOUNT_SEL) && !el.readOnly && !el.disabled);
+document.addEventListener("beforeinput", e => {
+  if (!isAmountField(e.target) || e.data == null) return;
+  if (/^insert(Text|CompositionText|ReplacementText)$/.test(e.inputType) && /[^\d.,]/.test(e.data)) e.preventDefault();
+}, true);
+document.addEventListener("paste", e => {
+  const el = e.target;
+  if (!isAmountField(el)) return;
+  const text = amountClean((e.clipboardData || window.clipboardData || { getData: () => "" }).getData("text"));
+  e.preventDefault();
+  try { el.setRangeText(text, el.selectionStart, el.selectionEnd, "end"); } catch (_) { el.value = amountClean(el.value + text); }
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}, true);
+// (anything that still gets in, dropped or filled in: cleaned before anything else reads it)
+document.addEventListener("input", e => {
+  const el = e.target;
+  if (!isAmountField(el)) return;
+  const c = amountClean(el.value);
+  if (c === el.value) return;
+  let at = null;
+  try { at = el.selectionStart; } catch (_) { /* (number boxes have no caret) */ }
+  el.value = c;
+  if (at != null) try { const p = Math.max(0, at - 1); el.setSelectionRange(p, p); } catch (_) { /* fine */ }
+}, true);
 // (toggle doesn't bubble: caught on its way down.)
 document.addEventListener("toggle", e => {
   const d = e.target;
@@ -503,7 +581,7 @@ function wireStartFromBackup() {
       const list = r.backups || [];
       q("#rsDavList").innerHTML = list.length ? `<div class="small" style="margin:8px 0 4px">Pick one (newest first):</div>
         <div style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:6px">${list.map((b, i) => `<label class="check" style="display:flex;padding:4px 8px;margin:0">
-          <input type="radio" name="rsPick" value="${esc(b.name)}" ${i ? "" : "checked"}> ${esc(new Date(b.when).toLocaleString(LOCALE))}
+          <input type="radio" name="rsPick" value="${esc(b.name)}" ${i ? "" : "checked"}> ${esc(niceTime(b.when))}
           <span class="small muted" style="margin-left:6px">${b.kind === "auto" ? "after changes" : esc(b.kind)}${b.name.endsWith(".enc") ? " · 🔒" : ""}</span></label>`).join("")}</div>
         <div class="form" style="grid-template-columns:1fr;margin-top:8px">
           <div><label>Backup password <span class="muted">(for 🔒 encrypted ones)</span></label><input type="password" id="rsDavPw" autocomplete="off"></div>
@@ -956,7 +1034,7 @@ async function refreshBackupState(st) {
   // ! never backed up, ✕ the last backup failed (it reads the same without color).
   let dot = "", text, sign = "✓";
   if (st.last && !st.last.ok) { dot = "bad"; sign = "✕"; text = "Last backup failed"; }
-  else if (st.last_ok) { text = "Backed up " + new Date(st.last_ok.at).toLocaleString(LOCALE, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); }
+  else if (st.last_ok) { text = "Backed up " + niceTime(st.last_ok.at, { year: undefined }); }
   else { dot = "warn"; sign = "!"; text = "Not backed up yet"; }
   if (st.pending_changes && dot === "") { dot = "warn"; sign = "↻"; }
   const tip = text + (st.pending_changes ? " · changes waiting for next backup" : "");
@@ -1346,7 +1424,7 @@ async function editAccount(acc, newType, opts) {
     <div><label>Type</label><select name="type">${S.meta.account_types.map(t => `<option ${t === a.type ? "selected" : ""}>${t}</option>`).join("")}</select></div>
     <div class="d-assetkind"><label>What kind of asset?</label><select name="d_asset_kind">${ASSET_KINDS.map(([k, l]) =>
       `<option value="${k}" ${((a.details || {}).asset_kind || "property") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <div><label id="obLabel">Opening balance</label><input name="opening_balance" class="num" value="${dollars(isLiab(a.type) ? -a.opening_balance : a.opening_balance)}"></div>
+    <div><label id="obLabel">Opening balance</label><input name="opening_balance" class="num" data-signed value="${dollars(isLiab(a.type) ? -a.opening_balance : a.opening_balance)}"></div>
     <div><label>As of</label><input type="date" name="opening_date" value="${esc(a.opening_date)}"></div>
     <div><label>Currency</label><select name="currency" title="The money this account is kept in">${curOptions(a.currency || homeCur())}</select></div>
     <div class="wide"><label>Notes</label><input name="notes" value="${esc(a.notes || "")}"></div>
@@ -1644,14 +1722,17 @@ async function statementDialog(acc, done) {
   const last = d.last_statement;
   const p = dialog("Statement balance: " + acc.name, `<div class="form">
       <div><label>Statement closing date</label><input type="date" name="date" value="${close}"></div>
-      <div><label>New balance on the statement</label><input name="balance" class="num" placeholder="0.00" required></div>
+      <div><label>New balance on the statement</label><input name="balance" class="num" inputmode="decimal" placeholder="0.00" required>
+        <label class="check small" style="margin-top:4px" title="The statement shows a credit (a refund or return bigger than what you owe)"><input type="checkbox" name="in_favor"> In my favor (a credit)</label></div>
       <div class="wide" style="grid-column:1/-1"><label>Count the purchases as <span class="muted">(optional, for the category budget)</span></label>
         <select name="category_id">${catOptions(d.purpose_category_id || null, { full: true })}</select></div></div>
     ${splitEditorHtml("stmtSplit", catLabel(d.purpose_category_id), [], false)}
-    <p class="small muted" id="stmtNote">MoneyThistle adds one entry on that date so the card owes exactly this amount then; payments after it bring it down.
-      ${last ? `Last statement: ${niceDate(last.date)}, ${fmt(last.balance, true)}.` : ""} Entering a statement again for the same date replaces it.</p>`,
+    <p class="small muted" id="stmtNote"><span>Type the balance as it's printed, without a sign: it's what the card owes, unless you tick</span> <b>In my favor</b> <span>for a credit.</span>
+      <span>MoneyThistle adds one entry on that date so the card stands at exactly this balance then; payments after it bring it down.</span>
+      ${last ? `<span>Last statement: ${niceDate(last.date)}, ${fmt(Math.abs(last.balance), true)}.</span>${last.balance < 0 ? ` <span>(in my favor)</span>` : ""}` : ""} <span>Entering a statement again for the same date replaces it.</span></p>`,
     [{ label: "Cancel" }, { label: "Save statement", cls: "primary", action: async root => {
       const f = formData(root);
+      f.in_favor = !!q("[name=in_favor]", root).checked;
       if (offered && ed) f.split = ed.read();
       await api("POST", `/api/accounts/${acc.id}/statement`, f);
       toast("Statement saved"); await loadBasics(); if (done) done(); else render();
@@ -1667,7 +1748,8 @@ async function statementDialog(acc, done) {
   const look = async () => {
     const date = q("[name=date]", root).value, bal = q("[name=balance]", root).value;
     if (!date) return;
-    const r = await GET(`/api/accounts/${acc.id}/statement/preview?date=${date}&balance=${encodeURIComponent(bal || "")}`).catch(() => null);
+    const fav = q("[name=in_favor]", root).checked ? "&in_favor=1" : "";
+    const r = await GET(`/api/accounts/${acc.id}/statement/preview?date=${date}&balance=${encodeURIComponent(bal || "")}${fav}`).catch(() => null);
     if (!r) return;
     offered = !!r.split_offered; total = offered ? -r.entry : null;
     box.hidden = cardMode(d) !== "statement" || (r.entry != null && !offered);   // (payments outweighing charges: not split)
@@ -1679,7 +1761,7 @@ async function statementDialog(acc, done) {
     ed.refresh();
   };
   root.addEventListener("input", e => { if (e.target.name === "balance" || e.target.name === "date") { clearTimeout(timer); timer = setTimeout(look, 300); } });
-  root.addEventListener("change", e => { if (e.target.name === "date") look(); });
+  root.addEventListener("change", e => { if (e.target.name === "date" || e.target.name === "in_favor") look(); });
   look();
   return p;
 }
@@ -1706,13 +1788,13 @@ function wireStatementsDue() {
     if (acc) statementDialog(acc);
   });
 }
-// An investment's value now, from its statement or website: the difference goes in as one
-// "Change in Value" entry (left out of budgets and spending reports).
+// An investment's value on a date, from its statement or website: recorded as it is, one value
+// entry (a snapshot) for that date, left out of budgets and spending reports (Package I).
 function valueDialog(acc) {
   // (the date of the value in effect now: the latest one recorded for today or earlier)
   const last = acc.value_date;
   return dialog("Update value: " + acc.name, `<p class="small muted" style="margin-top:0">From the statement or the website. MoneyThistle records
-    the difference as a <b>Change in value</b> entry, left out of budgets and spending reports.</p>
+    the value itself for that date (recording a date again replaces it), left out of budgets and spending reports. The account is worth its latest value.</p>
     <div class="form"><div><label>Date</label><input type="date" name="date" value="${todayISO()}" max="${todayISO()}"></div>
     <div><label class="req">Value on that date</label><input name="value" class="num" inputmode="decimal" placeholder="0.00"></div></div>
     <p class="small muted">${esc(tr("Balance now"))}: <b>${fmt(nowBal(acc), true, acc)}</b>${last ? ` · ${esc(tr("last updated"))} ${niceDate(last)}` : ""}</p>`,
@@ -4202,7 +4284,7 @@ async function attachDialog(target, done) {
           ${mayChange ? `<input class="att-note" data-attnote="${a.id}" value="${esc(a.note || "")}" maxlength="500" placeholder="Add a note or keywords" aria-label="Note for ${esc(a.name)}">`
             : (a.note ? `<div class="small">${esc(a.note)}</div>` : "")}
           ${acc ? (mayChange ? `<input type="date" class="att-note" data-attdate="${a.id}" value="${esc(a.doc_date || "")}" aria-label="Date of ${esc(a.name)}">`
-            : `<div class="small muted">${esc(niceDate(a.doc_date || a.added.slice(0, 10)))}</div>`) : ""}
+            : `<div class="small muted">${esc(niceDate(a.doc_date || userDay(a.added)))}</div>`) : ""}
           <div class="small muted">${sizeText(a.size)} · <a href="${attachUrl(a.id, true)}">Download</a>${mayChange ? ` · <a href="#" data-attdel="${a.id}" class="danger-link" title="Remove it">Remove</a>` : ""}</div>
         </div>`).join("")}</div>` : `<div class="empty">Nothing attached yet.${mayChange ? (tx ? " Add a photo of the receipt, or a PDF (an invoice, a statement)." : " Add a photo or a PDF.") : ""}</div>`);
     if (q("#ad_note", root)) q("#ad_note", root).oninput = e => { note = e.target.value; };
@@ -4377,10 +4459,12 @@ function entryForm(acc, tx, done) {
   const pendingText = () => pending.length
     ? `${pending.length} file${pending.length === 1 ? "" : "s"} to attach when entered (${pending.map(f => esc(f.name || "photo")).join(", ")}) · <a href="#" id="e_unpend">clear</a>` : "";
   const draw = () => {
-    const amt = tx ? Math.abs(tx.amount) : "";
+    // A value entry (Package I) states what the account was worth that day: its box is the value.
+    const isVal = !!(tx && tx.value != null);
+    const amt = tx ? (isVal ? tx.value : Math.abs(tx.amount)) : "";
     // (cleared or reconciled: only its status can change until it's marked Uncleared)
     const locked = !!(tx && (tx.status === "C" || tx.status === "R"));
-    el.innerHTML = `<div class="kind">${[["payment", "Withdrawal"], ["deposit", "Deposit"]].map(([k, l]) =>
+    el.innerHTML = `<div class="kind">${isVal ? `<span class="small" style="align-self:center"><b>${esc(tr("Value entry"))}</b></span>` : [["payment", "Withdrawal"], ["deposit", "Deposit"]].map(([k, l]) =>
       `<button type="button" data-k="${k}" class="small ${kind === k ? "on" : ""}">${l}</button>`).join("")}
       ${!tx && !acc.liability && !acc._shared ? `<button type="button" class="small" id="e_stub" title="A paycheck in full: gross pay, each tax and deduction, and the take-home pay that reached this account">Paycheck…</button>` : ""}
       <span class="small ${tx && editing ? "" : "muted"}" style="margin-left:8px;align-self:center">${!tx ? "New transaction"
@@ -4396,7 +4480,7 @@ function entryForm(acc, tx, done) {
         <div><label>Category or transfer${canEdit() && !acc._shared ? ` <a href="#/settings/categories" class="small catedit" title="Add or change categories (Settings › Categories)">edit</a>` : ""}</label><select id="e_cat">${registerCatOptions(acc, kind, catVal,
           tx && tx.gone_transfer && !tx.category_id && !tx.transfer_id && !tx.xlink_id ? tx.category_label : null)}</select></div>
         <div class="xtra"><label>Memo</label><input id="e_memo" value="${tx ? esc(tx.memo) : ""}"></div>
-        <div><label>Amount</label><input id="e_amt" class="num" value="${amt === "" ? "" : dollars(amt)}" placeholder="0.00"></div>
+        <div><label>${isVal ? "Value on that date" : "Amount"}</label><input id="e_amt" class="num" value="${amt === "" ? "" : dollars(amt)}" placeholder="0.00"></div>
         <div id="e_recvbox" style="display:none"><label id="e_recvlbl">Amount received</label><input id="e_recv" class="num" placeholder="0.00"
           value="${tx && tx.transfer_currency && tx.transfer_currency !== tx.currency && tx.transfer_amount != null ? dollars(Math.abs(tx.transfer_amount)) : ""}"></div>
         <div class="${locked ? "" : "xtra"}"><label>Status</label><select id="e_st"><option value="">—</option><option value="C" ${tx && tx.status === "C" ? "selected" : ""}>Cleared</option><option value="R" ${tx && tx.status === "R" ? "selected" : ""}>Reconciled</option></select></div>
@@ -4425,6 +4509,7 @@ function entryForm(acc, tx, done) {
     el.classList.toggle("viewing", !editing);
     if (!editing) qa(".row input, .row select, [data-k]", el).forEach(x => { x.disabled = true; });
     else if (locked) qa(".row input, .row select, [data-k], .catedit", el).forEach(x => { if (x.id !== "e_st") x.disabled = true; });
+    if (isVal) q("#e_cat", el).disabled = true;   // (a value entry stays one)
     const hint = () => {
       const v = cat.value;
       const xl = v.startsWith("l:") ? (S.xlinks || []).find(l => l.link_id == v.slice(2)) : null;
@@ -4469,10 +4554,11 @@ function entryForm(acc, tx, done) {
     };
     if (q("#e_save", el)) q("#e_save", el).onclick = async () => {
       const raw = parseAmount(q("#e_amt", el).value);
-      if (!raw) { toast("Enter an amount", true); return; }
-      const signed = Math.abs(raw) * (kind === "deposit" ? 1 : -1);
+      if (!raw && !isVal) { toast("Enter an amount", true); return; }
+      const signed = Math.abs(raw || 0) * (kind === "deposit" ? 1 : -1);
       const body = { account_id: acc.id, date: q("#e_date", el).value, number: q("#e_num", el).value, payee: q("#e_payee", el).value,
         memo: q("#e_memo", el).value, amount: signed.toFixed(2), status: q("#e_st", el).value };
+      if (isVal) { delete body.amount; body.value = Math.abs(raw || 0).toFixed(2); }
       const v = q("#e_cat", el).value;
       if (v.startsWith("l:")) body.xlink_id = +v.slice(2);
       else if (v.startsWith("x:")) {
@@ -4552,7 +4638,7 @@ async function reconcile(acc) {
   const start = acc.opening_balance + all.filter(t => t.status === "R").reduce((s, t) => s + t.amount, 0);
   const body = `<p class="small muted">Tick each transaction that appears on your statement. When the difference is zero, the account is balanced.</p>
     <div class="form"><div><label>Statement date</label><input type="date" name="statement_date" value="${todayISO()}"></div>
-    <div><label>Statement ending balance</label><input name="statement_balance" class="num" value="${dollars(acc.cleared_balance)}"></div>
+    <div><label>Statement ending balance</label><input name="statement_balance" class="num" data-signed value="${dollars(acc.cleared_balance)}"></div>
     <div><label>Starting balance</label><div style="padding:6px 0">${fmt(start)}</div></div>
     <div><label>Difference</label><div id="rdiff" class="big" style="font-size:18px">–</div></div></div>
     <div style="max-height:340px;overflow:auto;margin-top:10px"><table>
@@ -5667,7 +5753,7 @@ async function renderReports() {
           <tr class="fc-total"><td class="fc-tick"><input type="checkbox" id="fTotal" title="Show the total as a dashed line"></td>
             <td><label for="fTotal">${fcLineKey(null, "total")}Total of the ticked accounts</label></td>
             <td class="num" id="fTotNow"></td><td class="num" id="fTotLow"></td><td class="num" id="fTotEnd"></td></tr></table></div>
-        <div class="card flush"><div style="max-height:420px;overflow:auto"><table><tr><th>Date</th><th>What</th><th>Account</th><th class="num">Amount</th></tr>
+        <div class="card flush"><div class="fc-events"><table><tr><th>Date</th><th>What</th><th>Account</th><th class="num">Amount</th></tr>
           ${f.events.map((e, i) => `<tr class="click" data-ev="${i}" title="Click to mark this day on the chart"><td class="small">${niceDate(e.date)}${e.overdue ? ' <span class="pill red">overdue</span>' : ""}</td><td>${esc(e.payee)}${e.entered ? ' <span class="pill plain" title="Already entered in the register for this date">in register</span>' : ""}</td>
             <td class="small">${esc(e.account_name)}</td><td class="num">${e.estimated ? "≈ " : ""}${fmt(e.amount)}</td></tr>`).join("")}</table>
           ${f.events.length ? "" : `<div class="empty">Nothing scheduled. Add bills and deposits to see what's coming.</div>`}</div></div>
@@ -6028,7 +6114,7 @@ async function renderBackup() {
     <div class="grid" style="align-content:start">
       <div class="card flush"><div style="padding:12px 14px 4px"><h2>Your backups</h2></div>
         <table><tr><th>Made</th><th>Kind</th><th title="Why it's kept: recent, or the last of its day, week or month">Kept as</th><th>Where</th><th class="num">Size</th><th></th></tr>
-        ${list.backups.map(b => `<tr><td class="small">${new Date(b.when).toLocaleString(LOCALE)}</td><td><span class="pill ${b.kind === "scheduled" ? "green" : (b.kind === "manual" ? "amber" : "")}">${b.kind === "auto" ? "after changes" : b.kind}</span></td>
+        ${list.backups.map(b => `<tr><td class="small">${esc(niceTime(b.when))}</td><td><span class="pill ${b.kind === "scheduled" ? "green" : (b.kind === "manual" ? "amber" : "")}">${b.kind === "auto" ? "after changes" : b.kind}</span></td>
           <td class="small muted">${esc(b.kept_as || "")}</td>
           <td class="small">${b.destination === "webdav" ? "WebDAV" : "Folder"}</td><td class="num small">${b.size == null ? "" : (b.size / 1024).toFixed(0) + " KB"}</td>
           <td class="num" style="white-space:nowrap">${b.name.endsWith(".enc") ? '<span class="pill" title="Encrypted with the backup password">🔒</span> ' : ""}<button class="small" data-verify="${esc(b.name)}" data-dest="${b.destination}" title="Download it and check it opens">Verify</button>
@@ -6036,7 +6122,7 @@ async function renderBackup() {
             <button class="small danger trash" data-bdel="${esc(b.name)}" data-dest="${b.destination}" data-when="${esc(b.when)}" data-kind="${esc(b.kind)}" title="Delete this backup" aria-label="Delete this backup">${TRASH_ICON}</button></td></tr>`).join("")}</table>
         ${list.backups.length ? "" : `<div class="empty">No backups yet. Click <b>Back up now</b> to make the first one.</div>`}</div>
       <div class="card flush"><div style="padding:12px 14px 4px"><h2>Recent backup activity</h2></div>
-        <table>${log.map(l => `<tr><td class="small">${new Date(l.at).toLocaleString(LOCALE)}</td><td class="small">${esc(l.kind)} → ${esc(l.destination)}</td>
+        <table>${log.map(l => `<tr><td class="small">${esc(niceTime(l.at))}</td><td class="small">${esc(l.kind)} → ${esc(l.destination)}</td>
           <td>${l.ok ? '<span class="pill green">done</span>' : '<span class="pill red">failed</span>'}</td><td class="small muted">${esc(l.ok ? (String(l.message || "").includes("verified") ? "verified" + (String(l.message).includes("encrypted") ? " · encrypted" : "") : "") : l.message)}</td></tr>`).join("")}</table>
         ${log.length ? "" : `<div class="empty">Nothing yet</div>`}</div>
     </div>
@@ -6106,12 +6192,12 @@ async function renderBackup() {
   });
   qa("[data-bdel]").forEach(b => b.onclick = async () => {
     const where = b.dataset.dest === "webdav" ? "Nextcloud / WebDAV" : "the backup folder";
-    const when = new Date(b.dataset.when).toLocaleString(LOCALE);
+    const when = niceTime(b.dataset.when);
     const kind = b.dataset.kind === "manual" ? "Back up now copy" : (b.dataset.kind === "auto" ? "after-changes backup" : "scheduled backup");
     const others = list.backups.filter(x => x.destination === b.dataset.dest).length - 1;
     const ok = await dialog("Delete this backup?", `<p>The <b>${esc(kind)}</b> from <b>${esc(when)}</b> in ${esc(where)} is deleted for good:
         it can't be restored afterwards.</p>
-      <p class="small muted">${others} other backup${others === 1 ? "" : "s"} stay${others === 1 ? "s" : ""} there. The newest one is a copy of everything as of ${esc(new Date(list.backups.filter(x => x.destination === b.dataset.dest)[0].when).toLocaleString(LOCALE))}.</p>
+      <p class="small muted">${others} other backup${others === 1 ? "" : "s"} stay${others === 1 ? "s" : ""} there. The newest one is a copy of everything as of ${esc(niceTime(list.backups.filter(x => x.destination === b.dataset.dest)[0].when))}.</p>
       <label class="check"><input type="checkbox" id="bdelSure"> Yes, delete this backup</label>`,
       [{ label: "Keep it", value: false }, { label: "Delete", cls: "danger", action: root => {
         if (!q("#bdelSure", root).checked) throw new Error("Tick \"Yes, delete this backup\" first.");
@@ -6166,12 +6252,12 @@ async function notifyCard() {
       ${shared ? `<div style="margin:4px 0 6px"><label class="check"><input type="radio" name="email.use_shared" value="1" ${useShared ? "checked" : ""}> Use the email server an administrator shared: just enter your address</label>
         <label class="check"><input type="radio" name="email.use_shared" value="" ${useShared ? "" : "checked"}> Use my own email server</label></div>` : ""}
       ${useShared ? `<div class="form"><div class="wide"><label>Send to</label><input name="email.to" value="${v(n.email, "to")}" placeholder="you@example.com"></div></div></div>` : `
-      <div class="form"><div><label>SMTP server</label><input name="email.host" value="${v(n.email, "host")}" placeholder="smtp.example.com"></div>
-        <div><label>Port</label><input name="email.port" class="num" value="${v(n.email, "port")}"></div>
+      <div class="form smtpform"><div><label>SMTP server</label><input name="email.host" value="${v(n.email, "host")}" placeholder="smtp.example.com"></div>
+        <div class="smtp-port"><label>Port</label><input name="email.port" class="num" inputmode="numeric" maxlength="5" value="${v(n.email, "port")}"></div>
         <div><label>Security</label><select name="email.security">${[["starttls", "STARTTLS (587)"], ["ssl", "SSL/TLS (465)"], ["none", "None (local relay only)"]]
           .map(([k, l]) => `<option value="${k}" ${n.email.security === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div><label>User name</label><input name="email.username" autocomplete="off" value="${v(n.email, "username")}"></div>
-        ${secret("email", "password", "Password (an app password is best)")}
+        ${secret("email", "password", "App Password").replace("<div>", '<div class="smtp-pass">')}
         <div><label>From</label><input name="email.from" value="${v(n.email, "from")}" placeholder="moneythistle@example.com"></div>
         <div class="wide"><label>Send to</label><input name="email.to" value="${v(n.email, "to")}" placeholder="you@example.com"></div></div>
       ${admin ? `<label class="check" style="margin-top:6px"><input type="checkbox" name="share_email" ${n.share_email ? "checked" : ""}> Share this email server with everyone: they only enter their own address (your password stays hidden)</label>` : ""}</div>`}
@@ -6402,6 +6488,12 @@ function renderLookTab() {
       <div class="setrow"><label for="date_style">Date style</label><select id="date_style">
         ${dateStyles.map(([k, l]) => `<option value="${k}" ${ui.date_style === k ? "selected" : ""}>${k === "system" ? l + " (" + new Date(sample + "T00:00:00").toLocaleDateString(LOCALE, { month: "short", day: "numeric", year: "numeric" }) + ")" : l}</option>`).join("")}
       </select></div>
+      <div class="setrow"><label for="timezone">Timezone</label><div><select id="timezone" translate="no">${tzOptions(ui.timezone || "",
+          `${tr("Like this MoneyThistle")} (${S.me.timezone_default || browserTZ()})`)}</select>
+        <div class="small muted" style="margin-top:3px">Just for you: the times you see (backups, the change history) are shown in it, with the zone named. Dates such as what's due today follow this MoneyThistle's own clock, the same for everyone.</div></div></div>
+      ${S.me.user.is_admin ? `<div class="setrow"><label for="tzAll">Timezone for everyone</label><div><select id="tzAll" translate="no">${tzOptions(S.me.timezone_admin || "",
+          `${tr("The install's own")} (${S.me.install_timezone || browserTZ()})`)}</select>
+        <div class="small muted" style="margin-top:3px">What each person here sees until they choose their own. Saved right away.</div></div></div>` : ""}
       <div class="setrow"><label for="due_days">"Due soon" on Home</label><div><input id="due_days" class="num" style="width:70px" value="${ui.due_days}"> <span class="small muted">days ahead</span></div></div>
       <div class="setrow"><label>Home page cards</label><div><a class="btn small" href="#/" id="goCustom">Customize Home…</a> <span class="small muted">show, hide and arrange</span></div></div>
     </div>
@@ -6423,6 +6515,10 @@ function renderLookTab() {
   });
   q("#custom").oninput = e => { ui.accent = e.target.value; qa("#swatches .swatch").forEach(x => x.classList.remove("on")); live(); };
   q("#goCustom").onclick = () => { S.openCustomize = true; };
+  if (q("#tzAll")) q("#tzAll").onchange = async e => {
+    try { Object.assign(S.me, await api("PUT", "/api/admin/timezone", { timezone: e.target.value })); toast("Timezone for everyone saved"); }
+    catch (err) { toast(err.message, true); }
+  };
   q("#coffeeMine").onchange = async e => {
     try { S.ui = await api("PUT", "/api/settings", { coffee: e.target.checked }); drawTopBar(); toast(e.target.checked ? "Coffee cup shown" : "Coffee cup hidden"); }
     catch (err) { toast(err.message, true); }
@@ -6445,7 +6541,7 @@ function renderLookTab() {
     try {
       const before = S.ui.lang || "";
       S.ui = await api("PUT", "/api/settings", { theme: ui.theme, accent: ui.accent, currency: q("#currency").value.trim(),
-        date_style: q("#date_style").value, due_days: q("#due_days").value, lang: q("#lang").value });
+        date_style: q("#date_style").value, due_days: q("#due_days").value, lang: q("#lang").value, timezone: q("#timezone").value });
       // Another language: the page starts again in it (English text already shown can't be
       // put back otherwise).
       if ((S.ui.lang || "") !== before) { try { localStorage.setItem("hl-lang", S.ui.lang || ""); } catch (e) { } location.reload(); return; }
@@ -6954,7 +7050,7 @@ async function renderPeople(noEnv) {
           Once connected, choose "Transfer to …" in either register and the other side is filled in automatically.</p>
         <table>${links.map(l => `<tr><td>${esc(l.account_a_name || "?")} <span class="small muted">(${esc(l.env_a_name)})</span>
             ↔ ${l.account_b_name ? esc(l.account_b_name) : '<span class="muted">to be chosen</span>'} <span class="small muted">(${esc(l.env_b_name)})</span>
-            <div class="small muted">asked by ${esc(l.created_by_name || "?")} ${l.created ? "on " + niceDate(l.created.slice(0, 10)) : ""}${l.note ? " · " + esc(l.note) : ""}</div></td>
+            <div class="small muted">asked by ${esc(l.created_by_name || "?")} ${l.created ? "on " + niceDate(userDay(l.created)) : ""}${l.note ? " · " + esc(l.note) : ""}</div></td>
           <td>${statusPill(l.status)}</td>
           <td class="num">${l.can_approve ? `<button class="small primary" data-approve="${l.id}">Approve…</button> <button class="small" data-decline="${l.id}">Decline</button>`
             : (l.can_end ? `<button class="small" data-endlink="${l.id}">${l.status === "pending" ? "Cancel" : "End"}</button>` : "")}</td></tr>`).join("")}</table>
@@ -7436,7 +7532,7 @@ function historyDiff(c) {
 }
 function historyOps(ops) {
   return ops.map(o => `<div class="histop ${o.undone ? "undone" : ""}">
-      <div class="histhead"><span class="small muted">${esc(niceDate(o.at.slice(0, 10)))} ${esc(o.at.slice(11, 16))}</span>
+      <div class="histhead"><span class="small muted">${esc(niceTime(o.at))}</span>
         <b>${esc(o.user)}</b>${reportScopeAll() || (S.me.envs || []).length > 1 ? ` <span class="pill plain">${esc(o.env_name)}</span>` : ""}
         ${o.undone ? '<span class="pill">undone</span>' : ""}
         <span style="flex:1"></span>${o.can_undo ? `<button class="small" data-undo="${esc(o.op)}" title="Put back how it was before this">Undo</button>` : ""}</div>

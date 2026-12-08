@@ -16,6 +16,7 @@ import threading
 import traceback
 import uuid
 
+from . import timez
 from .store import ApiError
 
 SCHEMA = """
@@ -75,12 +76,12 @@ def record(system, env_id, kind, object_id, action, before, after, summary=""):
     with system.lock:
         system.db.execute("INSERT INTO changes(at,op,user_id,env_id,kind,object_id,action,summary,before,after) "
                           "VALUES(?,?,?,?,?,?,?,?,?,?)",
-                          (dt.datetime.now().isoformat(timespec="seconds"), op, uid, env_id, kind, object_id, action,
+                          (timez.utc_stamp(), op, uid, env_id, kind, object_id, action,   # (UTC, rule 127)
                            summary[:300], json.dumps(before) if before is not None else None,
                            json.dumps(after) if after is not None else None))
         system._history_n = getattr(system, "_history_n", 0) + 1
         if system._history_n % 200 == 1:
-            cut = (dt.datetime.now() - dt.timedelta(days=KEEP_DAYS)).isoformat(timespec="seconds")
+            cut = timez.utc_cutoff(KEEP_DAYS)
             system.db.execute("DELETE FROM changes WHERE at < ?", (cut,))
         system.db.commit()
 
@@ -308,7 +309,7 @@ def undo(system, uid, op):
         with system.lock:
             system.db.execute("INSERT INTO changes(at,op,user_id,env_id,kind,object_id,action,summary,before,after) "
                               "VALUES(?,?,?,?,?,?,'undo',?,?,?)",
-                              (dt.datetime.now().isoformat(timespec="seconds"), new_op, uid, c["env_id"], c["kind"],
+                              (timez.utc_stamp(), new_op, uid, c["env_id"], c["kind"],
                                final, "Undid: " + c["summary"],
                                json.dumps(c["after"]) if c["after"] else None,
                                json.dumps(c["before"]) if c["before"] else None))

@@ -292,10 +292,11 @@ def apply_import(store, account_id, rows, plan, choices=None):
                 action = "add"
             else:
                 with store.lock:
-                    if action == "correct":   # the estimate becomes the bank's amount (both sides of a transfer)
+                    # The estimate becomes the bank's amount, on this entry only (Package I, finding 42):
+                    # the other side of a transfer keeps its own amount in its own currency, never
+                    # overwritten by a correction from this account's file.
+                    if action == "correct":
                         store.db.execute("UPDATE transactions SET amount=? WHERE id=?", (r["amount"], t["id"]))
-                        if t["transfer_id"]:
-                            store.db.execute("UPDATE transactions SET amount=? WHERE id=?", (-r["amount"], t["transfer_id"]))
                     store.db.execute("UPDATE transactions SET fitid=?, status=CASE WHEN status='' THEN 'C' ELSE status END "
                                      "WHERE id=?", (fitid, t["id"]))
                     store.db.commit()

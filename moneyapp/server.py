@@ -116,6 +116,7 @@ class App:
         r("PUT", r"/api/admin/startup", self.save_startup, "admin")
         r("POST", r"/api/admin/shutdown", self.shutdown, "admin")
         r("PUT", r"/api/admin/coffee", lambda q, b: self.save_coffee(b), "admin")
+        r("PUT", r"/api/admin/timezone", lambda q, b: self.save_default_timezone(b), "admin")
         r("GET", r"/api/admin/network", lambda q, b: self.network_info(), "admin")
         r("PUT", r"/api/admin/network", lambda q, b: self.save_network(b), "admin")
         # Signing in
@@ -211,10 +212,12 @@ class App:
         r("POST", r"/api/accounts/move", self.move_accounts)
         r("GET", r"/api/accounts/(\d+)/statement", lambda q, b, i: {"due": self.store.statement_due(self._share_acct(int(i)))}, share="read")
         r("POST", r"/api/accounts/(\d+)/statement", lambda q, b, i: {"id": self.store.enter_statement(
-            self._share_acct(int(i)), b.get("date"), b.get("balance"), b.get("category_id"), b.get("split"))}, share="write")
+            self._share_acct(int(i)), b.get("date"), b.get("balance"), b.get("category_id"), b.get("split"),
+            in_favor=b.get("in_favor") in (True, 1, "1", "true", "on"))}, share="write")
         # What a statement entry would be (its amount, whether it's split, a previous split to review).
         r("GET", r"/api/accounts/(\d+)/statement/preview", lambda q, b, i: self.store.statement_preview(
-            self._share_acct(int(i)), q.get("date") or "", q.get("balance"), q.get("pay_date")), share="read")
+            self._share_acct(int(i)), q.get("date") or "", q.get("balance"), q.get("pay_date"),
+            in_favor=q.get("in_favor") in ("1", "true", "on")), share="read")
         r("GET", r"/api/transactions", self.list_tx, share="read")
         r("GET", r"/api/transactions/values", self.register_values, share="read")
         r("POST", r"/api/transactions", lambda q, b: {"id": self.save_tx(b)}, share="write")
@@ -826,6 +829,22 @@ class App:
         self.ctx.set_cookie = ""
         return {"ok": True}
 
+    def timezone_info(self):
+        from . import timez
+        admin = self.system.app_setting("default_timezone") or ""
+        install = timez.install_timezone()
+        return {"timezone_default": admin or install, "timezone_admin": admin, "install_timezone": install,
+                "install_offset": timez.install_offset_minutes()}
+
+    def save_default_timezone(self, b):
+        """The timezone everyone here sees times in until they choose their own ("" = the install's)."""
+        from . import timez
+        tz = str(b.get("timezone") or "").strip()
+        if tz and not timez.valid_zone(tz):
+            raise ApiError("Choose a timezone from the list", field="timezone")
+        self.system.set_app_setting("default_timezone", tz)
+        return self.timezone_info()
+
     def save_coffee(self, b):
         """Hide (or show again) the coffee cup and the donation line for everyone."""
         self.system.set_app_setting("coffee_off", "1" if b.get("off") else "0")
@@ -845,6 +864,10 @@ class App:
                 "envs": envs,
                 # An administrator hid the coffee cup and donation line for everyone.
                 "coffee_off": self.system.app_setting("coffee_off") == "1",
+                # Times (rule 127): stored in UTC, shown in each person's timezone (Settings), which
+                # starts as the one chosen for everyone here, else the install's. Dates (what counts
+                # as today) follow the install's clock: its offset from UTC now, for the screens.
+                **self.timezone_info(),
                 "approvals_waiting": sum(1 for l in links if l["can_approve"]) +
                 sum(1 for s in self.system.shares_for(u["id"]) if s["can_approve"])}
 
@@ -1047,6 +1070,14 @@ class App:
             if b["date_style"] not in ("system", "us", "uk", "eu", "iso"):
                 raise ApiError("Unknown date style")
             s["date_style"] = b["date_style"]
+        if "timezone" in b:
+            # Each person's timezone for the times they see ("" = the one chosen for everyone here,
+            # else the install's). Only what's shown changes: stored times stay UTC.
+            from . import timez
+            tz = str(b["timezone"] or "").strip()
+            if tz and not timez.valid_zone(tz):
+                raise ApiError("Choose a timezone from the list", field="timezone")
+            s["timezone"] = tz
         if "lang" in b:
             # Each person's language ("" = like this browser, when it's one of these).
             if b["lang"] not in ("", "en", "fr", "es", "pt"):

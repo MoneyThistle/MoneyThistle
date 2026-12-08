@@ -133,7 +133,7 @@ def move(system, uid, src, dst, account_ids):
             links_made += 1
             return system.db.execute(
                 "INSERT INTO links(env_a,account_a,env_b,account_b,status,created_by,created,approved_a_by,approved_b_by,"
-                "approved,note) VALUES(?,?,?,?,'active',?,datetime('now'),?,?,datetime('now'),?)",
+                "approved,note) VALUES(?,?,?,?,'active',?,strftime('%Y-%m-%dT%H:%M:%S','now'),?,?,strftime('%Y-%m-%dT%H:%M:%S','now'),?)",
                 (dst, new, src, staying_id, uid, uid, uid, "made when the account moved")).lastrowid
 
         # ----- transactions ----------------------------------------------------------------
@@ -286,7 +286,7 @@ def move(system, uid, src, dst, account_ids):
                 side_a = (l["env_a"], l["account_a"]) == (src, old)
                 other_env = l["env_b"] if side_a else l["env_a"]
                 if other_env == dst:
-                    system.db.execute("UPDATE links SET status='ended', ended=datetime('now'), ended_by=? WHERE id=?",
+                    system.db.execute("UPDATE links SET status='ended', ended=strftime('%Y-%m-%dT%H:%M:%S','now'), ended_by=? WHERE id=?",
                                       (uid, l["id"]))
                     continue
                 if side_a:
@@ -297,7 +297,7 @@ def move(system, uid, src, dst, account_ids):
             for sh in system.q("SELECT * FROM shares WHERE env_a=? AND account_a=? AND status IN ('pending','active')",
                                (src, old)):
                 if sh["env_b"] == dst:
-                    system.db.execute("UPDATE shares SET status='ended', ended=datetime('now'), ended_by=?, "
+                    system.db.execute("UPDATE shares SET status='ended', ended=strftime('%Y-%m-%dT%H:%M:%S','now'), ended_by=?, "
                                       "note=? WHERE id=?", (uid, "the account moved into this environment", sh["id"]))
                 else:
                     system.db.execute("UPDATE shares SET env_a=?, account_a=? WHERE id=?", (dst, new, sh["id"]))

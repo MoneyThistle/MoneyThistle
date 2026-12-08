@@ -119,10 +119,50 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   another account is named), MiscExp/MargInt as spending; buys, sells and share moves are skipped. An
   account with none starts at the first transfer naming it. Types come from words in the name, never
   the firm (HSA -> Savings, cash management -> Checking, Roth/IRA/401(k) -> Retirement, mortgage -> Loan).
-- Investment values (the person's design): no lookups and no special entry type. Update value makes one
-  entry on the date (value - balance that day) in the "Change in Value" category (kind none: no budget,
-  no spending/income reports; net worth follows); the same date again replaces it. Investment and
-  retirement accounts are reminded when 30+ days old (opt out per account; assets opt in).
+- Investment values hold snapshots (RULE CHANGED in Package I, Mike's ruling on finding 41; it replaces
+  "Update value writes one Change in Value entry" of the delta model). No lookups. A value entry states
+  what the account was worth on its date: Update value records the typed figure itself (value_cents;
+  the entry's amount is 0) in the "Change in Value" category (kind none: no budget, no spending/income
+  reports; net worth follows the current value). The same date again replaces that date's value. No
+  difference is computed or stored: the account's value on a day is the latest snapshot dated then or
+  earlier, whatever order they were typed in (two on that date: the one recorded last), plus money
+  moved in or out after it in the register; with no snapshot yet, the opening balance and the entries.
+  The register's change per value, the running balance, net worth over time and every other figure
+  are worked out from the snapshots when shown. A register entry in Change in Value is refused in a
+  value account (Update value records values); editing a value entry changes the value it states.
+  Why: under the delta model a backdated value silently unbalanced the account (Dec 7 at $2,100, then
+  Nov 28 at $1,900, left $2,000, a figure nobody entered), because later entries were never recomputed.
+  Upgrade: each delta entry became the snapshot of the balance in effect at its place in the register
+  (the running balance on its date), so balances and history read the same to the cent. Investment
+  and retirement accounts are reminded when 30+ days old (opt out per account; assets opt in).
+- Direction is chosen, never signed (NEW RULE, Package I, Mike's ruling on findings 47/49). Every amount
+  box a person types into takes a value only: digits and the decimal mark (a point, or the comma that
+  is one in French, Spanish and Portuguese). A typed sign or symbol doesn't register; pasted text is
+  stripped to the same. The register entry form (new and edit), Bills & Deposits cards and amount
+  overrides, transfer amounts, the split and paystub editors and the statement dialog all behave so.
+  The direction comes from the kind (Withdrawal or Deposit, bill or deposit, a transfer's way) or an
+  explicit option: a statement's balance is owed, unless "In my favor" is ticked for a credit; either
+  way the card lands on exactly the stated balance. The API's deposit/payment fields are magnitudes
+  (a negative payment never adds money, a negative deposit never removes it), and a statement balance
+  sent with a sign is a magnitude too. Boundary: importing a bank file is not an entry: the parser
+  keeps reading the bank's own signs and parentheses. Two figures stated as the bank shows them keep
+  their sign: an account's opening balance and a statement's ending balance when balancing. Display is
+  unchanged (the signed Amount column).
+- Times are stored in UTC and shown in the local timezone (rule 127, implemented in Package I). Every
+  time stored with a record (an entry's creation, the change history, the backup log, a receipt added,
+  a connection or share) is UTC. Each person has a Timezone setting (Settings, Language, money and
+  dates) defaulting to the one an administrator chose for everyone, else the install's (TZ, the
+  system's zone); every time shown converts to it with the zone named or abbreviated: the backups list,
+  the backup log and status line, the restore picker and its confirmations, the change history, and
+  anywhere else. Upgrade: a one-time migration read the stored stamps on the install's clock and wrote
+  them as UTC, so history reads at the same instants (marked done per file, so it never runs twice).
+  Dates are not times: what counts as today (bills due, the budget month, scheduled and automatic
+  actions, the date boxes' "today") stays on the install's clock, the same for everyone whatever zone
+  they view in. Machine-readable records keep their form: backup manifests, *_utc fields, backup ids
+  and file names (their stamp is the install's clock) are never converted or relabelled.
+- An import "correct" (an automatic entry recorded at an estimate taking the bank's amount) changes only
+  the entry the bank file describes; the other leg of a transfer keeps its own amount in its own
+  currency, never overwritten by a correction (Package I, finding 42; the cross-currency rule).
 - HSA account type: any non-debt type with "This is an HSA" ticked. Savings for one kept as cash,
   Investment for one that's invested (value updates apply); one with both can be two accounts. Imports
   guess it from the name ("HSA", "Health Savings") and mark it.
@@ -152,6 +192,7 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   or value whose entry is locked is refused. Reconciling itself is exempt.
 - Values (Update value) are for today or earlier; one dated ahead is refused (older ones already
   dated ahead count when their date comes). "Last updated" is the latest value dated today or earlier.
+  Both stand as written and now describe snapshots (Package I).
 - An occurrence of a bill or deposit (paychecks too) can be entered into another account this once:
   it counts as the item's (its history and average; editing it there keeps it counted), the item's
   own account never changes at entry time, and Looking ahead projects the item's own account.

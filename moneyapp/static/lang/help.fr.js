@@ -458,6 +458,11 @@ I18N.helpText({
       <p>Paramètres → Notifications envoie un résumé quotidien (ce qui est dû, ce qui a été inscrit automatiquement, les problèmes
       de sauvegarde) par courriel, Pushover, ntfy ou Gotify. Chaque personne configure le sien; le courriel peut utiliser les
       paramètres partagés qu'un administrateur a entrés, ou les siens.</p>
+      <p><b>E-mail : pourquoi un mot de passe d'application.</b> Dans les réglages E-mail (SMTP), la case <i>App Password</i> se remplit
+      de préférence avec un mot de passe d'application : un mot de passe distinct que votre fournisseur de messagerie crée pour un seul
+      programme (Gmail, Outlook, iCloud et Yahoo en proposent tous dans les réglages de sécurité du compte). Il ne sert qu'à envoyer du
+      courrier, il se retire seul sans changer votre vrai mot de passe, et il fonctionne quand votre compte utilise la connexion en deux
+      étapes, qui refuserait votre mot de passe habituel. Une fois enregistré, il n'est plus affiché : laissez la case vide pour le garder.</p>
       <p><b>Pushover pour la famille :</b> un administrateur peut partager son Pushover : chaque téléphone de la famille est ajouté comme appareil
       du compte Pushover de l'administrateur, et les autres choisissent <i>Utiliser le Pushover partagé par un administrateur</i> puis leur
       appareil (<b>Trouver les appareils</b> les liste). Ils n'ont pas besoin de leur propre compte Pushover; leur propre réglage fonctionne aussi.
@@ -550,9 +555,20 @@ I18N.helpText({
       planification, le budget et les reçus partent; les personnes, connexions, paramètres de sauvegarde et autres environnements
       restent, et une copie de ce qui s'y trouvait est gardée dans le dossier de données de MoneyThistle.` },
     { q: "Comment garder à jour la valeur d'un placement?", a: `MoneyThistle ne cherche pas les valeurs. Ouvrez le compte et choisissez
-      <b>Mettre la valeur à jour</b>, puis tapez ce qu'il vaut d'après son relevé ou son site : la différence entre comme une
-      écriture de <i>Variation de valeur</i>, laissée hors des budgets et des rapports de dépenses. Une valeur est pour aujourd'hui ou avant. Les comptes de placement et de
+      <b>Mettre la valeur à jour</b>, puis tapez ce qu'il vaut à une date d'après son relevé ou son site : cette valeur elle-même est
+      enregistrée pour cette date (un instantané), laissée hors des budgets et des rapports de dépenses. Enregistrer à nouveau la même date la
+      remplace. Le compte vaut sa dernière valeur datée, quel que soit l'ordre de saisie : une valeur oubliée du mois dernier peut donc être
+      ajoutée plus tard sans rien dérégler ; le registre montre de combien chaque valeur a changé les choses, calculé à l'affichage. Une valeur est pour aujourd'hui ou avant. Les comptes de placement et de
       retraite le rappellent chaque mois (à côté des relevés de carte); désactivez-le, ou activez-le pour un bien comme une maison, dans les détails du compte.` },
+    { q: "Pourquoi ne puis-je pas taper un signe moins dans un montant?", a: `Les montants sont des valeurs : tapez seulement le
+      chiffre (un chiffre collé perd ses signes et symboles). Le sens vient de ce que vous choisissez : Retrait ou Dépôt, une facture ou un
+      dépôt, le sens d'un transfert. Pour un relevé de carte qui affiche un crédit (un retour plus grand que ce que vous devez), cochez
+      <b>En ma faveur</b> : la carte se trouve alors exactement à ce crédit. L'import d'un fichier bancaire est différent : les signes du
+      fichier sont lus comme la banque les a écrits.` },
+    { q: "Dans quel fuseau horaire sont les heures?", a: `Les heures (sauvegardes, historique des modifications, moment d'un ajout)
+      sont gardées en UTC et affichées dans votre propre fuseau, avec son nom. Choisissez le vôtre dans Réglages → Langue, argent et dates ;
+      il part de celui choisi pour tout le monde ici (un administrateur peut le régler), sinon celui de ce MoneyThistle. Les dates ne sont pas
+      des heures : ce qui est dû aujourd'hui, le mois du budget et les écritures automatiques suivent l'horloge de ce MoneyThistle, la même pour tous.` },
     { q: "Comment montrer ma maison (ou ma voiture) avec son hypothèque (ou son prêt)?", a: `Créez un compte de type <b>Asset</b> (bien) :
       son formulaire demande <i>Quel genre de bien?</i> (propriété, véhicule, autre bien physique, financier ou intangible) et sa
       <i>Valeur actuelle</i>. Un bien physique garde une page de référence (une annonce, par exemple) au lieu d'une banque; les valeurs

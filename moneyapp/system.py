@@ -111,7 +111,9 @@ def check_password(pw, stored):
 
 
 def _now():
-    return dt.datetime.now().isoformat(timespec="seconds")
+    """Now, to store: UTC (rule 127; see timez)."""
+    from .timez import utc_stamp
+    return utc_stamp()
 
 
 def backup_version(z):
@@ -165,6 +167,10 @@ class System:
         self.db.execute("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         # Wrong passwords per address, recently (to slow down guessing; see login).
         self.db.execute("CREATE TABLE IF NOT EXISTS login_failures (addr TEXT NOT NULL, t REAL NOT NULL)")
+        # Times are stored in UTC (rule 127): converted once from the install's clock.
+        from . import timez
+        timez.migrate(self.db, lambda: self.db.execute("SELECT 1 FROM app_settings WHERE key=?", (timez.DONE_KEY,)).fetchone(),
+                      lambda: self.db.execute("INSERT OR REPLACE INTO app_settings(key,value) VALUES(?, '1')", (timez.DONE_KEY,)))
         if not self.q1("SELECT 1 FROM environments"):
             # The money file that existed before environments becomes "Personal".
             self.db.execute("INSERT INTO environments(name,file,created) VALUES('Personal','money.db',?)", (_now(),))
@@ -264,7 +270,10 @@ class System:
                     z.write(p, "attachments/" + sha, compress_type=zipfile.ZIP_STORED)
                     n_att += 1
             from .version import VERSION
-            z.writestr("moneythistle-backup.json", json.dumps({"format": 2, "made": _now(), "attachments": n_att,
+            # (the manifest is machine-readable and keeps its own form, rule 127's exception: the
+            # install's clock, like the backup's file name)
+            z.writestr("moneythistle-backup.json", json.dumps({"format": 2, "made": dt.datetime.now().isoformat(timespec="seconds"),
+                                                               "attachments": n_att,
                                                                "version": VERSION}))
         return buf.getvalue()
 
@@ -1261,7 +1270,8 @@ class System:
             sdate = data.get("statement_date") or (cst.last_closing(day, pay_date) if day else pay_date).isoformat()
             cst.enter_statement(cid, sdate, data["statement_balance"],
                                 data.get("statement_category_id") if cst is st else None,
-                                data.get("statement_split") if cst is st else None)
+                                data.get("statement_split") if cst is st else None,
+                                in_favor=bool(data.get("statement_in_favor")))
             if data.get("amount") in (None, ""):
                 data["amount"] = data["statement_balance"]
         if not bill or not bill.get("x_link_id"):

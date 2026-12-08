@@ -15,6 +15,7 @@ import hashlib
 import os
 import re
 
+from . import timez
 from .store import ApiError
 
 MAX_BYTES = 20 * 1024 * 1024
@@ -186,7 +187,7 @@ def add(system, store, data_dir, tid, uid, body, account_id=None):
         aid = store.db.execute("INSERT INTO attachments(transaction_id,account_id,name,mime,size,sha256,added,added_by,"
                                "note,doc_date) VALUES(?,?,?,?,?,?,?,?,?,?)",
                                (tid or None, None if tid else account_id, name, mime, len(data), sha,
-                                dt.datetime.now().isoformat(timespec="seconds"), uid, note, doc_date)).lastrowid
+                                timez.utc_stamp(), uid, note, doc_date)).lastrowid   # (UTC, rule 127)
         store.db.commit()
         store.changed()
     return aid, name

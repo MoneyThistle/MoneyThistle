@@ -73,6 +73,10 @@
     {"name": "environment dropdown", "group": "environments", "value": "own first; others' labelled with their owner", "source": "person's ruling 2026-12-07"},
     {"name": "split editor modes", "group": "register", "value": "category split, or paycheck (plain deposits); switchable until first save", "source": "person's design (Package H)"},
     {"name": "split editor total", "group": "register", "value": "never changes in the editor", "source": "person's design (Package H)"},
-    {"name": "network check interval seconds", "group": "network", "value": 5, "source": "netlock.NetLock.INTERVAL"}
+    {"name": "network check interval seconds", "group": "network", "value": 5, "source": "netlock.NetLock.INTERVAL"},
+    {"name": "value entries", "group": "accounts", "value": "snapshots: the value on its date; current value = latest dated today or earlier (tie: recorded last); nothing derived stored", "source": "person's ruling (Package I, finding 41; replaces the delta rule)"},
+    {"name": "amount entry", "group": "register", "value": "values only (digits and the decimal mark); direction from the kind or an explicit option such as In my favor; bank files keep their own signs", "source": "person's ruling (Package I, findings 47/49)"},
+    {"name": "times", "group": "display", "value": "stored in UTC; shown in each person's timezone with the zone named; dates follow the install clock", "source": "rule 127 (Package I, finding 46)"},
+    {"name": "import correction", "group": "import", "value": "its own entry only; never the other leg of a transfer", "source": "Package I, finding 42"}
   ]
 }
