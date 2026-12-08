@@ -4329,57 +4329,91 @@ async function renderTools() {
 // time, grouped by account. It links to nothing but one read: a card section shows the likely
 // non-promo amount from the card's last entered statement. It writes nothing anywhere else.
 const PROMO_MIN = "Each payment is the minimum to consider for that promotion. What you pay the card is the promo total plus any non-promo balance due this month.";
+// The save control beside each balance and on each section's Totals row: a floppy disk, named "Save".
+const SAVE_ICON = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg>`;
 function promoLeft(p) {
-  if (p.paid_off) return `<span class="pill green">${esc(tr("Paid off"))}</span>`;
-  if (p.urgent) return `<b class="promo-urgent">${esc(tr(p.days < 0 ? "Promotion ended: pay the remaining balance now" : "Under a month left: pay the remaining balance now"))}</b>
+  // (urgent: carried by its words, in normal weight like everything else in the row)
+  if (p.urgent) return `<span class="promo-urgent">${esc(tr(p.days < 0 ? "Promotion ended: pay the remaining balance now" : "Under a month left: pay the remaining balance now"))}</span>
     <div class="small">${esc(tr("before interest charges kick in"))}</div>`;
   return `${p.months} ${esc(tr(p.months === 1 ? "month" : "months"))}`;
 }
-async function renderPromoTool() {
+// ---------- the inline balance (Package F part 1 refinement) ----------
+// Each promotion's balance is typed where it sits. A typed value stays in its box, unsaved, until
+// Enter or its save icon saves it (or Escape puts the saved one back): clicking or tabbing away keeps
+// it. Every figure keeps running from the SAVED balance until then. The icon is highlighted while the
+// box differs from the saved balance; the section's Totals row icon while any of its rows does, and
+// it saves that section's changed rows. Saving the same balance still saves (it says it was checked
+// today). An empty box is never saved: it goes back. Zero removes the promotion, once confirmed.
+const PROMO_PENDING = new Map();   // promotion id -> what's typed in its box, not saved yet
+// What a typed value is, against the saved balance (cents): empty or not an amount (put the saved one
+// back), zero (asks, then removes), or an amount to save.
+function promoTyped(typed) {
+  const s = String(typed == null ? "" : typed).trim();
+  const v = s === "" ? NaN : parseAmount(s);
+  if (!(v >= 0) || !isFinite(v)) return { kind: "revert" };
+  const cents = Math.round(v * 100);
+  return cents === 0 ? { kind: "zero" } : { kind: "save", cents };
+}
+const promoDirty = (saved, typed) => { const t = promoTyped(typed); return !(t.kind === "save" && t.cents === saved); };
+// A section's save: its changed rows only (an unchanged row isn't pending), each like its own save.
+function promoSectionPlan(rows) {
+  const plan = { save: [], zero: [], revert: [] };
+  for (const r of rows) {
+    if (!promoDirty(r.saved, r.typed)) continue;
+    const t = promoTyped(r.typed);
+    if (t.kind === "save") plan.save.push({ id: r.id, cents: t.cents });
+    else plan[t.kind].push(r.id);
+  }
+  return plan;
+}
+// ---------- end of the inline balance rules
+async function renderPromoTool(focusId) {
   const box = q("#promoTool");
   if (!box) return;
   const d = await GET("/api/promos");
   const edit = canEdit();
+  const all = d.sections.flatMap(s => s.promos.map(p => Object.assign(p, { _sec: s })));
+  for (const id of [...PROMO_PENDING.keys()]) if (!all.some(p => p.id === id)) PROMO_PENDING.delete(id);
+  const balCell = (p, cur) => {
+    if (!edit) return `${fmt(p.balance, true, cur)}<div class="small muted">${esc(tr("updated"))} ${niceDate(p.balance_date)}</div>`;
+    const typed = PROMO_PENDING.has(p.id) ? PROMO_PENDING.get(p.id) : dollars(p.balance);
+    return `<span class="promo-inline"><input class="num promo-bal" data-pbal="${p.id}" data-saved="${p.balance}" inputmode="decimal" value="${esc(typed)}"
+        aria-label="${esc(tr("Balance"))}: ${esc(p.name)}"><button type="button" class="iconbtn promo-save${promoDirty(p.balance, typed) ? " dirty" : ""}" data-psave="${p.id}"
+        title="${esc(tr("Save"))}" aria-label="${esc(tr("Save"))}">${SAVE_ICON}</button></span><div class="small muted">${esc(tr("updated"))} ${niceDate(p.balance_date)}</div>`;
+  };
   const sec = s => {
     const cur = s.currency;
+    const dirty = s.promos.some(p => PROMO_PENDING.has(p.id) && promoDirty(p.balance, PROMO_PENDING.get(p.id)));
     return `<div class="promo-sec" data-psec="${s.id}"><div class="promo-sechead"><h3>${s.account_id ? `<span translate="no">${esc(s.name)}</span> <span class="pill plain">${esc(tr("card"))}</span>`
         : `<span translate="no">${esc(s.name)}</span>`}</h3>
-      ${edit ? `${s.account_id ? "" : `<button class="small" data-prename="${s.id}">Rename</button>`}<button class="small danger" data-pdelsec="${s.id}" data-n="${s.promos.length}">Delete section</button>` : ""}</div>
-      ${s.promos.length ? `<table class="promo-table"><tr><th>Promotion</th><th class="num">Balance</th><th>Ends</th><th>Time left</th><th class="num">Monthly payment</th>${edit ? "<th></th>" : ""}</tr>
-      ${s.promos.map(p => `<tr class="${p.urgent ? "promo-urgent-row" : ""}${p.paid_off ? " promo-done" : ""}" data-promo="${p.id}"><td translate="no">${esc(p.name)}</td>
-        <td class="num">${fmt(p.balance, true, cur)}<div class="small muted">${esc(tr("updated"))} ${niceDate(p.balance_date)}</div></td>
-        <td>${niceDate(p.end_date)}</td><td>${promoLeft(p)}</td><td class="num"><b>${fmt(p.payment, true, cur)}</b></td>
-        ${edit ? `<td class="num"><button class="small" data-pedit="${p.id}">Edit</button><button class="small danger trash" data-pdel="${p.id}" title="Delete this promotion" aria-label="Delete this promotion">${TRASH_ICON}</button></td>` : ""}</tr>`).join("")}</table>`
-        : `<p class="small muted">No promotions in this section.</p>`}
-      <div class="promo-foot"><div><span>${esc(tr("Promo total each month"))}</span> <b>${fmt(s.promo_total, true, cur)}</b></div>
-      ${s.likely_non_promo != null ? `<div><span>${esc(tr("Likely non-promo amount"))}</span> <b>${fmt(s.likely_non_promo, true, cur)}</b>
+      ${edit ? `${s.account_id ? "" : `<button class="small" data-prename="${s.id}">Rename</button>`}<button class="small" data-paddsec="${s.id}">Add promotion</button>` : ""}</div>
+      <table class="promo-table"><tr><th>Promotion</th><th class="num">Balance</th><th>Ends</th><th>Time left</th><th class="num">Monthly payment</th>${edit ? "<th></th>" : ""}</tr>
+      ${s.promos.map((p, i) => `<tr class="promo-row${i % 2 ? " band" : ""}" data-promo="${p.id}" data-psec="${s.id}"><td translate="no">${esc(p.name)}</td>
+        <td class="num">${balCell(p, cur)}</td>
+        <td>${niceDate(p.end_date)}</td><td>${promoLeft(p)}</td><td class="num">${fmt(p.payment, true, cur)}</td>
+        ${edit ? `<td class="num"><button class="small" data-pedit="${p.id}">Edit</button><button class="small danger trash" data-pdel="${p.id}" title="${esc(tr("Delete this promotion"))}" aria-label="${esc(tr("Delete this promotion"))}">${TRASH_ICON}</button></td>` : ""}</tr>`).join("")}
+      <tr class="promo-totals"><td>${esc(tr("Totals"))}</td><td class="num"><span class="promo-inline"><span class="promo-sum">${fmt(s.promo_balance, true, cur)}</span>${edit
+          ? `<button type="button" class="iconbtn promo-save${dirty ? " dirty" : ""}" data-psavesec="${s.id}" title="${esc(tr("Save"))}" aria-label="${esc(tr("Save"))}">${SAVE_ICON}</button>` : ""}</span></td>
+        <td></td><td></td><td class="num">${fmt(s.promo_total, true, cur)}</td>${edit ? "<td></td>" : ""}</tr></table>
+      ${s.likely_non_promo != null ? `<div class="promo-stmt"><div><span>${esc(tr("Likely non-promo amount"))}</span> <b>${fmt(s.likely_non_promo, true, cur)}</b>
           <div class="small muted">${esc(tr("the statement of"))} ${niceDate(s.statement_date)} (${fmt(s.statement_balance, true, cur)}) ${esc(tr("less these promo balances"))}: ${esc(tr("likely to need paying in full this month to avoid interest"))}</div></div>
         <div class="promo-suggest"><span>${esc(tr("Suggested payment for this card"))}</span> <b>${fmt(s.suggested_payment, true, cur)}</b>
-          <div class="small muted">${esc(tr("the promo total plus the likely non-promo amount"))}</div></div>` : ""}</div></div>`;
+          <div class="small muted">${esc(tr("the promo total plus the likely non-promo amount"))}</div></div></div>` : ""}</div>`;
   };
-  box.innerHTML = `<div class="head"><h2>Promotional Balances Tracker</h2>${edit ? `<span style="display:flex;gap:6px"><button class="small primary" id="promoAdd">Add promotion</button><button class="small" id="promoAddSec">Add account</button></span>` : ""}</div>
+  box.innerHTML = `<div class="head"><h2>Promotional Balances Tracker</h2>${edit ? `<button class="small primary" id="promoAdd">Add promotion</button>` : ""}</div>
     <p class="small muted" style="margin-top:0">Promotional balances on your cards, each counted down to the day its promotion ends. Type each balance and keep it current, like an asset's value: the monthly payment is worked out from it and the end date, and grows if a month is missed.</p>
     <div class="promo-grand"><span>${esc(tr("Promo payments this month"))}</span> <b>${d.approximate ? "≈ " : ""}${fmt(d.grand_total, true, d.home)}</b>
       ${d.left_out.length ? `<div class="small muted">${esc(tr("Left out (no rough rate)"))}: ${d.left_out.join(", ")}</div>` : ""}</div>
     <p class="small">${esc(tr(PROMO_MIN))}</p>
     ${d.sections.length ? d.sections.map(sec).join("") : `<div class="empty">No promotions yet. Add one to see what to pay each month to clear it before its promotion ends.</div>`}`;
-  const again = () => renderPromoTool();
+  const again = id => renderPromoTool(id);
+  if (focusId != null) { const f = q(`[data-pbal="${focusId}"]`, box); if (f) { f.focus(); f.select(); } }
   if (q("#promoAdd")) q("#promoAdd").onclick = () => promoDialog(d, null, again);
-  if (q("#promoAddSec")) q("#promoAddSec").onclick = () => promoSectionDialog(d, again);
-  qa("[data-pedit]", box).forEach(b => b.onclick = () => {
-    const p = d.sections.flatMap(s => s.promos).find(x => x.id == b.dataset.pedit);
-    promoDialog(d, p, again);
-  });
+  qa("[data-paddsec]", box).forEach(b => b.onclick = () => promoDialog(d, null, again, "s:" + b.dataset.paddsec));
+  qa("[data-pedit]", box).forEach(b => b.onclick = () => promoDialog(d, all.find(x => x.id == b.dataset.pedit), again));
   qa("[data-pdel]", box).forEach(b => b.onclick = async () => {
     if (!(await confirmBox(tr("Delete this promotion? Only the tracker changes: no account, entry or schedule is touched.")))) return;
-    try { await api("DELETE", "/api/promos/" + b.dataset.pdel); toast(tr("Promotion deleted")); again(); } catch (e) { toast(e.message, true); }
-  });
-  qa("[data-pdelsec]", box).forEach(b => b.onclick = async () => {
-    const n = +b.dataset.n;
-    const msg = n ? tr(`Delete this section and the ${n} promotion${n === 1 ? "" : "s"} in it? Only the tracker changes: no account, entry or schedule is touched.`)
-      : tr("Delete this section? It has no promotions.");
-    if (!(await confirmBox(msg))) return;
-    try { await api("DELETE", "/api/promo-sections/" + b.dataset.pdelsec); toast(tr("Section deleted")); again(); } catch (e) { toast(e.message, true); }
+    try { await api("DELETE", "/api/promos/" + b.dataset.pdel); PROMO_PENDING.delete(+b.dataset.pdel); toast(tr("Promotion deleted")); again(); } catch (e) { toast(e.message, true); }
   });
   qa("[data-prename]", box).forEach(b => b.onclick = () => {
     const s = d.sections.find(x => x.id == b.dataset.prename);
@@ -4388,12 +4422,78 @@ async function renderPromoTool() {
         await api("PUT", "/api/promo-sections/" + s.id, { name: formData(root).name }); toast(tr("Saved")); again();
       } }]);
   });
+  if (!edit) return;
+  // The highlights: a row's icon while its box differs from its saved balance; a section's Totals icon
+  // while any of its rows does. Nothing else moves until a save.
+  const lights = () => {
+    for (const s of d.sections) {
+      let any = false;
+      for (const p of s.promos) {
+        const inp = q(`[data-pbal="${p.id}"]`, box), dirty = promoDirty(p.balance, inp.value);
+        q(`[data-psave="${p.id}"]`, box).classList.toggle("dirty", dirty);
+        any = any || dirty;
+      }
+      q(`[data-psavesec="${s.id}"]`, box).classList.toggle("dirty", any);
+    }
+  };
+  const revert = p => { PROMO_PENDING.delete(p.id); q(`[data-pbal="${p.id}"]`, box).value = dollars(p.balance); };
+  const removeAsk = p => confirmBox(tr(`The balance of ${p.name} is zero. Saving it removes this promotion from the tracker. Remove it?`));
+  const removeZero = async p => {
+    if (!(await removeAsk(p))) { revert(p); return false; }
+    await api("PUT", "/api/promos/" + p.id, { balance: "0", remove: true });
+    PROMO_PENDING.delete(p.id); toast(tr(`${p.name} removed`));
+    return true;
+  };
+  const saveRow = async (p, next) => {
+    const t = promoTyped(q(`[data-pbal="${p.id}"]`, box).value);
+    try {
+      if (t.kind === "revert") { revert(p); lights(); return; }
+      if (t.kind === "zero") { await removeZero(p); return again(); }
+      await api("PUT", "/api/promos/" + p.id, { balance: (t.cents / 100).toFixed(2) });
+      PROMO_PENDING.delete(p.id);
+      again(next);
+    } catch (e) { toast(e.message, true); }
+  };
+  const saveSection = async s => {
+    const plan = promoSectionPlan(s.promos.map(p => ({ id: p.id, saved: p.balance, typed: q(`[data-pbal="${p.id}"]`, box).value })));
+    const byId = id => s.promos.find(p => p.id === id);
+    try {
+      plan.revert.forEach(id => revert(byId(id)));
+      for (const r of plan.save) { await api("PUT", "/api/promos/" + r.id, { balance: (r.cents / 100).toFixed(2) }); PROMO_PENDING.delete(r.id); }
+      for (const id of plan.zero) await removeZero(byId(id));   // (each its own confirmation; declining undoes nothing saved)
+      if (plan.save.length) toast(tr(plan.save.length === 1 ? "1 balance saved" : `${plan.save.length} balances saved`));
+    } catch (e) { toast(e.message, true); }
+    again();
+  };
+  box.oninput = e => {
+    const inp = e.target.closest && e.target.closest("[data-pbal]");
+    if (!inp) return;
+    const p = all.find(x => x.id == inp.dataset.pbal);
+    if (promoDirty(p.balance, inp.value)) PROMO_PENDING.set(p.id, inp.value); else PROMO_PENDING.delete(p.id);
+    lights();
+  };
+  box.onkeydown = e => {
+    const inp = e.target.closest && e.target.closest("[data-pbal]");
+    if (!inp) return;
+    const p = all.find(x => x.id == inp.dataset.pbal);
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const i = all.indexOf(p), nxt = all[i + 1];   // (then on to the next balance: they're updated one after another)
+      saveRow(p, nxt ? nxt.id : undefined);
+    } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); revert(p); lights(); }
+  };
+  box.onclick = e => {
+    const rb = e.target.closest && e.target.closest("[data-psave]");
+    if (rb) { saveRow(all.find(x => x.id == rb.dataset.psave)); return; }
+    const sb = e.target.closest && e.target.closest("[data-psavesec]");
+    if (sb) saveSection(d.sections.find(x => x.id == sb.dataset.psavesec));
+  };
 }
 // Where a promotion goes: a section already here, a card here (its section), or a new typed name.
 function promoWhereOptions(d, cur) {
   const pointed = new Set(d.sections.filter(s => s.account_id).map(s => s.account_id));
   const secs = d.sections.map(s => `<option value="s:${s.id}" ${cur === "s:" + s.id ? "selected" : ""} translate="no">${esc(s.name)}</option>`).join("");
-  const cards = d.cards.filter(c => !pointed.has(c.id)).map(c => `<option value="c:${c.id}" translate="no">${esc(c.name)}</option>`).join("");
+  const cards = d.cards.filter(c => !pointed.has(c.id)).map(c => `<option value="c:${c.id}" ${cur === "c:" + c.id ? "selected" : ""} translate="no">${esc(c.name)}</option>`).join("");
   return `${secs ? `<optgroup label="${esc(tr("Sections"))}">${secs}</optgroup>` : ""}${cards ? `<optgroup label="${esc(tr("A card here"))}">${cards}</optgroup>` : ""}
     <option value="new" ${cur === "new" ? "selected" : ""}>${esc(tr("A new account name…"))}</option>`;
 }
@@ -4404,9 +4504,11 @@ function promoWhereBody(where) {
   if (v.startsWith("s:")) return { section_id: +v.slice(2) };
   return {};
 }
-function promoDialog(d, p, done) {
-  const cur = p ? "s:" + p.section_id : (d.sections.length ? "s:" + d.sections[0].id : (d.cards.length ? "c:" + d.cards[0].id : "new"));
-  return dialog(p ? tr("Edit promotion") : tr("Add promotion"), `<div class="form">
+// Add (preset: a section's own Add promotion, its account filled in) or edit a promotion. Saving a zero
+// balance here asks too, once the form is closed: yes removes it, no leaves it as it was.
+async function promoDialog(d, p, done, preset) {
+  const cur = p ? "s:" + p.section_id : (preset || (d.sections.length ? "s:" + d.sections[0].id : (d.cards.length ? "c:" + d.cards[0].id : "new")));
+  const r = await dialog(p ? tr("Edit promotion") : tr("Add promotion"), `<div class="form">
       <div class="wide"><label class="req">Promotion</label><input name="name" value="${esc(p ? p.name : "")}" placeholder="${esc(tr("the purchase, or the promotion"))}" translate="no"></div>
       <div><label class="req">Current balance</label><input name="balance" class="num" inputmode="decimal" placeholder="0.00" value="${p ? dollars(p.balance) : ""}"></div>
       <div><label class="req">Promotion ends</label><input type="date" name="end_date" value="${p ? p.end_date : ""}"></div>
@@ -4421,20 +4523,19 @@ function promoDialog(d, p, done) {
       else if (!p || f.where !== cur) Object.assign(body, w);
       if (!body.section_name && w === null) { const e = new Error(tr("Enter the account's name")); e.field = "section_name"; throw e; }
       if (p && p.balance === Math.round((parseAmount(f.balance) || 0) * 100)) delete body.balance;   // (unchanged: its date stays)
+      if (p && promoTyped(f.balance).kind === "zero") return { zero: true, body };
       await api(p ? "PUT" : "POST", "/api/promos" + (p ? "/" + p.id : ""), body);
       toast(tr(p ? "Saved" : "Promotion added")); done();
     } }]);
-}
-function promoSectionDialog(d, done) {
-  const p = dialog(tr("Add account"), `<div class="form"><div class="wide"><label class="req">Account</label><select name="where">${promoWhereOptions({ sections: [], cards: d.cards.filter(c => !d.sections.some(s => s.account_id === c.id)) }, "new")}</select></div>
-      <div class="wide" id="promoNewSec"><label class="req">Account name</label><input name="section_name" translate="no" placeholder="${esc(tr("the card, as you call it"))}"></div></div>
-    <p class="small muted">${esc(tr("A card here lets the tracker read its last entered statement, to show the likely non-promo amount. A typed name works on its own."))}</p>`,
-    [{ label: "Cancel" }, { label: "Add account", cls: "primary", action: async root => {
-      const f = formData(root), w = promoWhereBody(f.where);
-      await api("POST", "/api/promo-sections", w === null ? { name: f.section_name } : w);
-      toast(tr("Account added")); done();
-    } }]);
-  return p;
+  if (r && r.zero) {
+    // (the form's own closing finishes first: its close event would otherwise answer the question)
+    await new Promise(res => setTimeout(res, 60));
+    if (await confirmBox(tr(`The balance of ${p.name} is zero. Saving it removes this promotion from the tracker. Remove it?`))) {
+      try { await api("PUT", "/api/promos/" + p.id, Object.assign({}, r.body, { balance: "0", remove: true })); PROMO_PENDING.delete(p.id); toast(tr(`${p.name} removed`)); }
+      catch (e) { toast(e.message, true); }
+    } else toast(tr("Nothing saved: the balance stays as it was"));
+    done();
+  }
 }
 // (the dialogs' "a new account name" box shows only when that's chosen)
 document.addEventListener("change", e => {

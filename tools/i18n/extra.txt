@@ -872,3 +872,11 @@
 @No such promotion|Promotion introuvable|No existe esa promoción|Promoção não encontrada
 @Enter the current balance|Entrez le solde actuel|Escribe el saldo actual|Digite o saldo atual
 @Enter the date the promotion ends|Entrez la date de fin de la promotion|Escribe la fecha en que termina la promoción|Digite a data em que a promoção termina
+@Totals|Totaux|Totales|Totais
+@1 balance saved|1 solde enregistré|1 saldo guardado|1 saldo salvo
+@{} balances saved|{} soldes enregistrés|{} saldos guardados|{} saldos salvos
+@The balance of {} is zero. Saving it removes this promotion from the tracker. Remove it?|Le solde de {} est à zéro. L'enregistrer retire cette promotion du suivi. La retirer?|El saldo de {} está en cero. Guardarlo quita esta promoción del control. ¿Quitarla?|O saldo de {} está zerado. Salvar remove esta promoção do controle. Remover?
+@{} removed|{} retirée|{} quitada|{} removida
+@Nothing saved: the balance stays as it was|Rien n'est enregistré : le solde reste tel quel|No se guardó nada: el saldo queda como estaba|Nada foi salvo: o saldo continua como estava
+@A promotion needs a non-zero balance|Une promotion a besoin d'un solde différent de zéro|Una promoción necesita un saldo distinto de cero|Uma promoção precisa de um saldo diferente de zero
+@{}'s balance is zero: saving it removes the promotion (confirm to remove it)|Le solde de {} est à zéro : l'enregistrer retire la promotion (confirmez pour la retirer)|El saldo de {} está en cero: guardarlo quita la promoción (confirma para quitarla)|O saldo de {} está zerado: salvar remove a promoção (confirme para remover)

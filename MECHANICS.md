@@ -171,9 +171,14 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   floor pays the balance off about a month early (350 days: 11 months, a 12-month promotion over 11);
   there's no other buffer. Months remaining of 0 (under 30 days, or the end date past): the payment is
   the whole remaining balance, shown as urgent in words (pay it now, before interest charges kick in).
-  A zero balance is paid off and drops out of every total. Settled by the built design: the payment
-  recalculates from the current typed balance whenever shown (never stored, never fixed from a first
-  calculation), so a missed month raises it.
+  Settled by the built design: the payment recalculates from the current typed balance whenever shown
+  (never stored, never fixed from a first calculation), so a missed month raises it. AMENDED (Mike's
+  ruling 2026-12-08, Package F part 1 refinement): a zero balance is no longer a stored state. A
+  promotion never exists at zero; the "paid off" display is abolished. Saving a balance of zero, from
+  any path (the inline box by Enter or its save icon, a section's Totals save, the Edit dialog), first
+  asks, naming the promotion: confirming removes it (and its section with it when it was the last);
+  declining saves nothing (the previous balance and its date stand). Creating a promotion at zero is
+  refused (a promotion needs a non-zero balance). An empty box is not zero: it is never saved.
 - The tracker's character (NEW RULES, Mike's rulings 2026-12-07/08): its values are typed (a promotion's
   name, current balance, end date, and the section it's under) and it links to nothing inside or outside
   the app, with one exception: a section pointing at a card in the same environment reads that card's
@@ -185,9 +190,27 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   or schedule; its own data is kept with the environment and backed up with it. Layout: one instance
   grouped by account (sections: a typed name or a card), each section's promo total, the suggested
   per-card payment where the statement figure exists, and the grand total of promo payments at the
-  top (other currencies at their rough rates, marked approximate). Deleting a section deletes its
-  promotions (the confirmation says how many); a card that's deleted or moved away leaves its section
-  under the card's last name, pointing at nothing.
+  top (other currencies at their rough rates, marked approximate). Layout EXTENDED (Package F part 1
+  refinement): each section is its own table and ends with a Totals row of exactly two values under a
+  single "Totals" label, aligned under their columns: the sum of the section's promo balances under
+  Balance and the sum of its monthly payments under Monthly payment (the section's save icon sits in
+  that row too). Only when the account has an entered statement, a statement block sits below the
+  Totals row: the likely non-promo amount (naming the statement read, by its date and amount) and the
+  suggested payment (promo total plus that likely amount). No statement, no block. Within a section,
+  promotions are ordered by end date, earliest first (ties keep the order they were added in).
+  A card that's deleted or moved away leaves its section under the card's last name, pointing at
+  nothing.
+- Tracker sections are derived from their promotions (RULE CHANGED, Package F part 1 refinement): a
+  section is just the promotions grouped under one card or typed name, not a thing of its own. It
+  appears with its first promotion (added through Add promotion: the page's, or a section's own with
+  its account filled in), is never added or deleted on its own (no Add account, no Delete section),
+  is never shown empty, and vanishes with its last promotion (deleted, moved elsewhere, or removed by
+  a zero balance), with no separate step or confirmation. A typed section's name can still be changed.
+- Tracker balance entry (Package F part 1 refinement; the same update path, no rule change): each
+  balance is edited in place; Enter or the row's save icon saves it (a save even when unchanged, which
+  dates it today as checked), Escape puts the saved one back, and a typed value left unsaved stays in
+  its box while every figure keeps running from the saved balance. A section's Totals row icon saves
+  that section's changed rows only (an empty one goes back; a zero one asks).
 - An import "correct" (an automatic entry recorded at an estimate taking the bank's amount) changes only
   the entry the bank file describes; the other leg of a transfer keeps its own amount in its own
   currency, never overwritten by a correction (Package I, finding 42; the cross-currency rule).

@@ -292,8 +292,8 @@ const HELP = {
           worked out again from the current balance every time it's shown, so falling behind raises it: the same balance a
           month later is divided by fewer months.</li>
         <li><b>Under a month left</b> (or the end date already past): the payment is the whole remaining balance, and the
-          promotion says so plainly: pay it now, before interest charges kick in. A balance of zero shows as paid off and
-          counts for nothing; delete it when you like.</li>
+          promotion says so plainly: pay it now, before interest charges kick in. A promotion never sits at zero: saving
+          a balance of zero removes it, once you confirm.</li>
         <li><b>The totals:</b> each account's promo total (what its promotions need each month), and at the top the total of
           every account's: the month's whole promotional payment in one figure. Accounts in other currencies count at their
           rough rate (marked ≈), as everywhere else.</li>
@@ -311,8 +311,8 @@ const HELP = {
       purchases on the same card must be paid off in the same month to avoid interest. So the month's real payment is the
       promotions' calculated total plus the full amount of that month's smaller purchases.</p>
       <p>The tracker keeps its own notes only. It doesn't look anything up, models no interest (interest terms are yours to
-      check), and never changes an account, an entry or a scheduled item, even when a card's statement is read or a section
-      is deleted. Its notes are kept with the environment and its backups.</p>` },
+      check), and never changes an account, an entry or a scheduled item, even when a card's statement is read or a promotion
+      is removed. Its notes are kept with the environment and its backups.</p>` },
     { id: "import", title: "Importing from your bank", tab: "accounts", body: `
       <p>In an account's register, choose <b>Import file</b> and pick a file downloaded from your bank's website:
       <b>OFX, QFX or QBO</b> (best: they carry the bank's own ids), <b>CSV</b> (a spreadsheet with Date and Amount

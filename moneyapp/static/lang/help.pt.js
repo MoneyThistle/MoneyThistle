@@ -296,8 +296,8 @@ I18N.helpText({
           recalculado a partir do saldo atual toda vez que aparece, então atrasar aumenta o valor: o mesmo saldo um mês depois
           é dividido por menos meses.</li>
         <li><b>Menos de um mês</b> (ou a data de fim já passada): o pagamento é todo o saldo restante, e a promoção diz isso
-          com clareza: pague agora, antes de os juros começarem. Um saldo zerado aparece como quitado e não conta mais; apague
-          quando quiser.</li>
+          com clareza: pague agora, antes de os juros começarem. Uma promoção nunca fica zerada: salvar um saldo de
+          zero a remove, depois que você confirma.</li>
         <li><b>Os totais:</b> o total promocional de cada conta (o que as promoções dela pedem por mês) e, no alto, o total de
           todas: todo o pagamento promocional do mês num número só. Contas em outras moedas entram pela taxa aproximada
           (marcada ≈), como em todo o resto.</li>
@@ -315,8 +315,8 @@ I18N.helpText({
       enquanto as compras menores no mesmo cartão precisam ser pagas no mesmo mês para evitar juros. Então o pagamento real do
       mês é o total calculado das promoções mais o valor inteiro das compras menores daquele mês.</p>
       <p>O controle guarda só as próprias anotações. Não consulta nada, não simula juro nenhum (as condições de juros ficam por
-      sua conta) e nunca muda uma conta, um lançamento ou um item agendado, nem ao ler a fatura de um cartão ou apagar uma
-      seção. As anotações ficam com o ambiente e os backups dele.</p>` },
+      sua conta) e nunca muda uma conta, um lançamento ou um item agendado, nem ao ler a fatura de um cartão ou remover uma
+      promoção. As anotações ficam com o ambiente e os backups dele.</p>` },
     import: { title: "Importar do seu banco", body: `
       <p>No extrato de uma conta, escolha <b>Importar arquivo</b> e um arquivo baixado do site do seu banco:
       <b>OFX, QFX ou QBO</b> (o melhor: trazem os identificadores do próprio banco), <b>CSV</b> (uma planilha com colunas Data e

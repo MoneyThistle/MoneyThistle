@@ -18,6 +18,18 @@ The Tools tab and the Promotional Balances Tracker (Mike's design, Package F par
   that) to show the **likely non-promo amount** and a **suggested payment** for the card: the promo
   total plus that likely amount. It never changes an account, an entry or a schedule.
 - Help has a new guide for it (Tools: the Promotional Balances Tracker), in all four languages.
+- **Balances update in place:** type each new balance right on the page and press Enter, or click
+  its save icon; Escape puts the saved one back. A value you haven't saved stays in its box (the
+  icon lit) until you save it, and nothing is recalculated until you do. Saving a balance that
+  didn't change still marks it checked today. Each card's **Totals** row has its own save icon
+  that saves every changed balance in that card at once.
+- **Sections come and go with their promotions:** each card has its own *Add promotion* button
+  (the card filled in); a card appears with its first promotion and disappears with its last. No
+  separate Add account or Delete section any more.
+- **A zero balance removes the promotion,** after you confirm (nothing is "paid off" any more).
+- Each card ends with a **Totals** row (its promo balances and monthly payments, in bold), the
+  statement figures below it when the card has a statement entered; promotions are listed by end
+  date, soonest first, with alternate rows shaded like the register.
 
 ## 1.0.22 (2026-12-08)
 

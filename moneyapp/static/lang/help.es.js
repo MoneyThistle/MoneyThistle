@@ -298,8 +298,8 @@ I18N.helpText({
           11. El pago se vuelve a calcular con el saldo actual cada vez que se muestra, así que atrasarse lo sube: el mismo
           saldo un mes después se divide entre menos meses.</li>
         <li><b>Menos de un mes</b> (o la fecha de fin ya pasada): el pago es todo el saldo restante, y la promoción lo dice
-          claramente: págalo ya, antes de que empiecen los intereses. Un saldo en cero aparece como saldado y no cuenta; bórralo
-          cuando quieras.</li>
+          claramente: págalo ya, antes de que empiecen los intereses. Una promoción nunca queda en cero: guardar un saldo
+          de cero la quita, después de que lo confirmes.</li>
         <li><b>Los totales:</b> el total promo de cada cuenta (lo que sus promociones necesitan cada mes) y, arriba, el total
           de todas: todo el pago promocional del mes en una cifra. Las cuentas en otras monedas cuentan a su tipo aproximado
           (marcado ≈), como en todo lo demás.</li>
@@ -318,7 +318,7 @@ I18N.helpText({
       del mes es el total calculado de las promociones más el monto completo de las compras pequeñas de ese mes.</p>
       <p>El control solo guarda sus propias notas. No busca nada, no modela ningún interés (las condiciones de interés te toca
       revisarlas) y nunca cambia una cuenta, un movimiento ni un elemento programado, ni siquiera al leer el estado de una
-      tarjeta o borrar una sección. Sus notas se guardan con el entorno y sus copias de seguridad.</p>` },
+      tarjeta o quitar una promoción. Sus notas se guardan con el entorno y sus copias de seguridad.</p>` },
     import: { title: "Importar desde tu banco", body: `
       <p>En el registro de una cuenta, elige <b>Importar archivo</b> y un archivo descargado del sitio de tu banco:
       <b>OFX, QFX o QBO</b> (lo mejor: traen los identificadores del propio banco), <b>CSV</b> (una hoja de cálculo con columnas

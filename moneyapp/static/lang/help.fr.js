@@ -303,8 +303,8 @@ I18N.helpText({
           paiement est recalculé à partir du solde actuel à chaque affichage, donc prendre du retard l'augmente : le même
           solde un mois plus tard est divisé par moins de mois.</li>
         <li><b>Moins d'un mois restant</b> (ou la date de fin déjà passée) : le paiement est tout le solde restant, et la
-          promotion le dit clairement : payez-le maintenant, avant que les intérêts ne s'appliquent. Un solde à zéro s'affiche
-          comme soldé et ne compte plus ; supprimez-le quand vous voulez.</li>
+          promotion le dit clairement : payez-le maintenant, avant que les intérêts ne s'appliquent. Une promotion n'est jamais à
+          zéro : enregistrer un solde de zéro la retire, une fois que vous confirmez.</li>
         <li><b>Les totaux :</b> le total promo de chaque compte (ce que ses promotions demandent chaque mois) et, en haut, le
           total de tous les comptes : tout le paiement promotionnel du mois en un chiffre. Les comptes dans d'autres devises
           comptent à leur taux approximatif (marqué ≈), comme partout ailleurs.</li>
@@ -323,7 +323,7 @@ I18N.helpText({
       paiement du mois est donc le total calculé des promotions plus le montant entier des petits achats de ce mois.</p>
       <p>Le suivi ne garde que ses propres notes. Il ne cherche rien, ne modélise aucun intérêt (les conditions d'intérêt sont à
       vérifier par vous) et ne change jamais un compte, une écriture ou un élément prévu, même quand le relevé d'une carte est
-      lu ou qu'une section est supprimée. Ses notes sont gardées avec l'environnement et ses sauvegardes.</p>` },
+      lu ou qu'une promotion est retirée. Ses notes sont gardées avec l'environnement et ses sauvegardes.</p>` },
     import: { title: "Importer de votre banque", body: `
       <p>Dans le registre d'un compte, choisissez <b>Importer un fichier</b> et un fichier téléchargé du site de votre banque :
       <b>OFX, QFX ou QBO</b> (le mieux : ils portent les identifiants de la banque), <b>CSV</b> (un tableur avec des colonnes Date

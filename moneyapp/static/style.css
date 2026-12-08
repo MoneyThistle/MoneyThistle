@@ -370,10 +370,21 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px
 .promo-sechead h3 { margin: 0 auto 0 0; }
 .promo-table { margin-top: 6px; }
 .promo-urgent { color: var(--red, #b42318); }
-.promo-urgent-row td { background: color-mix(in srgb, var(--red, #b42318) 7%, transparent); }
-.promo-done td { opacity: .65; }
-.promo-foot { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 8px; }
-.promo-foot > div { max-width: 360px; }
+/* Promotion rows: nothing bold; banded like the register (its own --band, every theme), restarting in
+   each section's table. The Totals row is the section's only bold text, one step up the type scale
+   (14px base -> 15px, the h2 size), and never banded. */
+.promo-table tr.promo-row td { font-weight: 400; }
+.promo-table tr.band > td { background-color: var(--band); }
+.promo-table tr.promo-totals > td { font-weight: 700; font-size: 15px; background: none; border-top: 2px solid var(--line); }
+.promo-inline { display: inline-flex; gap: 4px; align-items: center; justify-content: flex-end; }
+.promo-bal { width: 9em; }
+.iconbtn { background: none; border: 1px solid transparent; border-radius: 6px; padding: 3px 4px; line-height: 0; color: var(--muted); cursor: pointer; }
+.iconbtn:hover, .iconbtn:focus-visible { border-color: var(--line); color: var(--text); }
+/* unsaved: the icon lit (a filled, outlined button, not only a colour) */
+.iconbtn.promo-save.dirty { background: var(--accent, #1c4b8a); border-color: var(--accent, #1c4b8a); color: #fff; box-shadow: 0 0 0 2px var(--sel, rgba(28,75,138,.2)); }
+/* The statement block, below the Totals row (only with an entered statement): as Part 1 drew it. */
+.promo-stmt { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 8px; }
+.promo-stmt > div { max-width: 360px; }
 .promo-suggest b { font-size: 17px; }
 /* Reports, Looking ahead: the list of what's coming takes its card's full height, with no
    scroll window of its own (Package I, finding 48). */
