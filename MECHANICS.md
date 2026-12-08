@@ -160,6 +160,34 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   actions, the date boxes' "today") stays on the install's clock, the same for everyone whatever zone
   they view in. Machine-readable records keep their form: backup manifests, *_utc fields, backup ids
   and file names (their stamp is the install's clock) are never converted or relabelled.
+- The Tools tab (NEW RULE, Package F part 1): standalone tools live under Tools, one home for
+  instruments picked up now and then, separate from the daily Accounts, Bills & Deposits, Budget and
+  Reports. Each tool answers one question with math or data already in the app (Tools is not a junk
+  drawer; no placeholder or "coming soon" entries). The Promotional Balances Tracker is the first.
+- Promotional balance payoff rule (BUILT, Package F part 1; was a decided, not yet built row): months
+  remaining = floor(days remaining / 30), days remaining = the promotion's end date minus today, based
+  solely on the end date (promo length, start date and when it was typed don't matter); monthly payment
+  = current balance / months remaining (rounded up to the cent, so it's never below the share). The
+  floor pays the balance off about a month early (350 days: 11 months, a 12-month promotion over 11);
+  there's no other buffer. Months remaining of 0 (under 30 days, or the end date past): the payment is
+  the whole remaining balance, shown as urgent in words (pay it now, before interest charges kick in).
+  A zero balance is paid off and drops out of every total. Settled by the built design: the payment
+  recalculates from the current typed balance whenever shown (never stored, never fixed from a first
+  calculation), so a missed month raises it.
+- The tracker's character (NEW RULES, Mike's rulings 2026-12-07/08): its values are typed (a promotion's
+  name, current balance, end date, and the section it's under) and it links to nothing inside or outside
+  the app, with one exception: a section pointing at a card in the same environment reads that card's
+  most recently entered statement balance, read only, nothing written back; the statement balance less
+  the card's typed promo balances is shown as the LIKELY non-promo amount, and the card's suggested
+  payment is the promo total plus it (no statement: neither shows). The balance is a value (never
+  signed); changing it moves its "updated" date to today, changing anything else doesn't. It models no
+  interest of any kind (no APR, no deferred-interest flag) and writes nothing to any account, register
+  or schedule; its own data is kept with the environment and backed up with it. Layout: one instance
+  grouped by account (sections: a typed name or a card), each section's promo total, the suggested
+  per-card payment where the statement figure exists, and the grand total of promo payments at the
+  top (other currencies at their rough rates, marked approximate). Deleting a section deletes its
+  promotions (the confirmation says how many); a card that's deleted or moved away leaves its section
+  under the card's last name, pointing at nothing.
 - An import "correct" (an automatic entry recorded at an estimate taking the bank's amount) changes only
   the entry the bank file describes; the other leg of a transfer keeps its own amount in its own
   currency, never overwritten by a correction (Package I, finding 42; the cross-currency rule).

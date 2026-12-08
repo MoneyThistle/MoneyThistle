@@ -276,6 +276,43 @@ const HELP = {
           lists withdrawals. Your own contributions made January 1 – April 15 can count for the year before.</li>
       </ul>
       <p>It's a summary to check against your tax forms, not tax advice.</p>` },
+    { id: "promos", title: "Tools: the Promotional Balances Tracker", tab: "tools", body: `
+      <p><b>Tools</b> holds standalone tools you pick up now and then, apart from the daily Accounts, Bills &amp; Deposits,
+      Budget and Reports. Each answers one question with figures already in MoneyThistle. The first is the
+      <b>Promotional Balances Tracker</b>: what to pay each month so every promotional balance on your cards (a purchase at
+      0% until a date, say) is cleared before its promotion ends.</p>
+      <ul>
+        <li><b>What you type:</b> each promotion's name, its current balance and its end date, under the account it's on: a
+          card in MoneyThistle, or just a name you type. Keep each balance current by hand, like an asset's value; the date
+          beside it says when you last updated it, so an old figure shows as old. Changing the balance moves that date to
+          today; changing anything else doesn't. Balances are values, without a sign.</li>
+        <li><b>How the payment is worked out:</b> the months left are the days left until the end date divided by 30, rounded
+          down; the monthly payment is the current balance divided by those months (rounded up to the cent). Rounding down
+          means the balance is paid off about a month early: a 12-month promotion is paid over 11 months. The payment is
+          worked out again from the current balance every time it's shown, so falling behind raises it: the same balance a
+          month later is divided by fewer months.</li>
+        <li><b>Under a month left</b> (or the end date already past): the payment is the whole remaining balance, and the
+          promotion says so plainly: pay it now, before interest charges kick in. A balance of zero shows as paid off and
+          counts for nothing; delete it when you like.</li>
+        <li><b>The totals:</b> each account's promo total (what its promotions need each month), and at the top the total of
+          every account's: the month's whole promotional payment in one figure. Accounts in other currencies count at their
+          rough rate (marked ≈), as everywhere else.</li>
+        <li><b>The likely non-promo amount:</b> for a card in MoneyThistle with a statement entered, the tracker reads that
+          card's last statement balance and takes away the card's promo balances. What's left is likely the part that will
+          start charging interest right away unless it's paid in full: likely, because it's worked out from figures you
+          typed. The card's <b>suggested payment</b> is the promo total plus that likely non-promo amount. With no statement
+          entered, neither shows.</li>
+      </ul>
+      <p><b>The payment is a minimum.</b> Each promotion's payment is the least to consider paying toward it. What you pay the
+      card is the promo total plus any non-promo balance due this month. Paying only the non-promo part in a month avoids
+      interest on it, but skips a month of progress on the promotions, and their payments then grow in later months to still
+      make the deadline.</p>
+      <p><b>An example.</b> Some card providers give larger purchases a fixed payoff window automatically, while smaller
+      purchases on the same card must be paid off in the same month to avoid interest. So the month's real payment is the
+      promotions' calculated total plus the full amount of that month's smaller purchases.</p>
+      <p>The tracker keeps its own notes only. It doesn't look anything up, models no interest (interest terms are yours to
+      check), and never changes an account, an entry or a scheduled item, even when a card's statement is read or a section
+      is deleted. Its notes are kept with the environment and its backups.</p>` },
     { id: "import", title: "Importing from your bank", tab: "accounts", body: `
       <p>In an account's register, choose <b>Import file</b> and pick a file downloaded from your bank's website:
       <b>OFX, QFX or QBO</b> (best: they carry the bank's own ids), <b>CSV</b> (a spreadsheet with Date and Amount

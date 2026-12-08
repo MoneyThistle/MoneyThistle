@@ -4316,6 +4316,132 @@ async function attachDialog(target, done) {
 
 // ---------- Files: every receipt and paper, searchable ----------
 const filesState = { q: "", account: "", from: "", to: "", sort: "date", dir: -1, envs: null };
+// ---------- Tools (Package F part 1) ----------
+// A home for standalone tools, picked up now and then, apart from the daily Accounts, Bills &
+// Deposits, Budget and Reports. Each answers one question with math or data already here. The
+// first (and so far only) one is the Promotional Balances Tracker; later tools go beside it.
+async function renderTools() {
+  view().innerHTML = `<div class="pagehead"><h1>Tools</h1></div><div class="tools-grid"><div class="card" id="promoTool"></div></div>`;
+  await renderPromoTool();
+}
+// The Promotional Balances Tracker (Mike's design): promotional balances on cards, typed and kept
+// current by hand, each counted down to its end date with the monthly payment that clears it in
+// time, grouped by account. It links to nothing but one read: a card section shows the likely
+// non-promo amount from the card's last entered statement. It writes nothing anywhere else.
+const PROMO_MIN = "Each payment is the minimum to consider for that promotion. What you pay the card is the promo total plus any non-promo balance due this month.";
+function promoLeft(p) {
+  if (p.paid_off) return `<span class="pill green">${esc(tr("Paid off"))}</span>`;
+  if (p.urgent) return `<b class="promo-urgent">${esc(tr(p.days < 0 ? "Promotion ended: pay the remaining balance now" : "Under a month left: pay the remaining balance now"))}</b>
+    <div class="small">${esc(tr("before interest charges kick in"))}</div>`;
+  return `${p.months} ${esc(tr(p.months === 1 ? "month" : "months"))}`;
+}
+async function renderPromoTool() {
+  const box = q("#promoTool");
+  if (!box) return;
+  const d = await GET("/api/promos");
+  const edit = canEdit();
+  const sec = s => {
+    const cur = s.currency;
+    return `<div class="promo-sec" data-psec="${s.id}"><div class="promo-sechead"><h3>${s.account_id ? `<span translate="no">${esc(s.name)}</span> <span class="pill plain">${esc(tr("card"))}</span>`
+        : `<span translate="no">${esc(s.name)}</span>`}</h3>
+      ${edit ? `${s.account_id ? "" : `<button class="small" data-prename="${s.id}">Rename</button>`}<button class="small danger" data-pdelsec="${s.id}" data-n="${s.promos.length}">Delete section</button>` : ""}</div>
+      ${s.promos.length ? `<table class="promo-table"><tr><th>Promotion</th><th class="num">Balance</th><th>Ends</th><th>Time left</th><th class="num">Monthly payment</th>${edit ? "<th></th>" : ""}</tr>
+      ${s.promos.map(p => `<tr class="${p.urgent ? "promo-urgent-row" : ""}${p.paid_off ? " promo-done" : ""}" data-promo="${p.id}"><td translate="no">${esc(p.name)}</td>
+        <td class="num">${fmt(p.balance, true, cur)}<div class="small muted">${esc(tr("updated"))} ${niceDate(p.balance_date)}</div></td>
+        <td>${niceDate(p.end_date)}</td><td>${promoLeft(p)}</td><td class="num"><b>${fmt(p.payment, true, cur)}</b></td>
+        ${edit ? `<td class="num"><button class="small" data-pedit="${p.id}">Edit</button><button class="small danger trash" data-pdel="${p.id}" title="Delete this promotion" aria-label="Delete this promotion">${TRASH_ICON}</button></td>` : ""}</tr>`).join("")}</table>`
+        : `<p class="small muted">No promotions in this section.</p>`}
+      <div class="promo-foot"><div><span>${esc(tr("Promo total each month"))}</span> <b>${fmt(s.promo_total, true, cur)}</b></div>
+      ${s.likely_non_promo != null ? `<div><span>${esc(tr("Likely non-promo amount"))}</span> <b>${fmt(s.likely_non_promo, true, cur)}</b>
+          <div class="small muted">${esc(tr("the statement of"))} ${niceDate(s.statement_date)} (${fmt(s.statement_balance, true, cur)}) ${esc(tr("less these promo balances"))}: ${esc(tr("likely to need paying in full this month to avoid interest"))}</div></div>
+        <div class="promo-suggest"><span>${esc(tr("Suggested payment for this card"))}</span> <b>${fmt(s.suggested_payment, true, cur)}</b>
+          <div class="small muted">${esc(tr("the promo total plus the likely non-promo amount"))}</div></div>` : ""}</div></div>`;
+  };
+  box.innerHTML = `<div class="head"><h2>Promotional Balances Tracker</h2>${edit ? `<span style="display:flex;gap:6px"><button class="small primary" id="promoAdd">Add promotion</button><button class="small" id="promoAddSec">Add account</button></span>` : ""}</div>
+    <p class="small muted" style="margin-top:0">Promotional balances on your cards, each counted down to the day its promotion ends. Type each balance and keep it current, like an asset's value: the monthly payment is worked out from it and the end date, and grows if a month is missed.</p>
+    <div class="promo-grand"><span>${esc(tr("Promo payments this month"))}</span> <b>${d.approximate ? "≈ " : ""}${fmt(d.grand_total, true, d.home)}</b>
+      ${d.left_out.length ? `<div class="small muted">${esc(tr("Left out (no rough rate)"))}: ${d.left_out.join(", ")}</div>` : ""}</div>
+    <p class="small">${esc(tr(PROMO_MIN))}</p>
+    ${d.sections.length ? d.sections.map(sec).join("") : `<div class="empty">No promotions yet. Add one to see what to pay each month to clear it before its promotion ends.</div>`}`;
+  const again = () => renderPromoTool();
+  if (q("#promoAdd")) q("#promoAdd").onclick = () => promoDialog(d, null, again);
+  if (q("#promoAddSec")) q("#promoAddSec").onclick = () => promoSectionDialog(d, again);
+  qa("[data-pedit]", box).forEach(b => b.onclick = () => {
+    const p = d.sections.flatMap(s => s.promos).find(x => x.id == b.dataset.pedit);
+    promoDialog(d, p, again);
+  });
+  qa("[data-pdel]", box).forEach(b => b.onclick = async () => {
+    if (!(await confirmBox(tr("Delete this promotion? Only the tracker changes: no account, entry or schedule is touched.")))) return;
+    try { await api("DELETE", "/api/promos/" + b.dataset.pdel); toast(tr("Promotion deleted")); again(); } catch (e) { toast(e.message, true); }
+  });
+  qa("[data-pdelsec]", box).forEach(b => b.onclick = async () => {
+    const n = +b.dataset.n;
+    const msg = n ? tr(`Delete this section and the ${n} promotion${n === 1 ? "" : "s"} in it? Only the tracker changes: no account, entry or schedule is touched.`)
+      : tr("Delete this section? It has no promotions.");
+    if (!(await confirmBox(msg))) return;
+    try { await api("DELETE", "/api/promo-sections/" + b.dataset.pdelsec); toast(tr("Section deleted")); again(); } catch (e) { toast(e.message, true); }
+  });
+  qa("[data-prename]", box).forEach(b => b.onclick = () => {
+    const s = d.sections.find(x => x.id == b.dataset.prename);
+    dialog(tr("Rename section"), `<div class="form"><div class="wide"><label class="req">Name</label><input name="name" value="${esc(s.name)}" translate="no"></div></div>`,
+      [{ label: "Cancel" }, { label: "Save", cls: "primary", action: async root => {
+        await api("PUT", "/api/promo-sections/" + s.id, { name: formData(root).name }); toast(tr("Saved")); again();
+      } }]);
+  });
+}
+// Where a promotion goes: a section already here, a card here (its section), or a new typed name.
+function promoWhereOptions(d, cur) {
+  const pointed = new Set(d.sections.filter(s => s.account_id).map(s => s.account_id));
+  const secs = d.sections.map(s => `<option value="s:${s.id}" ${cur === "s:" + s.id ? "selected" : ""} translate="no">${esc(s.name)}</option>`).join("");
+  const cards = d.cards.filter(c => !pointed.has(c.id)).map(c => `<option value="c:${c.id}" translate="no">${esc(c.name)}</option>`).join("");
+  return `${secs ? `<optgroup label="${esc(tr("Sections"))}">${secs}</optgroup>` : ""}${cards ? `<optgroup label="${esc(tr("A card here"))}">${cards}</optgroup>` : ""}
+    <option value="new" ${cur === "new" ? "selected" : ""}>${esc(tr("A new account name…"))}</option>`;
+}
+function promoWhereBody(where) {
+  const v = String(where || "");
+  if (v === "new") return null;
+  if (v.startsWith("c:")) return { account_id: +v.slice(2) };
+  if (v.startsWith("s:")) return { section_id: +v.slice(2) };
+  return {};
+}
+function promoDialog(d, p, done) {
+  const cur = p ? "s:" + p.section_id : (d.sections.length ? "s:" + d.sections[0].id : (d.cards.length ? "c:" + d.cards[0].id : "new"));
+  return dialog(p ? tr("Edit promotion") : tr("Add promotion"), `<div class="form">
+      <div class="wide"><label class="req">Promotion</label><input name="name" value="${esc(p ? p.name : "")}" placeholder="${esc(tr("the purchase, or the promotion"))}" translate="no"></div>
+      <div><label class="req">Current balance</label><input name="balance" class="num" inputmode="decimal" placeholder="0.00" value="${p ? dollars(p.balance) : ""}"></div>
+      <div><label class="req">Promotion ends</label><input type="date" name="end_date" value="${p ? p.end_date : ""}"></div>
+      <div class="wide"><label class="req">Account</label><select name="where">${promoWhereOptions(d, cur)}</select></div>
+      <div class="wide" id="promoNewSec" ${cur === "new" ? "" : "hidden"}><label class="req">Account name</label><input name="section_name" translate="no" placeholder="${esc(tr("the card, as you call it"))}"></div></div>
+    <p class="small muted">${esc(tr("Typed by you and kept current by hand: changing the balance marks it updated today. Nothing here touches your accounts or registers."))}</p>`,
+    [{ label: "Cancel" }, { label: p ? "Save" : "Add promotion", cls: "primary", action: async root => {
+      const f = formData(root);
+      const body = { name: f.name, balance: f.balance, end_date: f.end_date };
+      const w = promoWhereBody(f.where);
+      if (w === null) body.section_name = f.section_name;
+      else if (!p || f.where !== cur) Object.assign(body, w);
+      if (!body.section_name && w === null) { const e = new Error(tr("Enter the account's name")); e.field = "section_name"; throw e; }
+      if (p && p.balance === Math.round((parseAmount(f.balance) || 0) * 100)) delete body.balance;   // (unchanged: its date stays)
+      await api(p ? "PUT" : "POST", "/api/promos" + (p ? "/" + p.id : ""), body);
+      toast(tr(p ? "Saved" : "Promotion added")); done();
+    } }]);
+}
+function promoSectionDialog(d, done) {
+  const p = dialog(tr("Add account"), `<div class="form"><div class="wide"><label class="req">Account</label><select name="where">${promoWhereOptions({ sections: [], cards: d.cards.filter(c => !d.sections.some(s => s.account_id === c.id)) }, "new")}</select></div>
+      <div class="wide" id="promoNewSec"><label class="req">Account name</label><input name="section_name" translate="no" placeholder="${esc(tr("the card, as you call it"))}"></div></div>
+    <p class="small muted">${esc(tr("A card here lets the tracker read its last entered statement, to show the likely non-promo amount. A typed name works on its own."))}</p>`,
+    [{ label: "Cancel" }, { label: "Add account", cls: "primary", action: async root => {
+      const f = formData(root), w = promoWhereBody(f.where);
+      await api("POST", "/api/promo-sections", w === null ? { name: f.section_name } : w);
+      toast(tr("Account added")); done();
+    } }]);
+  return p;
+}
+// (the dialogs' "a new account name" box shows only when that's chosen)
+document.addEventListener("change", e => {
+  if (e.target && e.target.name === "where" && q("#promoNewSec")) q("#promoNewSec").hidden = e.target.value !== "new";
+});
+// ---------- end of Tools
+
 async function renderFiles() {
   const st = filesState;
   const qs = new URLSearchParams();
@@ -7350,6 +7476,7 @@ async function render() {
     else if (tab === "budget") await renderBudget();
     else if (tab === "reports") { if (parts[1]) reportState.kind = parts[1]; await renderReports(); }
     else if (tab === "files") await renderFiles();
+    else if (tab === "tools") await renderTools();
     else if (tab === "settings") await renderSettings(parts[1]);
     else if (tab === "quick") await renderQuick();
     else await renderHome();
@@ -7672,6 +7799,7 @@ const TOUR = [
   { go: "#/budget", sel: '#tabs a[data-tab="budget"]', title: "Budget", text: "Plan the month by category, or simply by your scheduled items, and see how it's going." },
   { go: "#/reports", sel: '#tabs a[data-tab="reports"]', title: "Reports", text: "Where the money goes and comes from, net worth, a forecast of your balances, and the year-end tax report." },
   { go: "#/files", sel: '#tabs a[data-tab="files"]', title: "Files", text: "Receipts and papers you keep with entries and accounts, with notes and keywords: search them by account, words or time." },
+  { go: "#/tools", sel: '#tabs a[data-tab="tools"]', title: "Tools", text: "Standalone tools you pick up now and then. The Promotional Balances Tracker counts each promotional card balance down to its end date and says what to pay each month to clear it in time." },
   { sel: "#envbar", title: "Which environment", text: "Switch between the sets of accounts you're a member of here." },
   { go: "#/settings", sel: '#tabs a[data-tab="settings"]', title: "Settings", text: "The look, notifications, people and sharing, categories, backups to Nextcloud, moving in from another program, and (for administrators) how MoneyThistle starts on this computer. Each has its own tab inside Settings." },
   { sel: "#quickFab", title: "Quick add", text: "On a phone, this + button enters a transaction in a few taps." },

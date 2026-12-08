@@ -280,6 +280,43 @@ I18N.helpText({
           com as cotações oficiais.</li>
       </ul>
       <p>É um resumo para conferir com seus formulários fiscais, não orientação fiscal.</p>` },
+    promos: { title: "Ferramentas: o controle de saldos promocionais", body: `
+      <p><b>Ferramentas</b> reúne ferramentas avulsas que você usa de vez em quando, fora do dia a dia (Contas, Contas e
+      depósitos, Orçamento, Relatórios). Cada uma responde uma pergunta com números que já estão no MoneyThistle. A primeira é
+      o <b>controle de saldos promocionais</b>: quanto pagar por mês para que cada saldo promocional dos seus cartões (uma
+      compra a 0% até uma data, por exemplo) seja quitado antes de a promoção acabar.</p>
+      <ul>
+        <li><b>O que você digita:</b> o nome de cada promoção, o saldo atual e a data de fim, sob a conta em que ela está: um
+          cartão no MoneyThistle, ou só um nome que você digita. Mantenha cada saldo em dia à mão, como o valor de um bem; a
+          data ao lado diz quando você atualizou, para um número antigo aparecer como antigo. Mudar o saldo põe essa data em
+          hoje; mudar o resto, não. Saldos são valores, sem sinal.</li>
+        <li><b>Como o pagamento é calculado:</b> os meses restantes são os dias até a data de fim divididos por 30, arredondados
+          para baixo; o pagamento mensal é o saldo atual dividido por esses meses (arredondado para cima no centavo).
+          Arredondar para baixo quita o saldo cerca de um mês antes: uma promoção de 12 meses é paga em 11. O pagamento é
+          recalculado a partir do saldo atual toda vez que aparece, então atrasar aumenta o valor: o mesmo saldo um mês depois
+          é dividido por menos meses.</li>
+        <li><b>Menos de um mês</b> (ou a data de fim já passada): o pagamento é todo o saldo restante, e a promoção diz isso
+          com clareza: pague agora, antes de os juros começarem. Um saldo zerado aparece como quitado e não conta mais; apague
+          quando quiser.</li>
+        <li><b>Os totais:</b> o total promocional de cada conta (o que as promoções dela pedem por mês) e, no alto, o total de
+          todas: todo o pagamento promocional do mês num número só. Contas em outras moedas entram pela taxa aproximada
+          (marcada ≈), como em todo o resto.</li>
+        <li><b>O valor provável fora da promoção:</b> para um cartão no MoneyThistle com uma fatura lançada, o controle lê o
+          último saldo de fatura desse cartão e tira os saldos promocionais do cartão. O que sobra provavelmente é a parte que
+          vai gerar juros na hora se não for paga inteira: provável, porque é calculado a partir de números que você digitou. O
+          <b>pagamento sugerido</b> do cartão é o total promocional mais esse valor provável fora da promoção. Sem fatura
+          lançada, nenhum dos dois aparece.</li>
+      </ul>
+      <p><b>O pagamento é um mínimo.</b> O pagamento de cada promoção é o mínimo a considerar para ela. O que você paga ao cartão
+      é o total promocional mais qualquer saldo fora da promoção que vença neste mês. Pagar só a parte fora da promoção num mês
+      evita juros sobre ela, mas pula um mês de avanço nas promoções, e os pagamentos delas crescem depois para ainda cumprir o
+      prazo.</p>
+      <p><b>Um exemplo.</b> Alguns emissores de cartão dão automaticamente às compras maiores um prazo fixo para quitar,
+      enquanto as compras menores no mesmo cartão precisam ser pagas no mesmo mês para evitar juros. Então o pagamento real do
+      mês é o total calculado das promoções mais o valor inteiro das compras menores daquele mês.</p>
+      <p>O controle guarda só as próprias anotações. Não consulta nada, não simula juro nenhum (as condições de juros ficam por
+      sua conta) e nunca muda uma conta, um lançamento ou um item agendado, nem ao ler a fatura de um cartão ou apagar uma
+      seção. As anotações ficam com o ambiente e os backups dele.</p>` },
     import: { title: "Importar do seu banco", body: `
       <p>No extrato de uma conta, escolha <b>Importar arquivo</b> e um arquivo baixado do site do seu banco:
       <b>OFX, QFX ou QBO</b> (o melhor: trazem os identificadores do próprio banco), <b>CSV</b> (uma planilha com colunas Data e

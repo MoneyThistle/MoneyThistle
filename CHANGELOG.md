@@ -3,6 +3,22 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## Next release (not released yet; its number comes with the release)
+
+The Tools tab and the Promotional Balances Tracker (Mike's design, Package F part 1):
+
+- **A new Tools tab** for standalone tools you pick up now and then, apart from the daily pages.
+- **The Promotional Balances Tracker**, its first tool: type each promotional balance on your cards
+  (a purchase at 0% until a date), its end date and the card it's on, and it shows what to pay
+  each month to clear it in time: the balance divided by the whole 30-day months left, so it's paid
+  off about a month early, worked out again every time from the balance you typed (falling behind
+  raises it). Under a month left, it says plainly to pay the rest now. Each card's promo total,
+  and at the top the month's whole promotional payment in one figure.
+- For a card in MoneyThistle with a statement entered, the tracker reads that statement (and only
+  that) to show the **likely non-promo amount** and a **suggested payment** for the card: the promo
+  total plus that likely amount. It never changes an account, an entry or a schedule.
+- Help has a new guide for it (Tools: the Promotional Balances Tracker), in all four languages.
+
 ## 1.0.22 (2026-12-08)
 
 Fixes from Nova's audit of 1.0.21 (Package I):

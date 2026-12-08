@@ -324,6 +324,7 @@ def move(system, uid, src, dst, account_ids):
         s.db.execute(f"DELETE FROM paystubs WHERE account_id IN ({marks})", list(ids))
         s.db.execute(f"DELETE FROM loans WHERE account_id IN ({marks})", list(ids))
         s.db.execute(f"DELETE FROM transactions WHERE account_id IN ({marks})", list(ids))
+        s._drop_promo_pointers(list(ids))   # (the tracker keeps its promotions here, under the card's name)
         s.db.execute(f"DELETE FROM accounts WHERE id IN ({marks})", list(ids))
         s._drop_asset_links(list(ids))   # (loans staying behind lose the link to an asset that moved)
         s.db.commit()

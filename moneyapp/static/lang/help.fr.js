@@ -287,6 +287,43 @@ I18N.helpText({
           que vous ajoutiez ces montants aux taux de change officiels.</li>
       </ul>
       <p>C'est un sommaire à comparer à vos formulaires fiscaux, pas un conseil fiscal.</p>` },
+    promos: { title: "Outils : le suivi des soldes promotionnels", body: `
+      <p><b>Outils</b> regroupe des outils autonomes qu'on prend de temps en temps, à part du quotidien (Comptes, Factures et
+      dépôts, Budget, Rapports). Chacun répond à une question avec des chiffres déjà dans MoneyThistle. Le premier est le
+      <b>suivi des soldes promotionnels</b> : combien payer chaque mois pour que chaque solde promotionnel sur vos cartes (un
+      achat à 0 % jusqu'à une date, par exemple) soit soldé avant la fin de sa promotion.</p>
+      <ul>
+        <li><b>Ce que vous tapez :</b> le nom de chaque promotion, son solde actuel et sa date de fin, sous le compte où elle
+          se trouve : une carte dans MoneyThistle, ou simplement un nom que vous tapez. Gardez chaque solde à jour à la main,
+          comme la valeur d'un bien ; la date à côté indique sa dernière mise à jour, pour qu'un vieux chiffre se voie. Changer
+          le solde met cette date à aujourd'hui ; changer le reste, non. Les soldes sont des valeurs, sans signe.</li>
+        <li><b>Le calcul du paiement :</b> les mois restants sont les jours restants jusqu'à la date de fin divisés par 30,
+          arrondis vers le bas ; le paiement mensuel est le solde actuel divisé par ces mois (arrondi au cent supérieur).
+          Arrondir vers le bas solde le montant environ un mois plus tôt : une promotion de 12 mois se paie en 11 mois. Le
+          paiement est recalculé à partir du solde actuel à chaque affichage, donc prendre du retard l'augmente : le même
+          solde un mois plus tard est divisé par moins de mois.</li>
+        <li><b>Moins d'un mois restant</b> (ou la date de fin déjà passée) : le paiement est tout le solde restant, et la
+          promotion le dit clairement : payez-le maintenant, avant que les intérêts ne s'appliquent. Un solde à zéro s'affiche
+          comme soldé et ne compte plus ; supprimez-le quand vous voulez.</li>
+        <li><b>Les totaux :</b> le total promo de chaque compte (ce que ses promotions demandent chaque mois) et, en haut, le
+          total de tous les comptes : tout le paiement promotionnel du mois en un chiffre. Les comptes dans d'autres devises
+          comptent à leur taux approximatif (marqué ≈), comme partout ailleurs.</li>
+        <li><b>Le montant hors promo probable :</b> pour une carte dans MoneyThistle avec un relevé inscrit, le suivi lit le
+          dernier solde de relevé de cette carte et en retire les soldes promo de la carte. Le reste est probablement la part
+          qui portera des intérêts tout de suite si elle n'est pas payée en entier : probable, car calculé à partir de chiffres
+          que vous avez tapés. Le <b>paiement suggéré</b> pour la carte est le total promo plus ce montant hors promo probable.
+          Sans relevé inscrit, ni l'un ni l'autre ne s'affiche.</li>
+      </ul>
+      <p><b>Le paiement est un minimum.</b> Le paiement de chaque promotion est le moins à envisager pour elle. Ce que vous payez
+      à la carte est le total promo plus tout solde hors promo dû ce mois-ci. Ne payer que la partie hors promo un mois évite
+      les intérêts sur celle-ci, mais saute un mois de progrès sur les promotions, dont les paiements grossissent ensuite pour
+      respecter quand même l'échéance.</p>
+      <p><b>Un exemple.</b> Certains émetteurs de cartes donnent automatiquement aux gros achats une période de remboursement
+      fixe, alors que les petits achats sur la même carte doivent être payés le mois même pour éviter les intérêts. Le vrai
+      paiement du mois est donc le total calculé des promotions plus le montant entier des petits achats de ce mois.</p>
+      <p>Le suivi ne garde que ses propres notes. Il ne cherche rien, ne modélise aucun intérêt (les conditions d'intérêt sont à
+      vérifier par vous) et ne change jamais un compte, une écriture ou un élément prévu, même quand le relevé d'une carte est
+      lu ou qu'une section est supprimée. Ses notes sont gardées avec l'environnement et ses sauvegardes.</p>` },
     import: { title: "Importer de votre banque", body: `
       <p>Dans le registre d'un compte, choisissez <b>Importer un fichier</b> et un fichier téléchargé du site de votre banque :
       <b>OFX, QFX ou QBO</b> (le mieux : ils portent les identifiants de la banque), <b>CSV</b> (un tableur avec des colonnes Date

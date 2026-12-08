@@ -206,6 +206,14 @@ class App:
         # Each tab's Undo (the screen keeps its last actions): can each still be undone, and why not.
         r("POST", r"/api/history/undo/check", lambda q, b: {str(o): history.state(self.system, self.uid, str(o))
                                                             for o in (b.get("ops") or [])[:50]}, "user")
+        # Tools: the Promotional Balances Tracker (its own typed data in this environment).
+        r("GET", r"/api/promos", lambda q, b: self.store.promotions())
+        r("POST", r"/api/promos", lambda q, b: {"id": self.store.save_promo(b)})
+        r("PUT", r"/api/promos/(\d+)", lambda q, b, i: {"id": self.store.save_promo(b, int(i))})
+        r("DELETE", r"/api/promos/(\d+)", lambda q, b, i: self.store.delete_promo(int(i)))
+        r("POST", r"/api/promo-sections", lambda q, b: {"id": self.store.save_promo_section(b)})
+        r("PUT", r"/api/promo-sections/(\d+)", lambda q, b, i: {"id": self.store.save_promo_section(b, int(i))})
+        r("DELETE", r"/api/promo-sections/(\d+)", lambda q, b, i: self.store.delete_promo_section(int(i)))
         # Moving accounts to another environment (owner of both).
         r("POST", r"/api/accounts/move/plan", lambda q, b: moveacct.plan(self.system, self.uid, self.env_id, b.get("to"),
                                                                         b.get("accounts")))

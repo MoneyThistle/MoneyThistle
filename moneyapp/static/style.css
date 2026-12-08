@@ -361,6 +361,20 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px
    sits at the boxes' level. */
 .form { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); align-items: start; }
 .form .wide { grid-column: span 2; }
+/* Tools (Package F part 1): standalone tools side by side; the tracker first. */
+.tools-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.promo-grand { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 18px; margin: 6px 0 4px; }
+.promo-grand b { font-size: 22px; }
+.promo-sec { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 14px; }
+.promo-sechead { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.promo-sechead h3 { margin: 0 auto 0 0; }
+.promo-table { margin-top: 6px; }
+.promo-urgent { color: var(--red, #b42318); }
+.promo-urgent-row td { background: color-mix(in srgb, var(--red, #b42318) 7%, transparent); }
+.promo-done td { opacity: .65; }
+.promo-foot { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 8px; }
+.promo-foot > div { max-width: 360px; }
+.promo-suggest b { font-size: 17px; }
 /* Reports, Looking ahead: the list of what's coming takes its card's full height, with no
    scroll window of its own (Package I, finding 48). */
 .fc-events { max-height: none; overflow: visible; }

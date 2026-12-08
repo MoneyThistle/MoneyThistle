@@ -6019,5 +6019,156 @@ class PackageITests(unittest.TestCase):
         self.assertNotIn('<div style="max-height:420px;overflow:auto"><table><tr><th>Date</th><th>What</th>', js)
 
 
+class PromoTrackerTests(unittest.TestCase):
+    """Package F part 1: the Tools tab and the Promotional Balances Tracker (Mike's design)."""
+    setUp, tearDown, day, cat, acct, serve, req = (
+        OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day, OvernightFixTests.cat,
+        OvernightFixTests.acct, RegisterActionTests.serve, RegisterActionTests.req)
+
+    def card(self, name="Visa"):
+        return self.st.save_account({"name": name, "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-90)})
+
+    def page(self, on=None):
+        return self.st.promotions(on)
+
+    def sec(self, name, on=None):
+        return next(s for s in self.page(on)["sections"] if s["name"] == name)
+
+    def test_the_settled_payoff_method(self):
+        m = self.st.promo_math
+        t = self.t
+        # 350 days: floor(350 / 30) = 11 months, so 1,100.00 is 100.00 a month (not / 11.7, not / (12 - 1)).
+        self.assertEqual(m(110000, (t + dt.timedelta(days=350)).isoformat(), t), {"days": 350, "months": 11, "payment": 10000,
+                                                                                  "urgent": False, "paid_off": False})
+        self.assertEqual(m(100000, (t + dt.timedelta(days=359)).isoformat(), t)["months"], 11)
+        self.assertEqual(m(100000, (t + dt.timedelta(days=360)).isoformat(), t)["months"], 12)
+        self.assertEqual(m(100000, (t + dt.timedelta(days=95)).isoformat(), t)["payment"], 33334)   # (up to the cent)
+        # Under 30 days, or past the end: the whole balance, urgent.
+        self.assertEqual(m(25000, (t + dt.timedelta(days=29)).isoformat(), t)[ "payment"], 25000)
+        self.assertTrue(m(25000, (t + dt.timedelta(days=29)).isoformat(), t)["urgent"])
+        late = m(25000, (t - dt.timedelta(days=3)).isoformat(), t)
+        self.assertEqual((late["months"], late["payment"], late["urgent"]), (0, 25000, True))
+        # Zero: paid off, counts for nothing.
+        done = m(0, (t + dt.timedelta(days=100)).isoformat(), t)
+        self.assertEqual((done["payment"], done["paid_off"], done["urgent"]), (0, True, False))
+
+    def test_payment_recalculates_and_the_balance_date(self):
+        st = self.st
+        pid = st.save_promo({"name": "Sofa", "balance": "1200", "end_date": self.day(365), "section_name": "Store card"})
+        now = self.sec("Store card")["promos"][0]
+        self.assertEqual((now["months"], now["payment"], now["balance_date"]), (12, 10000, self.day(0)))
+        # A month later, the same balance unpaid: fewer months, a larger payment (nothing stored).
+        later = self.sec("Store card", self.t + dt.timedelta(days=31))["promos"][0]
+        self.assertEqual((later["months"], later["payment"]), (11, 10910))
+        self.assertNotIn("payment", st.q1("SELECT * FROM promos WHERE id=?", (pid,)))
+        # The name or end date alone keep the balance's date; the balance moves it to today.
+        st.db.execute("UPDATE promos SET balance_date=? WHERE id=?", (self.day(-40), pid))
+        st.db.commit()
+        st.save_promo({"name": "Sofa and chair", "end_date": self.day(300)}, pid)
+        self.assertEqual(st.q1("SELECT balance_date FROM promos WHERE id=?", (pid,))["balance_date"], self.day(-40))
+        st.save_promo({"balance": "-900"}, pid)   # (a value: never a sign)
+        p = self.sec("Store card")["promos"][0]
+        self.assertEqual((p["name"], p["balance"], p["balance_date"], p["months"], p["payment"]),
+                         ("Sofa and chair", 90000, self.day(0), 10, 9000))
+
+    def test_totals_statement_read_and_nothing_written(self):
+        st = self.st
+        chk = self.acct("Checking")
+        visa, amex = self.card("Visa"), self.card("Amex")
+        st.save_transaction({"account_id": visa, "date": self.day(-20), "payee": "TV", "amount": "-1000"})
+        st.save_transaction({"account_id": visa, "date": self.day(-15), "payee": "Groceries", "amount": "-250"})
+        st.save_transaction({"account_id": chk, "date": self.day(-5), "payee": "Visa payment", "amount": "-100",
+                             "transfer_account_id": visa})
+        st.save_bill({"kind": "transfer", "payee": "Visa", "account_id": chk, "to_account_id": visa, "amount": "200",
+                      "frequency": "Monthly", "next_date": self.day(10)})
+        st.enter_statement(visa, self.day(-10), "1250")
+        snap = lambda: json.dumps([[(a["id"], a["balance"], a["balance_today"], a["details"]) for a in st.accounts()],
+                                   st.q("SELECT * FROM transactions ORDER BY id"), st.q("SELECT * FROM bills ORDER BY id"),
+                                   st.q("SELECT * FROM bill_history ORDER BY id")], sort_keys=True, default=str)
+        before = snap()
+        # Two promotions on the Visa (pointed), one on the Amex (pointed, no statement), two on a typed card.
+        p1 = st.save_promo({"name": "TV", "balance": "600", "end_date": self.day(185), "account_id": visa})       # 6 months: 100
+        st.save_promo({"name": "Laptop", "balance": "400", "end_date": self.day(125), "account_id": visa})       # 4 months: 100
+        st.save_promo({"name": "Phone", "balance": "300", "end_date": self.day(95), "account_id": amex})         # 3 months: 100
+        p4 = st.save_promo({"name": "Bed", "balance": "500", "end_date": self.day(155), "section_name": "Store card"})  # 5: 100
+        sec_store = st.q1("SELECT section_id FROM promos WHERE id=?", (p4,))["section_id"]
+        rug = st.save_promo({"name": "Rug", "balance": "50", "end_date": self.day(20), "section_name": "store CARD"})  # urgent: 50
+        self.assertEqual(st.q1("SELECT section_id FROM promos WHERE id=?", (rug,))["section_id"], sec_store)  # (the same section)
+        page = self.page()
+        v, a, s = (next(x for x in page["sections"] if x["name"] == n) for n in ("Visa", "Amex", "Store card"))
+        self.assertEqual((v["promo_total"], a["promo_total"], s["promo_total"]), (20000, 10000, 15000))
+        self.assertEqual(page["grand_total"], 45000)
+        self.assertFalse(page["approximate"])
+        # The one read: Visa's last statement (1,250.00) less its promo balances (600 + 400): likely 250.00.
+        self.assertEqual((v["statement_balance"], v["likely_non_promo"], v["suggested_payment"]), (125000, 25000, 45000))
+        # No statement on the Amex, and a typed section: no figure, no suggestion.
+        for x in (a, s):
+            self.assertNotIn("likely_non_promo", x)
+            self.assertNotIn("suggested_payment", x)
+        self.assertTrue(next(p for p in s["promos"] if p["name"] == "Rug")["urgent"])
+        # Moving a promotion to another section, and pointing a typed section's promotion at a card.
+        st.save_promo({"account_id": amex}, p4)
+        self.assertEqual(self.sec("Amex")["promo_total"], 20000)
+        st.save_promo({"section_name": "Old store card"}, p1)
+        self.assertEqual(self.sec("Visa")["likely_non_promo"], 125000 - 40000)
+        # A section can be renamed (a typed one) and deleted with its promotions.
+        st.save_promo_section({"name": "Store card (old)"}, sec_store)
+        self.assertEqual(self.sec("Store card (old)")["promo_total"], 5000)
+        with self.assertRaises(ApiError):   # (a card's section takes the card's name)
+            st.save_promo_section({"name": "Mine"}, self.sec("Visa")["id"])
+        vsid = self.sec("Visa")["id"]
+        self.assertEqual(st.delete_promo_section(vsid), {"deleted": vsid, "promotions": 1})   # (the Laptop with it)
+        st.delete_promo(p1)
+        self.assertEqual(sorted(x["name"] for x in self.page()["sections"]), ["Amex", "Old store card", "Store card (old)"])
+        self.assertEqual(self.sec("Old store card")["promos"], [])
+        # A promotion needs a name, a balance, an end date and an account.
+        for bad in ({"balance": "1", "end_date": self.day(30), "section_name": "X"},
+                    {"name": "x", "end_date": self.day(30), "section_name": "X"},
+                    {"name": "x", "balance": "1", "section_name": "X"},
+                    {"name": "x", "balance": "1", "end_date": self.day(30)},
+                    {"name": "x", "balance": "1", "end_date": self.day(30), "account_id": chk}):
+            with self.assertRaises(ApiError):
+                st.save_promo(bad)
+        # After all of it, statement read included: every account, entry and schedule exactly as before.
+        self.assertEqual(snap(), before)
+        # A card that's deleted: its section keeps its promotions under the card's name.
+        st.delete_account(amex)
+        left = self.sec("Amex")
+        self.assertIsNone(left["account_id"])
+        self.assertEqual(len(left["promos"]), 2)
+
+    def test_over_http_and_on_the_screen(self):
+        self.serve()
+        r = self.req("POST", "/api/promos", {"name": "TV", "balance": "1100", "end_date": self.day(350), "section_name": "Store card"})[0]
+        page = self.req("GET", "/api/promos")[0]
+        self.assertEqual(page["grand_total"], 10000)
+        sid = page["sections"][0]["id"]
+        self.req("PUT", f"/api/promos/{r['id']}", {"balance": "550"})
+        self.assertEqual(self.req("GET", "/api/promos")[0]["grand_total"], 5000)
+        self.assertEqual(self.req("DELETE", f"/api/promo-sections/{sid}")[0], {"deleted": sid, "promotions": 1})
+        js = RegisterFilterTests.app_js(self)
+        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
+        with open(os.path.join(static, "index.html"), encoding="utf-8") as f:
+            self.assertIn('<a href="#/tools" data-tab="tools"', f.read())
+        for s in ('else if (tab === "tools") await renderTools();', 'tr("Likely non-promo amount")',
+                  '"Each payment is the minimum to consider for that promotion. What you pay the card is the promo total plus any non-promo balance due this month."',
+                  'Delete this section and the ${n} promotion${n === 1 ? "" : "s"} in it?',
+                  '<input name="balance" class="num" inputmode="decimal" placeholder="0.00" value="${p ? dollars(p.balance) : ""}">',
+                  "Under a month left: pay the remaining balance now"):
+            self.assertIn(s, js)
+        self.assertNotIn("coming soon", js.lower())
+        needles = {"help.js": "likely", "lang/help.fr.js": "probable", "lang/help.es.js": "probable", "lang/help.pt.js": "provável"}
+        for f, needle in needles.items():
+            with open(os.path.join(static, f), encoding="utf-8") as fh:
+                text = fh.read()
+            key = 'id: "promos"' if f == "help.js" else "promos: { title:"
+            self.assertIn(key, text, f)
+            guide = text.split(key, 1)[1].split("` },", 1)[0].lower()
+            self.assertIn(needle, guide, f)
+            self.assertIn("30", guide, f)   # (the method, in plain words)
+            for brand in ("amex", "american express", "paypal", "synchrony", "citi", "chase", "discover", "best buy"):
+                self.assertIsNone(re.search(r"\b" + brand + r"\b", guide), f)   # (no provider named)
+
+
 if __name__ == "__main__":
     unittest.main()

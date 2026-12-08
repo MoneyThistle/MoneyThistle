@@ -814,3 +814,61 @@
 @A value belongs to its own account: record it there with Update value|Une valeur appartient à son propre compte : enregistrez-la là avec Mettre la valeur à jour|Un valor pertenece a su propia cuenta: anótalo ahí con Actualizar valor|Um valor pertence à própria conta: registre lá com Atualizar valor
 @Enter the value as a figure (no sign)|Entrez la valeur comme un chiffre (sans signe)|Escribe el valor como una cifra (sin signo)|Digite o valor como um número (sem sinal)
 @Choose a timezone from the list|Choisissez un fuseau horaire dans la liste|Elige una zona horaria de la lista|Escolha um fuso horário da lista
+@Tools|Outils|Herramientas|Ferramentas
+@Standalone tools: the Promotional Balances Tracker|Outils autonomes : le suivi des soldes promotionnels|Herramientas independientes: el control de saldos promocionales|Ferramentas avulsas: o controle de saldos promocionais
+@Promotional Balances Tracker|Suivi des soldes promotionnels|Control de saldos promocionales|Controle de saldos promocionais
+@Add promotion|Ajouter une promotion|Agregar promoción|Incluir promoção
+@Promotional balances on your cards, each counted down to the day its promotion ends. Type each balance and keep it current, like an asset's value: the monthly payment is worked out from it and the end date, and grows if a month is missed.|Les soldes promotionnels de vos cartes, chacun décompté jusqu'au jour où sa promotion finit. Tapez chaque solde et gardez-le à jour, comme la valeur d'un bien : le paiement mensuel est calculé à partir de lui et de la date de fin, et grossit si un mois est manqué.|Los saldos promocionales de tus tarjetas, cada uno con cuenta regresiva hasta el día en que termina su promoción. Escribe cada saldo y mantenlo al día, como el valor de un bien: el pago mensual se calcula con él y la fecha de fin, y crece si se salta un mes.|Os saldos promocionais dos seus cartões, cada um em contagem regressiva até o dia em que a promoção acaba. Digite cada saldo e mantenha em dia, como o valor de um bem: o pagamento mensal é calculado a partir dele e da data de fim, e cresce se um mês for pulado.
+@Promo payments this month|Paiements promo ce mois-ci|Pagos promocionales este mes|Pagamentos promocionais neste mês
+@Each payment is the minimum to consider for that promotion. What you pay the card is the promo total plus any non-promo balance due this month.|Chaque paiement est le minimum à envisager pour cette promotion. Ce que vous payez à la carte est le total promo plus tout solde hors promo dû ce mois-ci.|Cada pago es el mínimo a considerar para esa promoción. Lo que pagas a la tarjeta es el total promo más cualquier saldo fuera de promoción que venza este mes.|Cada pagamento é o mínimo a considerar para aquela promoção. O que você paga ao cartão é o total promocional mais qualquer saldo fora da promoção que vença neste mês.
+@No promotions yet. Add one to see what to pay each month to clear it before its promotion ends.|Pas encore de promotion. Ajoutez-en une pour voir combien payer chaque mois afin de la solder avant la fin de sa promotion.|Aún no hay promociones. Agrega una para ver cuánto pagar cada mes y saldarla antes de que termine su promoción.|Ainda não há promoções. Inclua uma para ver quanto pagar por mês para quitá-la antes de a promoção acabar.
+@card|carte|tarjeta|cartão
+@Delete section|Supprimer la section|Borrar sección|Apagar seção
+@No promotions in this section.|Aucune promotion dans cette section.|No hay promociones en esta sección.|Nenhuma promoção nesta seção.
+@Promotion|Promotion|Promoción|Promoção
+@Ends|Fin|Termina|Termina
+@Time left|Temps restant|Tiempo restante|Tempo restante
+@Monthly payment|Paiement mensuel|Pago mensual|Pagamento mensal
+@updated|mis à jour|actualizado|atualizado
+@Promotion ended: pay the remaining balance now|Promotion terminée : payez le solde restant maintenant|Promoción terminada: paga el saldo restante ya|Promoção encerrada: pague o saldo restante agora
+@Under a month left: pay the remaining balance now|Moins d'un mois restant : payez le solde restant maintenant|Queda menos de un mes: paga el saldo restante ya|Falta menos de um mês: pague o saldo restante agora
+@before interest charges kick in|avant que les intérêts ne s'appliquent|antes de que empiecen los intereses|antes de os juros começarem
+@month|mois|mes|mês
+@months|mois|meses|meses
+@Promo total each month|Total promo chaque mois|Total promo cada mes|Total promocional por mês
+@Likely non-promo amount|Montant hors promo probable|Monto probable fuera de promoción|Valor provável fora da promoção
+@the statement of|le relevé du|el estado de cuenta del|a fatura de
+@less these promo balances|moins ces soldes promo|menos estos saldos promocionales|menos estes saldos promocionais
+@likely to need paying in full this month to avoid interest|probablement à payer en entier ce mois-ci pour éviter les intérêts|probablemente hay que pagarlo completo este mes para evitar intereses|provavelmente precisa ser pago inteiro neste mês para evitar juros
+@Suggested payment for this card|Paiement suggéré pour cette carte|Pago sugerido para esta tarjeta|Pagamento sugerido para este cartão
+@the promo total plus the likely non-promo amount|le total promo plus le montant hors promo probable|el total promo más el monto probable fuera de promoción|o total promocional mais o valor provável fora da promoção
+@Delete this promotion? Only the tracker changes: no account, entry or schedule is touched.|Supprimer cette promotion? Seul le suivi change : aucun compte, écriture ou élément prévu n'est touché.|¿Borrar esta promoción? Solo cambia el control: no se toca ninguna cuenta, movimiento ni elemento programado.|Apagar esta promoção? Só o controle muda: nenhuma conta, lançamento ou item agendado é tocado.
+@Delete this section and the {} promotions in it? Only the tracker changes: no account, entry or schedule is touched.|Supprimer cette section et les {} promotions qu'elle contient? Seul le suivi change : aucun compte, écriture ou élément prévu n'est touché.|¿Borrar esta sección y las {} promociones que tiene? Solo cambia el control: no se toca ninguna cuenta, movimiento ni elemento programado.|Apagar esta seção e as {} promoções dela? Só o controle muda: nenhuma conta, lançamento ou item agendado é tocado.
+@Delete this section and the {} promotion in it? Only the tracker changes: no account, entry or schedule is touched.|Supprimer cette section et la {} promotion qu'elle contient? Seul le suivi change : aucun compte, écriture ou élément prévu n'est touché.|¿Borrar esta sección y la {} promoción que tiene? Solo cambia el control: no se toca ninguna cuenta, movimiento ni elemento programado.|Apagar esta seção e a {} promoção dela? Só o controle muda: nenhuma conta, lançamento ou item agendado é tocado.
+@Delete this section? It has no promotions.|Supprimer cette section? Elle n'a aucune promotion.|¿Borrar esta sección? No tiene promociones.|Apagar esta seção? Ela não tem promoções.
+@Promotion deleted|Promotion supprimée|Promoción borrada|Promoção apagada
+@Section deleted|Section supprimée|Sección borrada|Seção apagada
+@Rename section|Renommer la section|Cambiar el nombre de la sección|Renomear seção
+@Sections|Sections|Secciones|Seções
+@A card here|Une carte ici|Una tarjeta aquí|Um cartão aqui
+@A new account name…|Un nouveau nom de compte…|Un nombre de cuenta nuevo…|Um novo nome de conta…
+@Edit promotion|Modifier la promotion|Editar promoción|Editar promoção
+@Current balance|Solde actuel|Saldo actual|Saldo atual
+@Promotion ends|Fin de la promotion|La promoción termina|A promoção termina
+@the purchase, or the promotion|l'achat, ou la promotion|la compra, o la promoción|a compra, ou a promoção
+@the card, as you call it|la carte, comme vous l'appelez|la tarjeta, como la llamas|o cartão, como você chama
+@Typed by you and kept current by hand: changing the balance marks it updated today. Nothing here touches your accounts or registers.|Tapé par vous et tenu à jour à la main : changer le solde le marque mis à jour aujourd'hui. Rien ici ne touche à vos comptes ni à vos registres.|Lo escribes tú y lo mantienes al día a mano: cambiar el saldo lo marca como actualizado hoy. Nada aquí toca tus cuentas ni tus registros.|Digitado por você e mantido em dia à mão: mudar o saldo marca como atualizado hoje. Nada aqui mexe nas suas contas ou registros.
+@Promotion added|Promotion ajoutée|Promoción agregada|Promoção incluída
+@Enter the account's name|Entrez le nom du compte|Escribe el nombre de la cuenta|Digite o nome da conta
+@Enter the promotion's name|Entrez le nom de la promotion|Escribe el nombre de la promoción|Digite o nome da promoção
+@A card here lets the tracker read its last entered statement, to show the likely non-promo amount. A typed name works on its own.|Une carte ici permet au suivi de lire son dernier relevé inscrit, pour montrer le montant hors promo probable. Un nom tapé fonctionne tout seul.|Una tarjeta aquí permite al control leer su último estado de cuenta registrado, para mostrar el monto probable fuera de promoción. Un nombre escrito funciona por sí solo.|Um cartão aqui deixa o controle ler a última fatura lançada, para mostrar o valor provável fora da promoção. Um nome digitado funciona sozinho.
+@Account added|Compte ajouté|Cuenta agregada|Conta incluída
+@Delete this promotion|Supprimer cette promotion|Borrar esta promoción|Apagar esta promoção
+@Standalone tools you pick up now and then. The Promotional Balances Tracker counts each promotional card balance down to its end date and says what to pay each month to clear it in time.|Des outils autonomes qu'on prend de temps en temps. Le suivi des soldes promotionnels décompte chaque solde promotionnel de carte jusqu'à sa date de fin et dit combien payer chaque mois pour le solder à temps.|Herramientas independientes que usas de vez en cuando. El control de saldos promocionales lleva la cuenta regresiva de cada saldo promocional de tarjeta hasta su fecha de fin y dice cuánto pagar cada mes para saldarlo a tiempo.|Ferramentas avulsas que você usa de vez em quando. O controle de saldos promocionais faz a contagem regressiva de cada saldo promocional de cartão até a data de fim e diz quanto pagar por mês para quitá-lo a tempo.
+@Choose a credit card or line of credit here|Choisissez une carte de crédit ou une marge de crédit ici|Elige aquí una tarjeta de crédito o una línea de crédito|Escolha aqui um cartão de crédito ou uma linha de crédito
+@Choose the account it's on|Choisissez le compte où elle se trouve|Elige la cuenta donde está|Escolha a conta em que ela está
+@This section is the card's: it takes the card's name|Cette section est celle de la carte : elle prend le nom de la carte|Esta sección es la de la tarjeta: lleva el nombre de la tarjeta|Esta seção é a do cartão: ela leva o nome do cartão
+@No such section|Section introuvable|No existe esa sección|Seção não encontrada
+@No such promotion|Promotion introuvable|No existe esa promoción|Promoção não encontrada
+@Enter the current balance|Entrez le solde actuel|Escribe el saldo actual|Digite o saldo atual
+@Enter the date the promotion ends|Entrez la date de fin de la promotion|Escribe la fecha en que termina la promoción|Digite a data em que a promoção termina

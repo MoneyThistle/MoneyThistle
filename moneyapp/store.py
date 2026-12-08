@@ -721,6 +721,15 @@ class Store:
             self.db.execute("ALTER TABLE transactions ADD COLUMN value_cents INTEGER")
             self._values_to_snapshots()
             self.db.commit()
+        # The Promotional Balances Tracker (Tools, Package F part 1): its own typed notebook, kept
+        # with this environment's data (and its backups). A section is a typed name or a card here
+        # (account_id; its name is kept too, for when the card is gone). Nothing in it is derived
+        # from, or written to, any account, register or schedule.
+        self.db.execute("CREATE TABLE IF NOT EXISTS promo_sections (id INTEGER PRIMARY KEY, name TEXT NOT NULL DEFAULT '', "
+                        "account_id INTEGER, seq INTEGER NOT NULL DEFAULT 0)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS promos (id INTEGER PRIMARY KEY, "
+                        "section_id INTEGER NOT NULL REFERENCES promo_sections(id) ON DELETE CASCADE, "
+                        "name TEXT NOT NULL, balance INTEGER NOT NULL, balance_date TEXT NOT NULL, end_date TEXT NOT NULL)")
         # Times are stored in UTC (rule 127): stamps written before on the install's clock are
         # converted once, so each still reads at the same instant.
         from . import timez
@@ -1561,6 +1570,7 @@ class Store:
             self.db.execute("UPDATE transactions SET transfer_id=NULL, gone_transfer=? WHERE transfer_id IN "
                             "(SELECT id FROM transactions WHERE account_id=?)", (name + " (deleted)", aid))
             self.db.execute("DELETE FROM bills WHERE loan_account_id=?", (aid,))
+            self._drop_promo_pointers([aid])   # (the tracker keeps its promotions, under the card's name)
             self.db.execute("DELETE FROM accounts WHERE id=?", (aid,))
             self._drop_asset_links([aid])   # (a link to it goes with it; the other side stays as it is)
             self.db.commit()
@@ -3969,6 +3979,188 @@ class Store:
         for t in groups.values():
             t["category_label"] = "Paystub" if t.get("paystub") else "Split"
         return out[:n]
+
+    # ----- Tools: the Promotional Balances Tracker (Package F part 1) ------------------------------
+    # Mike's design. A notebook page that does arithmetic, not a second ledger: each promotion is
+    # typed (a name, its current balance, its end date), kept current by hand like an asset's value,
+    # grouped in sections (a typed name, or a card here). It links to nothing, with one exception: a
+    # section pointing at a card READS that card's most recently entered statement balance. It models
+    # no interest and writes nothing to any account, register or schedule.
+
+    @staticmethod
+    def promo_math(balance, end_date, on=None):
+        """Mike's settled payoff method: months remaining = floor(days remaining / 30) (days: the end
+        date minus today); monthly payment = current balance / months remaining, rounded up to the
+        cent (so it's never below the share). The floor pays the balance off about a month early (350
+        days: 11 months, not 11.7); there's no other buffer. Worked out from the current typed balance
+        whenever shown, never stored, so a missed month raises it. Under 30 days left (or the end date
+        past): the whole balance, urgent. A zero balance is paid off and counts for nothing."""
+        t = on or today()
+        days = (dt.date.fromisoformat(end_date) - t).days
+        months = max(0, days // 30)
+        if balance <= 0:
+            return {"days": days, "months": months, "payment": 0, "urgent": False, "paid_off": True}
+        if months == 0:
+            return {"days": days, "months": 0, "payment": balance, "urgent": True, "paid_off": False}
+        return {"days": days, "months": months, "payment": -(-balance // months), "urgent": False, "paid_off": False}
+
+    def promotions(self, on=None):
+        """The tracker's page: its sections (each with its promotions, their payments worked out now,
+        the section's promo total, and, for a section pointing at a card with an entered statement,
+        the likely non-promo amount and the suggested payment), and the grand total at the top. A
+        section's figures are in its card's currency (a typed section: the main currency); the grand
+        total follows the app's convention across currencies (rough rates, marked approximate; left
+        out without one)."""
+        t = on or today()
+        ms = self.money_settings()
+        accts = {a["id"]: a for a in self.q("SELECT id, name, type, currency, details FROM accounts")}
+        out, grand, approx, left_out = [], 0, False, set()
+        for s in self.q("SELECT * FROM promo_sections ORDER BY seq, id"):
+            card = accts.get(s["account_id"]) if s["account_id"] else None
+            cur = card["currency"] if card else ms["home"]
+            promos = []
+            for p in self.q("SELECT * FROM promos WHERE section_id=? ORDER BY end_date, id", (s["id"],)):
+                promos.append(dict(p, **self.promo_math(p["balance"], p["end_date"], t)))
+            total = sum(p["payment"] for p in promos)
+            sec = {"id": s["id"], "name": card["name"] if card else s["name"], "account_id": card["id"] if card else None,
+                   "currency": cur, "promos": promos, "promo_total": total,
+                   "promo_balance": sum(max(0, p["balance"]) for p in promos)}
+            # The one link back: a pointed card's most recently entered statement balance, read only.
+            if card and card["type"] in self.CARD_TYPES:
+                try:
+                    last = (json.loads(card["details"] or "{}") or {}).get("last_statement") or {}
+                except ValueError:
+                    last = {}
+                if last.get("date") and last.get("balance") is not None:
+                    likely = last["balance"] - sec["promo_balance"]
+                    sec.update(statement_date=last["date"], statement_balance=last["balance"],
+                               likely_non_promo=likely, suggested_payment=total + likely)
+            h = self.to_home(total, cur)
+            if h is None:
+                left_out.add(cur)
+            else:
+                grand += h
+                approx = approx or cur != ms["home"]
+            out.append(sec)
+        return {"today": t.isoformat(), "home": ms["home"], "sections": out, "grand_total": grand,
+                "approximate": approx, "left_out": sorted(left_out),
+                "cards": [{"id": a["id"], "name": a["name"], "currency": a["currency"]}
+                          for a in sorted(accts.values(), key=lambda a: a["name"].lower()) if a["type"] in self.CARD_TYPES]}
+
+    def _promo_section_for(self, data):
+        """The section a promotion goes in: an existing one (section_id), a card here (account_id: its
+        section, made the first time), or a new typed name (section_name)."""
+        if data.get("account_id"):
+            aid = int(data["account_id"])
+            a = self.q1("SELECT id, name, type FROM accounts WHERE id=?", (aid,))
+            if not a or a["type"] not in self.CARD_TYPES:
+                raise ApiError("Choose a credit card or line of credit here", field="section")
+            s = self.q1("SELECT id FROM promo_sections WHERE account_id=?", (aid,))
+            if s:
+                return s["id"]
+            return self._new_promo_section(a["name"], aid)
+        if str(data.get("section_name") or "").strip():
+            name = self._promo_name(data["section_name"], "section_name", "the account")
+            same = self.q1("SELECT id FROM promo_sections WHERE account_id IS NULL AND name=? COLLATE NOCASE", (name,))
+            return same["id"] if same else self._new_promo_section(name, None)   # (a name already there: that section)
+        sid = int(data.get("section_id") or 0)
+        if not sid or not self.q1("SELECT 1 FROM promo_sections WHERE id=?", (sid,)):
+            raise ApiError("Choose the account it's on", field="section")
+        return sid
+
+    @staticmethod
+    def _promo_name(v, field, what):
+        n = str(v or "").strip()[:120]
+        if not n:
+            raise ApiError(f"Enter {what}'s name", field=field)
+        return n
+
+    def _new_promo_section(self, name, account_id):
+        seq = self.q1("SELECT COALESCE(MAX(seq),0) m FROM promo_sections")["m"] + 10
+        return self.db.execute("INSERT INTO promo_sections(name,account_id,seq) VALUES(?,?,?)",
+                               (name, account_id, seq)).lastrowid
+
+    def save_promo_section(self, data, sid=None):
+        """Make a section (a typed name, or a card here: account_id) or rename a typed one."""
+        with self.lock:
+            if sid:
+                s = self.q1("SELECT * FROM promo_sections WHERE id=?", (int(sid),))
+                if not s:
+                    raise ApiError("No such section", 404)
+                if s["account_id"] and self.q1("SELECT 1 FROM accounts WHERE id=?", (s["account_id"],)):
+                    raise ApiError("This section is the card's: it takes the card's name")
+                self.db.execute("UPDATE promo_sections SET name=? WHERE id=?",
+                                (self._promo_name(data.get("name"), "name", "the account"), s["id"]))
+            elif data.get("account_id"):
+                sid = self._promo_section_for({"account_id": data["account_id"]})
+            else:
+                self._promo_name(data.get("name"), "name", "the account")
+                sid = self._promo_section_for({"section_name": data.get("name")})
+            self.db.commit()
+            self.changed()
+        return sid
+
+    def delete_promo_section(self, sid):
+        """Delete a section and the promotions in it (the tracker's own data only)."""
+        with self.lock:
+            n = self.q1("SELECT COUNT(*) n FROM promos WHERE section_id=?", (int(sid),))["n"]
+            if not self.db.execute("DELETE FROM promo_sections WHERE id=?", (int(sid),)).rowcount:
+                raise ApiError("No such section", 404)
+            self.db.execute("DELETE FROM promos WHERE section_id=?", (int(sid),))
+            self.db.commit()
+            self.changed()
+        return {"deleted": int(sid), "promotions": n}
+
+    def save_promo(self, data, pid=None):
+        """Create or change a promotion: its name, current balance (a value, never signed), end date
+        and section (see _promo_section_for). Changing the balance moves its date to today; changing
+        anything else doesn't."""
+        old = self.q1("SELECT * FROM promos WHERE id=?", (int(pid),)) if pid else None
+        if pid and not old:
+            raise ApiError("No such promotion", 404)
+        name = self._promo_name(data.get("name", old and old["name"]), "name", "the promotion") if (not old or "name" in data) \
+            else old["name"]
+        if "balance" in data or not old:
+            if str(data.get("balance") if data.get("balance") is not None else "").strip() == "":
+                raise ApiError("Enter the current balance", field="balance")
+            with about("balance"):
+                bal = abs(to_cents(data.get("balance"), "Balance"))
+        else:
+            bal = old["balance"]
+        if "end_date" in data or not old:
+            if not str(data.get("end_date") or "").strip():
+                raise ApiError("Enter the date the promotion ends", field="end_date")
+            with about("end_date"):
+                end = parse_date(data.get("end_date"), "End date").isoformat()
+        else:
+            end = old["end_date"]
+        with self.lock:
+            moving = not old or any(data.get(k) not in (None, "") for k in ("section_id", "account_id", "section_name"))
+            sid = self._promo_section_for(data) if moving else old["section_id"]
+            bdate = today().isoformat() if (not old or bal != old["balance"]) else old["balance_date"]
+            if old:
+                self.db.execute("UPDATE promos SET section_id=?, name=?, balance=?, balance_date=?, end_date=? WHERE id=?",
+                                (sid, name, bal, bdate, end, old["id"]))
+            else:
+                pid = self.db.execute("INSERT INTO promos(section_id,name,balance,balance_date,end_date) VALUES(?,?,?,?,?)",
+                                      (sid, name, bal, bdate, end)).lastrowid
+            self.db.commit()
+            self.changed()
+        return int(pid)
+
+    def _drop_promo_pointers(self, aids):
+        """A card that's gone (deleted, moved to another environment): its tracker section keeps its
+        promotions under the card's last name, pointing at nothing."""
+        for aid in aids:
+            self.db.execute("UPDATE promo_sections SET name=COALESCE((SELECT name FROM accounts WHERE id=?), name), "
+                            "account_id=NULL WHERE account_id=?", (aid, aid))
+
+    def delete_promo(self, pid):
+        with self.lock:
+            if not self.db.execute("DELETE FROM promos WHERE id=?", (int(pid),)).rowcount:
+                raise ApiError("No such promotion", 404)
+            self.db.commit()
+            self.changed()
 
     def backup_status(self):
         last = self.q1("SELECT * FROM backup_log WHERE ok=1 ORDER BY id DESC LIMIT 1")

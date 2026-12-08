@@ -282,6 +282,43 @@ I18N.helpText({
           esos montos con los tipos de cambio oficiales.</li>
       </ul>
       <p>Es un resumen para comparar con tus formularios fiscales, no asesoría fiscal.</p>` },
+    promos: { title: "Herramientas: el control de saldos promocionales", body: `
+      <p><b>Herramientas</b> reúne herramientas independientes que usas de vez en cuando, aparte del día a día (Cuentas,
+      Facturas y depósitos, Presupuesto, Informes). Cada una responde una pregunta con cifras que ya están en MoneyThistle. La
+      primera es el <b>control de saldos promocionales</b>: cuánto pagar cada mes para que cada saldo promocional de tus
+      tarjetas (una compra al 0 % hasta una fecha, por ejemplo) quede saldado antes de que termine su promoción.</p>
+      <ul>
+        <li><b>Lo que escribes:</b> el nombre de cada promoción, su saldo actual y su fecha de fin, bajo la cuenta donde está:
+          una tarjeta en MoneyThistle, o simplemente un nombre que escribes. Mantén cada saldo al día a mano, como el valor de
+          un bien; la fecha a su lado dice cuándo lo actualizaste, para que una cifra vieja se vea vieja. Cambiar el saldo pone
+          esa fecha en hoy; cambiar lo demás, no. Los saldos son valores, sin signo.</li>
+        <li><b>Cómo se calcula el pago:</b> los meses restantes son los días que faltan hasta la fecha de fin divididos entre
+          30, redondeados hacia abajo; el pago mensual es el saldo actual dividido entre esos meses (redondeado al centavo
+          hacia arriba). Redondear hacia abajo salda el monto alrededor de un mes antes: una promoción de 12 meses se paga en
+          11. El pago se vuelve a calcular con el saldo actual cada vez que se muestra, así que atrasarse lo sube: el mismo
+          saldo un mes después se divide entre menos meses.</li>
+        <li><b>Menos de un mes</b> (o la fecha de fin ya pasada): el pago es todo el saldo restante, y la promoción lo dice
+          claramente: págalo ya, antes de que empiecen los intereses. Un saldo en cero aparece como saldado y no cuenta; bórralo
+          cuando quieras.</li>
+        <li><b>Los totales:</b> el total promo de cada cuenta (lo que sus promociones necesitan cada mes) y, arriba, el total
+          de todas: todo el pago promocional del mes en una cifra. Las cuentas en otras monedas cuentan a su tipo aproximado
+          (marcado ≈), como en todo lo demás.</li>
+        <li><b>El monto probable fuera de promoción:</b> para una tarjeta en MoneyThistle con un estado de cuenta registrado,
+          el control lee el último saldo del estado de esa tarjeta y le resta los saldos promocionales de la tarjeta. Lo que
+          queda es probablemente la parte que generará intereses de inmediato si no se paga completa: probable, porque se
+          calcula con cifras que escribiste. El <b>pago sugerido</b> de la tarjeta es el total promo más ese monto probable
+          fuera de promoción. Sin estado de cuenta registrado, no aparece ninguno de los dos.</li>
+      </ul>
+      <p><b>El pago es un mínimo.</b> El pago de cada promoción es lo menos a considerar para ella. Lo que pagas a la tarjeta es
+      el total promo más cualquier saldo fuera de promoción que venza este mes. Pagar solo la parte fuera de promoción un mes
+      evita intereses sobre ella, pero salta un mes de avance en las promociones, y sus pagos crecen después para cumplir aun
+      así el plazo.</p>
+      <p><b>Un ejemplo.</b> Algunos emisores de tarjetas dan automáticamente a las compras grandes un plazo fijo para pagarlas,
+      mientras que las compras pequeñas en la misma tarjeta deben pagarse el mismo mes para evitar intereses. Así, el pago real
+      del mes es el total calculado de las promociones más el monto completo de las compras pequeñas de ese mes.</p>
+      <p>El control solo guarda sus propias notas. No busca nada, no modela ningún interés (las condiciones de interés te toca
+      revisarlas) y nunca cambia una cuenta, un movimiento ni un elemento programado, ni siquiera al leer el estado de una
+      tarjeta o borrar una sección. Sus notas se guardan con el entorno y sus copias de seguridad.</p>` },
     import: { title: "Importar desde tu banco", body: `
       <p>En el registro de una cuenta, elige <b>Importar archivo</b> y un archivo descargado del sitio de tu banco:
       <b>OFX, QFX o QBO</b> (lo mejor: traen los identificadores del propio banco), <b>CSV</b> (una hoja de cálculo con columnas
