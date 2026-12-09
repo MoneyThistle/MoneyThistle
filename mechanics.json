@@ -79,6 +79,8 @@
     {"name": "times", "group": "display", "value": "stored in UTC; shown in each person's timezone with the zone named; dates follow the install clock", "source": "rule 127 (Package I, finding 46)"},
     {"name": "import correction", "group": "import", "value": "its own entry only; never the other leg of a transfer", "source": "Package I, finding 42"},
     {"name": "loan balance dated", "group": "loans", "value": "at its start date, a user-chosen field on the loan form (the opening date); no longer derived from the payment schedule", "source": "person's ruling, audit finding 52"},
+    {"name": "established split", "group": "register", "value": "parts equal the entry's amount; rebalanced by hand; the top line only counts what is left or over, never a category", "source": "person's ruling 2026-12-09"},
+    {"name": "split entry amount change", "group": "register", "value": "saves only with the split rebalanced to the new amount, both together; cancelling reverts the amount", "source": "person's ruling 2026-12-09"},
     {"name": "promo months remaining", "group": "tools", "value": "floor(days to the end date / 30)", "source": "person's ruling 2026-12-03 (Package F part 1)"},
     {"name": "promo monthly payment", "group": "tools", "value": "current balance / months remaining, rounded up to the cent; the whole balance at 0 months", "source": "person's ruling 2026-12-03 (Package F part 1)"},
     {"name": "days per promo month", "group": "tools", "value": 30, "unit": "days", "source": "person's ruling 2026-12-03 (Package F part 1)"},

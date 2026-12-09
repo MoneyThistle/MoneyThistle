@@ -245,6 +245,9 @@ class App:
         r("GET", r"/api/transactions/(\d+)/split", lambda q, b, i: self.store.split_info(int(i)))
         r("POST", r"/api/transactions/(\d+)/split", lambda q, b, i: self.store.resplit(int(i), b.get("lines") or [],
                                                                                         bool(b.get("remove"))))
+        # A split register entry's new amount, saved with its rebalanced split, in one go (Mike, 2026-12-09).
+        r("POST", r"/api/transactions/(\d+)/amount", lambda q, b, i: self.store.rebalance_split(int(i), b.get("amount"),
+                                                                                                 b.get("lines") or []))
         r("POST", r"/api/transactions/(\d+)/unstub", lambda q, b, i: self.store.remove_paystub(int(i)))
         r("POST", r"/api/paystubs/(\d+)/detach", lambda q, b, g: self.store.remove_paystub(
             (self.store.q1("SELECT MIN(id) AS i FROM transactions WHERE group_id=?", (int(g),)) or {}).get("i") or 0))

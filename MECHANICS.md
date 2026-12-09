@@ -403,6 +403,24 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   Recurring isn't offered on it, deleting it makes the occurrence due again, and undoing the delete
   links it again. Budgets and Entered ahead still count loan payments from the loan's own entries
   (not twice).
+- An established split's parts must equal the entry's amount (NEW RULE, Mike's ruling 2026-12-09):
+  editing one rebalances the parts by hand, with the editor's top line counting only what is left to
+  place or over, never holding a category itself ("Let the remainder do the counting and the
+  categories track where money went"). Creating a first split keeps the carve (the entry's own
+  category holds the rest); established splits aren't given a remainder category, and a depleted
+  category leaves no zero line.
+- Changing the amount of an entry that has a split requires rebalancing the split to the new amount
+  before the entry can save; cancelling reverts the amount (NEW RULE, Mike's ruling 2026-12-09; Store
+  .rebalance_split, POST /api/transactions/<id>/amount). For a register entry split by category (not
+  a paystub, an entered bill or deposit, a card statement, a loan payment or a transfer), its
+  "Open payment" form takes a new amount: an unchanged amount saves as before; a changed one opens
+  the split editor with the old parts and the counting line (positive: still to place; negative:
+  over), and saves only at zero, the new amount and the new split together in one transaction (a
+  failure leaves both as they were; the server checks the parts add up). A cleared or reconciled
+  entry stays locked. The rule that a split never changes an amount stands: splitting moves money
+  between categories only; the entry's own edit changes the amount and the split answers for it.
+  In the register, such an entry's row shows the Split pill alone; its parts show in the ▸ rows and
+  the editor (loan payments, entered bills and deposits and card statements keep their list).
 - Splitting by category (Package E, the remainder model; Store.carve): a default line holds the
   whole amount and isn't typed into; parts for other categories are carved out of it, live; what's
   left stays in the default. A default at 0 isn't entered; below 0 can't be saved; the lines always

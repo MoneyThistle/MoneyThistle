@@ -153,8 +153,9 @@ with the release, and installs it: MoneyThistle saves, backs up, updates and sta
 itself. Tick *Install new versions by itself* to skip the click.
 - **Unraid:** the Docker tab shows *update ready* for MoneyThistle; click it. An auto-update
 plugin can do that for you. To stay on one version, change the template's *Repository* from
-`:latest` to a version, like `ghcr.io/moneythistle/moneythistle:1.0.0` (exactly that version)
-or `:1.0` (that version and its fixes).
+`:latest` to a release number: `ghcr.io/moneythistle/moneythistle:<version>` (exactly that
+version) or `:<major>.<minor>` (that version and its fixes). Release numbers are
+on the project's Releases page.
 - **Docker Compose:** `docker compose pull && docker compose up -d`. Pin a version the same way,
 in `docker-compose.yml`.
 - **macOS and Linux:** replace the folder's files with the new version's, then restart.

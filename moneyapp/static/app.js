@@ -2897,9 +2897,13 @@ function registerRows(rows) {
     const stub = g.some(p => p.paystub);
     const summary = stub
       ? `<button type="button" class="pill green pillbtn" data-stubtag="${top.group_id}" title="Open the paystub">Paystub</button> gross ${fmt(g.filter(p => p.amount > 0).reduce((s, p) => s + p.amount, 0), true, top)} · ${g.filter(p => p.amount < 0).length} taxes &amp; deductions${payPills(g.find(p => p.pay_flag) || {})}`
-      // ("Split" opens the split editor, as "Paystub" opens the paystub; a loan payment's stays a label)
+      // ("Split" opens the split editor, as "Paystub" opens the paystub; a loan payment's stays a label).
+      // A register entry split by category shows the pill alone (Mike, 2026-12-09): its parts are in the
+      // ▸ rows and the editor. A loan payment, an entered bill or deposit and a card statement keep
+      // their list of parts.
       : `${g.some(p => p.transfer_id || p.xlink_id) ? '<span class="pill">Split</span>'
-        : `<button type="button" class="pill pillbtn" data-splittag="${top.id}" title="Open the split">Split</button>`} ${g.slice().reverse().map(p => esc(label(p))).join(" · ")}`;
+        : `<button type="button" class="pill pillbtn" data-splittag="${top.id}" title="Open the split">Split</button>`}${
+        plainRegisterSplit(g) ? "" : " " + g.slice().reverse().map(p => esc(label(p))).join(" · ")}`;
     // One line; its parts fold out with ▸ (and stay open while the register is used).
     const open = REG_OPEN.has(String(top.group_id));
     return `<tr class="click${look(i, sum, top.date)}${selPicked(top)}"${top.date > today ? ' title="Dated after today"' : ""} data-group="${top.group_id}" data-key="${selKey(top)}"${stub ? ' data-paystub="1"' : ""}><td class="gripcol">${regSel ? selBox(top) : regUnlocked ? moveBtns(top) : ""}</td><td class="status ${top.status}" data-gst="${top.group_id}" title="Click: blank → cleared → reconciled">${top.status || "·"}</td>
@@ -2924,13 +2928,28 @@ function payPills(t) {
   return h;
 }
 
+// A register entry split by category (not a loan payment or transfer, not entered from a scheduled
+// item, not a card statement, not a paystub): the kind whose amount can change with its split.
+function plainRegisterSplit(g) {
+  const top = g[0];
+  return !g.some(p => p.paystub || p.transfer_id || p.xlink_id || p.sched_bill_id) &&
+    !(String(top.payee || "").endsWith(" statement") && String(top.memo || "").startsWith("Statement balance"));
+}
 async function groupDialog(rows, gid, done, acc) {
   const g = rows.filter(t => t.group_id == gid);
   const total = g.reduce((s, t) => s + t.amount, 0);
-  await dialog("Split payment: " + (g[0].payee || ""), `<p class="small muted">${niceDate(g[0].date)} · one payment made of ${g.length} parts</p>
+  // Its amount can change here too (Mike, 2026-12-09), for a register entry split by category the person
+  // may edit: a new amount opens the split editor to make the parts add up to it before anything saves.
+  let info = null;
+  if (acc && canEdit() && !acc._shared && !S.shareCtx && plainRegisterSplit(g)) {
+    info = await GET(`/api/transactions/${g[0].id}/split`).catch(() => null);
+    if (!(info && info.offered && info.mode === "split" && !info.remainder && !info.statement && !info.scheduled)) info = null;
+  }
+  const r = await dialog("Split payment: " + (g[0].payee || ""), `<p class="small muted">${niceDate(g[0].date)} · one payment made of ${g.length} parts</p>
     <table>${g.slice().reverse().map(p => `<tr><td>${esc(p.memo.split(" · ")[0])}</td><td class="small">${esc(p.category_label || "(lender holds it)")}</td><td class="num">${fmt(p.amount, false, p)}</td></tr>`).join("")}
     <tr><td><b>Total</b></td><td></td><td class="num"><b>${fmt(total)}</b></td></tr></table>
-    <div class="form" style="margin-top:10px"><div><label>Date paid</label><input type="date" name="date" value="${esc(g[0].date)}"></div></div>
+    <div class="form" style="margin-top:10px"><div><label>Date paid</label><input type="date" name="date" value="${esc(g[0].date)}"></div>
+      ${info ? `<div><label>Amount</label><input name="amount" class="num" inputmode="decimal" value="${dollars(Math.abs(total))}"></div>` : ""}</div>
     <p class="small muted">${g.some(p => p.transfer_id || p.xlink_id)
       ? "Changing the date moves every part of the payment. To change the amounts, delete this payment and record it again."
       : "Changing the date moves every part of the payment. To change its parts, choose Edit split (or click Split in the register)."}</p>`,
@@ -2942,12 +2961,53 @@ async function groupDialog(rows, gid, done, acc) {
       setTimeout(() => scheduleFromEntry(acc, g[0]), 0);
      } }] : []),
      { label: "Close" },
-     { label: "Save date", cls: "primary", action: async root => {
+     { label: info ? "Save" : "Save date", cls: "primary", action: async root => {
       const d = q("[name=date]", root).value;
+      if (info) {
+        const v = parseAmount(q("[name=amount]", root).value);
+        if (!(v > 0)) { const e = new Error(tr("Enter the amount")); e.field = "amount"; throw e; }
+        const cents = Math.round(v * 100);
+        // A new amount: nothing saves yet; the split editor opens to make the parts add up to it.
+        if (cents !== Math.abs(total)) return { rebalance: true, cents, date: d };
+      }
       if (d === g[0].date) return true;
       const r = await api("PUT", "/api/transactions/group/" + gid, { date: d });
       toast("Payment moved to " + niceDate(d) + (r.next_date ? `; next scheduled payment now ${niceDate(r.next_date)}` : ""));
       done(); } }]);
+  if (r && r.rebalance) {
+    await new Promise(res => setTimeout(res, 60));   // (this dialog's own closing finishes first)
+    rebalanceSplitEditor(acc, g, info, r.cents, r.date, done);
+  }
+}
+// The split editor after an entry's amount changed (Mike, 2026-12-09): its parts as they were, and at the
+// top a counting line, never a category: what's still to place (positive) or over (negative) against the
+// new amount. "Let the remainder do the counting and the categories track where money went." It saves
+// only at zero, the amount and the split together; Cancel leaves the entry exactly as it was.
+function rebalanceSplitEditor(acc, g, info, cents, date, done) {
+  const top = g[0], lines = info.lines.map(l => ({ category_id: l.category_id, amount: dollars(l.amount) }));
+  const p = dialog(tr("Edit split"), `<p class="small" id="rebalWhy">${esc(tr("The amount changed, so the split must add up to the new amount"))}:
+      <b>${fmt(info.sign * cents, true, acc)}</b> (${esc(tr("it was"))} ${fmt(info.sign * info.total, true, acc)}).
+      ${esc(tr("Add a part or change the parts until the top line reads zero; it only counts, it never takes a category."))}</p>
+    ${splitEditorHtml("editSplit", tr("Still to place"), lines, true)}`,
+    [{ label: "Cancel" },
+     { label: "Save", cls: "primary", action: async () => {
+       const parts = ed.read();
+       const left = carveLeft(cents, parts.map(x => Math.round((parseAmount(x.amount) || 0) * 100)));
+       if (left) { const e = new Error(`${tr("The parts must add up to the new amount")}: ${fmt(Math.abs(left), true, acc)} ${tr(left > 0 ? "still to place" : "too much")}`); e.field = "split"; throw e; }
+       await api("POST", `/api/transactions/${top.id}/amount`, { amount: (cents / 100).toFixed(2), lines: parts });
+       if (date && date !== top.date) await api("PUT", "/api/transactions/group/" + top.group_id, { date });
+       toast(tr("Amount and split saved")); setTimeout(done, 0);
+     } }]);
+  const ed = wireSplitEditor("editSplit", () => cents, acc);
+  const box = q("#editSplit");
+  const m = q(".rs-default .muted", box); if (m) m.remove();   // (no "(the rest)": the line only counts)
+  // The counting line's name follows its sign: what's still to place, or what's over.
+  const name = () => {
+    const parts = qa(".rs-line [data-rs-amt]", box).map(i => Math.round((parseAmount(i.value) || 0) * 100));
+    q(".rs-dname", box).textContent = tr(carveLeft(cents, parts) < 0 ? "Over" : "Still to place");
+  };
+  box.addEventListener("input", name); box.addEventListener("click", () => setTimeout(name, 0)); name();
+  return p;
 }
 
 // ---------- PAYSTUBS ----------

@@ -6578,6 +6578,139 @@ class LoanStartAndBackupUtcTests(unittest.TestCase):
         self.assertNotIn(old_name, os.listdir(os.path.join(self.dir, "backups")))
 
 
+class SplitsRoundTests(unittest.TestCase):
+    """The splits round (Mike's rulings, 2026-12-09): a register split's row shows the pill without its
+    parts listed, and a split entry's amount changes only together with its rebalanced split."""
+    setUp, tearDown, day, cat, acct, bill = (OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day,
+                                             OvernightFixTests.cat, OvernightFixTests.acct, OvernightFixTests.bill)
+    serve, req, row = RegisterActionTests.serve, RegisterActionTests.req, RegisterActionTests.row
+    lines = SplitsAndLoanReceiptTests.lines
+    info, save = SplitEditorTests.info, SplitEditorTests.save
+
+    def split_entry(self):
+        st = self.st
+        self.chk = self.acct("Checking")
+        self.groc, self.fun, self.house = self.cat("Groceries"), self.cat("Dining Out"), self.cat("Household")
+        tid = st.save_transaction({"account_id": self.chk, "date": self.day(-3), "payee": "Market", "amount": "-100",
+                                   "category_id": self.groc})
+        self.save(tid, [{"category_id": self.fun, "amount": "30"}])   # (made by the creation carve: 70 + 30)
+        return tid
+
+    def amount(self, tid, amount, lines):
+        return self.c.status("POST", f"/api/transactions/{tid}/amount", {"amount": amount, "lines": lines}, env=1)
+
+    def test_a_new_amount_saves_only_with_a_split_that_adds_up(self):
+        self.serve()
+        tid = self.split_entry()
+        g, f, h = self.groc, self.fun, self.house
+        i = self.info(tid)
+        self.assertEqual((i["mode"], i["remainder"], i["total"]), ("split", False, 10000))
+        before = sorted(self.lines(tid))
+        # Up to 120: the old parts leave 20.00 to place; refused at the API, nothing changes.
+        self.assertEqual(self.amount(tid, "120", [{"category_id": g, "amount": "70"}, {"category_id": f, "amount": "30"}]), 400)
+        self.assertEqual(sorted(self.lines(tid)), before)
+        # Placed by adding a part: the amount and the split together.
+        r = self.req("POST", f"/api/transactions/{tid}/amount", {"amount": "120", "lines": [
+            {"category_id": g, "amount": "70"}, {"category_id": f, "amount": "30"}, {"category_id": h, "amount": "20"}]})[0]
+        self.assertEqual(r["amount"], -12000)
+        self.assertEqual(sorted(self.lines(tid)), sorted([(g, -7000), (f, -3000), (h, -2000)]))
+        # Down to 90: 30.00 over with the parts as they are; refused; then rebalanced by changing the parts.
+        self.assertEqual(self.amount(tid, "90", [{"category_id": g, "amount": "70"}, {"category_id": f, "amount": "30"},
+                                                 {"category_id": h, "amount": "20"}]), 400)
+        self.assertEqual(sum(a for _, a in self.lines(tid)), -12000)
+        self.req("POST", f"/api/transactions/{tid}/amount", {"amount": "90", "lines": [
+            {"category_id": g, "amount": "60"}, {"category_id": f, "amount": "30"}]})
+        self.assertEqual(sorted(self.lines(tid)), sorted([(g, -6000), (f, -3000)]))
+        # A part needs a category: the counting line never takes one, and a part without one is refused.
+        self.assertEqual(self.amount(tid, "100", [{"category_id": g, "amount": "60"}, {"category_id": f, "amount": "30"},
+                                                  {"amount": "10"}]), 400)
+        self.assertEqual(sum(a for _, a in self.lines(tid)), -9000)
+
+    def test_an_interrupted_save_changes_nothing(self):
+        self.serve()
+        st = self.st
+        tid = self.split_entry()
+        before = sorted(self.lines(tid))
+        rows_before = st.q("SELECT * FROM transactions ORDER BY id")
+        # The third part's category doesn't exist: the first two lines are already rewritten when it fails.
+        with self.assertRaises(Exception):
+            st.rebalance_split(tid, "150", [{"category_id": self.groc, "amount": "70"}, {"category_id": self.fun, "amount": "30"},
+                                           {"category_id": 999999, "amount": "50"}])
+        self.assertEqual(sorted(self.lines(tid)), before)
+        self.assertEqual(st.q("SELECT * FROM transactions ORDER BY id"), rows_before)
+
+    def test_only_a_register_split_the_person_may_edit(self):
+        self.serve()
+        st = self.st
+        tid = self.split_entry()
+        # Locked: refused (the lock's own answer), nothing changes.
+        st.set_status(tid, "C")
+        self.assertEqual(self.amount(tid, "100", [{"category_id": self.groc, "amount": "70"}, {"category_id": self.fun, "amount": "30"}]), 409)
+        # An entered bill's split, a plain entry and a paystub keep their own ways.
+        bid = st.save_bill({"kind": "bill", "payee": "Costco", "account_id": self.chk, "amount": "200", "frequency": "Monthly",
+                            "next_date": self.day(-1), "category_id": self.groc})
+        btid = st.enter_bill(bid, {"amount": "200", "split": [{"category_id": self.house, "amount": "45"}]})
+        self.assertEqual(self.amount(btid, "200", [{"category_id": self.groc, "amount": "155"}, {"category_id": self.house, "amount": "45"}]), 409)
+        plain = st.save_transaction({"account_id": self.chk, "date": self.day(-2), "payee": "Shop", "amount": "-10",
+                                     "category_id": self.groc})
+        self.assertEqual(self.amount(plain, "10", [{"category_id": self.groc, "amount": "10"}]), 409)
+
+    def test_the_screen_markup(self):
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn('plainRegisterSplit(g) ? "" : " " + g.slice().reverse().map(p => esc(label(p))).join(" · ")}', js)
+        self.assertIn("if (cents !== Math.abs(total)) return { rebalance: true, cents, date: d };", js)
+        self.assertIn('await api("POST", `/api/transactions/${top.id}/amount`, { amount: (cents / 100).toFixed(2), lines: parts });', js)
+        self.assertIn('splitEditorHtml("editSplit", tr("Still to place"), lines, true)', js)
+
+    def test_on_the_screen_in_a_browser(self):
+        node = shutil.which("node")
+        chrome = os.environ.get("CHROME") or next((p for p in (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
+        if not node or not chrome:
+            self.skipTest("node and Chrome are needed for the screen check")
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        st = self.st
+        tid = self.split_entry()
+        bid = st.save_bill({"kind": "bill", "payee": "Costco", "account_id": self.chk, "amount": "200", "frequency": "Monthly",
+                            "next_date": self.day(-1), "category_id": self.groc})
+        btid = st.enter_bill(bid, {"amount": "200", "split": [{"category_id": self.house, "amount": "45"}]})
+        gid, bgid = self.row(tid)["group_id"], self.row(btid)["group_id"]
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "splits_screen_check.js")
+        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
+                              str(self.chk), str(gid), str(bgid), str(self.house), self.day(-5)],
+                             capture_output=True, text=True, encoding="utf-8", timeout=300)
+        r = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertNotIn("error", r, r.get("error"))
+        # Item 1: the pill alone on a register split; its parts in the ▸ rows; an entered bill keeps its list.
+        self.assertEqual(r["row"], {"summary": "Split", "pill": True, "partsShown": 2})
+        self.assertIn(" · ", r["billRow"])
+        # Item 2: a bigger amount opens the editor with what's left to place; Save is refused at non-zero.
+        up = r["up"]
+        self.assertTrue(up["why"].startswith("The amount changed, so the split must add up to the new amount"), up)
+        self.assertEqual((up["name"], up["left"], up["lines"], up["catOnTop"]), ("Still to place", "$20.00", 2, False))
+        self.assertIn("still to place", up["refused"])
+        self.assertEqual(r["afterRefused"], [-7000, -3000])
+        # Cancel: the old amount and split, exactly.
+        self.assertEqual(r["afterCancel"], [-7000, -3000])
+        # A smaller amount shows what's over; balanced, it saves the amount and the split together.
+        dn = r["down"]
+        self.assertEqual((dn["name"], dn["left"]), ("Over", "-$10.00"))
+        self.assertEqual(r["afterDown"], [-6000, -3000])
+        # Placing with a new part.
+        self.assertEqual(r["afterUp"], [-6000, -3000, -2000])
+        # The amount unchanged: no editor, the date saved as today.
+        self.assertEqual(r["sameAmount"], {"editor": False, "date": self.day(-5), "sum": -11000})
+
+    def test_the_readme_has_no_real_version(self):
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+        self.assertIn("`ghcr.io/moneythistle/moneythistle:<version>` (exactly that\nversion) or `:<major>.<minor>`", readme.replace("\r\n", "\n"))
+        self.assertIsNone(re.search(r"moneythistle:\d+\.\d+", readme))
+
+
 class MenuActionsTests(unittest.TestCase):
     """Mike's field report (2026-12-09): on narrow screens Sign out and Shut down move from the bar into
     the Menu; on wide ones they stay in the bar. One visible copy of each at any width."""

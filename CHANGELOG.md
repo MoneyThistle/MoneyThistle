@@ -3,6 +3,16 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## Next release (not released yet; its number comes with the release)
+
+- **A split entry's row is tidier:** in the register, an entry split by category shows just its
+  *Split* label; its parts are a click away (▸) and in the split editor.
+- **Changing the amount of a split entry:** *Open payment* now takes a new amount. If it changed,
+  the split editor opens with the parts as they were and a top line counting what's left to place
+  (or what's over); it saves once that reads zero, the new amount and the split together. Cancel
+  leaves the entry exactly as it was.
+- The README's example of staying on one version no longer names a real version.
+
 ## 1.0.24 (2026-12-09)
 
 - **Loans have a start date.** The loan form has a *Start date*, the day the loan starts counting in

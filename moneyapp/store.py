@@ -2500,6 +2500,83 @@ class Store:
             self.changed()
         return {"lines": len(new), "group_id": gid}
 
+    def rebalance_split(self, tid, total, lines):
+        """Change the amount of a register entry split by category, together with its split (Mike's
+        ruling, 2026-12-09: a split never changes a total, and an entry's amount can't change apart
+        from its split). The new parts must add up to the new amount exactly (each with a category:
+        the editor's top line only counts what's left to place or over). Everything is written in one
+        transaction: a failure leaves the entry and its split exactly as they were. Only for a plain
+        register split (no scheduled item, no card statement, not a paystub); a cleared or reconciled
+        entry stays locked."""
+        info = self.split_info(tid)
+        if not info["offered"]:
+            if info["why"] == "locked":
+                self.assert_unlocked([x["id"] for x in self._entry_lines(tid)])
+            raise ApiError("This entry's amount isn't changed this way", 409)
+        if info["mode"] != "split" or info["remainder"] or info["statement"] or info["scheduled"]:
+            raise ApiError("Only a register entry split by category changes its amount this way", 409)
+        if total in (None, ""):
+            raise ApiError("Enter the amount", field="amount")
+        with about("amount"):
+            new_total = abs(to_cents(total, "Amount"))
+        if not new_total:
+            raise ApiError("Enter the amount", field="amount")
+        new = []
+        for ln in lines or []:
+            if not isinstance(ln, dict) or ln.get("amount") in (None, ""):
+                continue
+            with about("split"):
+                amt = abs(to_cents(ln["amount"], "Amount"))
+            if amt:
+                cat = int(ln.get("category_id") or 0) or None
+                if not cat:
+                    raise ApiError("Choose a category for each part", field="split")
+                new.append((cat, amt))
+        left = new_total - sum(a for _, a in new)
+        if left or not new:
+            raise ApiError(f"The parts must add up to the new amount: {abs(left) / 100:,.2f} "
+                           f"{'still to place' if left >= 0 else 'too much'}", field="split")
+        sign = info["sign"]
+        old = self._entry_lines(tid)
+        before = {x["id"]: self._snap("transactions", x["id"]) for x in old}
+        top = old[0]
+        ids = [x["id"] for x in old]
+        made = []
+        with self.lock:
+            try:
+                gid = top["group_id"] if len(new) > 1 else None
+                for i, (cat, amt) in enumerate(new):
+                    if i < len(ids):
+                        self.db.execute("UPDATE transactions SET category_id=?, amount=?, group_id=? WHERE id=?",
+                                        (cat, sign * amt, gid, ids[i]))
+                    else:
+                        made.append(self.db.execute(
+                            "INSERT INTO transactions(account_id,date,number,payee,category_id,memo,amount,status,created,seq,"
+                            "group_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                            (top["account_id"], top["date"], top["number"], top["payee"], cat, top["memo"], sign * amt,
+                             top["status"], utc_stamp(), top["seq"], gid)).lastrowid)
+                gone = ids[len(new):]
+                for extra in gone:
+                    self.db.execute("DELETE FROM transactions WHERE id=?", (extra,))
+                # (checked once more inside the transaction: the entry is exactly its parts)
+                kept = ids[:len(new)] + made
+                got = self.db.execute(f"SELECT COALESCE(SUM(amount),0) FROM transactions WHERE id IN "
+                                      f"({','.join('?' * len(kept))})", kept).fetchone()[0]
+                if got != sign * new_total:
+                    raise ApiError("The parts must add up to the new amount", field="split")
+                self.db.commit()
+            except Exception:
+                self.db.rollback()
+                raise
+            self.changed()
+        for i in ids[:len(new)]:
+            self._log_row("transaction", i, before[i], self._snap("transactions", i))
+        for i in made:
+            self._log_row("transaction", i, None, self._snap("transactions", i))
+        for i in gone:
+            self._log_row("transaction", i, before[i], None)
+        return {"lines": len(new), "group_id": gid, "amount": sign * new_total}
+
     def remove_paystub(self, tid):
         """Take a paystub off its entry: the entry becomes a plain deposit at what reached the
         account (in the paystub's take-home category), its other lines go. Nothing else changes."""
