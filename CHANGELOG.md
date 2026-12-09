@@ -19,6 +19,9 @@ can need you to do something when updating, MINOR adds features, PATCH fixes thi
 - **Copy buttons on the tracker's totals:** beside each card's two totals, the promo payments at
   the top and a card's suggested payment, a copy icon puts the amount on the clipboard as a plain
   number (2610.00), ready to paste into a bank or a spreadsheet.
+- **Sign out and Shut down on a phone:** when the screen is narrow enough for the Menu button, they
+  move into the Menu (below the tabs) instead of crowding the top bar; on wider screens they stay
+  in the bar as before.
 
 ## 1.0.23 (2026-12-08)
 

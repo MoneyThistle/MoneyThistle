@@ -5030,7 +5030,9 @@ class RegisterActionScreenTests(unittest.TestCase):
         # Per tab, kept across pages for the session; switching environments or signing out clears them.
         self.assertIn('v.tabs[tab] = undoPush(v.tabs[tab], { op, label: undoLabel(method, url, body) });', js)
         self.assertIn("return v && v.env === S.env && v.tabs ? v : { env: S.env, tabs: {} };", js)
-        self.assertIn('q("#signOut").onclick = async () => { undoClearAll();', js)
+        self.assertIn('q("#signOut").onclick = signOutNow;', js)   # (the bar's and the Menu's Sign out share it)
+        self.assertIn("async function signOutNow() {\n  undoClearAll();" if "async function signOutNow() {\n  undoClearAll();" in js
+                      else "async function signOutNow() {\r\n  undoClearAll();", js)
         self.assertIn('await dialog("Undo", `<p><span>Undo</span> <span>${esc(tr(top.label))}</span>?</p>`', js)
         self.assertIn('if (method === "DELETE" && /^\\/api\\/accounts\\/\\d+/.test(url)) setTimeout(undoPurge, 0);', js)
         # The memory: explicit destinations win, a fresh session has none, a vanished account falls back.
@@ -6574,6 +6576,64 @@ class LoanStartAndBackupUtcTests(unittest.TestCase):
         self.assertEqual(len(self.system.store(1).accounts()), 1)
         bm.delete("folder", old_name)
         self.assertNotIn(old_name, os.listdir(os.path.join(self.dir, "backups")))
+
+
+class MenuActionsTests(unittest.TestCase):
+    """Mike's field report (2026-12-09): on narrow screens Sign out and Shut down move from the bar into
+    the Menu; on wide ones they stay in the bar. One visible copy of each at any width."""
+    setUp, tearDown = OvernightFixTests.setUp, OvernightFixTests.tearDown
+
+    def test_the_markup(self):
+        js = RegisterFilterTests.app_js(self)
+        css_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static", "style.css")
+        with open(css_path, encoding="utf-8") as f:
+            css = f.read()
+        # One condition for both: header.top's "menu" class, which also shows the Menu button.
+        self.assertIn("header.top.menu .menubtn { display: inline-flex;", css)
+        self.assertIn("nav.tabs .menu-actions { display: none; }", css)
+        self.assertIn("header.top.menu nav.tabs .menu-actions { display: flex;", css)
+        self.assertIn("header.top.menu #envbar #signOut, header.top.menu #envbar #shutDown { display: none; }", css)
+        self.assertIn('q("#menuSignOut", box).onclick = () => { close(); signOutNow(); };', js)
+        self.assertIn('if (q("#menuShutDown", box)) q("#menuShutDown", box).onclick = () => { close(); shutDownApp(); };', js)
+        self.assertIn("const canShutDown = () => !!(S.me && S.me.user.is_admin && S.meta && S.meta.can_shutdown);", js)
+        self.assertIn('const kids = [...tabs.children].filter(k => k.tagName === "A");', js)   # (the header's fit measures tabs only)
+
+    def test_in_a_browser(self):
+        node = shutil.which("node")
+        chrome = os.environ.get("CHROME") or next((p for p in (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
+        if not node or not chrome:
+            self.skipTest("node and Chrome are needed for the screen check")
+        self.bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
+        app, base = MoneyTests._serve(self)
+        stopped = []
+        app.request_stop = lambda why="": stopped.append(why)   # (shutting down is available, as from main.py)
+        app.in_docker = False
+        c = Client(base)
+        c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
+        c.call("PUT", "/api/settings", {"tour_done": True})
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "menu_actions_check.js")
+        out = subprocess.run([node, "--experimental-websocket", script, base, chrome, "alex", "correct-horse"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=300)
+        r = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertNotIn("error", r, r.get("error"))
+        d = r["desktop"]
+        self.assertEqual((d["menuMode"], d["menuBtn"], d["barSignOut"], d["barShutDown"], d["menuSignOut"], d["menuShutDown"]),
+                         (False, False, True, True, False, False), d)
+        p = r["phoneClosed"]
+        self.assertEqual((p["menuMode"], p["menuBtn"], p["barSignOut"], p["barShutDown"]), (True, True, False, False), p)
+        self.assertTrue(p["picker"])   # (the name and picker stay in the bar)
+        self.assertEqual(p["docWidth"], p["innerWidth"])
+        o = r["phoneOpen"]
+        self.assertEqual((o["barSignOut"], o["barShutDown"], o["menuSignOut"], o["menuShutDown"]), (False, False, True, True), o)
+        self.assertEqual(r["order"], {"afterTabs": True, "divider": "solid", "labels": ["Sign out", "⏻ Shut down"]})
+        self.assertIn("Shut down MoneyThistle?", r["shutAsk"] or "")
+        self.assertTrue(r["menuClosedAfterShut"])
+        self.assertEqual(stopped, [])   # (declined: still running)
+        self.assertTrue(r["stillUp"])
+        self.assertEqual(r["signedOut"], {"signIn": True, "me": 401, "menuActions": False})
 
 
 if __name__ == "__main__":

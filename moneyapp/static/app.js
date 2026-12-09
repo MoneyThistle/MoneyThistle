@@ -464,6 +464,7 @@ function drawCoffeeNote() {
 function drawTopBar() {
   const bar = q("#envbar");
   drawCoffeeNote();
+  drawMenuActions();
   if (!bar || !S.me) return;
   const role = envRole();
   // The environment picker: hidden in Simple while there's only one environment. The coffee
@@ -474,12 +475,32 @@ function drawTopBar() {
     <span class="who">${esc(S.me.user.display_name || S.me.user.username)}</span>
     ${S.me.approvals_waiting ? `<a href="#/settings/people" class="pill amber" title="Connection requests waiting for you">${S.me.approvals_waiting} to approve</a>` : ""}
     <button class="small" id="signOut">Sign out</button>
-    ${S.me.user.is_admin && S.meta && S.meta.can_shutdown ? `<button class="small" id="shutDown" title="Shut down MoneyThistle on this computer (it saves and backs up first)" aria-label="Shut down MoneyThistle">⏻ Shut down</button>` : ""}`;
+    ${canShutDown() ? `<button class="small" id="shutDown" title="Shut down MoneyThistle on this computer (it saves and backs up first)" aria-label="Shut down MoneyThistle">⏻ Shut down</button>` : ""}`;
   if (q("#shutDown")) q("#shutDown").onclick = shutDownApp;
 
   layoutHeader();
   setTimeout(refreshUndo, 0);
-  q("#signOut").onclick = async () => { undoClearAll(); await api("POST", "/api/logout"); S.me = null; S.env = null; drawCoffeeNote(); location.hash = "#/home"; renderSignIn(false); };
+  q("#signOut").onclick = signOutNow;
+}
+const canShutDown = () => !!(S.me && S.me.user.is_admin && S.meta && S.meta.can_shutdown);
+async function signOutNow() {
+  undoClearAll(); await api("POST", "/api/logout"); S.me = null; S.env = null; drawCoffeeNote(); drawMenuActions();
+  location.hash = "#/home"; renderSignIn(false);
+}
+// Narrow screens (the Menu button showing: header.top has "menu", the one condition both use): Sign out
+// and Shut down move from the bar into the menu, after the tabs and set apart from them (actions, not
+// places), running the very same flows. Wider, the bar has them and the menu doesn't (style.css).
+function drawMenuActions() {
+  const nav = q("nav.tabs");
+  if (!nav) return;
+  let box = q("#menuActions", nav);
+  if (!S.me) { if (box) box.remove(); return; }
+  if (!box) { box = document.createElement("div"); box.id = "menuActions"; box.className = "menu-actions"; nav.appendChild(box); }
+  box.innerHTML = `<button type="button" id="menuSignOut">Sign out</button>${canShutDown()
+    ? `<button type="button" id="menuShutDown" title="Shut down MoneyThistle on this computer (it saves and backs up first)" aria-label="Shut down MoneyThistle">⏻ Shut down</button>` : ""}`;
+  const close = () => { q("header.top").classList.remove("open"); q("#menuBtn").setAttribute("aria-expanded", "false"); };
+  q("#menuSignOut", box).onclick = () => { close(); signOutNow(); };
+  if (q("#menuShutDown", box)) q("#menuShutDown", box).onclick = () => { close(); shutDownApp(); };
 }
 
 // ---------- the environment dropdown names whose environment it is (Package G) ----------
@@ -7753,7 +7774,7 @@ function layoutHeader() {
   top.classList.remove("nocoffee", "tworow", "menu");
   const cs = getComputedStyle(top);
   const W = top.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-  const kids = [...tabs.children];
+  const kids = [...tabs.children].filter(k => k.tagName === "A");   // (the tabs; the menu's own actions aren't one)
   const wTabs = kids.reduce((n, a) => n + a.getBoundingClientRect().width, 0) + 2 * Math.max(0, kids.length - 1);
   const wBrand = brand.getBoundingClientRect().width, wEnv = env.scrollWidth, wRight = right ? right.getBoundingClientRect().width + 8 : 0;
   const cup = q(".coffee", env), wCup = cup ? cup.getBoundingClientRect().width + 8 : 0;
