@@ -35,8 +35,15 @@ from .store import DEFAULT_BACKUP, ApiError
 NAME_RE = re.compile(r"^money-(auto|scheduled|manual)-(\d{8}-\d{6})\.(zip\.enc|zip|db|db\.gz)$")
 
 
+def utc_now():
+    """Now on the UTC clock (naive): what a backup's name and manifest carry (audit finding 53)."""
+    return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+
+
 def backup_name(kind, compress, when=None, encrypted=False):
-    when = when or dt.datetime.now()
+    """A backup's file name: its kind and the moment it was made on the UTC clock. Names made
+    before this carried the install's clock instead, in the same shape; both stay valid."""
+    when = when or utc_now()
     return f"money-{kind}-{when.strftime('%Y%m%d-%H%M%S')}.zip" + (".enc" if encrypted else "")
 
 
@@ -289,6 +296,7 @@ class BackupManager:
 
     def public_settings(self):
         s = self.settings()
+        s.pop("utc_names", None)   # (bookkeeping, not a setting)
         s["webdav_password_set"] = bool(s.pop("webdav_password", ""))
         s["backup_password_set"] = bool(s.pop("backup_password", ""))
         s["env_locked"] = sorted(k for k in ("WEBDAV_URL", "WEBDAV_USER", "WEBDAV_PASSWORD", "BACKUP_DIR")
@@ -352,8 +360,10 @@ class BackupManager:
             if not targets:
                 raise ApiError("Turn on a backup destination first (a folder or WebDAV)")
             changes_at = self.store.last_change
+            # One moment for the name and the manifest inside (UTC).
+            when = utc_now()
             # One zip: people, environments and every money file; encrypted when asked.
-            data = self.store.snapshot_bytes(s["compress"])
+            data = self.store.snapshot_bytes(s["compress"], made=when)
             enc = bool(s.get("encrypt") and s.get("backup_password"))
             if enc:
                 data = crypt.encrypt(data, s["backup_password"])
@@ -366,11 +376,11 @@ class BackupManager:
                     taken.update(b["name"] for b in t.list())
                 except Exception:
                     pass
-            when = dt.datetime.now()
             name = backup_name(kind, s["compress"], when, encrypted=enc)
             while name in taken:
                 when += dt.timedelta(seconds=1)
                 name = backup_name(kind, s["compress"], when, encrypted=enc)
+            self._mark_utc(name)
             results = []
             any_ok = False
             for t in targets:
@@ -409,6 +419,36 @@ class BackupManager:
                     cur["last_scheduled"] = dt.date.today().isoformat()
                     self._save(cur)
             return results
+
+    # Names are the same shape whichever clock made them, so the names made on the UTC clock are
+    # remembered (kept beside the backup settings, outside the money files, so a restore keeps them);
+    # any other name is an older one, on the install's clock. Only showing when a backup was made
+    # reads the clock; finding, restoring, checking and deleting take names as they are.
+    UTC_NAMES_KEPT = 2000
+
+    def _mark_utc(self, name):
+        cur = self._load()
+        names = [n for n in (cur.get("utc_names") or []) if n != name] + [name]
+        cur["utc_names"] = names[-self.UTC_NAMES_KEPT:]
+        self._save(cur)
+
+    def _when_iso(self, name, utc_names=None):
+        """When a backup was made, as a UTC ISO stamp with Z, from its name."""
+        stamp = _when(name)
+        if stamp is None:
+            return None
+        utc_names = self._load().get("utc_names") or [] if utc_names is None else utc_names
+        return stamp.strftime("%Y-%m-%dT%H:%M:%SZ") if name in utc_names else timez.local_naive_to_utc_iso(stamp)
+
+    def _safety_copy(self, folder):
+        """A safety copy of everything as it is now (before a restore), named on the UTC clock."""
+        when = utc_now()
+        name = backup_name("manual", True, when)
+        while os.path.exists(os.path.join(folder, name)):   # (never over another copy made the same second)
+            when += dt.timedelta(seconds=1)
+            name = backup_name("manual", True, when)
+        LocalTarget(folder).put(name, self.store.snapshot_bytes(True, made=when))
+        self._mark_utc(name)
 
     def _prune(self, target, kind, s):
         """Delete automatic backups no tier keeps (manual ones are never deleted)."""
@@ -488,17 +528,17 @@ class BackupManager:
     def list_all(self):
         out, errors = [], []
         s = self.settings()
+        utc_names = s.get("utc_names") or []
         for t in self.targets():
             try:
                 found = t.list()
                 why = keep_plan([b["name"] for b in found], s)   # which tier keeps each one
                 for b in found:
                     m = NAME_RE.match(b["name"])
-                    stamp = dt.datetime.strptime(m.group(2), "%Y%m%d-%H%M%S")
-                    # (the name keeps the install's clock, as it always has; `when` is that instant in
-                    # UTC, for the screens to show in each person's timezone: rule 127)
+                    # (`when` is the instant in UTC, for the screens to show in each person's timezone:
+                    # from a name on the UTC clock as it is, from an older one on the install's clock)
                     out.append({**b, "destination": t.label, "kind": m.group(1),
-                                "when": timez.local_naive_to_utc_iso(stamp),
+                                "when": self._when_iso(b["name"], utc_names),
                                 "kept_as": "kept until you delete it" if m.group(1) == "manual"
                                 else why.get(b["name"], "next to be cleared")})
             except Exception as e:
@@ -533,8 +573,7 @@ class BackupManager:
         data = check_backup(data, password or self.settings().get("backup_password"))
         # Safety copy of everything as it is now, then put the backup back.
         s = self.settings()
-        safety = LocalTarget(s["local_dir"])
-        safety.put(backup_name("manual", True), self.store.snapshot_bytes(True))
+        self._safety_copy(s["local_dir"])
         self.store.restore_bytes(data)
         self.store.log_backup("restore", destination, name, True, "restored")
         return {"restored": name}
@@ -569,8 +608,7 @@ class BackupManager:
         typed = password or None
         data = check_backup(blob, typed or self.settings().get("backup_password"))
         if self.store.has_users():
-            s = self.settings()
-            LocalTarget(s["local_dir"]).put(backup_name("manual", True), self.store.snapshot_bytes(True))
+            self._safety_copy(self.settings()["local_dir"])
         self.store.restore_bytes(data)
         if typed and crypt.is_encrypted(blob):
             # Keep making encrypted backups with the same password (this computer had none).
@@ -585,9 +623,10 @@ class BackupManager:
         """Setting up from Nextcloud: the backups in that folder, newest first."""
         t = WebDavTarget(url, user, password)
         rows = [b for b in t.list() if NAME_RE.match(b["name"])]
-        rows.sort(key=lambda b: _when(b["name"]) or dt.datetime.min, reverse=True)
+        utc_names = self._load().get("utc_names") or []
+        rows.sort(key=lambda b: self._when_iso(b["name"], utc_names) or "", reverse=True)
         return [{**b, "kind": NAME_RE.match(b["name"]).group(1),
-                 "when": timez.local_naive_to_utc_iso(_when(b["name"]))} for b in rows]
+                 "when": self._when_iso(b["name"], utc_names)} for b in rows]
 
     def restore_from_webdav(self, url, user, password, name, backup_password=None):
         """Setting up from Nextcloud: fetch one backup, put it back, and keep backing up to

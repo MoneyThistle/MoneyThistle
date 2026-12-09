@@ -3,6 +3,18 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## Next release (not released yet; its number comes with the release)
+
+- **Loans have a start date.** The loan form has a *Start date*, the day the loan starts counting in
+  your balances, net worth and a linked asset's equity: filled in as today when you type the
+  balance owed, or the day before the first payment for a new loan, and yours to change (the day you
+  took it out, or a closing date still to come). Before, a loan already being paid could count as
+  nothing until its next payment, so a house showed its full value as equity. Changing just the date
+  on an existing loan fixes one made that way. The payment schedule is unchanged.
+- **Backup times in UTC.** A new backup's file name and the record inside it now carry the time on
+  the UTC clock (the record says so); older backups keep their names and list, check and restore as
+  before.
+
 ## 1.0.23 (2026-12-08)
 
 The Tools tab and the Promotional Balances Tracker (Mike's design, Package F part 1):

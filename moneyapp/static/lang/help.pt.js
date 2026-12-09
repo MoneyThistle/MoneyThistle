@@ -596,6 +596,7 @@ I18N.helpText({
       seu <b>patrimônio</b> (o valor menos isso) nas listas de contas. Vincule ou desvincule depois pelas configurações de qualquer um
       dos dois: desvincular só tira o vínculo. Os vínculos não mudam nenhum total: o patrimônio líquido é o mesmo. Um empréstimo e o
       seu bem ficam no mesmo ambiente, e o patrimônio só aparece na mesma moeda.` },
+    { q: "A partir de quando um empréstimo conta?", a: `A partir da <b>Data de início</b> do formulário dele: o empréstimo conta nos saldos, no patrimônio líquido e no valor líquido do bem a partir desse dia, que pode ser o dia em que você o fez, hoje, ou uma data de assinatura ainda por vir.` },
     { q: "Posso ver o que um pagamento extra faria no meu empréstimo?", a: `Sim. Abra a conta do empréstimo e escolha <b>E se…</b> no cartão Empréstimo.
       Experimente um pagamento extra no principal uma vez (com o pagamento da data que escolher), um extra em cada pagamento,
       ou pagar duas vezes por mês ou a cada duas semanas em vez de mensalmente. Mostra quando seria quitado e quanto de juros

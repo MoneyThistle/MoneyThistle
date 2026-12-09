@@ -616,6 +616,7 @@ I18N.helpText({
       dessus et sa <b>valeur nette</b> (sa valeur moins cela) dans les listes de comptes. Rattachez ou détachez plus tard depuis les
       paramètres de l'un ou l'autre : détacher retire seulement le lien. Les liens ne changent aucun total : la valeur nette globale
       reste la même. Un prêt et son bien sont dans le même environnement, et la valeur nette s'affiche seulement dans la même devise.` },
+    { q: "À partir de quand un prêt compte-t-il?", a: `À partir de la <b>Date de début</b> de son formulaire : le prêt compte dans les soldes, la valeur nette et la valeur nette du bien à partir de ce jour, qui peut être le jour où vous l'avez contracté, aujourd'hui, ou une date de signature encore à venir.` },
     { q: "Puis-je voir l'effet d'un paiement supplémentaire sur mon prêt?", a: `Oui. Ouvrez le compte du prêt et choisissez <b>Et si…</b> sur sa carte Prêt.
       Essayez un paiement supplémentaire sur le capital une fois (avec le paiement d'une date choisie), un supplément à chaque
       paiement, ou des paiements deux fois par mois ou aux deux semaines au lieu de mensuels. Vous voyez quand le prêt serait

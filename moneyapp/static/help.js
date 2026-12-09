@@ -584,6 +584,7 @@ const HELP = {
       owed on it and its <b>equity</b> (its value less that) in the account lists. Attach or detach later from either side's
       settings: detaching only removes the link. Links change no totals: net worth is the same. A loan and its asset are in the same
       environment, and equity shows only when they're in the same currency.` },
+    { q: "When does a loan start counting?", a: `From the <b>Start date</b> on its form: the loan counts in balances, net worth and equity from that day, which can be the day you took it out, today, or a closing date still to come.` },
     { q: "Can I see what an extra payment would do to my loan?", a: `Yes. Open the loan's account and choose <b>What if…</b> on its Loan card.
       Try an extra payment toward principal once (with the payment on a date you pick), extra with every payment, or paying
       twice a month or every other week instead of monthly. It shows when the loan would be paid off and the interest it would

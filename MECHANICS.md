@@ -344,6 +344,16 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   the account). Moving an entered occurrence severs nothing (Mike, 2026-12-04).
 - A loan that's paid off (owes nothing) has no more payments scheduled; deleting its last payment
   brings the schedule back.
+- A loan's start date (audit finding 52, Mike's ruling: "The Loan should have a start date associated
+  with it. That's the date that the loan needs to start showing up in calculations."): the loan's
+  balance is dated at its start date, a user-chosen field on the loan form (the account's opening
+  date), no longer derived from the payment schedule (it was the day before the next payment, up to a
+  whole period ahead, during which the loan counted in nothing). The loan counts in balances as of
+  today, net worth, equity and the forecast from that day; a future start date counts in nothing until
+  it comes, then in full. The new-loan form fills it in, always visible and editable: today when a
+  balance owed is typed, else the day before the first payment. Saving the form with a changed start
+  date re-dates the opening balance even with the balance untouched. The schedule's own reading is
+  unchanged: the balance owed stands just before the next payment, and that payment is split from it.
 - The split editor (Package H; Store.split_info, resplit, remove_paystub): this EXTENDS splitting a
   bill or deposit and splitting a card statement at entry: the same remainder-model split can now be
   created and edited later from the register, under the same totals invariant and the same

@@ -2003,6 +2003,8 @@ async function editLoan(acc, presetName, preset) {
     <div class="wide"><label>Pay from</label><select name="pay_from_account_id"><option value="">(I'll record payments myself)</option>
       ${S.accounts.filter(a => !acc || a.id !== acc.id).map(a => `<option value="${a.id}" ${a.id == L.pay_from_account_id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
     <div><label>Balance owed now</label><input name="balance_now" class="num" placeholder="(calculated)"></div>
+    <div><label>Start date</label><input type="date" name="start_date" value="${esc(acc && acc.opening_date ? acc.opening_date : "")}"
+      title="The day the loan starts counting in balances, net worth and equity"></div>
     ${autoFields(info && info.bill ? info.bill : {})}
     ${assetLinkHtml((preset && preset.asset_id) || (acc && acc.asset_id), preset && preset._pendingAsset)}
   </div>
@@ -2012,7 +2014,8 @@ async function editLoan(acc, presetName, preset) {
   and lower the payment. The register and its balance stay as they are; leave "Balance owed now" empty to keep it.</p>`
   : `<p class="small muted" style="margin-bottom:0">A loan that started a while ago: enter its original terms and first payment date; the balance owed now
   is worked out from the schedule. If your statement says something different, type that amount in "Balance owed now".
-  ${info ? "Leave it empty to keep the current balance." : ""}</p>`}`;
+  ${info ? "Leave it empty to keep the current balance." : ""}</p>`}
+  <p class="small muted" style="margin-bottom:0">The loan counts in your balances, net worth and equity from its <b>Start date</b>: today for a balance you type, or the day before the first payment for a new loan. Change it to the day you took the loan out, or a closing date still to come.</p>`;
   const btns = [{ label: "Cancel" }];
   if (info) btns.unshift({ label: "Delete loan", cls: "danger", action: async () => {
     if (!(await confirmBox(`Delete "${acc.name}" and its history? Payments already recorded in other accounts stay there.`))) return false;
@@ -2041,6 +2044,12 @@ async function editLoan(acc, presetName, preset) {
   const root = q("#dlgBody");
   wireAutoFields();
   wireAssetLink(root, q("[name=name]", root));
+  // Start date: filled in until the person sets it, never hidden: today for a balance owed typed in,
+  // else (a new loan) the day before the first payment, or (a loan already here) the date it has.
+  const startEl = q("[name=start_date]", root), startOrig = startEl.value;
+  let startSet = false;
+  startEl.addEventListener("input", () => { startSet = true; });
+  startEl.addEventListener("change", () => { startSet = !!startEl.value; });
   let timer;
   const refresh = () => {
     clearTimeout(timer);
@@ -2051,6 +2060,7 @@ async function editLoan(acc, presetName, preset) {
       if (!f.original_amount || !f.num_payments) return;
       try {
         const pv = await api("POST", "/api/loans/preview", f);
+        if (!startSet) startEl.value = f.balance_now ? todayISO() : (startOrig || pv.start_default);
         q("#calcPay").textContent = fmt(pv.payment, true);
         const escrow = pv.escrow || 0;
         q("#loanPrev").className = "notice ok";

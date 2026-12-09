@@ -597,6 +597,7 @@ I18N.helpText({
       sobre él y su <b>patrimonio</b> (su valor menos eso) en las listas de cuentas. Vincula o desvincula después desde la configuración
       de cualquiera de los dos: desvincular solo quita el vínculo. Los vínculos no cambian ningún total: el patrimonio neto es el mismo.
       Un préstamo y su bien están en el mismo entorno, y el patrimonio se muestra solo en la misma moneda.` },
+    { q: "¿Desde cuándo cuenta un préstamo?", a: `Desde la <b>Fecha de inicio</b> de su formulario: el préstamo cuenta en los saldos, el patrimonio neto y el capital del bien desde ese día, que puede ser el día en que lo sacaste, hoy, o una fecha de firma que aún no llega.` },
     { q: "¿Puedo ver qué haría un pago extra a mi préstamo?", a: `Sí. Abre la cuenta del préstamo y elige <b>¿Y si…?</b> en su tarjeta Préstamo.
       Prueba un pago extra al capital una vez (con el pago de la fecha que elijas), un extra en cada pago, o pagar dos veces
       al mes o cada dos semanas en lugar de mensualmente. Muestra cuándo quedaría pagado y cuántos intereses costaría, junto a

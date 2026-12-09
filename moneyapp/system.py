@@ -245,8 +245,9 @@ class System:
         return max(ls) if ls else None
 
     # ----- backups of everything --------------------------------------------
-    def snapshot_bytes(self, compress=True):
-        """One zip with system.db and every environment's money file."""
+    def snapshot_bytes(self, compress=True, made=None):
+        """One zip with system.db and every environment's money file. `made`: the moment it was made
+        (UTC, naive), the same one the backup's file name carries; now when left out."""
         from . import attachments
         # The money files are copied in one go (a consistent moment); the attached files,
         # which never change once written, are read afterwards without holding anything up.
@@ -270,9 +271,11 @@ class System:
                     z.write(p, "attachments/" + sha, compress_type=zipfile.ZIP_STORED)
                     n_att += 1
             from .version import VERSION
-            # (the manifest is machine-readable and keeps its own form, rule 127's exception: the
-            # install's clock, like the backup's file name)
-            z.writestr("moneythistle-backup.json", json.dumps({"format": 2, "made": dt.datetime.now().isoformat(timespec="seconds"),
+            # (machine-readable, so explicitly UTC with its zone marked, the same moment as the backup's
+            # file name: rule 127's exception covers records whose fields are explicitly UTC; audit
+            # finding 53. Backups made before kept the install's clock, unmarked.)
+            made = made or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+            z.writestr("moneythistle-backup.json", json.dumps({"format": 2, "made": made.strftime("%Y-%m-%dT%H:%M:%SZ"),
                                                                "attachments": n_att,
                                                                "version": VERSION}))
         return buf.getvalue()

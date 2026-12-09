@@ -220,22 +220,39 @@ def preview(store, data):
         owed = t["original_amount"]
     else:
         owed = rows[min(made, len(rows)) - 1]["balance"] if rows else t["original_amount"]
-    return {**t, "payments_made": made, "balance_now": owed, "next_payment_date": nxt.isoformat()}
+    return {**t, "payments_made": made, "balance_now": owed, "next_payment_date": nxt.isoformat(),
+            "start_default": start_default(data, first).isoformat()}
+
+
+def start_default(data, first):
+    """What the loan form's Start date starts as: today when a current balance owed is typed (an
+    existing loan: that's today's balance), else the day before the first payment (a new loan: the
+    money arrived just before payments begin). The person can set any date."""
+    return dt.date.today() if data.get("balance_now") not in (None, "") else first - dt.timedelta(days=1)
 
 
 def save(store, data, aid=None):
-    """Create or change a loan account with its terms and its scheduled payment."""
+    """Create or change a loan account with its terms and its scheduled payment.
+
+    The loan's start date (audit finding 52, Mike's ruling: "The Loan should have a start date
+    associated with it. That's the date that the loan needs to start showing up in calculations.")
+    is the account's opening date, chosen on the form (`start_date`), never derived from the payment
+    schedule: the loan counts in balances, net worth, equity and the forecast from that day. Left
+    out, a new loan starts on start_default's date; a changed loan keeps its date unless a new
+    balance owed is typed (then today, the balance's own date). A changed start date always re-dates
+    the opening balance, even with the balance untouched. The schedule still reads the balance owed
+    as standing just before the next payment: that reading doesn't depend on this date."""
     name = (data.get("name") or "").strip()
     if not name:
         raise ApiError("A loan needs a name")
     t = _terms(store, data)
     p = preview(store, data)
+    start = parse_date(data["start_date"], "start date") if data.get("start_date") not in (None, "") else None
     with store.lock:
-        owed_now = abs(to_cents(data["balance_now"], "balance owed")) if data.get("balance_now") not in (None, "") \
-            else p["balance_now"]
+        typed = data.get("balance_now") not in (None, "")
+        owed_now = abs(to_cents(data["balance_now"], "balance owed")) if typed else p["balance_now"]
         first = dt.date.fromisoformat(t["first_payment"])
         nxt = dt.date.fromisoformat(p["next_payment_date"])
-        as_of = (nxt - dt.timedelta(days=1)) if p["payments_made"] else (first - dt.timedelta(days=1))
         acct = {"name": name, "type": data.get("type") or "Loan", "notes": data.get("notes") or "",
                 "favorite": data.get("favorite"), "closed": data.get("closed")}
         if aid:
@@ -244,13 +261,13 @@ def save(store, data, aid=None):
             for k in ("notes", "favorite", "closed"):
                 if k not in data:
                     acct[k] = old.get(k)
-            keep_opening = data.get("balance_now") in (None, "")
-            acct["opening_balance"] = f"{(old['opening_balance'] if keep_opening else -owed_now) / 100:.2f}"
-            acct["opening_date"] = old["opening_date"] if keep_opening else as_of.isoformat()
+            acct["opening_balance"] = f"{(-owed_now if typed else old['opening_balance']) / 100:.2f}"
+            acct["opening_date"] = (start or (dt.date.today() if typed else None) or
+                                    dt.date.fromisoformat(old["opening_date"])).isoformat()
             store.save_account(acct, aid)
         else:
             acct["opening_balance"] = f"{-owed_now / 100:.2f}"
-            acct["opening_date"] = as_of.isoformat()
+            acct["opening_date"] = (start or start_default(data, first)).isoformat()
             aid = store.save_account(acct)
         cols = list(t.keys())
         store.db.execute(f"INSERT INTO loans(account_id,{','.join(cols)}) VALUES(?{',?' * len(cols)}) "

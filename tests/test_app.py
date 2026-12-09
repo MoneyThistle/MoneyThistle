@@ -6411,5 +6411,139 @@ class PromoInlineTests(unittest.TestCase):
         self.assertEqual(self.snap(), before)
 
 
+class LoanStartAndBackupUtcTests(unittest.TestCase):
+    """Audit findings 52 (a loan's start date, chosen, not derived) and 53 (backup stamps in UTC)."""
+    setUp, tearDown, day, cat, acct = (OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day,
+                                       OvernightFixTests.cat, OvernightFixTests.acct)
+
+    def terms(self, **k):
+        chk = getattr(self, "_chk", None) or self.acct("Checking")
+        self._chk = chk
+        # A $250,000 mortgage, monthly, its first payment 40 days ago (one already made).
+        d = {"name": "Mortgage", "original_amount": "250000", "apr": "6.5", "payments_per_year": 12, "num_payments": 360,
+             "first_payment": self.day(-40), "payee": "Bank", "pay_from_account_id": chk,
+             "interest_category_id": self.cat("Loan : Mortgage Interest")}
+        d.update(k)
+        return d
+
+    def bal(self, aid):
+        return next(a for a in self.st.accounts() if a["id"] == aid)
+
+    def test_a_past_start_date_counts_today_and_equity_follows(self):
+        from moneyapp import loans
+        st = self.st
+        house = st.save_account({"name": "House", "type": "Asset", "opening_balance": "400000", "opening_date": self.day(-60)})
+        mort = loans.save(st, self.terms(balance_now="250000", start_date=self.day(-60)))
+        st.link_asset(mort, house)
+        self.assertEqual(st.account(mort)["opening_date"], self.day(-60))
+        self.assertEqual(self.bal(mort)["balance_today"], -25000000)             # (inside today's figures at once)
+        self.assertEqual(self.bal(house)["equity"], 15000000)                    # $400,000 less $250,000
+        self.assertEqual(st.summary()["net_worth"], self.bal(self._chk)["balance_today"] + 40000000 - 25000000)
+        # Left out, a new loan with no balance typed starts the day before its first payment (still counting today).
+        other = loans.save(st, self.terms(name="Second"))
+        self.assertEqual(st.account(other)["opening_date"], self.day(-41))
+        self.assertLess(self.bal(other)["balance_today"], 0)
+        # ...and one with a balance typed starts today.
+        third = loans.save(st, self.terms(name="Third", balance_now="100"))
+        self.assertEqual(st.account(third)["opening_date"], self.day(0))
+        self.assertEqual(loans.preview(st, self.terms(balance_now="100"))["start_default"], self.day(0))
+        self.assertEqual(loans.preview(st, self.terms())["start_default"], self.day(-41))
+
+    def test_a_future_start_date_counts_from_that_day(self):
+        from moneyapp import loans
+        st = self.st
+        mort = loans.save(st, self.terms(first_payment=self.day(40), start_date=self.day(10)))
+        self.assertEqual(self.bal(mort)["balance_today"], 0)
+        self.assertEqual(st.balance_on(mort, self.day(9)), 0)
+        self.assertEqual(st.balance_on(mort, self.day(10)), -25000000)
+        self.assertEqual(self.bal(mort)["balance"], -25000000)   # (the register's: every entry, any date)
+
+    def test_the_schedule_reads_the_same_whatever_the_start_date(self):
+        from moneyapp import loans
+        st = self.st
+        a = loans.save(st, self.terms(name="Today", balance_now="248000"))          # starts today
+        b = loans.save(st, self.terms(name="Derived", balance_now="248000"))
+        # (b as the old rule dated it: the day before the next payment)
+        nxt = loans.preview(st, self.terms(balance_now="248000"))["next_payment_date"]
+        st.db.execute("UPDATE accounts SET opening_date=? WHERE id=?",
+                      ((dt.date.fromisoformat(nxt) - dt.timedelta(days=1)).isoformat(), b))
+        st.db.commit()
+        ga, gb = loans.get(st, a), loans.get(st, b)
+        pick = lambda g: (g["next"]["date"], g["payment"], g["next"]["principal"], g["next"]["interest"], g["payoff_date"],
+                          g["payments_left"], g["owed"], [(r["date"], r["principal"], r["interest"], r["balance"]) for r in g["schedule"][:24]])
+        self.assertEqual(pick(ga), pick(gb))
+        self.assertEqual(ga["next"]["date"], nxt)
+        self.assertEqual(ga["owed"], 24800000)
+
+    def test_editing_only_the_start_date_redates_the_opening(self):
+        from moneyapp import loans
+        st = self.st
+        mort = loans.save(st, self.terms(first_payment=self.day(40), start_date=self.day(10)))   # (a future anchor)
+        before = st.account(mort)
+        loan_before = st.q1("SELECT * FROM loans WHERE account_id=?", (mort,))
+        bill_before = st.q1("SELECT * FROM bills WHERE loan_account_id=?", (mort,))
+        loans.save(st, self.terms(first_payment=self.day(40), start_date=self.day(-5)), mort)   # (balance left empty)
+        after = st.account(mort)
+        self.assertEqual((after["opening_date"], after["opening_balance"]), (self.day(-5), before["opening_balance"]))
+        moved = ("opening_date", "balance_today")   # (the date, and today's figure that follows it)
+        self.assertEqual({k: v for k, v in after.items() if k not in moved}, {k: v for k, v in before.items() if k not in moved})
+        self.assertEqual(before["balance_today"], 0)
+        self.assertEqual(st.q1("SELECT * FROM loans WHERE account_id=?", (mort,)), loan_before)
+        self.assertEqual(st.q1("SELECT * FROM bills WHERE loan_account_id=?", (mort,)), bill_before)
+        self.assertEqual(self.bal(mort)["balance_today"], before["opening_balance"])
+        # Saved again without a start date (an older screen, the API): the date stays.
+        loans.save(st, self.terms(first_payment=self.day(40)), mort)
+        self.assertEqual(st.account(mort)["opening_date"], self.day(-5))
+
+    def test_the_loan_form_and_help(self):
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn('<div><label>Start date</label><input type="date" name="start_date" value="${esc(acc && acc.opening_date ? acc.opening_date : "")}"', js)
+        self.assertIn('if (!startSet) startEl.value = f.balance_now ? todayISO() : (startOrig || pv.start_default);', js)
+        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
+        for f, needle in (("help.js", "start date"), ("lang/help.fr.js", "date de début"), ("lang/help.es.js", "fecha de inicio"),
+                          ("lang/help.pt.js", "data de início")):
+            with open(os.path.join(static, f), encoding="utf-8") as fh:
+                self.assertIn(needle, fh.read().lower(), f)
+
+    def test_backup_stamps_are_utc(self):
+        import zipfile
+        from moneyapp import backup as bk
+        self.st.save_account({"name": "Chk", "type": "Checking", "opening_balance": "1"})
+        bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
+        r = bm.run("manual")[0]
+        self.assertTrue(r["ok"], r)
+        now = dt.datetime.now(dt.timezone.utc)
+        path = os.path.join(self.dir, "backups", r["name"])
+        with zipfile.ZipFile(path) as z:
+            made = json.loads(z.read("moneythistle-backup.json"))["made"]
+        self.assertTrue(made.endswith("Z"), made)
+        made_dt = dt.datetime.fromisoformat(made.replace("Z", "+00:00"))
+        self.assertLess(abs((made_dt - now).total_seconds()), 10)
+        name_dt = dt.datetime.strptime(bk.NAME_RE.match(r["name"]).group(2), "%Y%m%d-%H%M%S").replace(tzinfo=dt.timezone.utc)
+        self.assertEqual(name_dt, made_dt)   # (one moment for both)
+        # An older backup named on the install's clock lists beside it, each at its own instant.
+        local = dt.datetime.now().replace(microsecond=0) - dt.timedelta(days=2)
+        old_name = f"money-manual-{local.strftime('%Y%m%d-%H%M%S')}.zip"
+        shutil.copy(path, os.path.join(self.dir, "backups", old_name))
+        listed = {b["name"]: b["when"] for b in bm.list_all()["backups"]}
+        self.assertEqual(listed[r["name"]], made)
+        self.assertEqual(listed[old_name], local.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        self.assertNotIn("utc_names", bm.public_settings())
+        # Both verify and restore; the restore's safety copy is named on the UTC clock too.
+        for n in (r["name"], old_name):
+            self.assertTrue(bm.verify("folder", n)["ok"])
+        before = set(os.listdir(os.path.join(self.dir, "backups")))
+        bm.restore("folder", r["name"])
+        bm.restore("folder", old_name)
+        safety = sorted(set(os.listdir(os.path.join(self.dir, "backups"))) - before)
+        self.assertEqual(len(safety), 2)
+        for n in safety:
+            stamp = dt.datetime.strptime(bk.NAME_RE.match(n).group(2), "%Y%m%d-%H%M%S").replace(tzinfo=dt.timezone.utc)
+            self.assertLess(abs((stamp - dt.datetime.now(dt.timezone.utc)).total_seconds()), 30)
+        self.assertEqual(len(self.system.store(1).accounts()), 1)
+        bm.delete("folder", old_name)
+        self.assertNotIn(old_name, os.listdir(os.path.join(self.dir, "backups")))
+
+
 if __name__ == "__main__":
     unittest.main()
