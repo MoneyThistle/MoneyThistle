@@ -213,6 +213,7 @@ class App:
         r("PUT", r"/api/promos/(\d+)", lambda q, b, i: (lambda pid: {"id": pid, "removed": not self.store.promo_exists(pid)})(
             self.store.save_promo(b, int(i))))
         r("DELETE", r"/api/promos/(\d+)", lambda q, b, i: self.store.delete_promo(int(i)))
+        r("POST", r"/api/promos/(\d+)/move", self.move_promo)
         # Sections come from their promotions: only a typed one's name changes on its own.
         r("PUT", r"/api/promo-sections/(\d+)", lambda q, b, i: {"id": self.store.rename_promo_section(int(i), b.get("name"))})
         # Moving accounts to another environment (owner of both).
@@ -840,6 +841,29 @@ class App:
         self.system.logout(self.ctx.token)
         self.ctx.set_cookie = ""
         return {"ok": True}
+
+    def move_promo(self, q, b, i):
+        """Move a promotion to a card in another of the person's environments (Mike's design,
+        2026-12-09): every field as it is (name, balance, end date, the balance's date). The copy there
+        is made first and the one here removed after, so a failure on the way loses nothing. Both
+        environments need edit rights; only tracker data moves, nothing else is touched."""
+        try:
+            to_env = int(b.get("env_id") or 0)
+        except (TypeError, ValueError):
+            to_env = 0
+        if not to_env:
+            raise ApiError("Choose the account")
+        if to_env == self.env_id:
+            raise ApiError("That account is in this environment: change the promotion's account instead")
+        self.system.require(self.uid, to_env, "editor")
+        p = self.store.q1("SELECT * FROM promos WHERE id=?", (int(i),))
+        if not p:
+            raise ApiError("No such promotion", 404)
+        dst = self.system.store(to_env)
+        new = dst.save_promo({"name": p["name"], "balance": f"{p['balance'] / 100:.2f}", "end_date": p["end_date"],
+                              "account_id": b.get("account_id")}, balance_date=p["balance_date"])
+        self.store.delete_promo(p["id"])
+        return {"id": new, "env_id": to_env}
 
     def timezone_info(self):
         from . import timez

@@ -213,6 +213,10 @@ const settle = () => sleep(900);
       aligned: await ev(`(() => { const s = document.querySelector('[data-psec="${visa2.id}"]');
         const r = s.querySelector("tr.promo-row").cells[4].getBoundingClientRect(), t = s.querySelector(".promo-totals").cells[4].getBoundingClientRect();
         return Math.abs(r.right - t.right) < 1; })()`),
+      // (none beside a section's total balance, nor beside the grand total: Mike, 2026-12-09)
+      balanceCell: await ev(`!!document.querySelector('[data-psec="${visa2.id}"] .promo-totals td:nth-child(2) [data-copy]')`),
+      grandStrip: await ev(`!!document.querySelector(".promo-grand [data-copy]")`),
+      count: await ev(`document.querySelectorAll("#promoTool [data-copy]").length`),
       toast: await ev(`[...document.querySelectorAll(".toast, #toast")].map(t => t.textContent.trim()).filter(Boolean).join(" | ")`),
       dialog: await dialogText(),
     };
@@ -220,7 +224,7 @@ const settle = () => sleep(900);
     res.copyRefused = await ev(`(async () => { const orig = navigator.clipboard.writeText; let err = null;
       const onErr = e => { err = String(e.message || e); }; window.addEventListener("error", onErr); window.addEventListener("unhandledrejection", onErr);
       navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
-      const b = document.querySelector(".promo-grand [data-copy]"); b.click(); await new Promise(r => setTimeout(r, 400));
+      const b = document.querySelector('.promo-totals [data-copywhat="payment"]'); b.click(); await new Promise(r => setTimeout(r, 400));
       navigator.clipboard.writeText = orig; window.removeEventListener("error", onErr); window.removeEventListener("unhandledrejection", onErr);
       return { via: b.dataset.copied, err }; })()`);
     // 15. A phone in portrait (390px): the page never scrolls sideways; each table scrolls inside its card.

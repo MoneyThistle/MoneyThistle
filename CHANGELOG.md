@@ -12,6 +12,14 @@ can need you to do something when updating, MINOR adds features, PATCH fixes thi
   (or what's over); it saves once that reads zero, the new amount and the split together. Cancel
   leaves the entry exactly as it was.
 - The README's example of staying on one version no longer names a real version.
+- **Promotions for cards in your other environments:** the tracker's Account list now offers the
+  cards in every environment you can edit, each named with its environment, so a promotion goes
+  straight to its card without switching. The confirmation says where it went; editing a promotion
+  to a card elsewhere moves it there with everything intact.
+- **Fewer copy buttons on the tracker:** only the figures you actually pay keep one: each card's
+  monthly payment total and a statement's suggested payment.
+- **A split entry's line is tidier:** selecting a split entry in the register no longer shows a
+  crowded Parts box (its parts are in the row's ▸ and the split editor); loan payments keep it.
 
 ## 1.0.24 (2026-12-09)
 

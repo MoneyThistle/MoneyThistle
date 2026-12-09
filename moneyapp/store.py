@@ -4182,7 +4182,7 @@ class Store:
         """A section with no promotion left isn't there any more."""
         self.db.execute("DELETE FROM promo_sections WHERE id NOT IN (SELECT section_id FROM promos)")
 
-    def save_promo(self, data, pid=None):
+    def save_promo(self, data, pid=None, balance_date=None):
         """Create or change a promotion: its name, current balance (a value, never signed), end date
         and section (see _promo_section_for). Saving a balance moves its date to today, even the same
         balance (it records that it was checked); changing anything else doesn't. A promotion never
@@ -4219,6 +4219,8 @@ class Store:
             moving = not old or any(data.get(k) not in (None, "") for k in ("section_id", "account_id", "section_name"))
             sid = self._promo_section_for(data) if moving else old["section_id"]
             bdate = today().isoformat() if (not old or "balance" in data) else old["balance_date"]
+            if balance_date and not old:   # (a promotion moved here from another environment keeps its date)
+                bdate = parse_date(balance_date, "balance date").isoformat()
             if old:
                 self.db.execute("UPDATE promos SET section_id=?, name=?, balance=?, balance_date=?, end_date=? WHERE id=?",
                                 (sid, name, bal, bdate, end, old["id"]))

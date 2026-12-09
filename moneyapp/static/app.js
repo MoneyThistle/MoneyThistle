@@ -4422,7 +4422,8 @@ async function renderTools() {
 const PROMO_MIN = "Each payment is the minimum to consider for that promotion. What you pay the card is the promo total plus any non-promo balance due this month.";
 // The save control beside each balance and on each section's Totals row: a floppy disk, named "Save".
 const SAVE_ICON = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg>`;
-// Copy a figure (Mike's request, 2026-12-08): beside the tracker's totals, a copy icon puts the amount
+// Copy a figure (Mike's request, 2026-12-08; trimmed 2026-12-09 to the numbers actually paid, per card:
+// each section's monthly payment total and a statement's suggested payment): a copy icon puts the amount
 // on the clipboard as a plain number (2610.00: two decimals, no currency symbol, no separators), ready
 // to paste into a bank or a spreadsheet. The icon shows a check for a moment; nothing else happens,
 // and a copy the browser refuses fails quietly.
@@ -4516,7 +4517,7 @@ async function renderPromoTool(focusId) {
         <td class="num">${balCell(p, cur)}</td>
         <td>${niceDate(p.end_date)}</td><td>${promoLeft(p)}</td><td class="num">${fmt(p.payment, true, cur)}</td>
         ${edit ? `<td class="num"><button class="small" data-pedit="${p.id}">Edit</button><button class="small danger trash" data-pdel="${p.id}" title="${esc(tr("Delete this promotion"))}" aria-label="${esc(tr("Delete this promotion"))}">${TRASH_ICON}</button></td>` : ""}</tr>`).join("")}
-      <tr class="promo-totals"><td>${esc(tr("Totals"))}</td><td class="num"><span class="promo-inline"><span class="promo-sum">${fmt(s.promo_balance, true, cur)}</span>${copyBtn(s.promo_balance, "balance")}${edit
+      <tr class="promo-totals"><td>${esc(tr("Totals"))}</td><td class="num"><span class="promo-inline"><span class="promo-sum">${fmt(s.promo_balance, true, cur)}</span>${edit
           ? `<button type="button" class="iconbtn promo-save${dirty ? " dirty" : ""}" data-psavesec="${s.id}" title="${esc(tr("Save"))}" aria-label="${esc(tr("Save"))}">${SAVE_ICON}</button>` : ""}</span></td>
         <td></td><td></td>${edit
           // (its copy icon in the next cell, so the total stays aligned under the payments)
@@ -4529,7 +4530,7 @@ async function renderPromoTool(focusId) {
   };
   box.innerHTML = `<div class="head"><h2>Promotional Balances Tracker</h2>${edit ? `<button class="small primary" id="promoAdd">Add promotion</button>` : ""}</div>
     <p class="small muted" style="margin-top:0">Promotional balances on your cards, each counted down to the day its promotion ends. Type each balance and keep it current, like an asset's value: the monthly payment is worked out from it and the end date, and grows if a month is missed.</p>
-    <div class="promo-grand"><span>${esc(tr("Promo payments this month"))}</span> <b>${d.approximate ? "≈ " : ""}${fmt(d.grand_total, true, d.home)}</b>${copyBtn(d.grand_total, "grand")}
+    <div class="promo-grand"><span>${esc(tr("Promo payments this month"))}</span> <b>${d.approximate ? "≈ " : ""}${fmt(d.grand_total, true, d.home)}</b>
       ${d.left_out.length ? `<div class="small muted">${esc(tr("Left out (no rough rate)"))}: ${d.left_out.join(", ")}</div>` : ""}</div>
     <p class="small">${esc(tr(PROMO_MIN))}</p>
     ${d.sections.length ? d.sections.map(sec).join("") : `<div class="empty">No promotions yet. Add one to see what to pay each month to clear it before its promotion ends.</div>`}`;
@@ -4617,40 +4618,79 @@ async function renderPromoTool(focusId) {
   };
 }
 // Where a promotion goes: a section already here, a card here (its section), or a new typed name.
-function promoWhereOptions(d, cur) {
+// Cards may also live in the person's other environments (Mike's design, 2026-12-09): every card in
+// each environment where they can edit is offered, named with its environment the way the
+// environment picker names it; a promotion for one is filed in that environment.
+function promoWhereOptions(d, cur, others) {
   const pointed = new Set(d.sections.filter(s => s.account_id).map(s => s.account_id));
   const secs = d.sections.map(s => `<option value="s:${s.id}" ${cur === "s:" + s.id ? "selected" : ""} translate="no">${esc(s.name)}</option>`).join("");
   const cards = d.cards.filter(c => !pointed.has(c.id)).map(c => `<option value="c:${c.id}" ${cur === "c:" + c.id ? "selected" : ""} translate="no">${esc(c.name)}</option>`).join("");
-  return `${secs ? `<optgroup label="${esc(tr("Sections"))}">${secs}</optgroup>` : ""}${cards ? `<optgroup label="${esc(tr("A card here"))}">${cards}</optgroup>` : ""}
+  const away = (others || []).map(o => `<optgroup label="${esc(o.label)}" translate="no">${o.cards.map(c =>
+    `<option value="e:${o.env_id}:${c.id}" translate="no">${esc(c.name)} (${esc(o.label)})</option>`).join("")}</optgroup>`).join("");
+  return `${secs ? `<optgroup label="${esc(tr("Sections"))}">${secs}</optgroup>` : ""}${cards ? `<optgroup label="${esc(tr("A card here"))}">${cards}</optgroup>` : ""}${away}
     <option value="new" ${cur === "new" ? "selected" : ""}>${esc(tr("A new account name…"))}</option>`;
 }
 function promoWhereBody(where) {
   const v = String(where || "");
   if (v === "new") return null;
+  if (v.startsWith("e:")) { const [, env, id] = v.split(":"); return { env_id: +env, account_id: +id }; }
   if (v.startsWith("c:")) return { account_id: +v.slice(2) };
   if (v.startsWith("s:")) return { section_id: +v.slice(2) };
   return {};
+}
+// The cards in the person's other environments where they can edit (not view-only ones), with each
+// environment's name as the environment picker shows it.
+async function promoOtherCards() {
+  if (!S.me) return [];
+  const uid = S.me.user.id, lang = typeof LANG === "string" ? LANG : "en";
+  const envs = envOrder((S.me.envs || []).filter(e => e.id !== S.env && e.role !== "viewer"));
+  const out = [];
+  for (const e of envs) {
+    try {
+      const d = await api("GET", "/api/promos", undefined, { env_id: e.id });
+      if ((d.cards || []).length) out.push({ env_id: e.id, label: envLabel(e, uid, lang), cards: d.cards });
+    } catch (err) { /* (one environment that doesn't answer leaves only its cards out) */ }
+  }
+  return out;
 }
 // Add (preset: a section's own Add promotion, its account filled in) or edit a promotion. Saving a zero
 // balance here asks too, once the form is closed: yes removes it, no leaves it as it was.
 async function promoDialog(d, p, done, preset) {
   const cur = p ? "s:" + p.section_id : (preset || (d.sections.length ? "s:" + d.sections[0].id : (d.cards.length ? "c:" + d.cards[0].id : "new")));
+  const others = await promoOtherCards();
+  const awayName = (env, id) => { const o = others.find(x => x.env_id === env); const c = o && o.cards.find(x => x.id === id);
+    return { card: c ? c.name : "", env: o ? o.label : "" }; };
   const r = await dialog(p ? tr("Edit promotion") : tr("Add promotion"), `<div class="form">
       <div class="wide"><label class="req">Promotion</label><input name="name" value="${esc(p ? p.name : "")}" placeholder="${esc(tr("the purchase, or the promotion"))}" translate="no"></div>
       <div><label class="req">Current balance</label><input name="balance" class="num" inputmode="decimal" placeholder="0.00" value="${p ? dollars(p.balance) : ""}"></div>
       <div><label class="req">Promotion ends</label><input type="date" name="end_date" value="${p ? p.end_date : ""}"></div>
-      <div class="wide"><label class="req">Account</label><select name="where">${promoWhereOptions(d, cur)}</select></div>
+      <div class="wide"><label class="req">Account</label><select name="where">${promoWhereOptions(d, cur, others)}</select></div>
       <div class="wide" id="promoNewSec" ${cur === "new" ? "" : "hidden"}><label class="req">Account name</label><input name="section_name" translate="no" placeholder="${esc(tr("the card, as you call it"))}"></div></div>
     <p class="small muted">${esc(tr("Typed by you and kept current by hand: changing the balance marks it updated today. Nothing here touches your accounts or registers."))}</p>`,
     [{ label: "Cancel" }, { label: p ? "Save" : "Add promotion", cls: "primary", action: async root => {
       const f = formData(root);
       const body = { name: f.name, balance: f.balance, end_date: f.end_date };
       const w = promoWhereBody(f.where);
+      const away = w && w.env_id ? w : null;   // (a card in another environment)
       if (w === null) body.section_name = f.section_name;
-      else if (!p || f.where !== cur) Object.assign(body, w);
+      else if (!away && (!p || f.where !== cur)) Object.assign(body, w);
       if (!body.section_name && w === null) { const e = new Error(tr("Enter the account's name")); e.field = "section_name"; throw e; }
       if (p && p.balance === Math.round((parseAmount(f.balance) || 0) * 100)) delete body.balance;   // (unchanged: its date stays)
       if (p && promoTyped(f.balance).kind === "zero") return { zero: true, body };
+      if (away) {
+        const where = awayName(away.env_id, away.account_id);
+        if (p) {
+          // Moved: its changes saved here first, then the move (the copy there made before this one goes).
+          await api("PUT", "/api/promos/" + p.id, body);
+          await api("POST", `/api/promos/${p.id}/move`, away);
+          PROMO_PENDING.delete(p.id);
+          toast(tr(`Promotion moved to ${where.card} in ${where.env}`));
+        } else {
+          await api("POST", "/api/promos", Object.assign(body, { account_id: away.account_id }), { env_id: away.env_id });
+          toast(tr(`Promotion added to ${where.card} in ${where.env}`));
+        }
+        done(); return;
+      }
       await api(p ? "PUT" : "POST", "/api/promos" + (p ? "/" + p.id : ""), body);
       toast(tr(p ? "Saved" : "Promotion added")); done();
     } }]);
@@ -4787,7 +4827,10 @@ function splitEntryView(acc, g, openIt, back, close) {
   el.innerHTML = `<div class="kind"><span class="small muted" style="align-self:center">Viewing a split payment</span></div>
     <div class="row"><div><label>Date</label><input type="date" value="${esc(top.date)}" disabled></div>
       <div style="grid-column:span 2"><label>${total > 0 ? "From (payer)" : "Pay to"}</label><input value="${esc(top.payee)}" disabled></div>
-      <div style="grid-column:span 2"><label>Parts</label><input value="${esc(g.slice().reverse().map(p => `${label(p)} ${fmt(Math.abs(p.amount), true, p)}`).join(" · "))}" disabled></div>
+      ${g.some(p => p.transfer_id || p.xlink_id)
+        // (a loan payment's or a transfer's parts, computed or linked, keep their field; a category split's
+        // parts are in the row's ▸ and the split editor: Mike, 2026-12-09)
+        ? `<div style="grid-column:span 2"><label>Parts</label><input value="${esc(g.slice().reverse().map(p => `${label(p)} ${fmt(Math.abs(p.amount), true, p)}`).join(" · "))}" disabled></div>` : ""}
       <div><label>Amount</label><input class="num" value="${dollars(Math.abs(total))}" disabled></div></div>
     <div class="entry-actions">${editable ? `<button class="primary" id="e_editsplit" ${locked ? `disabled title="${esc(tr(SPLIT_WHY.locked))}"` : 'title="Change its parts, or make it one plain entry again"'}>Edit split</button>` : ""}
       <button ${editable ? "" : 'class="primary" '}id="e_opensplit" title="Its parts and its date">Open payment</button>

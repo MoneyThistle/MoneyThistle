@@ -896,3 +896,7 @@
 @The parts must add up to the new amount: {} too much|Les parties doivent totaliser le nouveau montant : {} en trop|Las partes deben sumar el nuevo importe: {} de más|As partes precisam somar o novo valor: {} a mais
 @Only a register entry split by category changes its amount this way|Seule une écriture du registre répartie par catégorie change de montant ainsi|Solo un movimiento del registro dividido por categoría cambia de importe así|Só um lançamento do registro dividido por categoria muda de valor assim
 @This entry's amount isn't changed this way|Le montant de cette écriture ne se change pas ainsi|El importe de este movimiento no se cambia así|O valor deste lançamento não se muda assim
+@Promotion added to {} in {}|Promotion ajoutée à {} dans {}|Promoción agregada a {} en {}|Promoção incluída em {} em {}
+@Promotion moved to {} in {}|Promotion déplacée vers {} dans {}|Promoción movida a {} en {}|Promoção movida para {} em {}
+@That account is in this environment: change the promotion's account instead|Ce compte est dans cet environnement : changez plutôt le compte de la promotion|Esa cuenta está en este entorno: cambia la cuenta de la promoción|Essa conta está neste ambiente: mude a conta da promoção
+@Choose the account|Choisissez le compte|Elige la cuenta|Escolha a conta

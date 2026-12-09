@@ -6415,7 +6415,11 @@ class PromoInlineTests(unittest.TestCase):
         # Copy buttons (Mike's request): beside each section's two totals, the grand total and the suggested
         # payment; a click copies the plain number, the icon acknowledges and settles back; no toast or dialog.
         cp = r["copy"]
-        for k in ("balance", "payment", "grand", "suggested"):
+        # (trimmed, Mike 2026-12-09: none beside a section's total balance or the grand total)
+        self.assertEqual((cp["balance"].get("missing"), cp["grand"].get("missing"), cp["balanceCell"], cp["grandStrip"]),
+                         (True, True, False, False))
+        self.assertEqual(cp["count"], 3)   # (two sections' payment totals and the Visa's suggested payment)
+        for k in ("payment", "suggested"):
             c = cp[k]
             self.assertFalse(c.get("missing"), k)
             self.assertEqual((c["value"], c["clip"]), (cp["expect"][k], cp["expect"][k]), k)
@@ -6678,15 +6682,27 @@ class SplitsRoundTests(unittest.TestCase):
                             "next_date": self.day(-1), "category_id": self.groc})
         btid = st.enter_bill(bid, {"amount": "200", "split": [{"category_id": self.house, "amount": "45"}]})
         gid, bgid = self.row(tid)["group_id"], self.row(btid)["group_id"]
+        # A loan payment from the same account (its parts are computed: it keeps its Parts field).
+        loan = self.req("POST", "/api/loans", {"name": "Car", "original_amount": "10000", "apr": "5", "payments_per_year": 12,
+                                               "num_payments": 48, "first_payment": self.day(-5), "pay_from_account_id": self.chk})[0]["id"]
+        pay = self.req("POST", f"/api/loans/{loan}/pay", {"account_id": self.chk})[0]
+        lgid = self.row(pay["ids"][0])["group_id"]
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "splits_screen_check.js")
         out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
-                              str(self.chk), str(gid), str(bgid), str(self.house), self.day(-5)],
+                              str(self.chk), str(gid), str(bgid), str(self.house), self.day(-5), str(lgid)],
                              capture_output=True, text=True, encoding="utf-8", timeout=300)
         r = json.loads(out.stdout.strip().splitlines()[-1])
         self.assertNotIn("error", r, r.get("error"))
         # Item 1: the pill alone on a register split; its parts in the ▸ rows; an entered bill keeps its list.
         self.assertEqual(r["row"], {"summary": "Split", "pill": True, "partsShown": 2})
         self.assertIn(" · ", r["billRow"])
+        # The entry line (Mike, 2026-12-09): no Parts field for a category split, a register one or an
+        # entered bill's; a loan payment keeps its field. Date, the payee and Amount stay.
+        for labels in (r["entrySplit"], r["entryBill"]):
+            self.assertNotIn("Parts", labels)
+            self.assertIn("Date", labels)
+            self.assertIn("Amount", labels)
+        self.assertIn("Parts", r["entryLoan"])
         # Item 2: a bigger amount opens the editor with what's left to place; Save is refused at non-zero.
         up = r["up"]
         self.assertTrue(up["why"].startswith("The amount changed, so the split must add up to the new amount"), up)
@@ -6709,6 +6725,108 @@ class SplitsRoundTests(unittest.TestCase):
             readme = f.read()
         self.assertIn("`ghcr.io/moneythistle/moneythistle:<version>` (exactly that\nversion) or `:<major>.<minor>`", readme.replace("\r\n", "\n"))
         self.assertIsNone(re.search(r"moneythistle:\d+\.\d+", readme))
+
+
+class PromoEnvTests(unittest.TestCase):
+    """The tracker's Account list spans the person's editable environments (Mike's design, 2026-12-09):
+    a promotion is filed with its card's environment, and moving it there keeps every field."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    serve, req = RegisterActionTests.serve, RegisterActionTests.req
+
+    def world(self):
+        """Alex: Personal (1) and Household (owner); Ana's home, where Alex only views."""
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        sysm = self.system
+        me = self.c.call("GET", "/api/me")["user"]["id"]
+        self.home = sysm.create_env(me, "Household")
+        sysm.create_user("ana", "ana-pass-123")
+        ana = sysm.q1("SELECT id FROM users WHERE username='ana'")["id"]
+        self.anas = sysm.create_env(ana, "Ana's home")
+        sysm.set_member(self.anas, "alex", "viewer")
+        card = lambda env, name: sysm.store(env).save_account({"name": name, "type": "Credit Card", "opening_balance": "0",
+                                                                "opening_date": self.day(-60)})
+        self.visa1, self.rewards, self.visa2, self.ana_card = (card(1, "Visa"), card(self.home, "Rewards Card"),
+                                                               card(self.home, "Visa"), card(self.anas, "Ana Card"))
+        self.chk2 = sysm.store(self.home).save_account({"name": "Joint checking", "type": "Checking", "opening_balance": "0",
+                                                        "opening_date": self.day(-60)})
+
+    def promos(self, env):
+        return [(p["name"], p["balance"], p["balance_date"], p["end_date"], s["name"])
+                for s in self.system.store(env).promotions()["sections"] for p in s["promos"]]
+
+    def test_filing_and_moving_across_environments(self):
+        self.world()
+        st1, st2 = self.system.store(1), self.system.store(self.home)
+        # A card in another editable environment: the promotion is filed there, not here.
+        self.c.call("POST", "/api/promos", {"name": "Sofa", "balance": "600", "end_date": self.day(200),
+                                             "account_id": self.rewards}, env=self.home)
+        self.assertEqual([p[0] for p in self.promos(self.home)], ["Sofa"])
+        self.assertEqual(self.promos(1), [])
+        # A view-only environment: refused, nothing made.
+        self.assertEqual(self.c.status("POST", "/api/promos", {"name": "X", "balance": "1", "end_date": self.day(100),
+                                                                "account_id": self.ana_card}, env=self.anas), 403)
+        self.assertEqual(self.system.store(self.anas).q1("SELECT COUNT(*) n FROM promos")["n"], 0)
+        # Sections and new names stay home.
+        self.c.call("POST", "/api/promos", {"name": "Rug", "balance": "50", "end_date": self.day(90), "section_name": "Store card"}, env=1)
+        self.assertEqual([p[0] for p in self.promos(1)], ["Rug"])
+        # Moving: every field as it was, the balance's date too.
+        pid = st1.save_promo({"name": "TV", "balance": "1100", "end_date": self.day(350), "account_id": self.visa1})
+        st1.db.execute("UPDATE promos SET balance_date=? WHERE id=?", (self.day(-40), pid))
+        st1.db.commit()
+        before = next(p for p in self.promos(1) if p[0] == "TV")
+        # A failure on the way (not a card there): nothing moves, the original stays.
+        self.assertEqual(self.c.status("POST", f"/api/promos/{pid}/move", {"env_id": self.home, "account_id": self.chk2}, env=1), 400)
+        self.assertEqual(next(p for p in self.promos(1) if p[0] == "TV"), before)
+        # A view-only environment: refused, the original stays.
+        self.assertEqual(self.c.status("POST", f"/api/promos/{pid}/move", {"env_id": self.anas, "account_id": self.ana_card}, env=1), 403)
+        self.assertTrue(st1.promo_exists(pid))
+        r = self.c.call("POST", f"/api/promos/{pid}/move", {"env_id": self.home, "account_id": self.visa2}, env=1)
+        self.assertEqual(r["env_id"], self.home)
+        self.assertFalse(st1.promo_exists(pid))
+        moved = next(p for p in self.promos(self.home) if p[0] == "TV")
+        self.assertEqual(moved[:4], before[:4])
+        self.assertEqual(moved[4], "Visa")
+        self.assertNotIn("TV", [p[0] for p in self.promos(1)])
+
+    def test_the_dialog_in_a_browser(self):
+        node = shutil.which("node")
+        chrome = os.environ.get("CHROME") or next((p for p in (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
+        if not node or not chrome:
+            self.skipTest("node and Chrome are needed for the screen check")
+        self.world()
+        st1 = self.system.store(1)
+        pid = st1.save_promo({"name": "TV", "balance": "1100", "end_date": self.day(350), "account_id": self.visa1})
+        st1.db.execute("UPDATE promos SET balance_date=? WHERE id=?", (self.day(-40), pid))
+        st1.db.commit()
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "promo_env_check.js")
+        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
+                              f"e:{self.home}:{self.rewards}", f"e:{self.home}:{self.visa2}", str(pid)],
+                             capture_output=True, text=True, encoding="utf-8", timeout=300)
+        r = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertNotIn("error", r, r.get("error"))
+        self.assertEqual(r["env"], 1)
+        texts = dict(r["addOptions"])
+        # Both editable environments' cards, told apart; none from the view-only one.
+        self.assertEqual(texts[f"e:{self.home}:{self.rewards}"], "Rewards Card (Household)")
+        self.assertEqual(texts[f"e:{self.home}:{self.visa2}"], "Visa (Household)")
+        self.assertTrue(any(v.startswith("s:") and t == "Visa" for v, t in r["addOptions"]))   # (this one's own Visa)
+        self.assertFalse(any("Ana" in t for _, t in r["addOptions"]))
+        self.assertIn("new", texts)
+        # Added there, named in the confirmation; this environment unchanged and still shown.
+        self.assertIn("Promotion added to Rewards Card in Household", r["addToast"])
+        self.assertEqual(r["addedHere"], ["TV"])
+        self.assertEqual(r["envAfterAdd"], 1)
+        self.assertIn(("Sofa", 60000), [(p[0], p[1]) for p in self.promos(self.home)])
+        # Edited to a card in another environment: moved, every field intact.
+        self.assertIn(f"e:{self.home}:{self.visa2}", dict(r["editOptions"]))
+        self.assertIn("Promotion moved to Visa in Household", r["moveToast"])
+        self.assertEqual(r["leftHere"], [])
+        moved = next(p for p in self.promos(self.home) if p[0] == "TV")
+        self.assertEqual(moved[:4], ("TV", 110000, self.day(-40), self.day(350)))
 
 
 class MenuActionsTests(unittest.TestCase):

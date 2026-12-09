@@ -4,7 +4,7 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const [BASE, CHROME, USER, PASS, ACCT, GID, BGID, HOUSE, NEWDATE] = process.argv.slice(2);
+const [BASE, CHROME, USER, PASS, ACCT, GID, BGID, HOUSE, NEWDATE, LGID] = process.argv.slice(2);
 const PORT = 9950 + Math.floor(Math.random() * 40);
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), "mt_splits_"));
 const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${prof}`,
@@ -57,6 +57,15 @@ const editor = () => ev(`(() => { const b = document.querySelector("#editSplit")
       return { summary: r.cells[5].textContent.trim(), pill: !!r.cells[5].querySelector("[data-splittag]"),
         partsShown: [...document.querySelectorAll('tr[data-part="${GID}"]')].filter(x => !x.hidden).length }; })()`);
     res.billRow = await ev(`document.querySelector('tr[data-group="${BGID}"]').cells[5].textContent.trim()`);
+    // The entry line: no Parts field for a category split (a register one, an entered bill's); a loan
+    // payment keeps its field.
+    const entryLabels = async gid => {
+      await ev(`document.querySelector('tr[data-group="' + ${JSON.stringify(String(gid))} + '"]').cells[2].click(); 1`); await sleep(600);
+      return ev(`[...document.querySelectorAll("#entry label")].map(l => l.textContent.trim())`);
+    };
+    res.entrySplit = await entryLabels(GID);
+    res.entryBill = await entryLabels(BGID);
+    if (LGID) res.entryLoan = await entryLabels(LGID);
     // Item 2, up: 100 -> 120 opens the editor; Save is refused while 20.00 is left; Cancel leaves it all.
     await openWith("120");
     res.up = await editor();
