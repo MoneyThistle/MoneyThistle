@@ -6309,6 +6309,9 @@ class PromoInlineTests(unittest.TestCase):
         with open(os.path.join(static, "style.css"), encoding="utf-8") as f:
             css = f.read()
         self.assertIn(".promo-table tr.band > td { background-color: var(--band); }", css)
+        self.assertIn(".promo-scroll { overflow-x: auto; max-width: 100%; }", css)   # (contained like the register)
+        self.assertIn('<div class="promo-scroll"><table class="promo-table">', tool)
+        self.assertIn('const plainAmount = cents => ((cents || 0) / 100).toFixed(2);', js)
         self.assertIn(".promo-table tr.promo-totals > td { font-weight: 700; font-size: 15px; background: none;", css)
         for f, bad in (("help.js", "shows as paid off"), ("lang/help.fr.js", "comme soldé"), ("lang/help.es.js", "como saldado"),
                        ("lang/help.pt.js", "como quitado")):
@@ -6407,6 +6410,34 @@ class PromoInlineTests(unittest.TestCase):
         self.assertIn("Lamp", r["editZeroAsk2"], r)
         self.assertTrue(r["editZeroDecline"] and r["editZeroDecline"]["balance"] == 9000)
         self.assertIsNone(r["editZeroConfirm"], {k: v for k, v in r.items() if k.startswith("edit")})
+        # Copy buttons (Mike's request): beside each section's two totals, the grand total and the suggested
+        # payment; a click copies the plain number, the icon acknowledges and settles back; no toast or dialog.
+        cp = r["copy"]
+        for k in ("balance", "payment", "grand", "suggested"):
+            c = cp[k]
+            self.assertFalse(c.get("missing"), k)
+            self.assertEqual((c["value"], c["clip"]), (cp["expect"][k], cp["expect"][k]), k)
+            self.assertRegex(c["clip"], r"^-?\d+\.\d\d$")
+            self.assertIn(c["value"].split(".")[0][-3:], c["beside"].replace(",", ""), k)   # (beside its own figure)
+            self.assertEqual((c["aria"], c["via"], c["copied"], c["title"]), ("Copy amount", "clipboard", True, "Copied"), k)
+            self.assertEqual(c["settled"], {"copied": False, "title": "Copy amount"}, k)
+        self.assertTrue(cp["aligned"])
+        self.assertNotIn("cop", cp["toast"].lower())
+        self.assertIsNone(cp["dialog"])
+        self.assertIn(r["copyRefused"]["via"], ("fallback", "failed"))
+        self.assertIsNone(r["copyRefused"]["err"])
+        # A phone in portrait (finding 54): no sideways page scroll; every promotion row and Totals row lives
+        # inside its table's own scroll area, which stays inside the card; the far columns are reachable.
+        ph = r["phone"]
+        self.assertEqual((ph["docWidth"], ph["bodyWidth"]), (ph["innerWidth"], ph["innerWidth"]))
+        self.assertEqual(len(ph["sections"]), 2)
+        for sec in ph["sections"]:
+            self.assertEqual(sec["overflowX"], "auto", sec)
+            self.assertLessEqual(sec["wrap"][1], ph["card"][1] + 0.5, sec)
+            self.assertTrue(sec["scrollable"], sec)   # (narrower than the table here: it really scrolls)
+            self.assertEqual((sec["outside"], sec["crossing"]), (0, 0), sec)
+            self.assertTrue(sec["headInside"] and sec["payReachable"] and sec["actReachable"], sec)
+            self.assertIn(sec["stmtInside"], (True, None), sec)
         # The tracker wrote nothing anywhere else.
         self.assertEqual(self.snap(), before)
 

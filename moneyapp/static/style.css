@@ -373,7 +373,12 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px
 /* Promotion rows: nothing bold; banded like the register (its own --band, every theme), restarting in
    each section's table. The Totals row is the section's only bold text, one step up the type scale
    (14px base -> 15px, the h2 size), and never banded. */
+/* Each section's table scrolls sideways inside its card when the card is narrower (a phone), as the
+   register does; the page itself never scrolls sideways (finding 54). */
+.promo-scroll { overflow-x: auto; max-width: 100%; }
+#promoTool, .tools-grid > .card { min-width: 0; max-width: 100%; }
 .promo-table tr.promo-row td { font-weight: 400; }
+.promo-copy.copied { color: var(--green, #1f7a4d); }
 .promo-table tr.band > td { background-color: var(--band); }
 .promo-table tr.promo-totals > td { font-weight: 700; font-size: 15px; background: none; border-top: 2px solid var(--line); }
 .promo-inline { display: inline-flex; gap: 4px; align-items: center; justify-content: flex-end; }

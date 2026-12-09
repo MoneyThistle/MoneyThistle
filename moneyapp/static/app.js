@@ -4341,6 +4341,39 @@ async function renderTools() {
 const PROMO_MIN = "Each payment is the minimum to consider for that promotion. What you pay the card is the promo total plus any non-promo balance due this month.";
 // The save control beside each balance and on each section's Totals row: a floppy disk, named "Save".
 const SAVE_ICON = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg>`;
+// Copy a figure (Mike's request, 2026-12-08): beside the tracker's totals, a copy icon puts the amount
+// on the clipboard as a plain number (2610.00: two decimals, no currency symbol, no separators), ready
+// to paste into a bank or a spreadsheet. The icon shows a check for a moment; nothing else happens,
+// and a copy the browser refuses fails quietly.
+const COPY_ICON = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`;
+const CHECK_ICON = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`;
+const plainAmount = cents => ((cents || 0) / 100).toFixed(2);
+const copyBtn = (cents, what) => `<button type="button" class="iconbtn promo-copy" data-copy="${plainAmount(cents)}" data-copywhat="${what || ""}" title="${esc(tr("Copy amount"))}" aria-label="${esc(tr("Copy amount"))}">${COPY_ICON}</button>`;
+// The clipboard: the browser's own, else the older copy command; resolves to how it went.
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext !== false) { await navigator.clipboard.writeText(text); return "clipboard"; }
+  } catch (e) { /* refused: try the older way */ }
+  try {
+    const t = document.createElement("textarea");
+    t.value = text; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0";
+    document.body.appendChild(t); t.select();
+    const ok = document.execCommand("copy");
+    t.remove();
+    return ok ? "fallback" : "failed";
+  } catch (e) { return "failed"; }
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest && e.target.closest("[data-copy]");
+  if (!b) return;
+  e.preventDefault();
+  const how = await copyText(b.dataset.copy);
+  b.dataset.copied = how;   // (how it went, for the screen check)
+  if (how === "failed") return;
+  b.innerHTML = CHECK_ICON; b.classList.add("copied"); b.title = tr("Copied");
+  clearTimeout(b._t);
+  b._t = setTimeout(() => { b.innerHTML = COPY_ICON; b.classList.remove("copied"); b.title = tr("Copy amount"); }, 1200);
+});
 function promoLeft(p) {
   // (urgent: carried by its words, in normal weight like everything else in the row)
   if (p.urgent) return `<span class="promo-urgent">${esc(tr(p.days < 0 ? "Promotion ended: pay the remaining balance now" : "Under a month left: pay the remaining balance now"))}</span>
@@ -4397,22 +4430,25 @@ async function renderPromoTool(focusId) {
     return `<div class="promo-sec" data-psec="${s.id}"><div class="promo-sechead"><h3>${s.account_id ? `<span translate="no">${esc(s.name)}</span> <span class="pill plain">${esc(tr("card"))}</span>`
         : `<span translate="no">${esc(s.name)}</span>`}</h3>
       ${edit ? `${s.account_id ? "" : `<button class="small" data-prename="${s.id}">Rename</button>`}<button class="small" data-paddsec="${s.id}">Add promotion</button>` : ""}</div>
-      <table class="promo-table"><tr><th>Promotion</th><th class="num">Balance</th><th>Ends</th><th>Time left</th><th class="num">Monthly payment</th>${edit ? "<th></th>" : ""}</tr>
+      <div class="promo-scroll"><table class="promo-table"><tr><th>Promotion</th><th class="num">Balance</th><th>Ends</th><th>Time left</th><th class="num">Monthly payment</th>${edit ? "<th></th>" : ""}</tr>
       ${s.promos.map((p, i) => `<tr class="promo-row${i % 2 ? " band" : ""}" data-promo="${p.id}" data-psec="${s.id}"><td translate="no">${esc(p.name)}</td>
         <td class="num">${balCell(p, cur)}</td>
         <td>${niceDate(p.end_date)}</td><td>${promoLeft(p)}</td><td class="num">${fmt(p.payment, true, cur)}</td>
         ${edit ? `<td class="num"><button class="small" data-pedit="${p.id}">Edit</button><button class="small danger trash" data-pdel="${p.id}" title="${esc(tr("Delete this promotion"))}" aria-label="${esc(tr("Delete this promotion"))}">${TRASH_ICON}</button></td>` : ""}</tr>`).join("")}
-      <tr class="promo-totals"><td>${esc(tr("Totals"))}</td><td class="num"><span class="promo-inline"><span class="promo-sum">${fmt(s.promo_balance, true, cur)}</span>${edit
+      <tr class="promo-totals"><td>${esc(tr("Totals"))}</td><td class="num"><span class="promo-inline"><span class="promo-sum">${fmt(s.promo_balance, true, cur)}</span>${copyBtn(s.promo_balance, "balance")}${edit
           ? `<button type="button" class="iconbtn promo-save${dirty ? " dirty" : ""}" data-psavesec="${s.id}" title="${esc(tr("Save"))}" aria-label="${esc(tr("Save"))}">${SAVE_ICON}</button>` : ""}</span></td>
-        <td></td><td></td><td class="num">${fmt(s.promo_total, true, cur)}</td>${edit ? "<td></td>" : ""}</tr></table>
+        <td></td><td></td>${edit
+          // (its copy icon in the next cell, so the total stays aligned under the payments)
+          ? `<td class="num"><span class="promo-sum">${fmt(s.promo_total, true, cur)}</span></td><td class="promo-copycell">${copyBtn(s.promo_total, "payment")}</td>`
+          : `<td class="num"><span class="promo-inline"><span class="promo-sum">${fmt(s.promo_total, true, cur)}</span>${copyBtn(s.promo_total, "payment")}</span></td>`}</tr></table></div>
       ${s.likely_non_promo != null ? `<div class="promo-stmt"><div><span>${esc(tr("Likely non-promo amount"))}</span> <b>${fmt(s.likely_non_promo, true, cur)}</b>
           <div class="small muted">${esc(tr("the statement of"))} ${niceDate(s.statement_date)} (${fmt(s.statement_balance, true, cur)}) ${esc(tr("less these promo balances"))}: ${esc(tr("likely to need paying in full this month to avoid interest"))}</div></div>
-        <div class="promo-suggest"><span>${esc(tr("Suggested payment for this card"))}</span> <b>${fmt(s.suggested_payment, true, cur)}</b>
+        <div class="promo-suggest"><span>${esc(tr("Suggested payment for this card"))}</span> <b>${fmt(s.suggested_payment, true, cur)}</b>${copyBtn(s.suggested_payment, "suggested")}
           <div class="small muted">${esc(tr("the promo total plus the likely non-promo amount"))}</div></div></div>` : ""}</div>`;
   };
   box.innerHTML = `<div class="head"><h2>Promotional Balances Tracker</h2>${edit ? `<button class="small primary" id="promoAdd">Add promotion</button>` : ""}</div>
     <p class="small muted" style="margin-top:0">Promotional balances on your cards, each counted down to the day its promotion ends. Type each balance and keep it current, like an asset's value: the monthly payment is worked out from it and the end date, and grows if a month is missed.</p>
-    <div class="promo-grand"><span>${esc(tr("Promo payments this month"))}</span> <b>${d.approximate ? "≈ " : ""}${fmt(d.grand_total, true, d.home)}</b>
+    <div class="promo-grand"><span>${esc(tr("Promo payments this month"))}</span> <b>${d.approximate ? "≈ " : ""}${fmt(d.grand_total, true, d.home)}</b>${copyBtn(d.grand_total, "grand")}
       ${d.left_out.length ? `<div class="small muted">${esc(tr("Left out (no rough rate)"))}: ${d.left_out.join(", ")}</div>` : ""}</div>
     <p class="small">${esc(tr(PROMO_MIN))}</p>
     ${d.sections.length ? d.sections.map(sec).join("") : `<div class="empty">No promotions yet. Add one to see what to pay each month to clear it before its promotion ends.</div>`}`;

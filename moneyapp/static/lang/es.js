@@ -532,6 +532,7 @@ I18N.add("es", {
 "Copied": "Copiado",
 "Copied, dated today": "Copiado, con fecha de hoy",
 "Copy": "Copiar",
+"Copy amount": "Copiar el importe",
 "Copy split payment": "Copiar el pago dividido",
 "Copy the new app files to the server's app folder, then restart to use them.": "Copia los archivos nuevos a la carpeta de la app en el servidor y reinicia para usarlos.",
 "Couldn't read": "No se pudo leer",

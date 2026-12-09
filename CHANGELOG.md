@@ -14,6 +14,11 @@ can need you to do something when updating, MINOR adds features, PATCH fixes thi
 - **Backup times in UTC.** A new backup's file name and the record inside it now carry the time on
   the UTC clock (the record says so); older backups keep their names and list, check and restore as
   before.
+- **The tracker on a phone:** each card's table now scrolls sideways inside its card, like the
+  register, instead of running off the right edge; the page itself never scrolls sideways.
+- **Copy buttons on the tracker's totals:** beside each card's two totals, the promo payments at
+  the top and a card's suggested payment, a copy icon puts the amount on the clipboard as a plain
+  number (2610.00), ready to paste into a bank or a spreadsheet.
 
 ## 1.0.23 (2026-12-08)
 

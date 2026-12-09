@@ -79,7 +79,8 @@ const settle = () => sleep(900);
       const band = getComputedStyle(document.documentElement).getPropertyValue("--band").trim();
       return { rowCells, inRow, totCells, stmtExpl: st ? [cs(st.querySelector(".small")).fontWeight, cs(st.querySelector(".small")).fontSize] : null,
         stmtAmts: st ? [...st.querySelectorAll("b")].map(b => [cs(b).fontWeight, cs(b).fontSize]) : null,
-        storeStmt: !!document.querySelector('[data-psec="${store.id}"] .promo-stmt'), stmtAfterTotals: st ? !!(st.previousElementSibling && st.previousElementSibling.tagName === "TABLE") : null,
+        storeStmt: !!document.querySelector('[data-psec="${store.id}"] .promo-stmt'), stmtAfterTotals: st ? !!(st.previousElementSibling && st.previousElementSibling.classList.contains("promo-scroll")
+          && st.previousElementSibling.querySelector("table.promo-table tr.promo-totals")) : null,
         stmtText: st ? st.textContent.replace(/\\s+/g, " ") : null,
         visaBands: bg('[data-psec="${visa.id}"] tr.promo-row'), storeBands: bg('[data-psec="${store.id}"] tr.promo-row'),
         totalsBg: cs(tot.cells[0]).backgroundColor, stmtBg: st ? cs(st).backgroundColor : null, band,
@@ -181,6 +182,75 @@ const settle = () => sleep(900);
     res.editZeroConfirm = await promo(lamp.id);
     // 13. The end-date order, after editing an end date.
     res.orderAfter = (await api("/api/promos")).sections.map(s => [s.name, s.promos.map(p => p.name)]);
+    // 14. Copy buttons: beside each total; a click puts the plain number on the clipboard.
+    try { await send("Browser.grantPermissions", { origin: BASE, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] }); } catch (e) { }
+    try { await send("Emulation.setFocusEmulationEnabled", { enabled: true }); } catch (e) { }
+    await ev(`location.hash = "#/home"`); await sleep(800); await ev(`location.hash = "#/tools"`); await sleep(2000);
+    const page2 = await api("/api/promos");
+    const plain = c => (c / 100).toFixed(2);
+    const copyAt = async (sel, label) => {
+      const before = await ev(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); return b ? { value: b.dataset.copy, title: b.title, aria: b.getAttribute("aria-label"),
+        beside: b.previousElementSibling ? b.previousElementSibling.textContent
+          : ((b.closest("td") || {}).previousElementSibling || {}).textContent || "" } : null; })()`);
+      if (!before) return { label, missing: true };
+      await ev(`document.querySelector(${JSON.stringify(sel)}).click(); 1`); await sleep(300);
+      const after = await ev(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); return { via: b.dataset.copied, copied: b.classList.contains("copied"), title: b.title }; })()`);
+      let clip = null;
+      try { clip = await ev(`navigator.clipboard.readText()`); } catch (e) { clip = "(unreadable)"; }
+      await sleep(1400);
+      const settled = await ev(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); return { copied: b.classList.contains("copied"), title: b.title }; })()`);
+      return { label, ...before, ...after, clip, settled };
+    };
+    const visa2 = page2.sections.find(s => s.name === "Visa");
+    res.copy = {
+      expect: { balance: plain(visa2.promo_balance), payment: plain(visa2.promo_total), grand: plain(page2.grand_total),
+                suggested: visa2.suggested_payment != null ? plain(visa2.suggested_payment) : null },
+      balance: await copyAt(`[data-psec="${visa2.id}"] .promo-totals [data-copywhat="balance"]`, "balance"),
+      payment: await copyAt(`[data-psec="${visa2.id}"] .promo-totals [data-copywhat="payment"]`, "payment"),
+      grand: await copyAt(`.promo-grand [data-copywhat="grand"]`, "grand"),
+      suggested: await copyAt(`[data-psec="${visa2.id}"] .promo-suggest [data-copywhat="suggested"]`, "suggested"),
+      // (the payment total stays aligned under the row payments)
+      aligned: await ev(`(() => { const s = document.querySelector('[data-psec="${visa2.id}"]');
+        const r = s.querySelector("tr.promo-row").cells[4].getBoundingClientRect(), t = s.querySelector(".promo-totals").cells[4].getBoundingClientRect();
+        return Math.abs(r.right - t.right) < 1; })()`),
+      toast: await ev(`[...document.querySelectorAll(".toast, #toast")].map(t => t.textContent.trim()).filter(Boolean).join(" | ")`),
+      dialog: await dialogText(),
+    };
+    // A refused clipboard fails quietly: the older copy path, or nothing, never an error on the page.
+    res.copyRefused = await ev(`(async () => { const orig = navigator.clipboard.writeText; let err = null;
+      const onErr = e => { err = String(e.message || e); }; window.addEventListener("error", onErr); window.addEventListener("unhandledrejection", onErr);
+      navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
+      const b = document.querySelector(".promo-grand [data-copy]"); b.click(); await new Promise(r => setTimeout(r, 400));
+      navigator.clipboard.writeText = orig; window.removeEventListener("error", onErr); window.removeEventListener("unhandledrejection", onErr);
+      return { via: b.dataset.copied, err }; })()`);
+    // 15. A phone in portrait (390px): the page never scrolls sideways; each table scrolls inside its card.
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await ev(`location.hash = "#/home"`); await sleep(800); await ev(`location.hash = "#/tools"`); await sleep(2500);
+    res.phone = await ev(`(() => {
+      const card = document.querySelector("#promoTool").getBoundingClientRect();
+      const out = { innerWidth, docWidth: document.documentElement.scrollWidth, bodyWidth: document.body.scrollWidth, card: [card.left, card.right], sections: [] };
+      for (const sec of document.querySelectorAll(".promo-sec")) {
+        const wrap = sec.querySelector(".promo-scroll"), w = wrap.getBoundingClientRect();
+        // Every element of a promotion row (and the Totals row) is inside the table's scroll area,
+        // and that area itself stays inside the card.
+        const rows = [...sec.querySelectorAll("tr.promo-row, tr.promo-totals")];
+        const outside = rows.flatMap(r => [r, ...r.querySelectorAll("*")]).filter(e => !e.closest(".promo-scroll")).length;
+        const crossing = rows.flatMap(r => [r, ...r.querySelectorAll("*")]).filter(e => e.getBoundingClientRect().right > card.right + 0.5)
+          .filter(e => { const r = e.getBoundingClientRect(); return !(e.closest(".promo-scroll") && getComputedStyle(wrap).overflowX !== "visible" && w.right <= card.right + 0.5); }).length;
+        const head = sec.querySelector(".promo-sechead").getBoundingClientRect(), stmt = sec.querySelector(".promo-stmt");
+        // Reach the far columns by scrolling the table area.
+        wrap.scrollLeft = wrap.scrollWidth;
+        const w2 = wrap.getBoundingClientRect();
+        const lastRow = sec.querySelector("tr.promo-row");
+        const pay = lastRow.cells[4].getBoundingClientRect(), act = lastRow.cells[5] ? lastRow.cells[5].getBoundingClientRect() : null;
+        out.sections.push({ name: sec.querySelector("h3").textContent.trim(), overflowX: getComputedStyle(wrap).overflowX,
+          wrap: [w.left, w.right], scrollable: wrap.scrollWidth > wrap.clientWidth, outside, crossing,
+          headInside: head.right <= card.right + 0.5, stmtInside: stmt ? stmt.getBoundingClientRect().right <= card.right + 0.5 : null,
+          payReachable: pay.left >= w2.left - 1 && pay.right <= w2.right + 1,
+          actReachable: act ? act.left >= w2.left - 1 && act.right <= w2.right + 1 : null });
+        wrap.scrollLeft = 0;
+      }
+      return out; })()`);
   } catch (e) { res.error = String(e && e.stack || e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
