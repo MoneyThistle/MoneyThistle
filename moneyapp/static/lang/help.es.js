@@ -290,8 +290,8 @@ I18N.helpText({
       <ul>
         <li><b>Lo que escribes:</b> el nombre de cada promoción, su saldo actual y su fecha de fin, bajo la cuenta donde está:
           una tarjeta en MoneyThistle, o simplemente un nombre que escribes. Mantén cada saldo al día a mano, como el valor de
-          un bien; la fecha a su lado dice cuándo lo actualizaste, para que una cifra vieja se vea vieja. Cambiar el saldo pone
-          esa fecha en hoy; cambiar lo demás, no. Los saldos son valores, sin signo.</li>
+          un bien; la fecha a su lado dice cuándo lo actualizaste, para que una cifra vieja se vea vieja. Guardar el saldo pone
+          esa fecha en hoy, aunque el monto sea el mismo de antes; cambiar lo demás, no. Los saldos son valores, sin signo.</li>
         <li><b>Cómo se calcula el pago:</b> los meses restantes son los días que faltan hasta la fecha de fin divididos entre
           30, redondeados hacia abajo; el pago mensual es el saldo actual dividido entre esos meses (redondeado al centavo
           hacia arriba). Redondear hacia abajo salda el monto alrededor de un mes antes: una promoción de 12 meses se paga en

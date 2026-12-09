@@ -284,8 +284,8 @@ const HELP = {
       <ul>
         <li><b>What you type:</b> each promotion's name, its current balance and its end date, under the account it's on: a
           card in MoneyThistle, or just a name you type. Keep each balance current by hand, like an asset's value; the date
-          beside it says when you last updated it, so an old figure shows as old. Changing the balance moves that date to
-          today; changing anything else doesn't. Balances are values, without a sign.</li>
+          beside it says when you last updated it, so an old figure shows as old. Saving the balance moves that date to
+          today, even when the amount is the same as before; changing anything else doesn't. Balances are values, without a sign.</li>
         <li><b>How the payment is worked out:</b> the months left are the days left until the end date divided by 30, rounded
           down; the monthly payment is the current balance divided by those months (rounded up to the cent). Rounding down
           means the balance is paid off about a month early: a 12-month promotion is paid over 11 months. The payment is

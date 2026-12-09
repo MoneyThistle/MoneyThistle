@@ -295,8 +295,8 @@ I18N.helpText({
       <ul>
         <li><b>Ce que vous tapez :</b> le nom de chaque promotion, son solde actuel et sa date de fin, sous le compte où elle
           se trouve : une carte dans MoneyThistle, ou simplement un nom que vous tapez. Gardez chaque solde à jour à la main,
-          comme la valeur d'un bien ; la date à côté indique sa dernière mise à jour, pour qu'un vieux chiffre se voie. Changer
-          le solde met cette date à aujourd'hui ; changer le reste, non. Les soldes sont des valeurs, sans signe.</li>
+          comme la valeur d'un bien ; la date à côté indique sa dernière mise à jour, pour qu'un vieux chiffre se voie. Enregistrer
+          le solde met cette date à aujourd'hui, même quand le montant est le même qu'avant ; changer le reste, non. Les soldes sont des valeurs, sans signe.</li>
         <li><b>Le calcul du paiement :</b> les mois restants sont les jours restants jusqu'à la date de fin divisés par 30,
           arrondis vers le bas ; le paiement mensuel est le solde actuel divisé par ces mois (arrondi au cent supérieur).
           Arrondir vers le bas solde le montant environ un mois plus tôt : une promotion de 12 mois se paie en 11 mois. Le

@@ -30,6 +30,8 @@ The Tools tab and the Promotional Balances Tracker (Mike's design, Package F par
 - Each card ends with a **Totals** row (its promo balances and monthly payments, in bold), the
   statement figures below it when the card has a statement entered; promotions are listed by end
   date, soonest first, with alternate rows shaded like the register.
+- Help (the tracker's guide, all four languages) now says that saving a balance dates it today even
+  when the amount is the same as before.
 
 ## 1.0.22 (2026-12-08)
 

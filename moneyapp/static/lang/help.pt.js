@@ -288,8 +288,8 @@ I18N.helpText({
       <ul>
         <li><b>O que você digita:</b> o nome de cada promoção, o saldo atual e a data de fim, sob a conta em que ela está: um
           cartão no MoneyThistle, ou só um nome que você digita. Mantenha cada saldo em dia à mão, como o valor de um bem; a
-          data ao lado diz quando você atualizou, para um número antigo aparecer como antigo. Mudar o saldo põe essa data em
-          hoje; mudar o resto, não. Saldos são valores, sem sinal.</li>
+          data ao lado diz quando você atualizou, para um número antigo aparecer como antigo. Salvar o saldo põe essa data em
+          hoje, mesmo quando o valor é o mesmo de antes; mudar o resto, não. Saldos são valores, sem sinal.</li>
         <li><b>Como o pagamento é calculado:</b> os meses restantes são os dias até a data de fim divididos por 30, arredondados
           para baixo; o pagamento mensal é o saldo atual dividido por esses meses (arredondado para cima no centavo).
           Arredondar para baixo quita o saldo cerca de um mês antes: uma promoção de 12 meses é paga em 11. O pagamento é
