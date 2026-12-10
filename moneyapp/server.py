@@ -214,6 +214,13 @@ class App:
             self.store.save_promo(b, int(i))))
         r("DELETE", r"/api/promos/(\d+)", lambda q, b, i: self.store.delete_promo(int(i)))
         r("POST", r"/api/promos/(\d+)/move", self.move_promo)
+        # The tracker gathered across environments: "user" routes, each checking its environment itself.
+        r("GET", r"/api/tracker", self.tracker_view, "user")
+        r("POST", r"/api/tracker/promos", self.tracker_create, "user")
+        r("PUT", r"/api/tracker/promos/(\d+)/(\d+)", self.tracker_save, "user")
+        r("DELETE", r"/api/tracker/promos/(\d+)/(\d+)", self.tracker_delete, "user")
+        r("POST", r"/api/tracker/promos/(\d+)/(\d+)/move", self.tracker_move, "user")
+        r("PUT", r"/api/tracker/sections/(\d+)/(\d+)", self.tracker_rename, "user")
         # Sections come from their promotions: only a typed one's name changes on its own.
         r("PUT", r"/api/promo-sections/(\d+)", lambda q, b, i: {"id": self.store.rename_promo_section(int(i), b.get("name"))})
         # Moving accounts to another environment (owner of both).
@@ -841,6 +848,148 @@ class App:
         self.system.logout(self.ctx.token)
         self.ctx.set_cookie = ""
         return {"ok": True}
+
+    # ----- the tracker, environment neutral (Mike's ruling, 2026-12-09) ------------------------------
+    # A promotion belongs to its card and is stored with it, in the card's home environment; the view
+    # gathers the promotions of every card the person can write to (their editable environments, and
+    # cards shared with them with edit access) plus the typed-name promotions of the environments they
+    # can edit. Every change goes to the promotion's own environment, checked here (these are "user"
+    # routes: no environment is assumed).
+    def _tstore(self, env, card=None, section=None, whole=False):
+        """The store of `env` when this person may change promotions there: anything (an environment
+        they can edit), or, through an edit share, only a shared card's (by `card` or its `section`)."""
+        try:
+            env = int(env)
+        except (TypeError, ValueError):
+            raise ApiError("Choose the environment", 400)
+        scope = self.system.tracker_scope(self.uid)
+        if env not in scope:
+            raise ApiError("You can't change promotions there", 403)
+        st = self.system.store(env)
+        cards = scope[env]
+        if cards is None:
+            return st
+        if section is not None:
+            s = st.q1("SELECT account_id FROM promo_sections WHERE id=?", (int(section),))
+            card = s["account_id"] if s else None
+        if whole or card is None or int(card) not in cards:
+            raise ApiError("You can't change promotions there", 403)
+        return st
+
+    def tracker_view(self, q, b):
+        """The tracker as this person sees it, gathered from every environment it draws on."""
+        scope = self.system.tracker_scope(self.uid)
+        mine = {e["id"]: e for e in self.system.my_envs(self.uid)}
+        cur = self.env_id if self.env_id in mine else None
+        show = dict(scope)
+        read_only = set()
+        if cur and cur not in show:
+            show[cur], read_only = None, {cur}   # (view-only here: its own tracker, as ever, read only)
+        names = {u["id"]: u["display_name"] or u["username"] for u in self.system.users()}
+        sharer = {}
+        for s in self.system.q("SELECT env_a, account_a, created_by FROM shares WHERE status='active' AND access='edit'"):
+            sharer[(s["env_a"], s["account_a"])] = names.get(s["created_by"], "someone")
+        order = ([cur] if cur in show else []) + sorted(e for e in show if e != cur)
+        sections, cards, grand, left_out = [], [], {}, set()
+        for env in order:
+            st, limit = self.system.store(env), show[env]
+            page = st.promotions()
+            home = page["home"]
+            for s in page["sections"]:
+                if limit is not None and s["account_id"] not in limit:
+                    continue
+                via = limit is not None
+                s.update(env_id=env, key=f"{env}:{s['id']}", writable=env not in read_only, member=env in mine,
+                         env_name=self.system.env_name(env), shared_by=sharer.get((env, s["account_id"])) if via else None)
+                for p in s["promos"]:
+                    p.update(env_id=env, key=f"{env}:{p['id']}")
+                sections.append(s)
+                h = st.to_home(s["promo_total"], s["currency"])
+                g = grand.setdefault(home, {"currency": home, "total": 0, "approximate": False})
+                if h is None:
+                    left_out.add(s["currency"])
+                else:
+                    g["total"] += h
+                    g["approximate"] = g["approximate"] or s["currency"] != home
+            if env in read_only:
+                continue
+            for c in page["cards"]:
+                if limit is None or c["id"] in limit:
+                    cards.append(dict(c, env_id=env, member=env in mine, env_name=self.system.env_name(env),
+                                      shared_by=sharer.get((env, c["id"])) if limit is not None else None))
+        first = self.system.store(cur).money_settings()["home"] if cur else None
+        totals = sorted(grand.values(), key=lambda g: (g["currency"] != first, g["currency"]))
+        return {"today": dt.date.today().isoformat(), "sections": sections, "grand": totals, "left_out": sorted(left_out),
+                "cards": cards, "current": cur,
+                "envs": [{"id": e, "name": self.system.env_name(e)} for e in order if scope.get(e, 0) is None]}
+
+    def tracker_create(self, q, b):
+        """A new promotion, filed in its card's home environment (or, under a typed name, the chosen one)."""
+        b = dict(b or {})
+        env = b.pop("env_id", None)
+        if b.get("account_id"):
+            st = self._tstore(env, card=b["account_id"])
+        elif b.get("section_id"):
+            st = self._tstore(env, section=b["section_id"])
+        else:
+            st = self._tstore(env, whole=True)
+        return {"id": st.save_promo(b), "env_id": int(env)}
+
+    def tracker_save(self, q, b, env, pid):
+        b = dict(b or {})
+        st = self._tstore(env, section=self._promo_section(env, pid))
+        if b.get("account_id"):
+            self._tstore(env, card=b["account_id"])
+        elif b.get("section_id"):
+            self._tstore(env, section=b["section_id"])
+        elif str(b.get("section_name") or "").strip():
+            self._tstore(env, whole=True)
+        pid = st.save_promo(b, int(pid))
+        return {"id": pid, "env_id": int(env), "removed": not st.promo_exists(pid)}
+
+    def tracker_delete(self, q, b, env, pid):
+        self._tstore(env, section=self._promo_section(env, pid)).delete_promo(int(pid))
+
+    def tracker_move(self, q, b, env, pid):
+        """Move a promotion to another environment: to a card there, or (a typed-name one) to the section
+        of the same name there, made if needed. Every field carries over; the copy there is made before
+        this one is removed, so a failure on the way loses nothing."""
+        src = self._tstore(env, section=self._promo_section(env, pid))
+        p = src.q1("SELECT p.*, s.name AS section_name, s.account_id FROM promos p JOIN promo_sections s ON s.id=p.section_id "
+                   "WHERE p.id=?", (int(pid),))
+        to = b.get("to_env")
+        if b.get("account_id"):
+            dst, where = self._tstore(to, card=b["account_id"]), {"account_id": b["account_id"]}
+        elif b.get("section_id"):
+            dst, where = self._tstore(to, section=b["section_id"]), {"section_id": b["section_id"]}
+        else:
+            if p["account_id"]:
+                raise ApiError("A promotion on a card moves with its card: choose the card")
+            dst, where = self._tstore(to, whole=True), {"section_name": p["section_name"]}
+        if int(to) == int(env):
+            raise ApiError("It's already there")
+        new = dst.save_promo(dict({"name": p["name"], "balance": f"{p['balance'] / 100:.2f}", "end_date": p["end_date"]}, **where),
+                             balance_date=p["balance_date"])
+        src.delete_promo(p["id"])
+        return {"id": new, "env_id": int(to)}
+
+    def tracker_rename(self, q, b, env, sid):
+        return {"id": self._tstore(env, section=sid).rename_promo_section(int(sid), b.get("name"))}
+
+    def _promo_section(self, env, pid):
+        try:
+            env = int(env)
+        except (TypeError, ValueError):
+            raise ApiError("Choose the environment", 400)
+        if env not in self.system.tracker_scope(self.uid):   # (nothing is looked up where they can't change it)
+            raise ApiError("You can't change promotions there", 403)
+        try:
+            p = self.system.store(env).q1("SELECT section_id FROM promos WHERE id=?", (int(pid),))
+        except (ApiError, TypeError, ValueError):
+            p = None
+        if not p:
+            raise ApiError("No such promotion", 404)
+        return p["section_id"]
 
     def move_promo(self, q, b, i):
         """Move a promotion to a card in another of the person's environments (Mike's design,

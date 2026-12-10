@@ -20,6 +20,12 @@ can need you to do something when updating, MINOR adds features, PATCH fixes thi
   monthly payment total and a statement's suggested payment.
 - **A split entry's line is tidier:** selecting a split entry in the register no longer shows a
   crowded Parts box (its parts are in the row's ▸ and the split editor); loan payments keep it.
+- **The tracker shows all your promotions, wherever you are:** Tools now gathers the promotions of
+  every card you can pay (your environments you can edit, and cards shared with you to edit) into
+  one tracker, each section named with where it lives; each promotion stays with its card and is
+  changed there. A promotion under a typed name asks which environment it belongs to, and an edit can
+  move it. When environments use different main currencies, the top shows a total for each.
+- **The trash icon sits level with Edit** in the tracker's rows (and wherever that pair appears).
 
 ## 1.0.24 (2026-12-09)
 

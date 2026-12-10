@@ -900,3 +900,11 @@
 @Promotion moved to {} in {}|Promotion déplacée vers {} dans {}|Promoción movida a {} en {}|Promoção movida para {} em {}
 @That account is in this environment: change the promotion's account instead|Ce compte est dans cet environnement : changez plutôt le compte de la promotion|Esa cuenta está en este entorno: cambia la cuenta de la promoción|Essa conta está neste ambiente: mude a conta da promoção
 @Choose the account|Choisissez le compte|Elige la cuenta|Escolha a conta
+@Cards|Cartes|Tarjetas|Cartões
+@Where a promotion under a typed name lives: whoever can edit that environment sees it.|Où vit une promotion sous un nom tapé : quiconque peut modifier cet environnement la voit.|Dónde vive una promoción con un nombre escrito: quien pueda editar ese entorno la ve.|Onde fica uma promoção com um nome digitado: quem pode editar esse ambiente a vê.
+@You can't change promotions there|Vous ne pouvez pas changer les promotions là|No puedes cambiar promociones ahí|Você não pode mudar promoções lá
+@Choose the environment|Choisissez l'environnement|Elige el entorno|Escolha o ambiente
+@A promotion on a card moves with its card: choose the card|Une promotion sur une carte se déplace avec sa carte : choisissez la carte|Una promoción de una tarjeta se mueve con su tarjeta: elige la tarjeta|Uma promoção de um cartão se move com o cartão: escolha o cartão
+@It's already there|Elle y est déjà|Ya está ahí|Já está lá
+@Promotion added to {}|Promotion ajoutée à {}|Promoción agregada a {}|Promoção incluída em {}
+@Promotion moved to {}|Promotion déplacée vers {}|Promoción movida a {}|Promoção movida para {}

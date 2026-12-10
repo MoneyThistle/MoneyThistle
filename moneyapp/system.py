@@ -1209,6 +1209,27 @@ class System:
                         "can_edit": s["access"] == "edit" and ROLES[role] >= ROLES["editor"]})
         return out
 
+    def tracker_scope(self, uid):
+        """What this person may pay, for the Promotional Balances Tracker (Mike's ruling, 2026-12-09:
+        "Tools like this should be environment neutral"): {environment: None} for each environment
+        they can edit (every promotion there, cards and typed names), and {environment: {card ids}}
+        for cards shared with edit access into an environment where they're at least an editor (only
+        those cards' promotions). View access, by a view-only environment or a view share, adds
+        nothing: it's someone else's to pay."""
+        out, mine = {}, self.my_envs(uid)
+        for e in mine:
+            if ROLES.get(e["role"], 0) >= ROLES["editor"]:
+                out[e["id"]] = None
+        for e in mine:
+            if ROLES.get(e["role"], 0) < ROLES["editor"]:
+                continue
+            for s in self.q("SELECT env_a, account_a FROM shares WHERE env_b=? AND status='active' AND access='edit'",
+                            (e["id"],)):
+                if s["env_a"] in out and out[s["env_a"]] is None:
+                    continue
+                out.setdefault(s["env_a"], set()).add(s["account_a"])
+        return out
+
     def share_access(self, uid, sid):
         """(environment, account, may enter transactions) for opening a shared account."""
         s = self.q1("SELECT * FROM shares WHERE id=? AND status='active'", (sid,))

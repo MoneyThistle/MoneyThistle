@@ -6302,8 +6302,8 @@ class PromoInlineTests(unittest.TestCase):
         for gone in ("Delete section", "data-pdelsec", "promoAddSec", "Add account", "Paid off", "paid_off", "promo-sections\", {",
                      '<td class="num"><b>'):
             self.assertNotIn(gone, tool)
-        for s in ('data-psave="${p.id}"\n        title="${esc(tr("Save"))}" aria-label="${esc(tr("Save"))}">${SAVE_ICON}</button>',
-                  'data-psavesec="${s.id}" title="${esc(tr("Save"))}" aria-label="${esc(tr("Save"))}">${SAVE_ICON}</button>',
+        for s in ('data-psave="${p.key}"\n        title="${esc(tr("Save"))}" aria-label="${esc(tr("Save"))}">${SAVE_ICON}</button>',
+                  'data-psavesec="${s.key}" title="${esc(tr("Save"))}" aria-label="${esc(tr("Save"))}">${SAVE_ICON}</button>',
                   '<tr class="promo-totals"><td>${esc(tr("Totals"))}</td>', '<tr class="promo-row${i % 2 ? " band" : ""}"',
                   'promoDialog(d, null, again, "s:" + b.dataset.paddsec)', '"the statement of"'):
             self.assertIn(s.replace("\n", "\r\n") if s.replace("\n", "\r\n") in tool else s, tool)
@@ -6378,6 +6378,7 @@ class PromoInlineTests(unittest.TestCase):
         self.assertEqual(s["storeBands"][0], s["visaBands"][0])                 # (restarts in each section)
         self.assertNotEqual(s["totalsBg"], s["regBand"])
         self.assertNotEqual(s["stmtBg"], s["regBand"])
+        self.assertTrue(r["actions"] and all(off <= 0.5 for off in r["actions"]), r["actions"])   # (Edit and trash level)
         self.assertEqual(r["typed"], {"value": "450.5", "rowLit": True, "secLit": True, "otherSec": False, "a2Lit": False})
         self.assertEqual(r["away"], {"value": "450.5", "rowLit": True, "paySame": True, "grandSame": True, "totSame": True})
         self.assertEqual(r["two"], {"a1": True, "b1": True, "storeSec": True})
@@ -6385,7 +6386,7 @@ class PromoInlineTests(unittest.TestCase):
         e = r["enter"]
         self.assertEqual((e["balance"], e["date"], e["value"], e["lit"], e["secLit"]), (45050, today, "450.50", False, False))
         self.assertTrue(e["payChanged"] and e["grandChanged"] and e["totChanged"])
-        self.assertEqual(e["focusNext"], str(a2))
+        self.assertEqual(e["focusNext"], f"1:{a2}")
         self.assertEqual(r["confirmEnter"], {"before": old, "after": today, "same": True, "paySame": True, "grandSame": True})
         self.assertFalse(r["iconNoLight"])
         self.assertEqual(r["confirmIcon"], {"before": old, "after": today, "same": True})
@@ -6406,7 +6407,7 @@ class PromoInlineTests(unittest.TestCase):
         self.assertEqual(r["zeroConfirm"], {"exists": False, "row": False, "visaSection": True})
         self.assertIn("Television", r["batchZeroAsk"])
         self.assertEqual(r["batchZero"], {"a1": 30000, "a3": 110000, "a3value": "1100.00", "a3Lit": False})
-        self.assertEqual(r["addPreset"], "s:" + str(next(x["id"] for x in self.page()["sections"] if x["name"] == "Store card")))
+        self.assertEqual(r["addPreset"], "s:1:" + str(next(x["id"] for x in self.page()["sections"] if x["name"] == "Store card")))
         self.assertIn("Lamp", r["added"])
         self.assertIn("Lamp", r["editZeroAsk"], r)
         self.assertIn("Lamp", r["editZeroAsk2"], r)
@@ -6804,15 +6805,15 @@ class PromoEnvTests(unittest.TestCase):
         st1.db.commit()
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "promo_env_check.js")
         out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
-                              f"e:{self.home}:{self.rewards}", f"e:{self.home}:{self.visa2}", str(pid)],
+                              f"c:{self.home}:{self.rewards}", f"c:{self.home}:{self.visa2}", str(pid)],
                              capture_output=True, text=True, encoding="utf-8", timeout=300)
         r = json.loads(out.stdout.strip().splitlines()[-1])
         self.assertNotIn("error", r, r.get("error"))
         self.assertEqual(r["env"], 1)
         texts = dict(r["addOptions"])
         # Both editable environments' cards, told apart; none from the view-only one.
-        self.assertEqual(texts[f"e:{self.home}:{self.rewards}"], "Rewards Card (Household)")
-        self.assertEqual(texts[f"e:{self.home}:{self.visa2}"], "Visa (Household)")
+        self.assertEqual(texts[f"c:{self.home}:{self.rewards}"], "Rewards Card (Household)")
+        self.assertEqual(texts[f"c:{self.home}:{self.visa2}"], "Visa (Household)")
         self.assertTrue(any(v.startswith("s:") and t == "Visa" for v, t in r["addOptions"]))   # (this one's own Visa)
         self.assertFalse(any("Ana" in t for _, t in r["addOptions"]))
         self.assertIn("new", texts)
@@ -6822,11 +6823,173 @@ class PromoEnvTests(unittest.TestCase):
         self.assertEqual(r["envAfterAdd"], 1)
         self.assertIn(("Sofa", 60000), [(p[0], p[1]) for p in self.promos(self.home)])
         # Edited to a card in another environment: moved, every field intact.
-        self.assertIn(f"e:{self.home}:{self.visa2}", dict(r["editOptions"]))
+        self.assertIn(f"c:{self.home}:{self.visa2}", dict(r["editOptions"]))
         self.assertIn("Promotion moved to Visa in Household", r["moveToast"])
         self.assertEqual(r["leftHere"], [])
         moved = next(p for p in self.promos(self.home) if p[0] == "TV")
         self.assertEqual(moved[:4], ("TV", 110000, self.day(-40), self.day(350)))
+
+
+class TrackerMergeTests(unittest.TestCase):
+    """The tracker goes environment neutral (Mike's ruling, 2026-12-09): it gathers the promotions of every
+    card the person can write to, plus the typed-name ones of environments they can edit; each promotion is
+    changed in its own environment."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    serve, req = RegisterActionTests.serve, RegisterActionTests.req
+
+    def world(self, euro=True):
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        sysm = self.system
+        me = self.c.call("GET", "/api/me")["user"]["id"]
+        self.home = sysm.create_env(me, "Household")
+        sysm.create_user("ana", "ana-pass-123", display_name="Ana")
+        ana_id = sysm.q1("SELECT id FROM users WHERE username='ana'")["id"]
+        self.anas = sysm.create_env(ana_id, "Ana's home")          # (Alex only views it)
+        sysm.set_member(self.anas, "alex", "viewer")
+        self.anacards = sysm.create_env(ana_id, "Ana's cards")     # (two cards shared to Alex: one to edit, one to view)
+        if euro:
+            sysm.store(self.home).set_money_settings({"home": "EUR"})
+        card = lambda env, name, cur=None: sysm.store(env).save_account(dict(
+            {"name": name, "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60)}, **({"currency": cur} if cur else {})))
+        self.visa = card(1, "Visa")
+        self.rewards = card(self.home, "Rewards Card", "EUR" if euro else None)
+        self.home_card = card(self.anas, "Ana Home Card")
+        self.ana_visa, self.ana_amex = card(self.anacards, "Ana Visa"), card(self.anacards, "Ana Amex")
+        self.ana = Client(self.c.base)
+        self.ana.call("POST", "/api/login", {"username": "ana", "password": "ana-pass-123"})
+        for acct, access in ((self.ana_visa, "edit"), (self.ana_amex, "view")):
+            sid = self.ana.call("POST", "/api/shares", {"env_id": self.anacards, "account_id": acct, "to_user": "alex", "access": access})["id"]
+            self.c.call("POST", f"/api/shares/{sid}/approve", {"env_id": self.home})
+        P = lambda env, name, bal, days, acct: sysm.store(env).save_promo({"name": name, "balance": bal, "end_date": self.day(days),
+                                                                          "account_id": acct})
+        self.p_tv = P(1, "TV", "600", 185, self.visa)                       # 100 a month
+        self.p_sofa = P(self.home, "Sofa", "500", 155, self.rewards)        # 100 (EUR)
+        self.p_rug = P(self.anas, "Rug", "300", 95, self.home_card)          # (view only: not Alex's to pay)
+        self.p_anatv = P(self.anacards, "Ana TV", "400", 125, self.ana_visa)  # 100 (shared to edit)
+        self.p_amex = P(self.anacards, "Amex promo", "200", 95, self.ana_amex)  # (shared to view only)
+
+    def view(self, env):
+        return self.c.call("GET", "/api/tracker", env=env)
+
+    def names(self, v):
+        return sorted((s["name"], s["env_id"]) for s in v["sections"])
+
+    def test_the_gathered_view_and_its_totals(self):
+        self.world()
+        for env in (1, self.home):   # (the same, from either environment)
+            v = self.view(env)
+            self.assertEqual(self.names(v), sorted([("Visa", 1), ("Rewards Card", self.home), ("Ana Visa", self.anacards)]))
+            self.assertEqual(v["sections"][0]["env_id"], env)   # (this environment's first)
+            shared = next(s for s in v["sections"] if s["name"] == "Ana Visa")
+            self.assertEqual((shared["shared_by"], shared["writable"]), ("Ana", True))
+            # Two main currencies: a total each, never one mixed sum (USD: TV + Ana TV; EUR: Sofa).
+            self.assertEqual(sorted((g["currency"], g["total"]) for g in v["grand"]), [("EUR", 10000), ("USD", 20000)])
+        self.assertEqual(self.view(1)["grand"][0]["currency"], "USD")
+        self.assertEqual(self.view(self.home)["grand"][0]["currency"], "EUR")
+        # The view-only environment, from inside: its own tracker as ever, read only (and the rest as usual).
+        v = self.view(self.anas)
+        rug = next(s for s in v["sections"] if s["name"] == "Ana Home Card")
+        self.assertEqual((rug["writable"], v["sections"][0]["name"]), (False, "Ana Home Card"))
+        self.assertNotIn("Ana Home Card", [c["name"] for c in v["cards"]])
+        # The card's owner sees her own (the shared one's promotion is the same one).
+        mine = self.ana.call("GET", "/api/tracker", env=self.anacards)
+        self.assertIn(("Ana Visa", self.anacards), self.names(mine))
+        self.assertEqual(next(s for s in mine["sections"] if s["name"] == "Ana Visa")["promos"][0]["id"], self.p_anatv)
+        # Ana owns both of hers: her view gathers both, her own Amex included (it's hers to pay).
+        self.assertEqual([s["name"] for s in self.ana.call("GET", "/api/tracker", env=self.anas)["sections"]],
+                         ["Ana Home Card", "Ana Visa", "Ana Amex"])
+        # Someone whose cards all sit in one environment sees exactly that environment's tracker, totals too.
+        self.system.create_user("solo", "solo-pass-123")
+        solo_id = self.system.q1("SELECT id FROM users WHERE username='solo'")["id"]
+        solo_env = self.system.create_env(solo_id, "Solo")
+        so = self.system.store(solo_env)
+        card = so.save_account({"name": "Card", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60)})
+        so.save_promo({"name": "Desk", "balance": "300", "end_date": self.day(95), "account_id": card})
+        solo = Client(self.c.base)
+        solo.call("POST", "/api/login", {"username": "solo", "password": "solo-pass-123"})
+        v, page = solo.call("GET", "/api/tracker", env=solo_env), so.promotions()
+        self.assertEqual([(s["name"], s["promo_total"]) for s in v["sections"]], [(s["name"], s["promo_total"]) for s in page["sections"]])
+        self.assertEqual(v["grand"], [{"currency": page["home"], "total": page["grand_total"], "approximate": page["approximate"]}])
+
+    def test_changes_go_to_the_promotions_home_and_are_checked(self):
+        self.world(euro=False)
+        sysm = self.system
+        # A shared card (edit): changed at its home; the owner's tracker shows it.
+        self.c.call("PUT", f"/api/tracker/promos/{self.anacards}/{self.p_anatv}", {"balance": "350"}, env=1)
+        self.assertEqual(sysm.store(self.anacards).q1("SELECT balance FROM promos WHERE id=?", (self.p_anatv,))["balance"], 35000)
+        made = self.c.call("POST", "/api/tracker/promos", {"env_id": self.anacards, "account_id": self.ana_visa, "name": "Ana chair",
+                                                           "balance": "90", "end_date": self.day(200)}, env=self.home)
+        self.assertEqual(made["env_id"], self.anacards)
+        ana_view = self.ana.call("GET", "/api/tracker", env=self.anacards)
+        self.assertIn("Ana chair", [p["name"] for s in ana_view["sections"] for p in s["promos"]])
+        # View only: refused (a view share, a view-only environment), nothing changes.
+        for env, pid in ((self.anacards, self.p_amex), (self.anas, self.p_rug)):
+            self.assertEqual(self.c.status("PUT", f"/api/tracker/promos/{env}/{pid}", {"balance": "1"}, env=1), 403)
+        self.assertEqual(self.c.status("POST", "/api/tracker/promos", {"env_id": self.anacards, "account_id": self.ana_amex,
+                                                                        "name": "X", "balance": "1", "end_date": self.day(30)}, env=1), 403)
+        self.assertEqual(self.c.status("POST", "/api/tracker/promos", {"env_id": self.anacards, "section_name": "Mine",
+                                                                        "name": "X", "balance": "1", "end_date": self.day(30)}, env=1), 403)
+        self.assertEqual(sysm.store(self.anacards).q1("SELECT balance FROM promos WHERE id=?", (self.p_amex,))["balance"], 20000)
+        # A typed name, set up while in Personal, lives where it was asked to (Household) ...
+        r = self.c.call("POST", "/api/tracker/promos", {"env_id": self.home, "section_name": "Store card", "name": "Lamp",
+                                                         "balance": "80", "end_date": self.day(150)}, env=1)
+        self.assertEqual(r["env_id"], self.home)
+        self.assertIn(("Store card", self.home), self.names(self.view(self.home)))
+        self.assertEqual([s["name"] for s in sysm.store(self.home).promotions()["sections"] if s["name"] == "Store card"], ["Store card"])
+        # ... and an edit moves it home to Personal, under the same name; Household's section goes with it.
+        lamp = sysm.store(self.home).q1("SELECT * FROM promos WHERE id=?", (r["id"],))
+        moved = self.c.call("POST", f"/api/tracker/promos/{self.home}/{r['id']}/move", {"to_env": 1}, env=1)
+        self.assertEqual(moved["env_id"], 1)
+        there = sysm.store(1).q1("SELECT p.*, s.name AS section FROM promos p JOIN promo_sections s ON s.id=p.section_id WHERE p.id=?",
+                                 (moved["id"],))
+        self.assertEqual((there["name"], there["balance"], there["balance_date"], there["end_date"], there["section"]),
+                         (lamp["name"], lamp["balance"], lamp["balance_date"], lamp["end_date"], "Store card"))
+        self.assertNotIn("Store card", [s["name"] for s in sysm.store(self.home).promotions()["sections"]])
+        # A card's promotion moves only with a card; nothing is looked up where the person can't change it.
+        self.assertEqual(self.c.status("POST", f"/api/tracker/promos/1/{self.p_tv}/move", {"to_env": self.home}, env=1), 400)
+        self.assertEqual(self.c.status("PUT", f"/api/tracker/promos/{self.anas}/999", {"balance": "1"}, env=1), 403)
+
+    def test_in_a_browser(self):
+        node = shutil.which("node")
+        chrome = os.environ.get("CHROME") or next((p for p in (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
+        if not node or not chrome:
+            self.skipTest("node and Chrome are needed for the screen check")
+        self.world()
+        sysm = self.system
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker_merge_check.js")
+        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
+                              json.dumps({"home": self.home, "anas": self.anas, "anacards": self.anacards, "sofa": self.p_sofa,
+                                          "rewards": self.rewards, "end": self.day(220)})],
+                             capture_output=True, text=True, encoding="utf-8", timeout=300)
+        r = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertNotIn("error", r, r.get("error"))
+        # Personal's tracker: its own section first, then Household's and the shared card, each labeled; nothing
+        # from the view-only environment or the view share.
+        self.assertEqual(r["personal"]["heads"], ["Visa card", "Rewards Card card (Household)", "Ana Visa card (shared by Ana)"])
+        self.assertEqual(r["personal"]["grand"], ["$200.00", "€100.00"])   # (two currencies: a total each)
+        # An in-place balance edit on Household's promotion saves there, and its figures follow.
+        self.assertEqual(sysm.store(self.home).q1("SELECT balance FROM promos WHERE id=?", (self.p_sofa,))["balance"], 25000)
+        self.assertNotEqual(r["afterEdit"]["payment"], r["personal"]["sofaPayment"])
+        # Added to Household's card from Personal: stays in view, in its labeled section; named in the confirmation.
+        self.assertIn("Promotion added to Rewards Card in Household", r["added"]["toast"])
+        self.assertIn("Chair", r["added"]["rows"])
+        self.assertIn("Chair", [p["name"] for s in sysm.store(self.home).promotions()["sections"] for p in s["promos"]])
+        # A typed name, asked where it lives: Household chosen while standing in Personal.
+        self.assertEqual(r["typed"]["envOptions"][0], "Personal")
+        self.assertIn("Household", r["typed"]["envOptions"])
+        self.assertTrue(r["typed"]["envShown"])
+        self.assertIn("Promotion added to Store card in Household", r["typed"]["toast"])   # (filed there: the API test checks the store)
+        # Edited to Personal: moved home, Household's section gone.
+        self.assertIn("Promotion moved to Store card in Personal", r["moved"]["toast"])
+        self.assertIn("Store card", [s["name"] for s in sysm.store(1).promotions()["sections"]])
+        self.assertNotIn("Store card", [s["name"] for s in sysm.store(self.home).promotions()["sections"]])
+        # In the view-only environment: its own tracker, read only.
+        self.assertEqual(r["viewOnly"]["heads"][0], "Ana Home Card card")
+        self.assertEqual(r["viewOnly"]["inputs"], 0)
 
 
 class MenuActionsTests(unittest.TestCase):

@@ -200,6 +200,20 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   promotions are ordered by end date, earliest first (ties keep the order they were added in).
   A card that's deleted or moved away leaves its section under the card's last name, pointing at
   nothing.
+- The tracker is environment neutral (Mike's ruling, 2026-12-09: "Tools like this should be environment
+  neutral"). A promotion belongs to its card and is stored with the card in its home environment,
+  whichever environment it was created from (a card shared with edit access included: the owner and
+  the person it's shared with track its promotions together). The tracker view gathers the promotions
+  of the cards the person can write to (environments they can edit, and cards shared with them with
+  edit access into an environment where they're at least an editor) plus the typed-name promotions
+  of environments they can edit; view access (a view-only environment, a view share) pulls nothing in.
+  Inside a view-only environment, its own tracker shows as before, read only. A promotion is edited in
+  its home environment (/api/tracker/..., each change checked against what the person may write). A
+  new typed-name promotion asks which editable environment it lives in (the current one first); its
+  edit can move it to the same-named section of another environment (made if needed; the old goes
+  with its last promotion). Sections from elsewhere are named with where they live ("Rewards Card
+  (Household)", "Ana Visa (shared by Ana)"). Per-section totals are in their own figures; the grand
+  total sums what's shown, per environment main currency, never mixing currencies (one total each).
 - Tracker sections are derived from their promotions (RULE CHANGED, Package F part 1 refinement): a
   section is just the promotions grouped under one card or typed name, not a thing of its own. It
   appears with its first promotion (added through Add promotion: the page's, or a section's own with

@@ -4492,33 +4492,46 @@ function promoSectionPlan(rows) {
   return plan;
 }
 // ---------- end of the inline balance rules
-async function renderPromoTool(focusId) {
+// The tracker is environment neutral (Mike's ruling, 2026-12-09: "Tools like this should be environment
+// neutral"). It shows, merged, the promotions of every card the person can write to (their editable
+// environments, and cards shared with them with edit access) plus the typed-name promotions of the
+// environments they can edit; a section from elsewhere is named with where it lives. Each promotion is
+// changed in its own environment (/api/tracker/...). Keys are "<environment>:<id>".
+const promoWhere = s => s.shared_by ? tr(`shared by ${s.shared_by}`) : envNameOf(s.env_id, s.env_name);
+function envNameOf(env, fallback) {
+  const e = ((S.me && S.me.envs) || []).find(x => x.id === env);
+  return e ? envLabel(e, S.me.user.id, typeof LANG === "string" ? LANG : "en") : (fallback || "");
+}
+const promoSuffix = s => (s.shared_by || s.env_id !== S.env) ? ` (${promoWhere(s)})` : "";
+const tpath = p => `/api/tracker/promos/${p.env_id}/${p.id}`;
+async function renderPromoTool(focusKey) {
   const box = q("#promoTool");
   if (!box) return;
-  const d = await GET("/api/promos");
-  const edit = canEdit();
+  const d = await GET("/api/tracker");
   const all = d.sections.flatMap(s => s.promos.map(p => Object.assign(p, { _sec: s })));
-  for (const id of [...PROMO_PENDING.keys()]) if (!all.some(p => p.id === id)) PROMO_PENDING.delete(id);
-  const balCell = (p, cur) => {
+  for (const k of [...PROMO_PENDING.keys()]) if (!all.some(p => p.key === k)) PROMO_PENDING.delete(k);
+  const canAdd = d.cards.length > 0 || d.envs.length > 0;
+  const balCell = (p, cur, edit) => {
     if (!edit) return `${fmt(p.balance, true, cur)}<div class="small muted">${esc(tr("updated"))} ${niceDate(p.balance_date)}</div>`;
-    const typed = PROMO_PENDING.has(p.id) ? PROMO_PENDING.get(p.id) : dollars(p.balance);
-    return `<span class="promo-inline"><input class="num promo-bal" data-pbal="${p.id}" data-saved="${p.balance}" inputmode="decimal" value="${esc(typed)}"
-        aria-label="${esc(tr("Balance"))}: ${esc(p.name)}"><button type="button" class="iconbtn promo-save${promoDirty(p.balance, typed) ? " dirty" : ""}" data-psave="${p.id}"
+    const typed = PROMO_PENDING.has(p.key) ? PROMO_PENDING.get(p.key) : dollars(p.balance);
+    return `<span class="promo-inline"><input class="num promo-bal" data-pbal="${p.key}" data-saved="${p.balance}" inputmode="decimal" value="${esc(typed)}"
+        aria-label="${esc(tr("Balance"))}: ${esc(p.name)}"><button type="button" class="iconbtn promo-save${promoDirty(p.balance, typed) ? " dirty" : ""}" data-psave="${p.key}"
         title="${esc(tr("Save"))}" aria-label="${esc(tr("Save"))}">${SAVE_ICON}</button></span><div class="small muted">${esc(tr("updated"))} ${niceDate(p.balance_date)}</div>`;
   };
   const sec = s => {
-    const cur = s.currency;
-    const dirty = s.promos.some(p => PROMO_PENDING.has(p.id) && promoDirty(p.balance, PROMO_PENDING.get(p.id)));
-    return `<div class="promo-sec" data-psec="${s.id}"><div class="promo-sechead"><h3>${s.account_id ? `<span translate="no">${esc(s.name)}</span> <span class="pill plain">${esc(tr("card"))}</span>`
-        : `<span translate="no">${esc(s.name)}</span>`}</h3>
-      ${edit ? `${s.account_id ? "" : `<button class="small" data-prename="${s.id}">Rename</button>`}<button class="small" data-paddsec="${s.id}">Add promotion</button>` : ""}</div>
+    const cur = s.currency, edit = s.writable;
+    const dirty = s.promos.some(p => PROMO_PENDING.has(p.key) && promoDirty(p.balance, PROMO_PENDING.get(p.key)));
+    const away = promoSuffix(s) ? `<span class="small muted promo-where">${esc(promoSuffix(s).trim())}</span>` : "";
+    return `<div class="promo-sec" data-psec="${s.key}" data-penv="${s.env_id}"><div class="promo-sechead"><h3>${s.account_id ? `<span translate="no">${esc(s.name)}</span> <span class="pill plain">${esc(tr("card"))}</span>`
+        : `<span translate="no">${esc(s.name)}</span>`} ${away}</h3>
+      ${edit ? `${s.account_id ? "" : `<button class="small" data-prename="${s.key}">Rename</button>`}<button class="small" data-paddsec="${s.key}">Add promotion</button>` : ""}</div>
       <div class="promo-scroll"><table class="promo-table"><tr><th>Promotion</th><th class="num">Balance</th><th>Ends</th><th>Time left</th><th class="num">Monthly payment</th>${edit ? "<th></th>" : ""}</tr>
-      ${s.promos.map((p, i) => `<tr class="promo-row${i % 2 ? " band" : ""}" data-promo="${p.id}" data-psec="${s.id}"><td translate="no">${esc(p.name)}</td>
-        <td class="num">${balCell(p, cur)}</td>
+      ${s.promos.map((p, i) => `<tr class="promo-row${i % 2 ? " band" : ""}" data-promo="${p.key}" data-psec="${s.key}"><td translate="no">${esc(p.name)}</td>
+        <td class="num">${balCell(p, cur, edit)}</td>
         <td>${niceDate(p.end_date)}</td><td>${promoLeft(p)}</td><td class="num">${fmt(p.payment, true, cur)}</td>
-        ${edit ? `<td class="num"><button class="small" data-pedit="${p.id}">Edit</button><button class="small danger trash" data-pdel="${p.id}" title="${esc(tr("Delete this promotion"))}" aria-label="${esc(tr("Delete this promotion"))}">${TRASH_ICON}</button></td>` : ""}</tr>`).join("")}
+        ${edit ? `<td class="num promo-acts"><button class="small" data-pedit="${p.key}">Edit</button><button class="small danger trash" data-pdel="${p.key}" title="${esc(tr("Delete this promotion"))}" aria-label="${esc(tr("Delete this promotion"))}">${TRASH_ICON}</button></td>` : ""}</tr>`).join("")}
       <tr class="promo-totals"><td>${esc(tr("Totals"))}</td><td class="num"><span class="promo-inline"><span class="promo-sum">${fmt(s.promo_balance, true, cur)}</span>${edit
-          ? `<button type="button" class="iconbtn promo-save${dirty ? " dirty" : ""}" data-psavesec="${s.id}" title="${esc(tr("Save"))}" aria-label="${esc(tr("Save"))}">${SAVE_ICON}</button>` : ""}</span></td>
+          ? `<button type="button" class="iconbtn promo-save${dirty ? " dirty" : ""}" data-psavesec="${s.key}" title="${esc(tr("Save"))}" aria-label="${esc(tr("Save"))}">${SAVE_ICON}</button>` : ""}</span></td>
         <td></td><td></td>${edit
           // (its copy icon in the next cell, so the total stays aligned under the payments)
           ? `<td class="num"><span class="promo-sum">${fmt(s.promo_total, true, cur)}</span></td><td class="promo-copycell">${copyBtn(s.promo_total, "payment")}</td>`
@@ -4528,67 +4541,71 @@ async function renderPromoTool(focusId) {
         <div class="promo-suggest"><span>${esc(tr("Suggested payment for this card"))}</span> <b>${fmt(s.suggested_payment, true, cur)}</b>${copyBtn(s.suggested_payment, "suggested")}
           <div class="small muted">${esc(tr("the promo total plus the likely non-promo amount"))}</div></div></div>` : ""}</div>`;
   };
-  box.innerHTML = `<div class="head"><h2>Promotional Balances Tracker</h2>${edit ? `<button class="small primary" id="promoAdd">Add promotion</button>` : ""}</div>
+  // The grand total sums what's shown, in each environment's main currency; it never adds two
+  // currencies together: environments kept in different ones get a total each.
+  const grand = (d.grand.length ? d.grand : [{ currency: homeCur(), total: 0, approximate: false }])
+    .map(g => `<b class="promo-grandfig">${g.approximate ? "≈ " : ""}${fmt(g.total, true, g.currency)}</b>`).join(`<span class="muted"> · </span>`);
+  box.innerHTML = `<div class="head"><h2>Promotional Balances Tracker</h2>${canAdd ? `<button class="small primary" id="promoAdd">Add promotion</button>` : ""}</div>
     <p class="small muted" style="margin-top:0">Promotional balances on your cards, each counted down to the day its promotion ends. Type each balance and keep it current, like an asset's value: the monthly payment is worked out from it and the end date, and grows if a month is missed.</p>
-    <div class="promo-grand"><span>${esc(tr("Promo payments this month"))}</span> <b>${d.approximate ? "≈ " : ""}${fmt(d.grand_total, true, d.home)}</b>
+    <div class="promo-grand"><span>${esc(tr("Promo payments this month"))}</span> ${grand}
       ${d.left_out.length ? `<div class="small muted">${esc(tr("Left out (no rough rate)"))}: ${d.left_out.join(", ")}</div>` : ""}</div>
     <p class="small">${esc(tr(PROMO_MIN))}</p>
     ${d.sections.length ? d.sections.map(sec).join("") : `<div class="empty">No promotions yet. Add one to see what to pay each month to clear it before its promotion ends.</div>`}`;
-  const again = id => renderPromoTool(id);
-  if (focusId != null) { const f = q(`[data-pbal="${focusId}"]`, box); if (f) { f.focus(); f.select(); } }
+  const again = k => renderPromoTool(k);
+  const byKey = k => all.find(x => x.key === k), secByKey = k => d.sections.find(x => x.key === k);
+  if (focusKey != null) { const f = q(`[data-pbal="${focusKey}"]`, box); if (f) { f.focus(); f.select(); } }
   if (q("#promoAdd")) q("#promoAdd").onclick = () => promoDialog(d, null, again);
   qa("[data-paddsec]", box).forEach(b => b.onclick = () => promoDialog(d, null, again, "s:" + b.dataset.paddsec));
-  qa("[data-pedit]", box).forEach(b => b.onclick = () => promoDialog(d, all.find(x => x.id == b.dataset.pedit), again));
+  qa("[data-pedit]", box).forEach(b => b.onclick = () => promoDialog(d, byKey(b.dataset.pedit), again));
   qa("[data-pdel]", box).forEach(b => b.onclick = async () => {
     if (!(await confirmBox(tr("Delete this promotion? Only the tracker changes: no account, entry or schedule is touched.")))) return;
-    try { await api("DELETE", "/api/promos/" + b.dataset.pdel); PROMO_PENDING.delete(+b.dataset.pdel); toast(tr("Promotion deleted")); again(); } catch (e) { toast(e.message, true); }
+    try { await api("DELETE", tpath(byKey(b.dataset.pdel))); PROMO_PENDING.delete(b.dataset.pdel); toast(tr("Promotion deleted")); again(); } catch (e) { toast(e.message, true); }
   });
   qa("[data-prename]", box).forEach(b => b.onclick = () => {
-    const s = d.sections.find(x => x.id == b.dataset.prename);
+    const s = secByKey(b.dataset.prename);
     dialog(tr("Rename section"), `<div class="form"><div class="wide"><label class="req">Name</label><input name="name" value="${esc(s.name)}" translate="no"></div></div>`,
       [{ label: "Cancel" }, { label: "Save", cls: "primary", action: async root => {
-        await api("PUT", "/api/promo-sections/" + s.id, { name: formData(root).name }); toast(tr("Saved")); again();
+        await api("PUT", `/api/tracker/sections/${s.env_id}/${s.id}`, { name: formData(root).name }); toast(tr("Saved")); again();
       } }]);
   });
-  if (!edit) return;
   // The highlights: a row's icon while its box differs from its saved balance; a section's Totals icon
   // while any of its rows does. Nothing else moves until a save.
   const lights = () => {
     for (const s of d.sections) {
+      if (!s.writable) continue;
       let any = false;
       for (const p of s.promos) {
-        const inp = q(`[data-pbal="${p.id}"]`, box), dirty = promoDirty(p.balance, inp.value);
-        q(`[data-psave="${p.id}"]`, box).classList.toggle("dirty", dirty);
+        const inp = q(`[data-pbal="${p.key}"]`, box), dirty = promoDirty(p.balance, inp.value);
+        q(`[data-psave="${p.key}"]`, box).classList.toggle("dirty", dirty);
         any = any || dirty;
       }
-      q(`[data-psavesec="${s.id}"]`, box).classList.toggle("dirty", any);
+      q(`[data-psavesec="${s.key}"]`, box).classList.toggle("dirty", any);
     }
   };
-  const revert = p => { PROMO_PENDING.delete(p.id); q(`[data-pbal="${p.id}"]`, box).value = dollars(p.balance); };
+  const revert = p => { PROMO_PENDING.delete(p.key); q(`[data-pbal="${p.key}"]`, box).value = dollars(p.balance); };
   const removeAsk = p => confirmBox(tr(`The balance of ${p.name} is zero. Saving it removes this promotion from the tracker. Remove it?`));
   const removeZero = async p => {
     if (!(await removeAsk(p))) { revert(p); return false; }
-    await api("PUT", "/api/promos/" + p.id, { balance: "0", remove: true });
-    PROMO_PENDING.delete(p.id); toast(tr(`${p.name} removed`));
+    await api("PUT", tpath(p), { balance: "0", remove: true });
+    PROMO_PENDING.delete(p.key); toast(tr(`${p.name} removed`));
     return true;
   };
   const saveRow = async (p, next) => {
-    const t = promoTyped(q(`[data-pbal="${p.id}"]`, box).value);
+    const t = promoTyped(q(`[data-pbal="${p.key}"]`, box).value);
     try {
       if (t.kind === "revert") { revert(p); lights(); return; }
       if (t.kind === "zero") { await removeZero(p); return again(); }
-      await api("PUT", "/api/promos/" + p.id, { balance: (t.cents / 100).toFixed(2) });
-      PROMO_PENDING.delete(p.id);
+      await api("PUT", tpath(p), { balance: (t.cents / 100).toFixed(2) });
+      PROMO_PENDING.delete(p.key);
       again(next);
     } catch (e) { toast(e.message, true); }
   };
   const saveSection = async s => {
-    const plan = promoSectionPlan(s.promos.map(p => ({ id: p.id, saved: p.balance, typed: q(`[data-pbal="${p.id}"]`, box).value })));
-    const byId = id => s.promos.find(p => p.id === id);
+    const plan = promoSectionPlan(s.promos.map(p => ({ id: p.key, saved: p.balance, typed: q(`[data-pbal="${p.key}"]`, box).value })));
     try {
-      plan.revert.forEach(id => revert(byId(id)));
-      for (const r of plan.save) { await api("PUT", "/api/promos/" + r.id, { balance: (r.cents / 100).toFixed(2) }); PROMO_PENDING.delete(r.id); }
-      for (const id of plan.zero) await removeZero(byId(id));   // (each its own confirmation; declining undoes nothing saved)
+      plan.revert.forEach(k => revert(byKey(k)));
+      for (const r of plan.save) { await api("PUT", tpath(byKey(r.id)), { balance: (r.cents / 100).toFixed(2) }); PROMO_PENDING.delete(r.id); }
+      for (const k of plan.zero) await removeZero(byKey(k));   // (each its own confirmation; declining undoes nothing saved)
       if (plan.save.length) toast(tr(plan.save.length === 1 ? "1 balance saved" : `${plan.save.length} balances saved`));
     } catch (e) { toast(e.message, true); }
     again();
@@ -4596,109 +4613,111 @@ async function renderPromoTool(focusId) {
   box.oninput = e => {
     const inp = e.target.closest && e.target.closest("[data-pbal]");
     if (!inp) return;
-    const p = all.find(x => x.id == inp.dataset.pbal);
-    if (promoDirty(p.balance, inp.value)) PROMO_PENDING.set(p.id, inp.value); else PROMO_PENDING.delete(p.id);
+    const p = byKey(inp.dataset.pbal);
+    if (promoDirty(p.balance, inp.value)) PROMO_PENDING.set(p.key, inp.value); else PROMO_PENDING.delete(p.key);
     lights();
   };
   box.onkeydown = e => {
     const inp = e.target.closest && e.target.closest("[data-pbal]");
     if (!inp) return;
-    const p = all.find(x => x.id == inp.dataset.pbal);
+    const p = byKey(inp.dataset.pbal);
     if (e.key === "Enter") {
       e.preventDefault();
-      const i = all.indexOf(p), nxt = all[i + 1];   // (then on to the next balance: they're updated one after another)
-      saveRow(p, nxt ? nxt.id : undefined);
+      const edits = all.filter(x => x._sec.writable), i = edits.indexOf(p), nxt = edits[i + 1];   // (then on to the next balance)
+      saveRow(p, nxt ? nxt.key : undefined);
     } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); revert(p); lights(); }
   };
   box.onclick = e => {
     const rb = e.target.closest && e.target.closest("[data-psave]");
-    if (rb) { saveRow(all.find(x => x.id == rb.dataset.psave)); return; }
+    if (rb) { saveRow(byKey(rb.dataset.psave)); return; }
     const sb = e.target.closest && e.target.closest("[data-psavesec]");
-    if (sb) saveSection(d.sections.find(x => x.id == sb.dataset.psavesec));
+    if (sb) saveSection(secByKey(sb.dataset.psavesec));
   };
 }
-// Where a promotion goes: a section already here, a card here (its section), or a new typed name.
-// Cards may also live in the person's other environments (Mike's design, 2026-12-09): every card in
-// each environment where they can edit is offered, named with its environment the way the
-// environment picker names it; a promotion for one is filed in that environment.
-function promoWhereOptions(d, cur, others) {
-  const pointed = new Set(d.sections.filter(s => s.account_id).map(s => s.account_id));
-  const secs = d.sections.map(s => `<option value="s:${s.id}" ${cur === "s:" + s.id ? "selected" : ""} translate="no">${esc(s.name)}</option>`).join("");
-  const cards = d.cards.filter(c => !pointed.has(c.id)).map(c => `<option value="c:${c.id}" ${cur === "c:" + c.id ? "selected" : ""} translate="no">${esc(c.name)}</option>`).join("");
-  const away = (others || []).map(o => `<optgroup label="${esc(o.label)}" translate="no">${o.cards.map(c =>
-    `<option value="e:${o.env_id}:${c.id}" translate="no">${esc(c.name)} (${esc(o.label)})</option>`).join("")}</optgroup>`).join("");
-  return `${secs ? `<optgroup label="${esc(tr("Sections"))}">${secs}</optgroup>` : ""}${cards ? `<optgroup label="${esc(tr("A card here"))}">${cards}</optgroup>` : ""}${away}
-    <option value="new" ${cur === "new" ? "selected" : ""}>${esc(tr("A new account name…"))}</option>`;
+// Where a promotion goes: a section (wherever it lives), a card (filed with the card, at its home: one the
+// person can write to, their own or shared with them with edit access), or a new typed name in the
+// environment chosen beside it. Values: "s:<env>:<id>", "c:<env>:<id>", "new".
+function promoWhereOptions(d, cur) {
+  const pointed = new Set(d.sections.filter(s => s.account_id).map(s => `${s.env_id}:${s.account_id}`));
+  const secs = d.sections.filter(s => s.writable).map(s => `<option value="s:${s.key}" ${cur === "s:" + s.key ? "selected" : ""} translate="no">${esc(s.name + promoSuffix(s))}</option>`).join("");
+  const cards = d.cards.filter(c => !pointed.has(`${c.env_id}:${c.id}`)).map(c => `<option value="c:${c.env_id}:${c.id}" ${cur === `c:${c.env_id}:${c.id}` ? "selected" : ""} translate="no">${esc(c.name + promoSuffix(c))}</option>`).join("");
+  return `${secs ? `<optgroup label="${esc(tr("Sections"))}">${secs}</optgroup>` : ""}${cards ? `<optgroup label="${esc(tr("Cards"))}">${cards}</optgroup>` : ""}
+    ${d.envs.length ? `<option value="new" ${cur === "new" ? "selected" : ""}>${esc(tr("A new account name…"))}</option>` : ""}`;
 }
 function promoWhereBody(where) {
   const v = String(where || "");
   if (v === "new") return null;
-  if (v.startsWith("e:")) { const [, env, id] = v.split(":"); return { env_id: +env, account_id: +id }; }
-  if (v.startsWith("c:")) return { account_id: +v.slice(2) };
-  if (v.startsWith("s:")) return { section_id: +v.slice(2) };
+  const [kind, env, id] = v.split(":");
+  if (kind === "c") return { env_id: +env, account_id: +id };
+  if (kind === "s") return { env_id: +env, section_id: +id };
   return {};
 }
-// The cards in the person's other environments where they can edit (not view-only ones), with each
-// environment's name as the environment picker shows it.
-async function promoOtherCards() {
-  if (!S.me) return [];
-  const uid = S.me.user.id, lang = typeof LANG === "string" ? LANG : "en";
-  const envs = envOrder((S.me.envs || []).filter(e => e.id !== S.env && e.role !== "viewer"));
-  const out = [];
-  for (const e of envs) {
-    try {
-      const d = await api("GET", "/api/promos", undefined, { env_id: e.id });
-      if ((d.cards || []).length) out.push({ env_id: e.id, label: envLabel(e, uid, lang), cards: d.cards });
-    } catch (err) { /* (one environment that doesn't answer leaves only its cards out) */ }
-  }
-  return out;
-}
-// Add (preset: a section's own Add promotion, its account filled in) or edit a promotion. Saving a zero
+// Add (preset: a section's own Add promotion, its section filled in) or edit a promotion. Saving a zero
 // balance here asks too, once the form is closed: yes removes it, no leaves it as it was.
 async function promoDialog(d, p, done, preset) {
-  const cur = p ? "s:" + p.section_id : (preset || (d.sections.length ? "s:" + d.sections[0].id : (d.cards.length ? "c:" + d.cards[0].id : "new")));
-  const others = await promoOtherCards();
-  const awayName = (env, id) => { const o = others.find(x => x.env_id === env); const c = o && o.cards.find(x => x.id === id);
-    return { card: c ? c.name : "", env: o ? o.label : "" }; };
+  const own = p ? p._sec : null;
+  const cur = p ? "s:" + own.key : (preset || (d.sections.some(s => s.writable) ? "s:" + d.sections.find(s => s.writable).key
+    : (d.cards.length ? `c:${d.cards[0].env_id}:${d.cards[0].id}` : "new")));
+  // Which environment a typed-name promotion lives in: asked for a new one, and for one already typed in.
+  const envChoice = d.envs.length > 1;
+  const envNow = p ? p.env_id : (d.envs.some(e => e.id === S.env) ? S.env : (d.envs[0] || {}).id);
+  const envSel = `<select name="env" translate="no">${d.envs.map(e => `<option value="${e.id}" ${e.id === envNow ? "selected" : ""}>${esc(envNameOf(e.id, e.name))}</option>`).join("")}</select>`;
+  const typedOwn = p && !own.account_id;
   const r = await dialog(p ? tr("Edit promotion") : tr("Add promotion"), `<div class="form">
       <div class="wide"><label class="req">Promotion</label><input name="name" value="${esc(p ? p.name : "")}" placeholder="${esc(tr("the purchase, or the promotion"))}" translate="no"></div>
       <div><label class="req">Current balance</label><input name="balance" class="num" inputmode="decimal" placeholder="0.00" value="${p ? dollars(p.balance) : ""}"></div>
       <div><label class="req">Promotion ends</label><input type="date" name="end_date" value="${p ? p.end_date : ""}"></div>
-      <div class="wide"><label class="req">Account</label><select name="where">${promoWhereOptions(d, cur, others)}</select></div>
-      <div class="wide" id="promoNewSec" ${cur === "new" ? "" : "hidden"}><label class="req">Account name</label><input name="section_name" translate="no" placeholder="${esc(tr("the card, as you call it"))}"></div></div>
+      <div class="wide"><label class="req">Account</label><select name="where">${promoWhereOptions(d, cur)}</select></div>
+      <div class="wide" id="promoNewSec" ${cur === "new" ? "" : "hidden"}><label class="req">Account name</label><input name="section_name" translate="no" placeholder="${esc(tr("the card, as you call it"))}"></div>
+      ${envChoice ? `<div class="wide" id="promoEnv" data-own="${typedOwn ? "s:" + own.key : ""}" ${cur === "new" || typedOwn ? "" : "hidden"}><label>${esc(tr("Environment"))}</label>${envSel}
+        <div class="small muted">${esc(tr("Where a promotion under a typed name lives: whoever can edit that environment sees it."))}</div></div>` : ""}</div>
     <p class="small muted">${esc(tr("Typed by you and kept current by hand: changing the balance marks it updated today. Nothing here touches your accounts or registers."))}</p>`,
     [{ label: "Cancel" }, { label: p ? "Save" : "Add promotion", cls: "primary", action: async root => {
       const f = formData(root);
       const body = { name: f.name, balance: f.balance, end_date: f.end_date };
       const w = promoWhereBody(f.where);
-      const away = w && w.env_id ? w : null;   // (a card in another environment)
-      if (w === null) body.section_name = f.section_name;
-      else if (!away && (!p || f.where !== cur)) Object.assign(body, w);
-      if (!body.section_name && w === null) { const e = new Error(tr("Enter the account's name")); e.field = "section_name"; throw e; }
+      const chosenEnv = envChoice ? +f.env : envNow;
+      if (w === null && !String(f.section_name || "").trim()) { const e = new Error(tr("Enter the account's name")); e.field = "section_name"; throw e; }
       if (p && p.balance === Math.round((parseAmount(f.balance) || 0) * 100)) delete body.balance;   // (unchanged: its date stays)
       if (p && promoTyped(f.balance).kind === "zero") return { zero: true, body };
-      if (away) {
-        const where = awayName(away.env_id, away.account_id);
-        if (p) {
-          // Moved: its changes saved here first, then the move (the copy there made before this one goes).
-          await api("PUT", "/api/promos/" + p.id, body);
-          await api("POST", `/api/promos/${p.id}/move`, away);
-          PROMO_PENDING.delete(p.id);
-          toast(tr(`Promotion moved to ${where.card} in ${where.env}`));
-        } else {
-          await api("POST", "/api/promos", Object.assign(body, { account_id: away.account_id }), { env_id: away.env_id });
-          toast(tr(`Promotion added to ${where.card} in ${where.env}`));
-        }
-        done(); return;
+      // Where it ends up, and what to call that place in the confirmation.
+      const target = w === null ? { env_id: chosenEnv } : w;
+      const card = w && w.account_id ? d.cards.find(c => c.env_id === w.env_id && c.id === w.account_id) : null;
+      const sect = w && w.section_id ? d.sections.find(s => s.env_id === w.env_id && s.id === w.section_id) : null;
+      const placeName = card || sect;
+      const elsewhere = (placeName && (placeName.shared_by || placeName.env_id !== S.env)) || (w === null && chosenEnv !== S.env);
+      const whereText = () => card ? `${card.name} in ${card.shared_by ? card.env_name : envNameOf(card.env_id, card.env_name)}`
+        : sect ? `${sect.name} in ${sect.shared_by ? sect.env_name : envNameOf(sect.env_id, sect.env_name)}`
+        : `${f.section_name} in ${envNameOf(chosenEnv, (d.envs.find(e => e.id === chosenEnv) || {}).name)}`;
+      if (!p) {
+        const b2 = Object.assign(body, { env_id: target.env_id });
+        if (w === null) b2.section_name = f.section_name; else if (w.account_id) b2.account_id = w.account_id; else b2.section_id = w.section_id;
+        await api("POST", "/api/tracker/promos", b2);
+        toast(elsewhere ? tr(`Promotion added to ${whereText()}`) : tr("Promotion added")); done(); return;
       }
-      await api(p ? "PUT" : "POST", "/api/promos" + (p ? "/" + p.id : ""), body);
-      toast(tr(p ? "Saved" : "Promotion added")); done();
+      // Editing. Its other changes are saved where it lives; then, when its place is in another
+      // environment, it moves there (the copy there made before this one goes).
+      const moveTo = w === null ? (chosenEnv !== p.env_id ? { to_env: chosenEnv } : null)
+        : (w.env_id !== p.env_id ? Object.assign({ to_env: w.env_id }, w.account_id ? { account_id: w.account_id } : { section_id: w.section_id }) : null);
+      const typedMove = typedOwn && f.where === cur && envChoice && chosenEnv !== p.env_id;
+      if (!moveTo && !typedMove) {
+        if (w === null) body.section_name = f.section_name;
+        else if (f.where !== cur) Object.assign(body, w.account_id ? { account_id: w.account_id } : { section_id: w.section_id });
+        await api("PUT", tpath(p), body);
+        toast(tr("Saved")); done(); return;
+      }
+      if (w === null) body.section_name = f.section_name;   // (a new typed name: here first, then moved under that name)
+      await api("PUT", tpath(p), body);
+      await api("POST", `${tpath(p)}/move`, typedMove ? { to_env: chosenEnv } : moveTo);
+      PROMO_PENDING.delete(p.key);
+      const named = w === null ? f.section_name : own.name;
+      toast(tr(`Promotion moved to ${typedMove || w === null ? `${named} in ${envNameOf(chosenEnv, "")}` : whereText()}`)); done();
     } }]);
   if (r && r.zero) {
     // (the form's own closing finishes first: its close event would otherwise answer the question)
     await new Promise(res => setTimeout(res, 60));
     if (await confirmBox(tr(`The balance of ${p.name} is zero. Saving it removes this promotion from the tracker. Remove it?`))) {
-      try { await api("PUT", "/api/promos/" + p.id, Object.assign({}, r.body, { balance: "0", remove: true })); PROMO_PENDING.delete(p.id); toast(tr(`${p.name} removed`)); }
+      try { await api("PUT", tpath(p), Object.assign({}, r.body, { balance: "0", remove: true })); PROMO_PENDING.delete(p.key); toast(tr(`${p.name} removed`)); }
       catch (e) { toast(e.message, true); }
     } else toast(tr("Nothing saved: the balance stays as it was"));
     done();
@@ -4707,6 +4726,9 @@ async function promoDialog(d, p, done, preset) {
 // (the dialogs' "a new account name" box shows only when that's chosen)
 document.addEventListener("change", e => {
   if (e.target && e.target.name === "where" && q("#promoNewSec")) q("#promoNewSec").hidden = e.target.value !== "new";
+  // (and the environment of a typed-name promotion: a new name, or the one it already has)
+  if (e.target && e.target.name === "where" && q("#promoEnv"))
+    q("#promoEnv").hidden = !(e.target.value === "new" || e.target.value === q("#promoEnv").dataset.own);
 });
 // ---------- end of Tools
 

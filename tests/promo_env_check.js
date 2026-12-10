@@ -48,7 +48,7 @@ const options = () => ev(`[...document.querySelectorAll("#dlgBody [name=where] o
     res.addedHere = await ev(`GET("/api/promos").then(d => d.sections.flatMap(s => s.promos).map(p => p.name))`);
     res.envAfterAdd = await ev(`S.env`);
     // Edit: choosing a card in another environment moves the promotion there.
-    await ev(`document.querySelector('[data-pedit="${PID}"]').click(); 1`); await sleep(1500);
+    await ev(`document.querySelector('[data-pedit="1:${PID}"]').click(); 1`); await sleep(1500);
     res.editOptions = await options();
     await ev(`(() => { const s = document.querySelector("#dlgBody [name=where]"); s.value = ${JSON.stringify(MOVE)}; s.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
     await clickBtn("Save"); await sleep(1800);

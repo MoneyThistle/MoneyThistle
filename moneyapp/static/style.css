@@ -767,6 +767,9 @@ input.invalid, select.invalid, textarea.invalid { border-color: var(--red, #c039
 .entry.viewing input:disabled, .entry.viewing select:disabled { opacity: 1; color: var(--text); background: var(--surface2); cursor: default; }
 .entry.viewing .kind button:disabled { opacity: .6; }
 button.trash { padding-left: 10px; padding-right: 10px; display: inline-flex; align-items: center; gap: 5px; }
+/* (an icon button lines up on its bottom edge, not a text baseline: it and the button before it share a
+   center line instead, so Edit and the trash icon beside it sit level) */
+button.trash, button:has(+ button.trash) { vertical-align: middle; }
 .entry-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; flex-wrap: wrap; }
 .entry-actions .trash { margin-left: 16px; }
 
