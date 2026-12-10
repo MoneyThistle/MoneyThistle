@@ -3,7 +3,7 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
-## Next release (not released yet; its number comes with the release)
+## 1.0.25 (2026-12-10)
 
 - **A split entry's row is tidier:** in the register, an entry split by category shows just its
   *Split* label; its parts are a click away (▸) and in the split editor.
