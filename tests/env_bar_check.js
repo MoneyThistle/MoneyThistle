@@ -23,8 +23,10 @@ const key = async k => { const code = { Enter: 13, Escape: 27 }[k];
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: k, code: k, windowsVirtualKeyCode: code });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: k, code: k, windowsVirtualKeyCode: code }); };
 const clickBtn = label => ev(`(() => { const b = [...document.querySelectorAll("#dlgFoot button")].find(x => x.textContent.trim() === ${JSON.stringify(label)}); if (!b) return 0; b.click(); return 1; })()`);
-const click = sel => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) throw new Error("no " + ${JSON.stringify(sel)}); e.click(); return 1; })()`);
-const go = async h => { await ev(`location.hash = ${JSON.stringify(h)}; 1`); await sleep(1800); };
+// (after a click, wait for the page's requests to finish: a slower machine takes longer than any fixed pause)
+const settle = async () => { await sleep(60); for (let i = 0; i < 200; i++) { if (await ev("window.__pending || 0") === 0) break; await sleep(50); } await sleep(150); };
+const click = async sel => { await ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) throw new Error("no " + ${JSON.stringify(sel)}); e.click(); return 1; })()`); await settle(); return 1; };
+const go = async h => { await ev(`location.hash = ${JSON.stringify(h)}; 1`); await sleep(600); await settle(); };
 const text = () => ev(`document.querySelector("#view").innerText`);
 const open = async () => { await ev(`(() => { const m = document.querySelector(".envmenu .menu"); if (!m || m.hidden) document.querySelector("#envSel").click(); return 1; })()`); await sleep(300); };
 const shut = async () => { await ev(`(() => { const m = document.querySelector(".envmenu .menu"); if (m && !m.hidden) document.querySelector("#envSel").click(); return 1; })()`); await sleep(200); };
@@ -42,7 +44,7 @@ const menu = () => ev(`(() => { const m = document.querySelector(".envmenu .menu
 const viewId = name => ev(`(() => { const r = [...document.querySelectorAll(".envmenu .mrow.view[data-barrow]")].find(r => ${T}(r.querySelector(".mpick, input")) === ${JSON.stringify(name)}); return r ? r.dataset.barrow : null; })()`);
 const ctxOn = async vid => { await ev(`document.querySelector('.envmenu [data-barrow="${vid}"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); 1`); await sleep(300);
   return ev(`[...document.querySelectorAll(".envmenu .mctx button")].map(${T})`); };
-const typeIn = async (sel, v) => { await ev(`(() => { const i = document.querySelector(${JSON.stringify(sel)}); i.focus(); i.value = ${JSON.stringify(v)}; return 1; })()`); await key("Enter"); await sleep(2200); };
+const typeIn = async (sel, v) => { await ev(`(() => { const i = document.querySelector(${JSON.stringify(sel)}); i.focus(); i.value = ${JSON.stringify(v)}; return 1; })()`); await key("Enter"); await sleep(400); await settle(); };
 const tick = async k => { await click(`.envmenu [data-barmember="${k}"]`); await sleep(2200); await open(); };
 
 (async () => {
@@ -55,6 +57,9 @@ const tick = async k => { await click(`.envmenu [data-barmember="${k}"]`); await
     ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
     await send("Page.enable"); await send("Runtime.enable");
     await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 1100, deviceScaleFactor: 1, mobile: false });
+    // (count the page's requests in flight, from before its own scripts run)
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__pending = 0; (() => { const f = window.fetch.bind(window);
+      window.fetch = (...a) => { window.__pending++; return f(...a).finally(() => { window.__pending--; }); }; })();` });
     await send("Page.navigate", { url: BASE + "/" }); await sleep(2500);
     const signIn = async (u, p) => { await ev(`(() => { const f = document.querySelector("#signForm"); f.querySelector("[name=username]").value = ${JSON.stringify(u)}; f.querySelector("[name=password]").value = ${JSON.stringify(p)}; f.querySelector("button.primary").click(); return 1; })()`);
       await sleep(3000); };
