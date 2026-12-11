@@ -3,6 +3,17 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.27 (2026-12-11)
+
+- **Averages count each payment once:** a scheduled item could remember a payment twice when, in a
+  version before 1.0.16, its entry had been deleted and entered again. MoneyThistle now tidies such
+  leftovers when it opens, so the "Average of the last N" counts each date once. Your schedule's next
+  date stays where it is unless that payment was the last one entered.
+- **Removing a split part from a paystub:** when you edit a paystub and take out the part that went
+  into another account, that account's schedule no longer counts it in its average.
+- **The Average card's dates stay on one line:** the card widens to fit a full date and amount
+  (never wider than the screen).
+
 ## 1.0.26 (2026-12-11)
 
 - **The environment button at the top now chooses what's in view:** one environment, one account
