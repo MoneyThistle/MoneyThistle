@@ -3,6 +3,16 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.28 (2026-12-11)
+
+- **Averages count each payment once, now in every case:** 1.0.27's tidy-up missed a leftover from
+  an old deletion when the entry entered again had taken the deleted one's place. It now finds those
+  too, so the "Average of the last N" counts each date once, at the figure the entry says (for a
+  paystub, what reached the account). Your schedule's next date stays where it is.
+- **Register dates stay on one line:** a date like "Nov 27, 2026" no longer breaks onto two lines in
+  the register, on a wide screen or a phone.
+- **The Average card is back as it was:** 1.0.27 resized it by mistake; it looks as it did in 1.0.26.
+
 ## 1.0.27 (2026-12-11)
 
 - **Averages count each payment once:** a scheduled item could remember a payment twice when, in a
