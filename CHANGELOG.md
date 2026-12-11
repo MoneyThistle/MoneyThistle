@@ -27,6 +27,9 @@ can need you to do something when updating, MINOR adds features, PATCH fixes thi
 - **The menu fits its contents:** on a phone it no longer stretches across the whole screen; it
   hangs from the button at the width its names need, with a comfortable minimum width so short
   names don't pinch it, moving left only as far as it must to stay on screen.
+- **Enter in a dialog confirms it:** pressing Enter after typing a name (a new environment, a new
+  name for one) now does what the highlighted button does, instead of closing the dialog and losing
+  what was typed.
 - **Put your environments in your own order:** right-click an environment in the menu (or press and
   hold on a phone) and move it with the arrows or by dragging, then Done. Accounts shared with you
   can be ordered the same way. Your own environments still come before ones shared with you, and a

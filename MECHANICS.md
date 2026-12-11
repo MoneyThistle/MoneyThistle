@@ -79,6 +79,12 @@ split) are used when there are at least two. Worked out by the server (`store.gu
 
 ## Other rules
 
+- Enter in a dialog (finding 59, Mike's ruling 2026-12-11): it activates the dialog's primary
+  (highlighted) button exactly as a click does, errors included (an invalid value shows the dialog's
+  error and it stays open); with no primary button it does nothing. A dialog never closes from Enter
+  alone. Only the form's own submit (a one-field dialog) is handled; forms with several fields, and
+  fields that handle Enter themselves, keep their Enter as before. Escape, ✕ and clicking outside are
+  unchanged, the unsaved-changes question included.
 - A file holds at most 63 accounts in the original (obres.dll message). Not enforced here.
 - Payee fill-in: the last category and amount used with a payee are offered again (the original's
   automatic fill-in idea; exact rules **estimated**).

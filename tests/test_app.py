@@ -7399,5 +7399,52 @@ class EnvBarTests(unittest.TestCase):
         self.assertEqual(r["solo"], {"views": False})   # (one environment, nothing shared: no Views)
 
 
+class DialogEnterTests(unittest.TestCase):
+    """Finding 59 (Mike's ruling, 2026-12-11): Enter in a dialog does what its primary button does, and a
+    dialog never closes from Enter alone (a one-field dialog's form used to submit and close, unsaved)."""
+    setUp, tearDown = OvernightFixTests.setUp, OvernightFixTests.tearDown
+    serve = RegisterActionTests.serve
+
+    def test_the_wiring(self):
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn('q("#dlgForm").onsubmit = e => {\n      e.preventDefault();\n      const p = q("#dlgFoot button.primary");\n'
+                      '      if (p && !p.disabled) p.click();', js)
+
+    def test_in_a_browser(self):
+        node = shutil.which("node")
+        chrome = os.environ.get("CHROME") or next((p for p in (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
+        if not node or not chrome:
+            self.skipTest("node and Chrome are needed for the screen check")
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dialog_enter_check.js")
+        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=300)
+        r = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertNotIn("error", r, r.get("error"))
+        # New environment: name typed, Enter: created, dialog closed.
+        self.assertFalse(r["create"]["open"])
+        self.assertIn("Cabin", r["create"]["envs"])
+        # Rename environment: Enter saves.
+        self.assertFalse(r["rename"]["open"])
+        self.assertIn("Lake House", r["rename"]["envs"])
+        self.assertNotIn("Cabin", r["rename"]["envs"])
+        # An invalid value: the error shows, the dialog stays, nothing made.
+        self.assertTrue(r["invalid"]["open"])
+        self.assertTrue(r["invalid"]["error"])
+        self.assertEqual(len(r["invalid"]["envs"]), len(r["rename"]["envs"]))
+        # No primary button: Enter does nothing.
+        self.assertEqual(r["noPrimary"], {"open": True, "result": "pending"})
+        # Several fields: Enter changes nothing (no action, still open); a click still saves.
+        self.assertEqual((r["multi"]["open"], r["multi"]["ran"], r["multi"]["result"]), (True, 0, "pending"))
+        self.assertEqual(r["multi"]["afterClick"], {"open": False, "ran": 1})
+        # Escape, the ✕ and the unsaved-changes guard as before.
+        self.assertFalse(r["escape"]["open"])
+        self.assertTrue(r["guard"]["asked"])
+
+
 if __name__ == "__main__":
     unittest.main()

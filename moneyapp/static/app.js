@@ -1216,6 +1216,16 @@ function dialog(title, body, buttons) {
       foot.appendChild(el);
     }
     d.onclose = () => resolve(null);
+    // Enter in a dialog's only text box submits its form, and a "dialog" form closes on submit: that
+    // closed it with nothing saved (finding 59). Enter never closes a dialog by itself: it does what the
+    // highlighted (primary) button does, as a click would, errors included; with no such button,
+    // nothing. (Multi-field forms never submit on Enter, so their Enter is unchanged; a field that
+    // handles its own Enter stops it before it gets here.)
+    q("#dlgForm").onsubmit = e => {
+      e.preventDefault();
+      const p = q("#dlgFoot button.primary");
+      if (p && !p.disabled) p.click();
+    };
     // Closing without the buttons (the ✕, Escape, or a click outside the card): straight
     // away when nothing was changed; otherwise it asks whether to save first.
     let changed = false;
