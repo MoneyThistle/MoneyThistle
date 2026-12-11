@@ -7672,6 +7672,86 @@ class AverageCardTests(unittest.TestCase):
         self.assertIn("#reg td.rdate { white-space: nowrap; }", css)
 
 
+class LoanToolTests(unittest.TestCase):
+    """Tools round 1, part 2 (Mike's rulings, 2026-12-11): the Loan Calculator in Tools, on the Accounts
+    calculator's engine, with the payoff date and the payment schedule added to its answer."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+
+    def calc(self, **k):
+        from moneyapp import loans
+        return loans.calculate(dict({"apr": "6", "years": "5", "payments_per_year": "12"}, **k))
+
+    def test_the_engine(self):
+        from moneyapp import loans
+        r = self.calc(price="20000")
+        self.assertEqual((r["payment"], r["num_payments"], r["amount"], r["price"]), (38666, 60, 2000000, 2000000))
+        self.assertEqual(r["interest"], sum(s["interest"] for s in r["schedule"]))
+        self.assertEqual(r["total"], r["amount"] + r["interest"])
+        self.assertEqual(r["payoff_date"], r["schedule"][-1]["date"])
+        self.assertEqual(sum(s["principal"] for s in r["schedule"]), r["amount"])
+        self.assertEqual(r["schedule"][-1]["balance"], 0)
+        self.assertEqual(r["schedule"][0]["date"], dt.date.today().isoformat())   # (from today, as the engine works it)
+        # With a down payment: the loan is the price less it.
+        r = self.calc(price="20000", down="5000")
+        self.assertEqual((r["amount"], r["down"], r["price"]), (1500000, 500000, 2000000))
+        # The other direction: what a payment buys, rounded down to the cent, plus the down payment.
+        r = self.calc(mode="amount", payment="386.66", down="1000")
+        rate = 0.06 / 12
+        self.assertEqual(r["amount"], int(38666 * (1 - (1 + rate) ** -60) / rate))
+        self.assertEqual(r["amount"], 2000020)   # ($386.66 is a little over the exact payment for $20,000)
+        self.assertEqual(r["price"], r["amount"] + 100000)
+        # 0%: the payment times the number of payments, both ways.
+        r = self.calc(price="1200", apr="0", years="1")
+        self.assertEqual((r["payment"], r["interest"], r["total"]), (10000, 0, 120000))
+        self.assertEqual(self.calc(mode="amount", payment="100", apr="0", years="1")["amount"], 120000)
+        # How many payments: years x payments per year, from 1 to 1200.
+        self.assertEqual(self.calc(price="1000", years="100")["num_payments"], 1200)
+        self.assertEqual(self.calc(price="1000", years="0.0833")["num_payments"], 1)
+        for years in ("0", "101"):
+            with self.assertRaises(ApiError):
+                self.calc(price="1000", years=years)
+        # Nothing about the answer the Accounts dialog reads changed.
+        self.assertTrue({"apr", "payments_per_year", "num_payments", "payment", "amount", "down", "price", "interest",
+                         "total"} <= set(r))
+
+    def test_in_a_browser(self):
+        node = shutil.which("node")
+        chrome = os.environ.get("CHROME") or next((p for p in (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
+        if not node or not chrome:
+            self.skipTest("node and Chrome are needed for the screen check")
+        RegisterActionTests.serve(self)
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "loan_tool_check.js")
+        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=300)
+        r = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertNotIn("error", r, r.get("error"))
+        self.assertEqual(r["tools"], ["Promotional Balances Tracker", "Loan Calculator"])
+        p = r["price"]
+        self.assertEqual(p["lines"]["Each payment"], "$386.66")
+        self.assertEqual(p["lines"]["Loan amount"], "$20,000.00")
+        self.assertIn("Interest over the loan", p["lines"])
+        self.assertIn("Total of the payments", p["lines"])
+        self.assertRegex(p["lines"]["Payoff date"], r"20\d\d")
+        self.assertFalse(p["schedOpen"])                   # (closed until asked for)
+        s = r["schedule"]
+        self.assertEqual(s["rows"], 60)
+        self.assertEqual(s["principal"], 2000000)          # (the principal paid adds up to the loan)
+        self.assertEqual(s["lastBalance"], 0)
+        self.assertEqual(s["lastDate"], p["lines"]["Payoff date"])
+        a = r["afford"]   # (the other direction: what a payment buys)
+        self.assertEqual(a["lines"]["Each payment"], "$386.66")
+        self.assertEqual(a["lines"]["Price"], "$20,000.20")   # (the engine's figure, rounded down to the cent)
+        self.assertFalse(a["priceShown"])
+        self.assertTrue(r["setup"]["opened"])              # ("Set up this loan…": the new loan form, filled in)
+        self.assertEqual(r["setup"]["amount"], "20000.00")
+        # (the Accounts sidebar calculator still opens and computes)
+        self.assertEqual(r["sidebar"]["Each payment"], "$386.66")
+
+
 class DialogEnterTests(unittest.TestCase):
     """Finding 59 (Mike's ruling, 2026-12-11): Enter in a dialog does what its primary button does, and a
     dialog never closes from Enter alone (a one-field dialog's form used to submit and close, unsaved)."""

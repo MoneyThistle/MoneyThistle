@@ -313,6 +313,19 @@ const HELP = {
       <p>The tracker keeps its own notes only. It doesn't look anything up, models no interest (interest terms are yours to
       check), and never changes an account, an entry or a scheduled item, even when a card's statement is read or a promotion
       is removed. Its notes are kept with the environment and its backups.</p>` },
+    { id: "loancalc", title: "Tools: the Loan Calculator", tab: "tools", body: `
+      <p>The <b>Loan Calculator</b> in Tools works out a loan you don't have yet, before you apply: try a longer or shorter
+      loan, or another interest rate, and see what it does to the payment. Nothing is saved.</p>
+      <ul>
+        <li><b>I know the price:</b> type the price or loan amount (and any down payment or trade-in) to see each payment.</li>
+        <li><b>I know the payment I can afford:</b> type the payment to see the price it can buy.</li>
+        <li>With the interest rate, the years and how often you'd pay, it shows each payment, how many there are, the loan
+          amount, the price, the interest over the loan, the total of the payments and the <b>payoff date</b>. Open
+          <b>Payment schedule</b> for every payment from today: its date, principal, interest and the balance left.</li>
+        <li>It's an estimate: sales tax, fees and insurance aren't included, and lenders round a little differently.</li>
+        <li>Took the loan? <b>Set up this loan…</b> starts the new loan account with these terms filled in.</li>
+      </ul>
+      <p>The same calculator also opens from <b>Loan calculator</b> under the account list on the Accounts page.</p>` },
     { id: "import", title: "Importing from your bank", tab: "accounts", body: `
       <p>In an account's register, choose <b>Import file</b> and pick a file downloaded from your bank's website:
       <b>OFX, QFX or QBO</b> (best: they carry the bank's own ids), <b>CSV</b> (a spreadsheet with Date and Amount
@@ -597,8 +610,8 @@ const HELP = {
       Try an extra payment toward principal once (with the payment on a date you pick), extra with every payment, or paying
       twice a month or every other week instead of monthly. It shows when the loan would be paid off and the interest it would
       cost, next to how it is now. Nothing is saved; ask your lender before you change how you pay. To work out a loan you
-      don't have yet, such as how much car a monthly payment can buy, use <b>Loan calculator</b> under the account list on the
-      Accounts page; <b>Set up this loan…</b> starts a new loan from it.` },
+      don't have yet, such as how much car a monthly payment can buy, use the <b>Loan Calculator</b> in Tools (or <b>Loan
+      calculator</b> under the account list on the Accounts page); <b>Set up this loan…</b> starts a new loan from it.` },
     { q: "What's the coffee cup?", a: `MoneyThistle is free. The small cup at the top and the line at the bottom of the page link to its maker's
       Buy Me a Coffee page, for anyone who'd like to chip in; nothing is ever expected, and nothing is sent there unless you
       click. To hide them for yourself, untick them in Settings → Look → Coffee cup; an administrator can hide them for

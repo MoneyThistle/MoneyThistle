@@ -126,8 +126,10 @@ def calculate(data):
         payment = calc_payment(amount, apr, ppy, n) if amount else 0
     rows = schedule(amount, apr, ppy, payment, dt.date.today(), dt.date.today().day, limit=n + 1) if amount else []
     interest = sum(r["interest"] for r in rows)
+    # (the Tools page shows these too: its payoff date and the amortization schedule, from today)
     return {"apr": apr, "payments_per_year": ppy, "num_payments": n, "payment": payment, "amount": amount,
-            "down": down, "price": price, "interest": interest, "total": amount + interest}
+            "down": down, "price": price, "interest": interest, "total": amount + interest,
+            "payoff_date": rows[-1]["date"] if rows else None, "schedule": rows}
 
 
 def converted_payment(payment, ppy, new_ppy):

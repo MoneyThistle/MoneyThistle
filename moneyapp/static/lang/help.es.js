@@ -319,6 +319,19 @@ I18N.helpText({
       <p>El control solo guarda sus propias notas. No busca nada, no modela ningún interés (las condiciones de interés te toca
       revisarlas) y nunca cambia una cuenta, un movimiento ni un elemento programado, ni siquiera al leer el estado de una
       tarjeta o quitar una promoción. Sus notas se guardan con el entorno y sus copias de seguridad.</p>` },
+    loancalc: { title: "Herramientas: la calculadora de préstamos", body: `
+      <p>La <b>Calculadora de préstamos</b> de Herramientas calcula un préstamo que aún no tienes, antes de solicitarlo: prueba
+      un préstamo más largo o más corto, u otra tasa, y mira cómo cambia el pago. No se guarda nada.</p>
+      <ul>
+        <li><b>Sé el precio:</b> escribe el precio o el monto del préstamo (y cualquier enganche o entrega) para ver cada pago.</li>
+        <li><b>Sé el pago que me alcanza:</b> escribe el pago para ver el precio que puede pagar.</li>
+        <li>Con la tasa, los años y cada cuánto pagarías, muestra cada pago, cuántos son, el monto del préstamo, el precio, los
+          intereses durante el préstamo, el total de los pagos y la <b>fecha de liquidación</b>. Abre el <b>Calendario de pagos</b>
+          para ver cada pago desde hoy: su fecha, el capital, los intereses y el saldo que queda.</li>
+        <li>Es una estimación: no incluye impuestos de venta, comisiones ni seguros, y los prestamistas redondean un poco distinto.</li>
+        <li>¿Tomaste el préstamo? <b>Crear este préstamo…</b> crea la nueva cuenta de préstamo con estos términos ya puestos.</li>
+      </ul>
+      <p>La misma calculadora también se abre desde la <b>Calculadora de préstamos</b> debajo de la lista de cuentas en la página Cuentas.</p>` },
     import: { title: "Importar desde tu banco", body: `
       <p>En el registro de una cuenta, elige <b>Importar archivo</b> y un archivo descargado del sitio de tu banco:
       <b>OFX, QFX o QBO</b> (lo mejor: traen los identificadores del propio banco), <b>CSV</b> (una hoja de cálculo con columnas
@@ -610,8 +623,8 @@ I18N.helpText({
       Prueba un pago extra al capital una vez (con el pago de la fecha que elijas), un extra en cada pago, o pagar dos veces
       al mes o cada dos semanas en lugar de mensualmente. Muestra cuándo quedaría pagado y cuántos intereses costaría, junto a
       cómo está ahora. No se guarda nada; pregunta a tu prestamista antes de cambiar cómo pagas. Para calcular un préstamo que
-      aún no tienes, como cuánto auto puede comprar un pago mensual, usa la <b>Calculadora de préstamos</b> debajo de la lista
-      de cuentas en la página Cuentas; <b>Crear este préstamo…</b> empieza uno nuevo a partir de ella.` },
+      aún no tienes, como cuánto auto puede comprar un pago mensual, usa la <b>Calculadora de préstamos</b> de Herramientas
+      (o la que está debajo de la lista de cuentas en la página Cuentas); <b>Crear este préstamo…</b> empieza uno nuevo a partir de ella.` },
     { q: "¿Qué es la taza de café?", a: `MoneyThistle es gratuito. La pequeña taza arriba y la línea al pie de la página llevan a la
       página de Buy Me a Coffee de su autor, para quien quiera aportar; nunca se espera nada, y no se envía nada allí a menos
       que hagas clic. Para ocultarlas solo para ti, desmárcalas en Configuración → Apariencia → Taza de café; un

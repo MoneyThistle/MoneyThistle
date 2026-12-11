@@ -75,7 +75,8 @@ split) are used when there are at least two. Worked out by the server (`store.gu
 - **Loan calculator**: payments = years × payments a year (rounded, 1–1200). Price → payment: the
   loan is the price less the down payment, payment by the amortization formula. Payment →
   price: loan = payment × (1 − (1 + r)^−n) ÷ r (payment × n at 0%), rounded down to the cent;
-  price = loan + down payment. Interest is summed over the schedule.
+  price = loan + down payment. Interest is summed over the schedule. The schedule runs from today;
+  its last payment's date is the payoff date (both now in the engine's answer, for the Tools page).
 
 ## Other rules
 
@@ -170,6 +171,12 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   instruments picked up now and then, separate from the daily Accounts, Bills & Deposits, Budget and
   Reports. Each tool answers one question with math or data already in the app (Tools is not a junk
   drawer; no placeholder or "coming soon" entries). The Promotional Balances Tracker is the first.
+  The Loan Calculator is the second (Tools round 1, part 2; Mike's rulings 2026-12-11): a loan not yet
+  taken, on the Accounts calculator's engine and fields (both directions, live), showing its lines plus
+  the payoff date and the payment schedule (each payment's date, payment, principal, interest and
+  balance; closed until opened). Hypothetical only: it never loads an existing loan, and saves nothing.
+  "Set up this loan…" starts a new loan account from the worked-out terms (asking which environment
+  when several are in view, as anything new does). The Accounts sidebar calculator stays as it is.
 - Promotional balance payoff rule (BUILT, Package F part 1; was a decided, not yet built row): months
   remaining = floor(days remaining / 30), days remaining = the promotion's end date minus today, based
   solely on the end date (promo length, start date and when it was typed don't matter); monthly payment

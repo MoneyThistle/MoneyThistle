@@ -4804,10 +4804,86 @@ const filesState = { q: "", account: "", from: "", to: "", sort: "date", dir: -1
 // ---------- Tools (Package F part 1) ----------
 // A home for standalone tools, picked up now and then, apart from the daily Accounts, Bills &
 // Deposits, Budget and Reports. Each answers one question with math or data already here. The
-// first (and so far only) one is the Promotional Balances Tracker; later tools go beside it.
+// first is the Promotional Balances Tracker; the second the Loan Calculator (Tools round 1, part 2).
 async function renderTools() {
-  view().innerHTML = `<div class="pagehead"><h1>Tools</h1></div><div class="tools-grid"><div class="card" id="promoTool"></div></div>`;
+  view().innerHTML = `<div class="pagehead"><h1>Tools</h1></div><div class="tools-grid"><div class="card" id="promoTool"></div>
+    <div class="card" id="loanTool"></div></div>`;
+  renderLoanTool();
   await renderPromoTool();
+}
+// The Loan Calculator (Mike's rulings, 2026-12-11): a loan you don't have yet, worked out before you
+// apply. The Accounts calculator's fields and engine (/api/loans/calculate), with the room a page has:
+// the payoff date and the payment schedule (from today, as the engine works it). Hypothetical only:
+// nothing is loaded from an existing loan and nothing is saved; "Set up this loan…" starts a new loan
+// account from the worked-out terms, as the dialog's does.
+function renderLoanTool() {
+  const box = q("#loanTool");
+  if (!box) return;
+  box.innerHTML = `<div class="head"><h2>Loan Calculator</h2>${canEdit() && !S.shareCtx ? `<button class="small" id="ltSetup" disabled>Set up this loan…</button>` : ""}</div>
+    <p class="small muted" style="margin-top:0">Work out a loan before you apply: how its length or interest rate changes the payment, or what price a payment you can afford will buy. Nothing is saved.</p>
+    <div class="form">
+      <div class="wide" style="grid-column:1/-1">
+        <label class="check"><input type="radio" name="lt_mode" value="payment" checked> I know the price: what would the payment be?</label>
+        <label class="check"><input type="radio" name="lt_mode" value="amount"> I know the payment I can afford: what price can I pay?</label></div>
+      <div id="ltPrice"><label for="ltPriceIn">Price or loan amount</label><input id="ltPriceIn" name="price" class="num" placeholder="0.00" inputmode="decimal"></div>
+      <div id="ltPay" style="display:none"><label for="ltPayIn">Payment I can afford</label><input id="ltPayIn" name="payment" class="num" placeholder="0.00" inputmode="decimal"></div>
+      <div><label for="ltDown">Down payment or trade-in</label><input id="ltDown" name="down" class="num" placeholder="0.00" inputmode="decimal"></div>
+      <div><label for="ltApr">Interest rate (APR %)</label><input id="ltApr" name="apr" class="num" placeholder="6.5" inputmode="decimal"></div>
+      <div><label for="ltYears">Years</label><input id="ltYears" name="years" class="num" value="5" inputmode="decimal"></div>
+      <div><label for="ltPpy">Payments per year</label><select id="ltPpy" name="payments_per_year">${PPY.map(([v, l]) => `<option value="${v}" ${v === 12 ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    </div>
+    <div id="ltOut" style="margin-top:12px"><div class="notice">Fill in the amounts, the rate and the years.</div></div>
+    <p class="small muted" style="margin-bottom:0">An estimate: sales tax, fees and insurance aren't included, and lenders round a little differently.</p>`;
+  let last = null, timer;
+  const mode = () => (qa("[name=lt_mode]", box).find(r => r.checked) || {}).value || "payment";
+  const setup = q("#ltSetup", box);
+  const refresh = () => {
+    q("#ltPrice", box).style.display = mode() === "payment" ? "" : "none";
+    q("#ltPay", box).style.display = mode() === "amount" ? "" : "none";
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const f = formData(box), m = mode(), out = q("#ltOut", box);
+      const open = !!(q("#ltSched", out) && q("#ltSched", out).open);   // (the schedule stays open as figures change)
+      if (!(m === "payment" ? f.price : f.payment) || !f.years) {
+        last = null; if (setup) setup.disabled = true;
+        out.innerHTML = `<div class="notice">Fill in the amounts, the rate and the years.</div>`;
+        return;
+      }
+      const qs = new URLSearchParams({ mode: m, price: f.price || "", payment: f.payment || "", down: f.down || "",
+        apr: f.apr || "0", years: f.years, payments_per_year: f.payments_per_year }).toString();
+      try {
+        const r = last = await GET("/api/loans/calculate?" + qs);
+        if (setup) setup.disabled = !r.amount;
+        const line = (label, v, strong) => `<tr><td>${label}</td><td class="num">${strong ? `<b>${v}</b>` : v}</td></tr>`;
+        out.innerHTML = `<table class="lt-sum" style="max-width:460px">
+          ${line("Each payment", fmt(r.payment, true), m === "payment")}
+          ${line("Number of payments", r.num_payments)}
+          ${line("Loan amount", fmt(r.amount, true), m === "amount")}
+          ${r.down ? line("Down payment or trade-in", fmt(r.down, true)) : ""}
+          ${line("Price", fmt(r.price, true), m === "amount")}
+          ${line("Interest over the loan", fmt(r.interest, true))}
+          ${line("Total of the payments", fmt(r.total, true))}
+          ${r.payoff_date ? line("Payoff date", niceDate(r.payoff_date)) : ""}
+        </table>
+        ${r.schedule && r.schedule.length ? `<details class="lt-sched" id="ltSched"${open ? " open" : ""}><summary>Payment schedule (${r.schedule.length})</summary>
+          <div class="scrollx"><table><tr><th>Date</th><th class="num">Payment</th><th class="num">Principal</th><th class="num">Interest</th><th class="num">Balance</th></tr>
+          ${r.schedule.map(s => `<tr><td class="small" style="white-space:nowrap">${niceDate(s.date)}</td><td class="num">${fmt(s.payment, true)}</td><td class="num">${fmt(s.principal, true)}</td>
+            <td class="num">${fmt(s.interest, true)}</td><td class="num">${fmt(s.balance, true)}</td></tr>`).join("")}</table></div></details>` : ""}`;
+      } catch (e) { last = null; if (setup) setup.disabled = true; out.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
+    }, 250);
+  };
+  // "Set up this loan…": a new loan account from the worked-out terms (with several environments in view,
+  // asked where it goes first, as anything new is).
+  if (setup) setup.onclick = async () => {
+    if (!last || !last.amount) return;
+    const r = last;
+    if (!await pickCreateEnv("New loan")) return;
+    editLoan(null, "", { original_amount: r.amount, apr: r.apr, payments_per_year: r.payments_per_year,
+      num_payments: r.num_payments, payment_mode: "calc" });
+    markNewWhere();
+  };
+  qa("input,select", box).forEach(el => { el.addEventListener("input", refresh); el.addEventListener("change", refresh); });
+  refresh();
 }
 // The Promotional Balances Tracker (Mike's design): promotional balances on cards, typed and kept
 // current by hand, each counted down to its end date with the monthly payment that clears it in

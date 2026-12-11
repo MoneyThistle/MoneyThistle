@@ -324,6 +324,19 @@ I18N.helpText({
       <p>Le suivi ne garde que ses propres notes. Il ne cherche rien, ne modélise aucun intérêt (les conditions d'intérêt sont à
       vérifier par vous) et ne change jamais un compte, une écriture ou un élément prévu, même quand le relevé d'une carte est
       lu ou qu'une promotion est retirée. Ses notes sont gardées avec l'environnement et ses sauvegardes.</p>` },
+    loancalc: { title: "Outils : la calculatrice de prêt", body: `
+      <p>La <b>Calculatrice de prêt</b> des Outils calcule un prêt que vous n'avez pas encore, avant d'en faire la demande :
+      essayez un prêt plus long ou plus court, ou un autre taux, et voyez ce que cela change au versement. Rien n'est enregistré.</p>
+      <ul>
+        <li><b>Je connais le prix :</b> tapez le prix ou le montant du prêt (et tout acompte ou reprise) pour voir chaque versement.</li>
+        <li><b>Je connais le versement que je peux me permettre :</b> tapez le versement pour voir le prix qu'il permet de payer.</li>
+        <li>Avec le taux, les années et la fréquence des versements, elle montre chaque versement, leur nombre, le montant du prêt,
+          le prix, les intérêts sur la durée du prêt, le total des versements et la <b>date de remboursement final</b>. Ouvrez le
+          <b>Calendrier des versements</b> pour voir chaque versement à partir d'aujourd'hui : sa date, le capital, les intérêts et le solde restant.</li>
+        <li>C'est une estimation : taxes de vente, frais et assurances ne sont pas inclus, et les prêteurs arrondissent un peu différemment.</li>
+        <li>Vous avez pris le prêt? <b>Créer ce prêt…</b> crée le nouveau compte de prêt avec ces conditions déjà remplies.</li>
+      </ul>
+      <p>La même calculatrice s'ouvre aussi depuis la <b>Calculatrice de prêt</b> sous la liste des comptes de la page Comptes.</p>` },
     import: { title: "Importer de votre banque", body: `
       <p>Dans le registre d'un compte, choisissez <b>Importer un fichier</b> et un fichier téléchargé du site de votre banque :
       <b>OFX, QFX ou QBO</b> (le mieux : ils portent les identifiants de la banque), <b>CSV</b> (un tableur avec des colonnes Date
@@ -630,7 +643,7 @@ I18N.helpText({
       paiement, ou des paiements deux fois par mois ou aux deux semaines au lieu de mensuels. Vous voyez quand le prêt serait
       remboursé et les intérêts qu'il coûterait, à côté de la situation actuelle. Rien n'est enregistré; demandez à votre prêteur
       avant de changer votre façon de payer. Pour calculer un prêt que vous n'avez pas encore, comme le prix d'auto qu'un
-      paiement mensuel permet, utilisez la <b>Calculatrice de prêt</b> sous la liste des comptes de la page Comptes;
+      paiement mensuel permet, utilisez la <b>Calculatrice de prêt</b> des Outils (ou celle sous la liste des comptes de la page Comptes);
       <b>Créer ce prêt…</b> en démarre un nouveau.` },
     { q: "C'est quoi, la tasse de café?", a: `MoneyThistle est gratuit. La petite tasse en haut et la ligne au bas de la page mènent à la
       page Buy Me a Coffee de son auteur, pour qui veut contribuer; rien n'est jamais attendu, et rien n'y est envoyé à moins

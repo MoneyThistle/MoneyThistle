@@ -317,6 +317,19 @@ I18N.helpText({
       <p>O controle guarda só as próprias anotações. Não consulta nada, não simula juro nenhum (as condições de juros ficam por
       sua conta) e nunca muda uma conta, um lançamento ou um item agendado, nem ao ler a fatura de um cartão ou remover uma
       promoção. As anotações ficam com o ambiente e os backups dele.</p>` },
+    loancalc: { title: "Ferramentas: a calculadora de empréstimo", body: `
+      <p>A <b>Calculadora de empréstimo</b> em Ferramentas calcula um empréstimo que você ainda não tem, antes de pedi-lo:
+      experimente um prazo maior ou menor, ou outra taxa, e veja o que muda na parcela. Nada é salvo.</p>
+      <ul>
+        <li><b>Sei o preço:</b> digite o preço ou o valor do empréstimo (e qualquer entrada ou troca) para ver cada parcela.</li>
+        <li><b>Sei a parcela que cabe no bolso:</b> digite a parcela para ver o preço que ela pode pagar.</li>
+        <li>Com a taxa, os anos e a frequência dos pagamentos, mostra cada parcela, quantas são, o valor do empréstimo, o preço,
+          os juros ao longo do empréstimo, o total das parcelas e a <b>data de quitação</b>. Abra o <b>Cronograma de pagamentos</b>
+          para ver cada parcela a partir de hoje: a data, o principal, os juros e o saldo que resta.</li>
+        <li>É uma estimativa: impostos sobre vendas, taxas e seguros não entram, e os credores arredondam um pouco diferente.</li>
+        <li>Fez o empréstimo? <b>Criar este empréstimo…</b> cria a nova conta de empréstimo com estas condições já preenchidas.</li>
+      </ul>
+      <p>A mesma calculadora também abre pela <b>Calculadora de empréstimo</b> abaixo da lista de contas na página Contas.</p>` },
     import: { title: "Importar do seu banco", body: `
       <p>No extrato de uma conta, escolha <b>Importar arquivo</b> e um arquivo baixado do site do seu banco:
       <b>OFX, QFX ou QBO</b> (o melhor: trazem os identificadores do próprio banco), <b>CSV</b> (uma planilha com colunas Data e
@@ -610,7 +623,7 @@ I18N.helpText({
       ou pagar duas vezes por mês ou a cada duas semanas em vez de mensalmente. Mostra quando seria quitado e quanto de juros
       custaria, ao lado de como está agora. Nada é salvo; pergunte ao seu credor antes de mudar a forma de pagar. Para calcular
       um empréstimo que você ainda não tem, como quanto carro um pagamento mensal pode comprar, use a <b>Calculadora de
-      empréstimo</b> abaixo da lista de contas na página Contas; <b>Criar este empréstimo…</b> começa um novo a partir dela.` },
+      empréstimo</b> em Ferramentas (ou a que fica abaixo da lista de contas na página Contas); <b>Criar este empréstimo…</b> começa um novo a partir dela.` },
     { q: "O que é a xícara de café?", a: `O MoneyThistle é gratuito. A xícara pequena no topo e a linha no rodapé da página levam à
       página Buy Me a Coffee do autor, para quem quiser contribuir; nada é esperado, e nada é enviado para lá a menos que
       você clique. Para ocultá-las só para você, desmarque em Configurações → Aparência → Xícara de café; um administrador

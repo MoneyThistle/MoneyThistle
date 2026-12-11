@@ -940,3 +940,7 @@
 @All always means everything you have: it can't be changed|Tout désigne toujours tout ce que vous avez : il ne peut pas être modifié|Todo siempre significa todo lo que tienes: no se puede cambiar|Tudo sempre significa tudo o que você tem: não pode ser alterado
 @No such view|Cette vue n'existe pas|Esa vista no existe|Essa visão não existe
 @Unknown change|Changement inconnu|Cambio desconocido|Alteração desconhecida
+@Loan Calculator|Calculatrice de prêt|Calculadora de préstamos|Calculadora de empréstimo
+@Work out a loan before you apply: how its length or interest rate changes the payment, or what price a payment you can afford will buy. Nothing is saved.|Calculez un prêt avant d'en faire la demande : comment sa durée ou son taux change le versement, ou quel prix un versement à votre portée permet de payer. Rien n'est enregistré.|Calcula un préstamo antes de solicitarlo: cómo su plazo o su tasa cambian el pago, o qué precio puedes pagar con el pago que te alcanza. No se guarda nada.|Calcule um empréstimo antes de pedi-lo: como o prazo ou a taxa mudam a parcela, ou que preço uma parcela que cabe no seu bolso pode pagar. Nada é salvo.
+@Payoff date|Date de remboursement final|Fecha de liquidación|Data de quitação
+@Payment schedule ({})|Calendrier des versements ({})|Calendario de pagos ({})|Cronograma de pagamentos ({})
