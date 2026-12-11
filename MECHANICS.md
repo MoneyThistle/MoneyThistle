@@ -435,7 +435,13 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   history rows whose entry is no longer in it (left by deletions before 1.0.16) are unrecorded as a
   deletion today would have it: the row goes, and its item steps back only when nothing was entered
   for it since (a later occurrence entered: the schedule doesn't move). Rows with no entry noted are
-  left alone; the sweep is one idempotent pass and never stops a file opening. A deletion's undo
+  left alone; the sweep is one idempotent pass and never stops a file opening. Strengthened (the
+  same day): a leftover can point at a live entry when the deleted entry's id was handed out again.
+  Two rows of one item on one entry: the row whose date is the entry's stays (the earliest when both
+  are), brought in line with its entry as an edit would, and the others are unrecorded. A row whose
+  date isn't its entry's date is unrecorded too when that entry is plainly not the item's (another
+  payee); one with the item's payee is an entry whose date was edited before 1.0.16 (history didn't
+  follow edits then) and stays. The amount is never a signal. A deletion's undo
   still brings its history back from the undo record. Editing a paystub so that a part deposited into
   another account is removed unrecords that part on the other account's schedule (its entry is
   gone); the main schedule's record is untouched.

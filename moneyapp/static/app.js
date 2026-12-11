@@ -3257,7 +3257,7 @@ function registerRows(rows) {
     if (r.one) {
       const t = r.one;
       return `<tr class="click${look(i, t.amount, t.date)}${selPicked(t)}"${t.date > today ? ' title="Dated after today"' : ""} data-id="${t.id}" data-key="${selKey(t)}"><td class="gripcol">${regSel ? selBox(t) : regUnlocked ? moveBtns(t) : ""}</td><td class="status ${t.status}" data-st="${t.id}" title="Click: blank → cleared → reconciled">${t.status || "·"}</td>
-        <td class="small">${niceDate(t.date)}</td><td class="small">${esc(t.number)}</td><td>${esc(t.payee)}${t.attachments ? ` <span class="clip" title="${t.attachments} receipt${t.attachments === 1 ? "" : "s"} or file${t.attachments === 1 ? "" : "s"} attached">${CLIP_ICON}${t.attachments > 1 ? t.attachments : ""}</span>` : ""}${t.auto || payPills(t) ? `<div class="tagrow">${t.auto ? '<span class="pill auto" title="Recorded automatically from an automatic scheduled item">⟳ auto</span>' : ""}${payPills(t)}</div>` : ""}</td>
+        <td class="small rdate">${niceDate(t.date)}</td><td class="small">${esc(t.number)}</td><td>${esc(t.payee)}${t.attachments ? ` <span class="clip" title="${t.attachments} receipt${t.attachments === 1 ? "" : "s"} or file${t.attachments === 1 ? "" : "s"} attached">${CLIP_ICON}${t.attachments > 1 ? t.attachments : ""}</span>` : ""}${t.auto || payPills(t) ? `<div class="tagrow">${t.auto ? '<span class="pill auto" title="Recorded automatically from an automatic scheduled item">⟳ auto</span>' : ""}${payPills(t)}</div>` : ""}</td>
         <td class="small">${esc(t.category_label)}${otherSide(t)}</td><td class="small muted">${esc(t.memo)}</td>
         <td class="num amt">${signedAmount(t.amount, t)}</td>
         <td class="num">${t.running_balance == null ? "" : fmt(t.running_balance, false, t)}</td></tr>`;
@@ -3281,7 +3281,7 @@ function registerRows(rows) {
     // One line; its parts fold out with ▸ (and stay open while the register is used).
     const open = REG_OPEN.has(String(top.group_id));
     return `<tr class="click${look(i, sum, top.date)}${selPicked(top)}"${top.date > today ? ' title="Dated after today"' : ""} data-group="${top.group_id}" data-key="${selKey(top)}"${stub ? ' data-paystub="1"' : ""}><td class="gripcol">${regSel ? selBox(top) : regUnlocked ? moveBtns(top) : ""}</td><td class="status ${top.status}" data-gst="${top.group_id}" title="Click: blank → cleared → reconciled">${top.status || "·"}</td>
-        <td class="small">${niceDate(top.date)}</td><td class="small">${esc(top.number)}</td><td>${esc(top.payee)}
+        <td class="small rdate">${niceDate(top.date)}</td><td class="small">${esc(top.number)}</td><td>${esc(top.payee)}
           <button type="button" class="tiny grp-tog" data-tog="${top.group_id}" aria-expanded="${open}" title="Show or hide its parts">${open ? "▾" : "▸"} ${g.length} parts</button>${top.auto ? '<div class="tagrow"><span class="pill auto" title="Recorded automatically from an automatic scheduled item">⟳ auto</span></div>' : ""}</td>
         <td class="small">${summary}</td><td class="small muted"></td>
         <td class="num amt">${signedAmount(sum, top)}</td>

@@ -1996,14 +1996,45 @@ class Store:
                 rows = [dict(r) for r in self.db.execute(
                     "SELECT h.* FROM bill_history h WHERE h.transaction_id IS NOT NULL "
                     "AND NOT EXISTS (SELECT 1 FROM transactions x WHERE x.id=h.transaction_id)")]
+                masked, kept = self._masked_history()
+                rows += masked
                 if rows:
                     self._unrecord(rows)
+                    # (the row kept where two shared an entry now says what that entry says, as any
+                    # edit of it would have it: the leftover may have carried the deleted entry's amount)
+                    self._sync_history(kept)
                     self.db.commit()
         except Exception:   # (an odd old file: left as it was, never a refusal to open)
             try:
                 self.db.rollback()
             except Exception:
                 pass
+
+    def _masked_history(self):
+        """Leftovers whose entry id was handed out again (finding 60 strengthening): the deleted entry
+        was the newest, so the next one made took its id, and the row now points at a live entry.
+        - Two rows of one item on one entry: the one that describes it stays (its date is the entry's;
+          the earliest when both are) and the others are leftovers.
+        - A row whose date isn't its entry's date doesn't describe it (history follows the register:
+          every path writing or syncing a row gives it its entry's date), so it's a leftover too, but
+          only when the entry isn't plainly the item's own (another payee): an entry whose date was
+          edited before 1.0.16, when history didn't follow edits yet, kept its row's old date and is
+          still that item's, so it stays. The amount is never a signal (a paystub's row carries what
+          reached the account, not its first line's amount)."""
+        out, kept, groups = [], [], {}
+        for r in self.db.execute(
+                "SELECT h.*, x.date AS x_date, x.payee AS x_payee, b.payee AS b_payee FROM bill_history h "
+                "JOIN transactions x ON x.id=h.transaction_id JOIN bills b ON b.id=h.bill_id ORDER BY h.id"):
+            groups.setdefault((r["bill_id"], r["transaction_id"]), []).append(dict(r))
+        same = lambda a, b: (a or "").strip().casefold() == (b or "").strip().casefold()
+        for group in groups.values():
+            keep = next((r for r in group if r["date"] == r["x_date"]), group[0])
+            out += [r for r in group if r is not keep]
+            if keep["date"] != keep["x_date"] and not same(keep["x_payee"], keep["b_payee"]):
+                out.append(keep)
+            elif len(group) > 1:
+                kept.append(keep["transaction_id"])
+        return out, kept
 
     def _unrecord(self, rows):
         """These history rows' entries are gone: drop the rows, and step each item back to the

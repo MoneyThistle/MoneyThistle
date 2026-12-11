@@ -7455,6 +7455,66 @@ class HistorySweepTests(unittest.TestCase):
         self.reopen()   # (idempotent)
         self.assertEqual(self.history(bid), [("2026-11-27", 110000), ("2026-12-11", 120000)])
 
+    def test_the_masked_leftover(self):
+        # Nova's scenario A: the deleted entry was the newest, so the redo took its id: two rows, one entry.
+        st, bid = self.st, self.paycheck()
+        st.enter_bill(bid, {"amount": "1000"})
+        gone = self.tx_of(bid, "2026-11-27")
+        st.db.execute("DELETE FROM transactions WHERE id=?", (gone,))
+        st.db.execute("UPDATE bills SET next_date='2026-11-27' WHERE id=?", (bid,))
+        st.db.commit()
+        st.enter_bill(bid, {"amount": "1100"})
+        self.assertEqual(self.tx_of(bid, "2026-11-27"), gone)   # (the id was handed out again)
+        self.assertEqual(st.q1("SELECT COUNT(*) n FROM bill_history WHERE transaction_id=?", (gone,))["n"], 2)
+        st.enter_bill(bid, {"amount": "1200"})
+        before = self.next_date(bid)
+        st = self.reopen()
+        self.assertEqual(self.history(bid), [("2026-11-27", 110000), ("2026-12-11", 120000)])   # (Nov 27 once, as entered)
+        self.assertEqual(self.next_date(bid), before)
+        self.assertEqual(next(b for b in st.bills() if b["id"] == bid)["amount"], 115000)
+        self.reopen()
+        self.assertEqual(self.history(bid), [("2026-11-27", 110000), ("2026-12-11", 120000)])
+
+    def test_an_unrelated_entry_took_the_id(self):
+        st, bid = self.st, self.paycheck()
+        st.enter_bill(bid, {"amount": "1000"})
+        gone = self.tx_of(bid, "2026-11-27")
+        st.db.execute("DELETE FROM transactions WHERE id=?", (gone,))
+        st.db.commit()
+        other = st.save_transaction({"account_id": self.chk, "date": "2026-11-29", "payee": "Grocer", "amount": "-20"})
+        self.assertEqual(other, gone)
+        st.db.execute("UPDATE bills SET next_date='2026-11-27' WHERE id=?", (bid,))
+        st.db.commit()
+        st.enter_bill(bid, {"amount": "1100"})   # (the redo, under a fresh id)
+        self.assertEqual(len(self.history(bid)), 2)
+        before = self.next_date(bid)
+        self.reopen()
+        self.assertEqual((self.history(bid), self.next_date(bid)), ([("2026-11-27", 110000)], before))
+        self.assertTrue(self.st.q1("SELECT 1 FROM transactions WHERE id=?", (gone,)))   # (the grocer's entry untouched)
+
+    def test_rows_that_describe_their_entries_stay(self):
+        from moneyapp import paystubs
+        st = self.st
+        bid = self.paycheck(amount="3000", paycheck=True, splits=[{"account_id": self.sav, "amount": "", "amount_mode": "average"}])
+        child = next(b for b in st.bills() if b["id"] == bid)["splits"][0]["id"]
+        lines = [{"side": "earn", "label": "Gross pay", "amount": "4000", "category_id": self.inc},
+                 {"side": "split", "amount": "300", "account_id": self.sav}]
+        paystubs.save(st, {"account_id": self.chk, "date": "2026-11-27", "employer": "Honeywell", "lines": lines, "bill_id": bid})
+        # (a paystub's row: what reached checking, not its first line's amount; a split child's row)
+        first = st.q1("SELECT amount FROM transactions WHERE id=?", (self.tx_of(bid, "2026-11-27"),))["amount"]
+        self.assertNotEqual(first, self.history(bid)[0][1])
+        # An entry whose date was edited before 1.0.16 (history didn't follow edits then): its row kept the old date.
+        other = self.paycheck(payee="City Water", kind="bill", next_date="2026-11-10", amount_mode="fixed", amount="45")
+        st.enter_bill(other, {})
+        st.db.execute("UPDATE transactions SET date='2026-11-12' WHERE id=?", (self.tx_of(other, "2026-11-10"),))
+        st.db.commit()
+        rows = [dict(r) for r in st.q("SELECT * FROM bill_history ORDER BY id")]
+        bills = [dict(r) for r in st.q("SELECT * FROM bills ORDER BY id")]
+        st = self.reopen()
+        self.assertEqual([dict(r) for r in st.q("SELECT * FROM bill_history ORDER BY id")], rows)
+        self.assertEqual([dict(r) for r in st.q("SELECT * FROM bills ORDER BY id")], bills)
+        self.assertEqual(self.history(child), [("2026-11-27", 30000)])
+
     def test_the_latest_occurrence_is_due_again(self):
         st, bid = self.st, self.paycheck()
         st.enter_bill(bid, {"amount": "1000"})
@@ -7498,8 +7558,8 @@ class HistorySweepTests(unittest.TestCase):
 
 
 class AverageCardTests(unittest.TestCase):
-    """Mike's ruling (2026-12-11): the "Average of the last N" card's dates never wrap; it sizes to its
-    contents, capped at the screen less a margin."""
+    """The "Average of the last N" card as it was at 1.0.26 (its dates were never the problem), and the
+    register's dates on one line (Mike, 2026-12-11: the rider meant the register all along)."""
     setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
 
     def test_in_a_browser(self):
@@ -7520,8 +7580,10 @@ class AverageCardTests(unittest.TestCase):
                             "frequency": "Every other week", "next_date": self.day(-50), "amount_mode": "average"})
         for amt in ("1234567.89", "1198765.43", "1250000.01"):
             st.enter_bill(bid, {"amount": amt})
+        st.save_transaction({"account_id": chk, "date": self.day(-3), "payee": "The Extraordinarily Long Name Hardware Emporium and Garden Centre",
+                             "memo": "Shelves, brackets, paint, brushes and a very long list of other things", "amount": "-987654.32"})
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "avg_card_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse", str(bid)],
+        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse", str(bid), str(chk)],
                              capture_output=True, text=True, encoding="utf-8", timeout=300)
         r = json.loads(out.stdout.strip().splitlines()[-1])
         self.assertNotIn("error", r, r.get("error"))
@@ -7530,9 +7592,19 @@ class AverageCardTests(unittest.TestCase):
         self.assertTrue(all(x["oneLine"] for x in d["cells"]), d)       # (a full date and a full amount, one line each row)
         self.assertRegex(d["cells"][0]["date"], r"20\d\d")
         self.assertTrue(any("1,2" in x["amount"] for x in d["cells"]), d)
-        self.assertTrue(d["inScreen"], d)
-        n = r["narrow"]
-        self.assertTrue(n["inScreen"], n)                                 # (a phone: still within the screen)
+        # The register: every visible date whole on one line, at a desktop width and on a phone.
+        for g in (r["register"], r["registerPhone"]):
+            self.assertGreaterEqual(g["count"], 4, g)
+            self.assertTrue(g["oneLine"], g)
+            self.assertTrue(all(re.search(r"20\d\d", x) for x in g["dates"]), g)
+
+    def test_the_card_styles_are_1_0_26s(self):
+        css = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static", "style.css"),
+                   encoding="utf-8").read()
+        self.assertIn("dialog.avgcard { max-width: 340px; max-height: 70vh; overflow: auto; }", css)
+        self.assertIn("dialog.avgcard .dbody { padding: 6px 12px 12px; }", css)
+        self.assertNotIn("dialog.avgcard td", css)
+        self.assertIn("#reg td.rdate { white-space: nowrap; }", css)
 
 
 class DialogEnterTests(unittest.TestCase):

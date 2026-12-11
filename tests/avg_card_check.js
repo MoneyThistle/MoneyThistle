@@ -4,7 +4,7 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const [BASE, CHROME, USER, PASS, BID] = process.argv.slice(2);
+const [BASE, CHROME, USER, PASS, BID, ACCT] = process.argv.slice(2);
 const PORT = 9890 + Math.floor(Math.random() * 90);
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), "mt_avg_"));
 const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${prof}`,
@@ -49,9 +49,20 @@ const card = async () => {
     await sleep(3000);
     await ev(`location.hash = "#/bills"; 1`); await sleep(2000);
     res.desktop = await card();
-    await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 780, deviceScaleFactor: 2, mobile: true });
+    // The register's dates (Mike, 2026-12-11): each on one line, beside long payees and wide amounts.
+    const reg = async () => {
+      await ev(`location.hash = "#/accounts/${+ACCT}"; 1`); await sleep(2500);
+      return ev(`(() => {
+        const lines = el => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map(x => Math.round(x.top))).size; };
+        const cells = [...document.querySelectorAll("#reg td.rdate")].filter(td => td.getClientRects().length);
+        return { count: cells.length, dates: cells.map(td => td.textContent.trim()), oneLine: cells.every(td => lines(td) === 1),
+          payeeWraps: [...document.querySelectorAll("#reg tr[data-id] td:nth-child(5)")].some(td => lines(td) > 1) };
+      })()`);
+    };
+    res.register = await reg();
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await sleep(800);
-    res.narrow = await card();
+    res.registerPhone = await reg();
   } catch (e) { res.error = String(e && e.stack || e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }

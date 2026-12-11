@@ -311,6 +311,8 @@ tr.sel td { background: var(--sel); }
 #reg tr[class*="acc-"] > td:last-child { box-shadow: inset -4px 0 0 var(--acc); }
 /* The one Amount column: the sign bold in the direction hue, the digits plain. */
 #reg td.amt { white-space: nowrap; }
+/* (a register date is one line at every width, "Nov 27, 2026" whole; other columns make room: Mike, 2026-12-11) */
+#reg td.rdate { white-space: nowrap; }
 /* Selection mode (Package D): checkboxes in the far-left column; a selected entry is shown in the
    selection color, which replaces its banding but never its bars. */
 #reg tr.picked > td { background: var(--sel); }
@@ -532,10 +534,8 @@ dialog.ask { max-width: 400px; }
 .bar-saved { display: none !important; }
 .settabs a.dirty::after { content: " ●"; color: var(--link); }
 /* The amounts behind an average: a small card; a long list scrolls inside it */
-/* (Mike's ruling, 2026-12-11: its dates never wrap; the card is as wide as a full date and a full amount
-   need, capped at the screen less a margin, like the environment bar's menu) */
-dialog.avgcard { width: max-content; max-width: calc(100vw - 16px); max-height: 70vh; overflow: auto; }
-dialog.avgcard td { white-space: nowrap; }
+/* (as it was at 1.0.26: its dates already fit on one line; Mike, 2026-12-11) */
+dialog.avgcard { max-width: 340px; max-height: 70vh; overflow: auto; }
 dialog.avgcard .dbody { padding: 6px 12px 12px; }
 a.avglink { font-weight: 600; text-decoration: underline dotted; cursor: pointer; }
 dialog .dbody { padding: 16px; }
