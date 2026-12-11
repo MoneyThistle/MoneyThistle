@@ -443,7 +443,11 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   payee); one with the item's payee is an entry whose date was edited before 1.0.16 (history didn't
   follow edits then) and stays. The amount is never a signal. The kept record takes its entry's
   figure: a plain entry's amount, or, when the entry is a paystub's, the paystub's deposit (what
-  reached the item's account after parts split elsewhere), as the paystub's own save writes it. A deletion's undo
+  reached the item's account after parts split elsewhere), as the paystub's own save writes it.
+  An unlinked record (an older build wrote one with no entry) is a leftover only when its occurrence
+  is already recorded: a linked record of the same item and date whose entry exists, looked at after
+  the clean-up above. Then it's unrecorded (the usual step-back rule). Otherwise, alone or beside
+  another unlinked one, it may be the only record of an old occurrence and is never touched. A deletion's undo
   still brings its history back from the undo record. Editing a paystub so that a part deposited into
   another account is removed unrecords that part on the other account's schedule (its entry is
   gone); the main schedule's record is untouched.

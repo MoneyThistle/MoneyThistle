@@ -7495,6 +7495,51 @@ class HistorySweepTests(unittest.TestCase):
         self.reopen()
         self.assertEqual(self.history(bid), [("2026-11-27", 110000)])   # (once, at what the paystub says reached checking)
 
+    def unlinked(self, bid, date, amount):
+        self.st.db.execute("INSERT INTO bill_history(bill_id, date, amount, transaction_id, occurrence) VALUES(?,?,?,NULL,?)",
+                           (bid, date, amount, date))
+        self.st.db.commit()
+
+    def test_an_unlinked_duplicate(self):
+        # Mike's live shape: an unlinked record beside the Nov 27 paystub's own record, then Dec 11.
+        from moneyapp import paystubs
+        st = self.st
+        bid = self.paycheck(amount="3000", paycheck=True, splits=[{"account_id": self.sav, "amount": "250", "amount_mode": "fixed"}])
+        lines = [{"side": "earn", "label": "Gross pay", "amount": "3465.31", "category_id": self.inc},
+                 {"side": "split", "amount": "250", "account_id": self.sav}]
+        g = paystubs.save(st, {"account_id": self.chk, "date": "2026-11-27", "employer": "Honeywell", "lines": lines, "bill_id": bid})
+        self.assertEqual(g["deposit"], 321531)
+        self.unlinked(bid, "2026-11-27", 321531)
+        st.enter_bill(bid, {"take_home": True, "amount": "2850.16"})
+        self.assertEqual(self.history(bid), [("2026-11-27", 321531), ("2026-11-27", 321531), ("2026-12-11", 285016)])
+        before = self.next_date(bid)
+        st = self.reopen()
+        self.assertEqual(self.history(bid), [("2026-11-27", 321531), ("2026-12-11", 285016)])
+        self.assertFalse(st.q1("SELECT 1 FROM bill_history WHERE bill_id=? AND transaction_id IS NULL", (bid,)))
+        self.assertEqual(self.next_date(bid), before)
+        self.assertEqual(next(b for b in st.bills() if b["id"] == bid)["amount"], round((321531 + 285016) / 2))   # (each date once)
+
+    def test_unlinked_records_that_stay(self):
+        st = self.st
+        # Standalone (nothing linked for its date), and two unlinked twins with nothing linked: untouched.
+        a = self.paycheck()
+        self.unlinked(a, "2026-10-30", 90000)
+        b = self.paycheck(payee="Acme")
+        self.unlinked(b, "2026-10-16", 50000)
+        self.unlinked(b, "2026-10-16", 50000)
+        # Its only linked sibling is an orphan (entry gone): the orphan goes, the unlinked record stays.
+        c = self.paycheck(payee="Globex")
+        st.enter_bill(c, {"amount": "1000"})
+        st.save_transaction({"account_id": self.chk, "date": "2026-11-28", "payee": "Grocer", "amount": "-20"})
+        st.db.execute("DELETE FROM transactions WHERE id=?", (self.tx_of(c, "2026-11-27"),))
+        st.db.commit()
+        self.unlinked(c, "2026-11-27", 100000)
+        st = self.reopen()
+        self.assertEqual(self.history(a), [("2026-10-30", 90000)])
+        self.assertEqual(self.history(b), [("2026-10-16", 50000), ("2026-10-16", 50000)])
+        self.assertEqual(self.history(c), [("2026-11-27", 100000)])
+        self.assertTrue(st.q1("SELECT 1 FROM bill_history WHERE bill_id=? AND transaction_id IS NULL", (c,)))
+
     def test_an_unrelated_entry_took_the_id(self):
         st, bid = self.st, self.paycheck()
         st.enter_bill(bid, {"amount": "1000"})

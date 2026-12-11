@@ -1990,7 +1990,8 @@ class Store:
         those rows since (an average counted a deposit twice). At every open, a row whose entry is no
         longer in this file is unrecorded as a deletion today would have it: the row goes, and its item
         steps back only when nothing was entered for it since. Rows with no entry noted aren't
-        touched. One pass, idempotent; opening never fails because of it."""
+        touched, unless a linked record of the same item and date already records that occurrence.
+        One pass, idempotent; opening never fails because of it."""
         try:
             with self.lock:
                 rows = [dict(r) for r in self.db.execute(
@@ -2004,6 +2005,17 @@ class Store:
                     # edit of it would have it: the leftover may have carried the deleted entry's amount)
                     self._sync_history(kept)
                     self._kept_paystub_figures(kept)
+                # An unlinked record (an older build wrote one without its entry) is a leftover only when
+                # its occurrence is already recorded: a linked record of the same item, same date, whose
+                # entry exists (looked at after the clean-up above, so one whose only sibling just went
+                # stays). Otherwise it may be the only record of an old occurrence and is never touched.
+                twins = [dict(r) for r in self.db.execute(
+                    "SELECT h.* FROM bill_history h WHERE h.transaction_id IS NULL AND EXISTS ("
+                    "SELECT 1 FROM bill_history l JOIN transactions x ON x.id=l.transaction_id "
+                    "WHERE l.bill_id=h.bill_id AND l.date=h.date)")]
+                if twins:
+                    self._unrecord(twins)
+                if rows or twins:
                     self.db.commit()
         except Exception:   # (an odd old file: left as it was, never a refusal to open)
             try:
