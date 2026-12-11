@@ -7387,7 +7387,11 @@ class EnvBarTests(unittest.TestCase):
                 self.assertAlmostEqual(w["left"], w["btnLeft"], delta=1, msg=w)
             else:
                 self.assertAlmostEqual(w["right"], vw - 8, delta=1, msg=w)
+            # (the floor, Mike's ruling 2026-12-10: never narrower than the smaller of 260px and the screen less 16px)
+            self.assertGreaterEqual(w["width"], min(260, vw - 16) - 0.5, w)
         self.assertEqual(sorted(w["vw"] for w in r["widths"]), [360, 390, 1400])
+        self.assertTrue(all(w["width"] >= 259.5 for w in r["widths"]), r["widths"])   # (260px applies in full at 360 too)
+        self.assertTrue(any(w["shortRows"] for w in r["widths"]), r["widths"])         # (short names: the floor, not the rows, set it)
         lw = r["longWidth"]   # (a long view name at 360 wide: the menu moves left to fit, fully on screen)
         self.assertAlmostEqual(lw["right"], lw["vw"] - 8, delta=1, msg=lw)
         self.assertGreaterEqual(lw["left"], -0.5, lw)

@@ -193,7 +193,9 @@ const tick = async k => { await click(`.envmenu [data-barmember="${k}"]`); await
       await send("Emulation.setDeviceMetricsOverride", { width: vw, height: h, deviceScaleFactor: mobile ? 2 : 1, mobile });
       await sleep(800); await go("#/home"); await open(); await sleep(300);
       const m = await ev(`(() => { const m = document.querySelector(".envmenu .menu"), r = m.getBoundingClientRect(), b = document.querySelector("#envSel").getBoundingClientRect();
-        return { vw: document.documentElement.clientWidth, left: r.left, right: r.right, width: r.width, btnLeft: b.left, overflow: m.scrollWidth > m.clientWidth + 1 }; })()`);
+        m.style.minWidth = "0px"; const natural = m.getBoundingClientRect().width; m.style.minWidth = "";   // (what the rows alone need)
+        return { vw: document.documentElement.clientWidth, left: r.left, right: r.right, width: r.width, btnLeft: b.left, overflow: m.scrollWidth > m.clientWidth + 1,
+          natural, shortRows: natural < 259 }; })()`);
       await shut();
       return m;
     };

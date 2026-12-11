@@ -25,8 +25,8 @@ can need you to do something when updating, MINOR adds features, PATCH fixes thi
   view now adds up on Home, Accounts, Bills & Deposits, Budget and Reports even when the environment
   you accepted it into isn't in the view (and still only once when it is).
 - **The menu fits its contents:** on a phone it no longer stretches across the whole screen; it
-  hangs from the button at the width its names need, moving left only as far as it must to stay on
-  screen.
+  hangs from the button at the width its names need, with a comfortable minimum width so short
+  names don't pinch it, moving left only as far as it must to stay on screen.
 - **Put your environments in your own order:** right-click an environment in the menu (or press and
   hold on a phone) and move it with the arrows or by dragging, then Done. Accounts shared with you
   can be ordered the same way. Your own environments still come before ones shared with you, and a

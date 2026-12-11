@@ -165,9 +165,10 @@ nav.tabs a { padding-left: 12px; padding-right: 12px; white-space: nowrap; }
 .envmenu .menu button[aria-selected="true"] { font-weight: 600; }
 .envmenu .menu button:focus { background: var(--sel); outline: none; }
 /* The bar's menu: views, then environments, then accounts shared with me (Mike's rulings, 2026-12-10) */
-/* (as wide as its rows need, up to the smaller of 380px and the screen less a margin; it hangs from the
-   button, left edges lined up, and barPlace moves it left when that would run off the right edge) */
-.envmenu .barmenu { width: max-content; min-width: 0; max-width: min(380px, calc(100vw - 16px)); max-height: min(70vh, 560px); overflow-y: auto; }
+/* (as wide as its rows need, never under the smaller of 260px and the screen less a margin, up to the
+   smaller of 380px and the screen less a margin; it hangs from the button, left edges lined up, and
+   barPlace moves it left when that would run off the right edge) */
+.envmenu .barmenu { width: max-content; min-width: min(260px, calc(100vw - 16px)); max-width: min(380px, calc(100vw - 16px)); max-height: min(70vh, 560px); overflow-y: auto; }
 .barmenu .mhead { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; padding: 8px 10px 2px; }
 .barmenu .mrow { display: flex; align-items: center; gap: 4px; position: relative; border-radius: 6px; }
 .barmenu .mrow .mpick { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

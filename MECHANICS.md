@@ -263,8 +263,10 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   the environment being worked in (the screens send it, X-HomeLedger-Anchor, with what's in view,
   X-HomeLedger-View); when it is in view it counts there; never twice. Shares into an environment
   still follow that environment. Without those headers nothing is added.
-- The bar menu's width and anchoring (Mike's ruling, 2026-12-10): as wide as its widest row needs
-  (text and star unsqueezed), capped at the smaller of 380px and the screen's width less 16px. It
+- The bar menu's width and anchoring (Mike's rulings, 2026-12-10): as wide as its widest row needs
+  (text and star unsqueezed), never narrower than the smaller of 260px and the screen's width less
+  16px (the floor, amended the same day: short names no longer pinch it), capped at the smaller of
+  380px and the screen's width less 16px. It
   hangs from the bar's button with their left edges lined up, at every screen width; when that would
   pass the screen's right edge it moves left until its right edge is 8px from it. Never off screen;
   no full-width sheet on phones (phones keep the taller rows).
