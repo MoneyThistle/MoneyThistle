@@ -39,8 +39,9 @@ const cents = `(t => Math.round(parseFloat(t.replace(/[^0-9.-]/g, "")) * 100))`;
     await send("Page.navigate", { url: BASE + "/" }); await sleep(2500);
     await ev(`(() => { const f = document.querySelector("#signForm"); f.querySelector("[name=username]").value = ${JSON.stringify(USER)}; f.querySelector("[name=password]").value = ${JSON.stringify(PASS)}; f.querySelector("button.primary").click(); return 1; })()`);
     await sleep(3000);
-    await ev(`location.hash = "#/tools"; 1`); await sleep(1500); await settle();
-    res.tools = await ev(`[...document.querySelectorAll(".tools-grid > .card > .head h2")].map(h => h.textContent.trim())`);
+    await ev(`location.hash = "#/tools/loan"; 1`); await sleep(1500); await settle();
+    res.tools = await ev(`[...document.querySelectorAll("nav.settabs .tabcell a")].map(h => h.textContent.trim())`);
+    res.cards = await ev(`[...document.querySelectorAll(".tools-grid > .card > .head h2")].map(h => h.textContent.trim())`);
     // A price: the payment, the interest, the total and the payoff date.
     await fill("#ltApr", "6"); await fill("#ltYears", "5"); await fill("#ltPriceIn", "20000");
     res.price = { lines: await lines("#ltOut"), schedOpen: await ev(`document.querySelector("#ltSched").open`) };

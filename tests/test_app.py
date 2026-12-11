@@ -5040,7 +5040,7 @@ class RegisterActionScreenTests(unittest.TestCase):
         self.assertEqual(self.rules("navTarget(navRemember({}, 'accounts', '12'), 'accounts')"), "#/accounts/12")
         self.assertEqual(self.rules("navTarget(navRemember(navRemember({}, 'accounts', '12'), 'accounts', ''), 'accounts')"), None)
         self.assertEqual(self.rules("navTarget({accounts: '12'}, 'accounts', (t, s) => s === '13')"), None)
-        self.assertEqual(self.rules("navTarget({}, 'reports')"), None)
+        self.assertEqual(self.rules("navTarget({}, 'reports')"), None)   # (Reports, Settings, Tools: the tab strips' own rules)
         self.assertEqual(self.rules("navRemember({}, 'home', 'x')"), {})
         self.assertIn("const navKey = () => S.me && S.env ? `mt-nav-${S.me.user.id}-${S.env}` : null;", js)   # per person, per environment
         nav = js[js.index("// ---------- the navigation memory (Package D)"):js.index("// Category list for the register")]
@@ -6154,7 +6154,7 @@ class PromoTrackerTests(unittest.TestCase):
         static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
         with open(os.path.join(static, "index.html"), encoding="utf-8") as f:
             self.assertIn('<a href="#/tools" data-tab="tools"', f.read())
-        for s in ('else if (tab === "tools") await renderTools();', 'tr("Likely non-promo amount")',
+        for s in ('else if (tab === "tools") await renderTools(parts[1]);', 'tr("Likely non-promo amount")',
                   '"Each payment is the minimum to consider for that promotion. What you pay the card is the promo total plus any non-promo balance due this month."',
                   '<input name="balance" class="num" inputmode="decimal" placeholder="0.00" value="${p ? dollars(p.balance) : ""}">',
                   "Under a month left: pay the remaining balance now"):
@@ -7729,7 +7729,8 @@ class LoanToolTests(unittest.TestCase):
                              capture_output=True, text=True, encoding="utf-8", timeout=300)
         r = json.loads(out.stdout.strip().splitlines()[-1])
         self.assertNotIn("error", r, r.get("error"))
-        self.assertEqual(r["tools"], ["Promotional Balances Tracker", "Loan Calculator"])
+        self.assertEqual(r["tools"], ["Promotional Balances Tracker", "Loan Calculator"])   # (a tab each, since 2026-12-11)
+        self.assertEqual(r["cards"], ["Loan Calculator"])
         p = r["price"]
         self.assertEqual(p["lines"]["Each payment"], "$386.66")
         self.assertEqual(p["lines"]["Loan amount"], "$20,000.00")
@@ -7750,6 +7751,78 @@ class LoanToolTests(unittest.TestCase):
         self.assertEqual(r["setup"]["amount"], "20000.00")
         # (the Accounts sidebar calculator still opens and computes)
         self.assertEqual(r["sidebar"]["Each payment"], "$386.66")
+
+
+class TabStripTests(unittest.TestCase):
+    """Tools gets a tab per tool, and every tab strip (Tools, Reports, Settings) a default-tab star (Mike's
+    rulings, 2026-12-11): a new session opens on the starred tab (the first without one); within a session
+    the last tab used; one default per area, per person; a drop-down with the same stars on narrow screens."""
+    setUp, tearDown = OvernightFixTests.setUp, OvernightFixTests.tearDown
+
+    def test_over_the_api(self):
+        RegisterActionTests.serve(self)
+        c = self.c
+        t = c.call("GET", "/api/envbar")["tabs"]
+        self.assertEqual(t, {a: {"fav": None, "last": None} for a in ("tools", "reports", "settings")})
+        t = c.call("PUT", "/api/tabs", {"area": "tools", "op": "star", "tab": "loan"})
+        c.call("PUT", "/api/tabs", {"area": "tools", "op": "visit", "tab": "promos"})
+        t = c.call("GET", "/api/envbar")["tabs"]["tools"]
+        self.assertEqual(t, {"fav": "loan", "last": "promos"})              # (within the session: the last tab used)
+        again = Client(c.base)
+        again.call("POST", "/api/login", {"username": "alex", "password": "correct-horse"})
+        self.assertEqual(again.call("GET", "/api/envbar")["tabs"]["tools"], {"fav": "loan", "last": None})   # (a new session)
+        self.assertEqual(again.call("PUT", "/api/tabs", {"area": "tools", "op": "star", "tab": "loan"})["tools"]["fav"], None)
+        for bad in ({"area": "home", "op": "star", "tab": "x"}, {"area": "tools", "op": "pin", "tab": "x"},
+                    {"area": "tools", "op": "star", "tab": "Bad Tab!"}):
+            self.assertEqual(c.status("PUT", "/api/tabs", bad), 400)
+        self.assertEqual(Client(c.base).status("PUT", "/api/tabs", {"area": "tools", "op": "star", "tab": "loan"}), 401)
+
+    def test_in_a_browser(self):
+        node = shutil.which("node")
+        chrome = os.environ.get("CHROME") or next((p for p in (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
+        if not node or not chrome:
+            self.skipTest("node and Chrome are needed for the screen check")
+        RegisterActionTests.serve(self)
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        self.system.create_user("bea", "bea-pass-123")
+        bea = self.system.q1("SELECT id FROM users WHERE username='bea'")["id"]
+        self.system.create_env(bea, "Bea's")
+        b = Client(self.c.base)
+        b.call("POST", "/api/login", {"username": "bea", "password": "bea-pass-123"})
+        b.call("PUT", "/api/settings", {"tour_done": True})
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tab_strip_check.js")
+        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse", "bea", "bea-pass-123"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=600)
+        r = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertNotIn("error", r, r.get("error"))
+        tracker = {"tracker": True, "loan": False, "on": "Promotional Balances Tracker"}
+        loan = {"tracker": False, "loan": True, "on": "Loan Calculator"}
+        self.assertEqual(r["strip"], ["Promotional Balances Tracker", "Loan Calculator"])
+        self.assertEqual((r["first"], r["switched"]), (tracker, loan))           # (one tool at a time)
+        self.assertEqual(r["starred"]["tools"], tracker)                          # (starring doesn't move the selection)
+        self.assertEqual(r["starred"]["stars"], {"promos": False, "loan": True})
+        self.assertEqual(r["starred"]["label"], "Default tab; activate to clear")
+        self.assertEqual(r["freshStar"], loan)                                    # (a new session opens on the star)
+        self.assertEqual(r["inSession"], tracker)                                 # (within it: the last tab used)
+        self.assertEqual(r["moved"], {"promos": True, "loan": False})
+        self.assertEqual(r["cleared"], {"promos": False, "loan": False})
+        self.assertEqual(r["freshNone"], tracker)                                 # (no star: the first tab)
+        self.assertEqual(r["reportsStars"], 6)
+        self.assertEqual((r["freshReports"], r["freshSettings"]), ("#/reports/income", "#/settings/categories"))
+        self.assertEqual(r["freshTools"], tracker)                                # (each area its own default)
+        p = r["phone"]
+        self.assertEqual((p["strip"], p["drop"]), ("none", "block"))
+        self.assertEqual(p["entries"], [{"name": "Promotional Balances Tracker", "star": True}, {"name": "Loan Calculator", "star": True}])
+        self.assertEqual(p["picked"], loan)
+        self.assertEqual(p["afterStar"], {"tools": loan, "pressed": "true", "open": True})
+        self.assertEqual(p["fresh"], loan)                                        # (set in the drop-down, honored next session)
+        o = r["other"]   # (another person: their own defaults)
+        self.assertEqual(o["tools"], tracker)
+        self.assertEqual(o["stars"], {"promos": False, "loan": False})
+        self.assertEqual(o["reports"], "#/reports/spending")
 
 
 class DialogEnterTests(unittest.TestCase):

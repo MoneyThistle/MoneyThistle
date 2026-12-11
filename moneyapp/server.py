@@ -280,6 +280,7 @@ class App:
         # The environment bar (per person): its selection, views and favorite.
         r("GET", r"/api/envbar", self.envbar_get, "user")
         r("PUT", r"/api/envbar", self.envbar_put, "user")
+        r("PUT", r"/api/tabs", self.tabs_put, "user")   # (each area's default tab and last tab used)
         r("POST", r"/api/loans/preview", lambda q, b: loans.preview(self.store, b))
         # The loan calculator and a loan's "what if": arithmetic only, nothing is saved.
         # (GET, so people who may only look can use them too)
@@ -1581,7 +1582,47 @@ class App:
             ui["envbar"] = state
             self.system.save_ui_settings(self.uid, ui)
             state, res = envbar.resolve(state, envs, sids)
-        return {"state": state, "resolved": res, "shares": shares}
+        return {"state": state, "resolved": res, "shares": shares, "tabs": self._tabs(sess)}
+
+    # ----- tab strips: the default-tab star and the last tab used (Mike's ruling, 2026-12-11) ---------
+    # Tools, Reports and Settings each remember, per person: a starred default tab (a new session opens
+    # there; the first tab without one) and, within a session, the last tab used. A new session (a new
+    # sign-in, as for the environment bar's favorite) forgets the last tab used.
+    TAB_AREAS = ("tools", "reports", "settings")
+
+    def _tabs(self, sess=None, ui=None):
+        if sess is None:
+            sess = self.system._th(self.ctx.token or "")[:16] if getattr(self.ctx, "token", None) else ""
+        own = ui is None
+        ui = ui if ui is not None else self.system.ui_settings(self.uid)
+        t = ui.get("tabs") if isinstance(ui.get("tabs"), dict) else {}
+        out = {a: {"fav": (t.get(a) or {}).get("fav"), "last": (t.get(a) or {}).get("last")} for a in self.TAB_AREAS}
+        if sess and t.get("sess") != sess:   # (a new session: start from each area's default)
+            for a in out:
+                out[a]["last"] = None
+            if own:
+                ui["tabs"] = dict(out, sess=sess)
+                self.system.save_ui_settings(self.uid, ui)
+        return out
+
+    def tabs_put(self, q, b):
+        area, tab, op = str(b.get("area") or ""), str(b.get("tab") or ""), str(b.get("op") or "")
+        if area not in self.TAB_AREAS:
+            raise ApiError("Unknown area")
+        if not re.fullmatch(r"[a-z0-9_-]{1,30}", tab):
+            raise ApiError("Unknown tab")
+        if op not in ("star", "visit"):
+            raise ApiError("Unknown change")
+        sess = self.system._th(self.ctx.token or "")[:16] if getattr(self.ctx, "token", None) else ""
+        ui = self.system.ui_settings(self.uid)
+        out = self._tabs(sess, ui)
+        if op == "star":   # (one default per area: starring it again clears it)
+            out[area]["fav"] = None if out[area]["fav"] == tab else tab
+        else:
+            out[area]["last"] = tab
+        ui["tabs"] = dict(out, sess=sess)
+        self.system.save_ui_settings(self.uid, ui)
+        return out
 
     def envbar_put(self, q, b):
         import uuid

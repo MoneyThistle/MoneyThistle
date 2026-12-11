@@ -381,6 +381,10 @@ async function loadBasics() {
   S.bar = await GET("/api/envbar").catch(() => null);
   if (S.bar && !S.bar.state.init)   // (the upgrade: the environment in use here, selected and starred)
     S.bar = await api("PUT", "/api/envbar", { op: "init", env: ids.includes(S.env) ? S.env : (ids.includes(saved) ? saved : ids[0]) }).catch(() => S.bar);
+  // (each tab strip's default and last tab used; what this page used last wins over an answer that
+  // crossed its own "last used" on the way)
+  if (S.tabLastUser !== S.me.user.id) { S.tabLast = {}; S.tabLastUser = S.me.user.id; }
+  tabsApply((S.bar && S.bar.tabs) || S.tabs);
   let vis = barEnvs().filter(id => ids.includes(id));
   if (S.bar && !vis.length) vis = barShareList().filter(s => barRes().shares.includes(s.share_id)).map(s => s.env_b).filter(id => ids.includes(id));
   const keep = id => ids.includes(id) && (!vis.length || vis.includes(id) || id === S.navEnv);
@@ -503,7 +507,7 @@ function drawTopBar() {
 }
 const canShutDown = () => !!(S.me && S.me.user.is_admin && S.meta && S.meta.can_shutdown);
 async function signOutNow() {
-  undoClearAll(); await api("POST", "/api/logout"); S.me = null; S.env = null; drawCoffeeNote(); drawMenuActions();
+  undoClearAll(); await api("POST", "/api/logout"); S.me = null; S.env = null; S.tabLast = {}; S.tabLastUser = null; drawCoffeeNote(); drawMenuActions();
   location.hash = "#/home"; renderSignIn(false);
 }
 // Narrow screens (the Menu button showing: header.top has "menu", the one condition both use): Sign out
@@ -3229,7 +3233,8 @@ function undoLabel(method, url, body) {
 // The navigation memory (within one browser session, per person and environment): the last
 // account, report or other subtab viewed on each tab, never anything typed. A tab tapped with no
 // destination named goes back there; one that no longer exists (or can't be seen) is forgotten.
-const NAV_TABS = ["accounts", "bills", "reports", "settings"];
+// (Reports and Settings remember theirs with the tab strips' rules since 2026-12-11: see tabStrip)
+const NAV_TABS = ["accounts", "bills"];
 function navRemember(mem, tab, sub) {
   if (!NAV_TABS.includes(tab)) return mem || {};
   const m = { ...(mem || {}) };
@@ -4551,6 +4556,83 @@ function undoList(list, line) {
     <p class="small muted">Newest first. Each is undone in turn, newest first.</p>`, [{ label: "Close" }]);
 }
 
+// ---------- tab strips: a default-tab star on every strip (Mike's ruling, 2026-12-11) ----------
+// Tools, Reports and Settings each have a strip of tabs (a drop-down on narrow screens). A star beside
+// each tab sets that area's default: a new session (a new sign-in, as for the environment bar's
+// favorite) opens there, the first tab when nothing is starred. Within a session the area reopens on
+// the last tab used; the star never moves anyone mid-session. One default per area, per person, kept
+// with their settings; starring the default again clears it.
+const TAB_KEYS = { tools: () => TOOL_TABS.map(t => t[0]), reports: () => reportKinds(), settings: () => settingsTabs().map(t => t[0]) };
+function tabsOf(area) { return (S.tabs && S.tabs[area]) || {}; }
+function tabsApply(t) {
+  S.tabs = Object.assign({}, t || {});
+  for (const [a, k] of Object.entries(S.tabLast || {})) S.tabs[a] = Object.assign({}, S.tabs[a], { last: k });
+}
+function areaStart(area, keys) { const t = tabsOf(area); return [t.last, t.fav, keys[0]].find(k => k && keys.includes(k)); }
+function tabVisit(area, key) {
+  const t = tabsOf(area);
+  if (!S.me) return;
+  S.tabLast = Object.assign({}, S.tabLast, { [area]: key });
+  if (t.last === key) return;
+  S.tabs = Object.assign({}, S.tabs, { [area]: Object.assign({}, t, { last: key }) });
+  api("PUT", "/api/tabs", { area, op: "visit", tab: key }).catch(() => { });
+}
+function tabStar(area, key) {
+  const fav = tabsOf(area).fav === key;
+  return `<button type="button" class="tabstar" data-tabstar="${area}|${key}" aria-pressed="${fav}"
+    title="${fav ? "The default tab: a new session opens here (click to clear)" : "Make this the default tab: a new session opens here"}"
+    aria-label="${fav ? "Default tab; activate to clear" : "Set as the default tab"}">${fav ? "★" : "☆"}</button>`;
+}
+// The row of tabs and the same tabs as a drop-down (shown instead where the row would crowd), each tab
+// with its star. o: label, href(k), and optional ids and classes.
+function tabStrip(area, tabs, cur, o) {
+  const label = (tabs.find(([k]) => k === cur) || tabs[0])[1];
+  return `<nav class="settabs noprint ${o.cls || ""}"${o.id ? ` id="${o.id}"` : ""} aria-label="${esc(o.label)}">${tabs.map(([k, l]) =>
+    `<span class="tabcell${k === cur ? " on" : ""}"><a href="${o.href(k)}" class="${k === cur ? "on" : ""}"${k === cur ? ' aria-current="page"' : ""}>${esc(l)}</a>${tabStar(area, k)}</span>`).join("")}</nav>
+    <div class="tabdrop noprint ${o.dropCls || ""}"${o.dropId ? ` id="${o.dropId}"` : ""}><button type="button" class="tabdrop-btn" aria-haspopup="true" aria-expanded="false"
+      aria-label="${esc(o.label)}: ${esc(label)}">${esc(label)} ▾</button>
+      <div class="menu" role="menu" hidden>${tabs.map(([k, l]) => `<div class="mrow${k === cur ? " cur" : ""}"><button type="button" class="mpick" role="menuitemradio"
+        aria-checked="${k === cur}" data-tabhref="${o.href(k)}">${esc(l)}</button>${tabStar(area, k)}</div>`).join("")}</div></div>`;
+}
+const tabDropClose = () => qa(".tabdrop .menu").forEach(m => { m.hidden = true; const b = m.previousElementSibling; if (b) b.setAttribute("aria-expanded", "false"); });
+document.addEventListener("click", async e => {
+  if (!e.target.closest) return;
+  const star = e.target.closest("[data-tabstar]");
+  if (star) {   // (sets or clears the default; what's shown stays as it is)
+    e.preventDefault(); e.stopPropagation();
+    const [area, tab] = star.dataset.tabstar.split("|");
+    try { tabsApply(await api("PUT", "/api/tabs", { area, op: "star", tab })); } catch (err) { toast(err.message, true); return; }
+    qa(`[data-tabstar^="${area}|"]`).forEach(b => {
+      const k = b.dataset.tabstar.split("|")[1], fav = tabsOf(area).fav === k;
+      b.setAttribute("aria-pressed", String(fav)); b.textContent = fav ? "★" : "☆";
+      b.title = fav ? tr("The default tab: a new session opens here (click to clear)") : tr("Make this the default tab: a new session opens here");
+      b.setAttribute("aria-label", fav ? tr("Default tab; activate to clear") : tr("Set as the default tab"));
+    });
+    return;
+  }
+  const btn = e.target.closest(".tabdrop-btn");
+  if (btn) {
+    const m = btn.nextElementSibling, show = m.hidden;
+    tabDropClose(); m.hidden = !show; btn.setAttribute("aria-expanded", String(show));
+    if (show) { const on = q(".mrow.cur .mpick", m) || q(".mpick", m); if (on) on.focus(); }
+    return;
+  }
+  const go = e.target.closest("[data-tabhref]");
+  if (go) { tabDropClose(); location.hash = go.dataset.tabhref; return; }
+  if (!e.target.closest(".tabdrop")) tabDropClose();
+});
+document.addEventListener("keydown", e => {
+  const m = qa(".tabdrop .menu").find(x => !x.hidden);
+  if (!m) return;
+  if (e.key === "Escape") { e.preventDefault(); tabDropClose(); m.previousElementSibling.focus(); }
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const items = qa(".mpick, .tabstar", m), i = items.indexOf(document.activeElement);
+    const j = i < 0 ? 0 : (i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+    items[j].focus();
+  }
+});
+
 // ---------- the navigation memory (Package D) ----------
 // Within one browser session (never saved anywhere else): each tab with subtabs remembers the last
 // one viewed, per person and environment. Tapping that tab from another one goes back there; a link
@@ -4575,8 +4657,13 @@ document.addEventListener("click", e => {
   if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
   const tab = a.dataset.tab;
   if (tab === curTab()) return;   // (its own tab again: its first page)
+  if (TAB_KEYS[tab]) {   // (Tools, Reports, Settings: the last tab used this session, else the starred one, else the first)
+    e.preventDefault();
+    location.hash = `#/${tab}/${areaStart(tab, TAB_KEYS[tab]())}`;
+    return;
+  }
   const to = navTarget(navLoad(), tab, navValid);
-  if (!to) { navRecord(tab, ""); if (tab === "reports") reportState.kind = "spending"; return; }
+  if (!to) { navRecord(tab, ""); return; }
   e.preventDefault();
   location.hash = to;
 }, true);
@@ -4805,11 +4892,16 @@ const filesState = { q: "", account: "", from: "", to: "", sort: "date", dir: -1
 // A home for standalone tools, picked up now and then, apart from the daily Accounts, Bills &
 // Deposits, Budget and Reports. Each answers one question with math or data already here. The
 // first is the Promotional Balances Tracker; the second the Loan Calculator (Tools round 1, part 2).
-async function renderTools() {
-  view().innerHTML = `<div class="pagehead"><h1>Tools</h1></div><div class="tools-grid"><div class="card" id="promoTool"></div>
-    <div class="card" id="loanTool"></div></div>`;
-  renderLoanTool();
-  await renderPromoTool();
+// Each tool has its own tab (Mike, 2026-12-11), in the order they arrived; only the one chosen is drawn.
+const TOOL_TABS = [["promos", "Promotional Balances Tracker"], ["loan", "Loan Calculator"]];
+async function renderTools(sub) {
+  const keys = TOOL_TABS.map(([k]) => k);
+  if (!keys.includes(sub)) sub = areaStart("tools", keys);
+  tabVisit("tools", sub);
+  view().innerHTML = `<div class="pagehead"><h1>Tools</h1></div>
+    ${tabStrip("tools", TOOL_TABS, sub, { label: "Tools", href: k => "#/tools/" + k })}
+    <div class="tools-grid">${sub === "loan" ? `<div class="card" id="loanTool"></div>` : `<div class="card" id="promoTool"></div>`}</div>`;
+  if (sub === "loan") renderLoanTool(); else await renderPromoTool();
 }
 // The Loan Calculator (Mike's rulings, 2026-12-11): a loan you don't have yet, worked out before you
 // apply. The Accounts calculator's fields and engine (/api/loans/calculate), with the room a page has:
@@ -6488,7 +6580,7 @@ function renderScheduleBudget(b) {
 }
 
 // ---------- REPORTS ----------
-let reportState = { kind: "spending", range: "this-month" };
+let reportState = { kind: null, range: "this-month" };   // (kind: the area's start, see areaStart)
 function rangeDates(r) {
   const t = new Date(); const y = t.getFullYear(), m = t.getMonth();
   const iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -6531,9 +6623,7 @@ function envTag(x) {
 }
 function reportsHead(tabs, st) {
   return `<div class="head" style="display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap"><h1 style="margin-right:auto">Reports</h1></div>
-    <nav class="settabs noprint reptabs" id="repTabs" aria-label="Reports">${tabs.map(([k, l]) =>
-      `<a href="#/reports" data-kind="${k}" class="${st.kind === k ? "on" : ""}" ${st.kind === k ? 'aria-current="page"' : ""}>${esc(l)}</a>`).join("")}</nav>
-    <select class="reptab-select noprint" id="repSel" aria-label="Report">${tabs.map(([k, l]) => `<option value="${k}" ${st.kind === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+    ${tabStrip("reports", tabs, st.kind, { label: "Reports", href: k => "#/reports/" + k, cls: "reptabs", id: "repTabs", dropCls: "repdrop", dropId: "repSel" })}`;
 }
 // The Reports picker never wraps: when its row (in whatever language) wouldn't fit on one line,
 // the select with the same reports shows in its place, as in Settings. Measured, not guessed.
@@ -6550,9 +6640,9 @@ function fitReportTabs() {
 const REPORT_TABS = [["spending", "Where the money goes"], ["income", "Where the money comes from"], ["monthly", "Income vs. spending"], ["networth", "Net worth over time"], ["forecast", "Looking ahead"], ["tax", "Taxes"]];
 const reportKinds = () => REPORT_TABS.map(t => t[0]);
 async function renderReports() {
-  if (!reportKinds().includes(reportState.kind)) reportState.kind = "spending";
+  if (!reportKinds().includes(reportState.kind)) reportState.kind = areaStart("reports", reportKinds());
   const st = reportState;
-  navRecord("reports", st.kind);   // (the report last viewed, for this session)
+  tabVisit("reports", st.kind);   // (the report last viewed, for this session)
   const allEnvs = reportScopeAll(), sc = scopeQS();
   const tabs = REPORT_TABS;
   let body = "";
@@ -6689,9 +6779,7 @@ async function renderReports() {
       ${rows.map((r, i) => ({ r, ch: i ? r.net_worth - rows[i - 1].net_worth : null })).reverse().map(({ r, ch }) => `<tr><td>${esc(monthName(r.month))}</td><td class="num">${fmt(r.net_worth)}</td><td class="num">${ch == null ? "" : fmt(ch)}</td></tr>`).join("")}</table></div>`;
     view().innerHTML = `${reportsHead(tabs, st)}${body}`;
   }
-  qa("[data-kind]").forEach(b => b.onclick = e => { e.preventDefault(); reportState.kind = b.dataset.kind; renderReports(); });
-  if (q("#repSel")) q("#repSel").onchange = e => { reportState.kind = e.target.value; renderReports(); };
-  fitReportTabs();
+  fitReportTabs();   // (each report has its own address now, #/reports/<kind>: the strip and its drop-down go there)
   qa("[data-range]").forEach(b => b.onclick = () => { reportState.range = b.dataset.range; renderReports(); });
   helpLinkInTitle("reports");
 }
@@ -7216,16 +7304,14 @@ const SETTINGS_HELP = { look: "settings", notifications: "notifications", people
 async function renderSettings(sub) {
   await loadBasics();
   const tabs = settingsTabs();
-  sub = sub || (location.hash.split("/")[1] === "settings" && location.hash.split("/")[2]) || "look";
-  if (!tabs.some(([k]) => k === sub)) sub = "look";
+  const keys = tabs.map(([k]) => k);
+  sub = sub || (location.hash.split("/")[1] === "settings" && location.hash.split("/")[2]) || areaStart("settings", keys);
+  if (!keys.includes(sub)) sub = areaStart("settings", keys);
+  tabVisit("settings", sub);
   S.viewTarget = null;
   view().innerHTML = `<div class="pagehead"><h1>Settings</h1></div>
-    <nav class="settabs noprint" aria-label="Settings sections">${tabs.map(([k, l]) =>
-      `<a href="#/settings/${k}" class="${k === sub ? "on" : ""}" ${k === sub ? 'aria-current="page"' : ""}>${esc(l)}</a>`).join("")}</nav>
-    <select class="settab-select noprint" aria-label="Settings section">${tabs.map(([k, l]) =>
-      `<option value="${k}" ${k === sub ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+    ${tabStrip("settings", tabs, sub, { label: "Settings sections", href: k => "#/settings/" + k })}
     <div id="subview" class="subview"></div>`;
-  q(".settab-select").onchange = e => { location.hash = "#/settings/" + e.target.value; };
   // The section draws itself into the space under the tabs.
   S.viewTarget = q("#subview");
   S.settingsSub = sub;
@@ -8218,7 +8304,7 @@ async function render() {
     else if (tab === "budget") await renderBudget();
     else if (tab === "reports") { if (parts[1]) reportState.kind = parts[1]; await renderReports(); }
     else if (tab === "files") await renderFiles();
-    else if (tab === "tools") await renderTools();
+    else if (tab === "tools") await renderTools(parts[1]);
     else if (tab === "settings") await renderSettings(parts[1]);
     else if (tab === "quick") await renderQuick();
     else await renderHome();

@@ -281,6 +281,9 @@ const HELP = {
       Budget and Reports. Each answers one question with figures already in MoneyThistle. The first is the
       <b>Promotional Balances Tracker</b>: what to pay each month so every promotional balance on your cards (a purchase at
       0% until a date, say) is cleared before its promotion ends.</p>
+      <p>Each tool has its own tab. In Tools, Reports and Settings, the <b>☆</b> beside a tab makes it that page's default:
+      when you sign in again, the page opens there (on its first tab when nothing is starred). Until then it reopens where you
+      left it. Click the star again to clear it.</p>
       <ul>
         <li><b>What you type:</b> each promotion's name, its current balance and its end date, under the account it's on: a
           card in MoneyThistle, or just a name you type. Keep each balance current by hand, like an asset's value; the date

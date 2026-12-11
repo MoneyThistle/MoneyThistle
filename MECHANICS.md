@@ -177,6 +177,16 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   balance; closed until opened). Hypothetical only: it never loads an existing loan, and saves nothing.
   "Set up this loan…" starts a new loan account from the worked-out terms (asking which environment
   when several are in view, as anything new does). The Accounts sidebar calculator stays as it is.
+  Each tool has its own tab (#/tools/<tool>, in the order they arrived); only the chosen one is drawn.
+- Tab strips and their default star (NEW RULE, Mike's rulings 2026-12-11): Tools, Reports and Settings
+  each have a strip of tabs (a drop-down where the row would crowd, by each area's existing
+  breakpoint), every tab with a star beside it. Clicking a tab opens it; clicking its star sets or
+  clears that area's default without changing what's shown. One default per area, per person, kept
+  with their settings (so it follows them across devices); starring another moves it; starring the
+  default again clears it. A new session (a new sign-in, as for the environment bar's favorite) opens
+  each area on its starred tab, its first tab when none is; within a session an area reopens on the
+  last tab used there, never yanked back to the default. A link naming a tab always opens that tab.
+  Each report has its own address (#/reports/<kind>).
 - Promotional balance payoff rule (BUILT, Package F part 1; was a decided, not yet built row): months
   remaining = floor(days remaining / 30), days remaining = the promotion's end date minus today, based
   solely on the end date (promo length, start date and when it was typed don't matter); monthly payment

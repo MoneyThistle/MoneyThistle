@@ -285,6 +285,9 @@ I18N.helpText({
       depósitos, Orçamento, Relatórios). Cada uma responde uma pergunta com números que já estão no MoneyThistle. A primeira é
       o <b>controle de saldos promocionais</b>: quanto pagar por mês para que cada saldo promocional dos seus cartões (uma
       compra a 0% até uma data, por exemplo) seja quitado antes de a promoção acabar.</p>
+      <p>Cada ferramenta tem sua aba. Em Ferramentas, Relatórios e Configurações, a <b>☆</b> ao lado de uma aba a torna a padrão
+      daquela página: ao entrar de novo, a página abre ali (na primeira aba se nada tiver estrela). Até lá, ela reabre onde você
+      parou. Clique de novo na estrela para tirá-la.</p>
       <ul>
         <li><b>O que você digita:</b> o nome de cada promoção, o saldo atual e a data de fim, sob a conta em que ela está: um
           cartão no MoneyThistle, ou só um nome que você digita. Mantenha cada saldo em dia à mão, como o valor de um bem; a

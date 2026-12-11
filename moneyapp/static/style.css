@@ -905,14 +905,31 @@ th.sortable { cursor: pointer; user-select: none; }
 .reptab-select { display: none; width: 100%; margin: 0 0 14px; font-size: 16px; padding: 8px; }
 .reptabs[hidden] { display: none; }
 .reptabs.measuring { flex-wrap: nowrap; overflow: hidden; }
-.reptabs.measuring > a { flex: none; white-space: nowrap; }
+.reptabs.measuring > .tabcell { flex: none; white-space: nowrap; }
+/* A star beside each tab: that area's default tab, where a new session opens (Mike, 2026-12-11) */
+.settabs .tabcell { display: inline-flex; align-items: center; }
+.tabstar { background: none; border: none; padding: 2px 4px; margin-left: -6px; color: var(--muted); font-size: 14px; line-height: 1;
+  cursor: pointer; border-radius: 6px; opacity: .55; }
+.tabstar:hover, .tabstar:focus-visible, .tabstar[aria-pressed="true"] { opacity: 1; }
+.tabstar[aria-pressed="true"] { color: #d9a400; }
+/* The same tabs as a drop-down where the row would crowd (each entry with its star) */
+.tabdrop { display: none; position: relative; margin: 0 0 14px; }
+.tabdrop-btn { width: 100%; text-align: left; font-size: 16px; padding: 8px 10px; }
+.tabdrop .menu { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; display: flex; flex-direction: column;
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.25); padding: 4px; }
+.tabdrop .menu[hidden] { display: none; }
+.tabdrop .mrow { display: flex; align-items: center; }
+.tabdrop .mpick { flex: 1; background: none; border: none; text-align: left; padding: 10px; font-size: 15px; color: var(--text); border-radius: 6px; }
+.tabdrop .mrow.cur .mpick { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.tabdrop .mpick:focus, .tabdrop .tabstar:focus { background: var(--sel); outline: none; }
+.tabdrop .tabstar { margin: 0; padding: 8px 10px; font-size: 16px; }
 .subview > h1, .subview > .pagehead > h1 { display: none; }   /* the section's name is its tab */
 .subview > .pagehead { justify-content: flex-end; margin-top: 0; margin-bottom: 6px; }
 .subview > .pagehead + p { margin-top: 0 !important; }   /* (text that tucks under a page title doesn't slide under its buttons) */
 .catedit { font-weight: normal; margin-left: 4px; }
 @media (max-width: 700px) {
   .settabs:not(.reptabs) { display: none; }   /* (Reports measures its own: fitReportTabs) */
-  .settab-select { display: block; }
+  .settab-select, .tabdrop:not(.repdrop) { display: block; }
 }
 
 /* The license and the source code of this copy (AGPL-3.0, section 13) */

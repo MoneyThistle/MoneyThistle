@@ -292,6 +292,9 @@ I18N.helpText({
       dépôts, Budget, Rapports). Chacun répond à une question avec des chiffres déjà dans MoneyThistle. Le premier est le
       <b>suivi des soldes promotionnels</b> : combien payer chaque mois pour que chaque solde promotionnel sur vos cartes (un
       achat à 0 % jusqu'à une date, par exemple) soit soldé avant la fin de sa promotion.</p>
+      <p>Chaque outil a son onglet. Dans Outils, Rapports et Réglages, l'<b>☆</b> à côté d'un onglet en fait l'onglet par défaut
+      de la page : à votre prochaine connexion, la page s'ouvre là (sur son premier onglet si rien n'a d'étoile). D'ici là, elle
+      rouvre où vous l'avez laissée. Cliquez de nouveau sur l'étoile pour la retirer.</p>
       <ul>
         <li><b>Ce que vous tapez :</b> le nom de chaque promotion, son solde actuel et sa date de fin, sous le compte où elle
           se trouve : une carte dans MoneyThistle, ou simplement un nom que vous tapez. Gardez chaque solde à jour à la main,
