@@ -172,7 +172,7 @@ I18N.helpText({
         <li>Las fotos se reducen antes de enviarse (unos 400 KB en lugar de varios MB); un PDF puede pesar hasta 20 MB.</li>
         <li>Los archivos se guardan en la carpeta de datos y van en cada respaldo, incluido Nextcloud.</li>
         <li>Eliminar un movimiento aparta sus archivos por 60 días, así que deshacer la eliminación (Historial) los recupera.</li>
-              <li><b>Entorno:</b> Archivos muestra los archivos de este entorno; marca otros de los tuyos para verlos juntos, o <i>Todos</i>. Uno solo también sirve; uno siempre queda marcado.</li>
+              <li><b>Entorno:</b> Archivos muestra los archivos de los entornos a la vista arriba en la página; desmarca algunos para acotar, o <i>Todos</i> para cada uno de ellos. Uno siempre queda marcado.</li>
       </ul>` },
     paystubs: { title: "Pagos de nómina y recibos", body: `
       <p>Registra un pago de nómina con lo que sepas. El <b>sueldo neto</b> (lo que llegó a tu banco) es suficiente; el sueldo bruto
@@ -359,15 +359,21 @@ I18N.helpText({
           dos lados). Si se cambió otra vez después, deshaz primero el cambio más reciente. Para lo demás, restaura un respaldo.</li>
       </ul>` },
     allenvs: { title: "Ver varios entornos juntos", body: `
-      <p>Con cuentas en más de un entorno (las privadas en uno, las del hogar en otro), Inicio, Cuentas, Facturas y depósitos,
-      Presupuesto e Informes tienen un selector de <b>Entornos</b> arriba. Marca los que quieras ver juntos, por ejemplo el personal
-      y el del hogar pero no el del negocio. El entorno en que estás siempre se incluye. <b>Todos</b> marca cada uno; <b>Solo</b>
-      seguido del nombre actual desmarca el resto. La elección es la misma en cada página y se recuerda en este navegador.</p>
+      <p>El botón de arriba en la página elige lo que está a la vista: un entorno (todas sus cuentas), una cuenta compartida
+      contigo, o una <b>vista</b>, varios de ellos juntos. Inicio, Cuentas, Facturas y depósitos, Presupuesto, Informes, Archivos y el
+      seguimiento muestran lo que está a la vista, y la búsqueda solo abarca eso.</p>
       <ul>
-        <li>Todo se suma entre los entornos marcados; cada elemento muestra en cuál está. Una cuenta compartida entre dos de ellos
-          cuenta una vez, y las transferencias entre ellos no son gastos.</li>
-        <li>Los cambios se siguen haciendo en el entorno propio de cada elemento: registrar una factura, abrir una cuenta o un estado
-          de cuenta de otro entorno cambia a ese entorno.</li>
+        <li><b>Todo</b> es cada entorno y cuenta compartida que tienes, incluidos los que se agreguen después. No se puede cambiar.</li>
+        <li><b>+ Nueva vista:</b> escribe un nombre y presiona Enter. Empieza con lo que está a la vista y queda elegida. Mientras una
+          vista está elegida, las casillas junto a los entornos y las cuentas compartidas la cambian al instante. Una vista siempre conserva al menos uno.</li>
+        <li><b>Cambiar el nombre, eliminar o reordenar</b> una vista: haz clic derecho sobre ella, o mantenla presionada en un teléfono. Reordenar
+          muestra ▲ ▼ y asas para arrastrar; <b>Listo</b> guarda el nuevo orden.</li>
+        <li><b>★ Favorito:</b> pon una estrella a una vista, un entorno o una cuenta compartida; un nuevo inicio de sesión se abre ahí (en Todo
+          cuando nada tiene estrella). Uno a la vez; el que tiene estrella va primero en su grupo.</li>
+        <li>Todo se suma en lo que está a la vista; cada elemento muestra en qué entorno está, y los totales en monedas distintas muestran
+          cada uno el suyo. Una cuenta compartida entre dos entornos a la vista cuenta una vez.</li>
+        <li>Abrir algo de otro entorno no cambia lo que está a la vista. Para algo nuevo, con varios entornos a la vista, se te pregunta
+          en cuál va, sin nada elegido de antemano.</li>
         <li>El presupuesto combinado es para ver: las líneas con la misma categoría se suman. Los montos del presupuesto se definen
           en cada entorno.</li>
       </ul>` },

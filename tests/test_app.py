@@ -1100,7 +1100,7 @@ DATA:OFXSGML
         self.assertIn('id="e_stub"', js)
         self.assertRegex(js, r'id="e_stub"[^>]*>Paycheck…</button>')
         self.assertIn("const BILL_COL = { gap: 16, max: 832, floor: 520 };", js)
-        self.assertIn('scopeNote("each account is changed in its own environment', js)
+        self.assertNotIn("scopeNote(", js)   # (the per-page picker and its note retired with the environment bar, 2026-12-10)
         # A row with a bank link: the link on its own line, Enter and Skip together under it.
         self.assertIn('<div class="billacts"><div>${link}</div>', js)
         self.assertIn('<span class="billbtns">', js)
@@ -4946,8 +4946,9 @@ class EnvironmentDropdownTests(unittest.TestCase):
         own = json.dumps([envs[2], dict(envs[1], id=4, name="Work")])
         self.assertEqual(self.rules(f"envOrder({own}).map(x => envLabel(x, 2, 'en'))"), ["Personal", "Work"])
         js = RegisterFilterTests.app_js(self)
-        self.assertIn("${envOrder(S.me.envs).map(e =>", js)
-        self.assertIn("S.env = +item.dataset.env; localStorage.setItem", js)   # switching unchanged
+        # The bar lists them in that order with those labels (it selects what's in view since 2026-12-10).
+        self.assertIn("const envs = front(envOrder(S.me.envs), e => \"e:\" + e.id);", js)
+        self.assertIn("label = envLabel(e, uid, barLang());", js)
 
 
 class RegisterActionScreenTests(unittest.TestCase):
@@ -6858,9 +6859,11 @@ class TrackerMergeTests(unittest.TestCase):
         self.ana_visa, self.ana_amex = card(self.anacards, "Ana Visa"), card(self.anacards, "Ana Amex")
         self.ana = Client(self.c.base)
         self.ana.call("POST", "/api/login", {"username": "ana", "password": "ana-pass-123"})
+        self.sids = {}
         for acct, access in ((self.ana_visa, "edit"), (self.ana_amex, "view")):
             sid = self.ana.call("POST", "/api/shares", {"env_id": self.anacards, "account_id": acct, "to_user": "alex", "access": access})["id"]
             self.c.call("POST", f"/api/shares/{sid}/approve", {"env_id": self.home})
+            self.sids[access] = sid
         P = lambda env, name, bal, days, acct: sysm.store(env).save_promo({"name": name, "balance": bal, "end_date": self.day(days),
                                                                           "account_id": acct})
         self.p_tv = P(1, "TV", "600", 185, self.visa)                       # 100 a month
@@ -6960,6 +6963,13 @@ class TrackerMergeTests(unittest.TestCase):
             self.skipTest("node and Chrome are needed for the screen check")
         self.world()
         sysm = self.system
+        # (since the environment bar decides what's visible, 2026-12-10: Alex's starred view holds Personal,
+        # Household and Ana's Visa, which a new session opens on)
+        self.c.call("PUT", "/api/envbar", {"op": "init", "env": 1})
+        vid = self.c.call("PUT", "/api/envbar", {"op": "create", "name": "Cards"})["state"]["sel"][2:]
+        for key in (f"e:{self.home}", f"s:{self.sids['edit']}"):
+            self.c.call("PUT", "/api/envbar", {"op": "members", "view": vid, "key": key, "on": True})
+        self.c.call("PUT", "/api/envbar", {"op": "star", "key": f"v:{vid}"})
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker_merge_check.js")
         out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
                               json.dumps({"home": self.home, "anas": self.anas, "anacards": self.anacards, "sofa": self.p_sofa,
@@ -7048,6 +7058,248 @@ class MenuActionsTests(unittest.TestCase):
         self.assertEqual(stopped, [])   # (declined: still running)
         self.assertTrue(r["stillUp"])
         self.assertEqual(r["signedOut"], {"signIn": True, "me": 401, "menuActions": False})
+
+
+class EnvBarTests(unittest.TestCase):
+    """The environment bar selects what's visible (Mike's rulings, 2026-12-10; Space idea 16): one
+    environment, one account shared directly, or a view (several, or All). Per person; a new session
+    opens on the favorite, else All; at the upgrade, the environment in use, starred."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    serve = RegisterActionTests.serve
+
+    def world(self):
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        sysm = self.system
+        self.me = self.c.call("GET", "/api/me")["user"]["id"]
+        self.home = sysm.create_env(self.me, "Household")
+        self.biz = sysm.create_env(self.me, "Business")
+        sysm.store(self.home).set_money_settings({"home": "EUR"})
+        acct = lambda env, name, bal, cur=None: sysm.store(env).save_account(dict(
+            {"name": name, "type": "Checking", "opening_balance": bal, "opening_date": self.day(-30)}, **({"currency": cur} if cur else {})))
+        self.p_chk = acct(1, "Personal Checking", "100")
+        self.h_chk = acct(self.home, "Joint Account", "200", "EUR")
+        self.b_chk = acct(self.biz, "Biz Account", "300")
+        sysm.create_user("ana", "ana-pass-123", display_name="Ana")
+        ana_id = sysm.q1("SELECT id FROM users WHERE username='ana'")["id"]
+        self.anacards = sysm.create_env(ana_id, "Ana's cards")
+        self.ana_visa = sysm.store(self.anacards).save_account({"name": "Ana Visa", "type": "Credit Card", "opening_balance": "0",
+                                                                 "opening_date": self.day(-60)})
+        self.ana = Client(self.c.base)
+        self.ana.call("POST", "/api/login", {"username": "ana", "password": "ana-pass-123"})
+        self.sid = self.ana.call("POST", "/api/shares", {"env_id": self.anacards, "account_id": self.ana_visa, "to_user": "alex",
+                                                          "access": "edit"})["id"]
+        self.c.call("POST", f"/api/shares/{self.sid}/approve", {"env_id": self.home})
+
+    def bar(self, op=None, **k):
+        return self.c.call("PUT", "/api/envbar", dict(op=op, **k)) if op else self.c.call("GET", "/api/envbar")
+
+    def get(self, path, env=1, shares=None):
+        req = self.c._req("GET", path, None, env)
+        if shares is not None:
+            req.add_header("X-HomeLedger-Shares", shares)
+        with self.c.opener.open(req) as r:
+            return json.loads(r.read())
+
+    def test_the_rules(self):
+        from moneyapp import envbar
+        envs, shares = [1, 2, 3], [9]
+        s, r = envbar.resolve(None, envs, shares)
+        self.assertEqual((s["sel"], r["members"]), ("all", ["e:1", "e:2", "e:3", "s:9"]))   # (nothing yet: All)
+        s = envbar.apply(s, "init", {"env": 2}, envs, shares, "x")
+        self.assertEqual((s["sel"], s["fav"], s["init"]), ("e:2", "e:2", True))   # (the upgrade: where they were, starred)
+        self.assertEqual(envbar.apply(s, "init", {"env": 3}, envs, shares, "x")["sel"], "e:2")   # (once only)
+        s = envbar.apply(s, "create", {"name": "Home stuff"}, envs, shares, "v1")
+        self.assertEqual((s["sel"], s["views"][0]["members"]), ("v:v1", ["e:2"]))   # (seeded with the selection)
+        s = envbar.apply(s, "members", {"view": "v1", "key": "s:9", "on": True}, envs, shares, "")
+        s = envbar.apply(s, "members", {"view": "v1", "key": "e:1", "on": True}, envs, shares, "")
+        self.assertEqual(envbar.resolve(s, envs, shares)[1]["members"], ["e:1", "e:2", "s:9"])
+        # Never empty; never "All" changed; names unique (any case), "All" taken.
+        s2 = envbar.apply(s, "create", {"name": "Solo"}, envs, shares, "v2")
+        s2 = envbar.apply(s2, "select", {"key": "e:3"}, envs, shares, "")
+        self.assertEqual(s2["views"][1]["members"], ["e:1", "e:2", "s:9"])
+        last = s2
+        for key in ("e:1", "e:2"):
+            last = envbar.apply(last, "members", {"view": "v2", "key": key, "on": False}, envs, shares, "")
+        with self.assertRaises(ApiError) as e:
+            envbar.apply(last, "members", {"view": "v2", "key": "s:9", "on": False}, envs, shares, "")
+        self.assertIn("can't be empty", str(e.exception))
+        for bad in ("home STUFF", "All", "", "x" * 41):
+            with self.assertRaises(ApiError):
+                envbar.apply(s, "create", {"name": bad}, envs, shares, "v9")
+        with self.assertRaises(ApiError):
+            envbar.apply(s, "rename", {"view": "all", "name": "Z"}, envs, shares, "")
+        with self.assertRaises(ApiError):
+            envbar.apply(s, "star", {"key": "all"}, envs, shares, "")
+        with self.assertRaises(ApiError):
+            envbar.apply(s2, "rename", {"view": "v2", "name": "Home Stuff"}, envs, shares, "")
+        # Gone entries are skipped without touching the view; all gone: All. The favorite clears with its target.
+        s3 = envbar.apply(s, "star", {"key": "s:9"}, envs, shares, "")
+        s3, r3 = envbar.resolve(s3, [1, 2], [])
+        self.assertEqual((r3["members"], s3["views"][0]["members"], s3["fav"]), (["e:1", "e:2"], ["e:1", "e:2", "s:9"], None))
+        s4, r4 = envbar.resolve(s, [3], [])
+        self.assertEqual((s4["sel"], r4["members"]), ("all", ["e:3"]))
+        # One favorite; starring it again clears it; a session opens on it, else on All.
+        s5 = envbar.apply(s, "star", {"key": "v:v1"}, envs, shares, "")
+        self.assertEqual(s5["fav"], "v:v1")
+        self.assertEqual(envbar.apply(envbar.apply(s5, "select", {"key": "e:3"}, envs, shares, ""), "session", {}, envs, shares, "")["sel"], "v:v1")
+        s6 = envbar.apply(s5, "star", {"key": "v:v1"}, envs, shares, "")
+        self.assertIsNone(s6["fav"])
+        self.assertEqual(envbar.apply(s6, "session", {}, envs, shares, "")["sel"], "all")
+        # Delete: the selected one goes back to All; a starred one takes the star with it. Reorder keeps every view.
+        s7 = envbar.apply(s5, "delete", {"view": "v1"}, envs, shares, "")
+        self.assertEqual((s7["sel"], s7["fav"], s7["views"]), ("all", None, []))
+        s8 = envbar.apply(s2, "reorder", {"order": ["v2"]}, envs, shares, "")
+        self.assertEqual([v["id"] for v in s8["views"]], ["v2", "v1"])
+
+    def test_the_bar_over_the_api(self):
+        self.world()
+        b = self.bar()
+        self.assertFalse(b["state"]["init"])
+        self.assertEqual([(s["share_id"], s["name"], s["shared_by"]) for s in b["shares"]], [(self.sid, "Ana Visa", "Ana")])
+        b = self.bar("init", env=self.home)
+        self.assertEqual((b["state"]["sel"], b["state"]["fav"], b["resolved"]["envs"]), (f"e:{self.home}", f"e:{self.home}", [self.home]))
+        b = self.bar("select", key="all")
+        self.assertEqual((b["resolved"]["envs"], b["resolved"]["shares"]), ([1, self.home, self.biz], [self.sid]))
+        b = self.bar("create", name="Family")
+        vid = b["state"]["sel"][2:]
+        b = self.bar("members", view=vid, key=f"e:{self.biz}", on=False)
+        self.assertEqual(b["resolved"]["members"], ["e:1", f"e:{self.home}", f"s:{self.sid}"])
+        self.assertEqual(self.c.status("PUT", "/api/envbar", {"op": "rename", "view": vid, "name": ""}), 400)
+        self.assertEqual(self.c.status("PUT", "/api/envbar", {"op": "select", "key": "e:999"}), 404)
+        self.assertEqual(self.c.status("PUT", "/api/envbar", {"op": "members", "view": vid, "key": f"e:{self.anacards}", "on": True}), 404)
+        # Kept per person: Ana's bar is her own.
+        self.assertEqual(self.ana.call("GET", "/api/envbar")["state"]["views"], [])
+        # A new session (a new sign-in) opens on the favorite (Household, from the upgrade) ...
+        again = Client(self.c.base)
+        again.call("POST", "/api/login", {"username": "alex", "password": "correct-horse"})
+        self.assertEqual(again.call("GET", "/api/envbar")["state"]["sel"], f"e:{self.home}")
+        # ... or on All with nothing starred.
+        again.call("PUT", "/api/envbar", {"op": "star", "key": f"e:{self.home}"})
+        third = Client(self.c.base)
+        third.call("POST", "/api/login", {"username": "alex", "password": "correct-horse"})
+        self.assertEqual(third.call("GET", "/api/envbar")["state"]["sel"], "all")
+        # Nothing about the bar is kept with the money data.
+        self.assertNotIn("envbar", json.dumps(self.system.store(1).q("SELECT * FROM accounts")))
+
+    def test_shared_accounts_count_only_in_view(self):
+        self.world()
+        shared = lambda h: [a["name"] for a in self.get("/api/shares/incoming", env=self.home, shares=h)]
+        self.assertEqual(shared(None), ["Ana Visa"])         # (no header: an older screen, the API: as before)
+        self.assertEqual(shared(str(self.sid)), ["Ana Visa"])
+        self.assertEqual(shared("-"), [])                    # (not in view: not counted)
+        # Its spending counts in the receiving environment's figures only while it's in view.
+        ast = self.system.store(self.anacards)
+        groc = ast.q1("SELECT id FROM categories WHERE name='Groceries'")["id"]
+        ast.save_transaction({"account_id": self.ana_visa, "date": self.day(-2), "amount": "-45", "payee": "Market", "category_id": groc})
+        spent = lambda h: sum(r["total"] for r in self.get(f"/api/reports/spending?kind=expense&from={self.day(-10)}&to={self.day(0)}",
+                                                           env=self.home, shares=h))
+        self.assertEqual((spent(str(self.sid)), spent("-")), (4500, 0))
+        # Shared accounts are never where something new goes: the bar only offers environments to create in
+        # (the screens ask among those in view), and an account can't be added through a share.
+        self.assertEqual(self.c.status("POST", "/api/accounts", {"name": "X", "type": "Checking"}, env=self.anacards), 403)
+
+    def test_one_selection_behaves_as_before(self):
+        # Equivalence: with one environment in view the screens send what they sent before (no scope),
+        # and with no account shared directly the shares header changes no answer at all.
+        self.world()
+        today = dt.date.today().isoformat()
+        for env in (1, self.home, self.biz):
+            for path in ("/api/summary", "/api/accounts", f"/api/budget?month={today[:7]}", "/api/bills?days=30",
+                         f"/api/reports/spending?kind=expense&from={self.day(-60)}&to={today}", "/api/forecast?days=30"):
+                if env == self.home:
+                    # (Household receives the direct share: it counts only while selected, so that list differs by it alone)
+                    a, b = self.get(path, env=env, shares=str(self.sid)), self.get(path, env=env)
+                else:
+                    a, b = self.get(path, env=env, shares="-"), self.get(path, env=env)
+                self.assertEqual(a, b, (env, path))
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn('function scopeQS() { return reportScopeAll() ? "&scope=all&envs=" + scopeEnvs().join(",") : ""; }', js)
+
+    def test_the_tracker_follows_the_view(self):
+        self.world()
+        st = lambda env: self.system.store(env)
+        card = lambda env, name: st(env).save_account({"name": name, "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60)})
+        c1, cb = card(1, "Visa"), card(self.biz, "Biz Card")
+        st(1).save_promo({"name": "TV", "balance": "600", "end_date": self.day(185), "account_id": c1})
+        st(self.biz).save_promo({"name": "Desk", "balance": "300", "end_date": self.day(95), "account_id": cb})
+        st(self.anacards).save_promo({"name": "Ana TV", "balance": "400", "end_date": self.day(125), "account_id": self.ana_visa})
+        names = lambda envs, shares: sorted(p["name"] for s in self.get(f"/api/tracker?envs={envs}", env=1, shares=shares)["sections"]
+                                            for p in s["promos"])
+        self.assertEqual(names("1", "-"), ["TV"])                                     # (Personal alone)
+        self.assertEqual(names(f"1,{self.biz}", "-"), ["Desk", "TV"])                 # (a view with Business)
+        self.assertEqual(names(f"1,{self.home},{self.biz}", str(self.sid)), ["Ana TV", "Desk", "TV"])   # (All)
+        self.assertEqual(names("-", str(self.sid)), ["Ana TV"])                       # (only the shared card in view)
+        # The grand total covers what shows.
+        v = self.get(f"/api/tracker?envs=1,{self.biz}", env=1, shares="-")
+        self.assertEqual(sum(g["total"] for g in v["grand"]), sum(s["promo_total"] for s in v["sections"]))
+        # Where a new promotion can go stays as 1.0.25 shipped it (every card the person can write to).
+        self.assertEqual(sorted(c["name"] for c in self.get("/api/tracker?envs=1", env=1, shares="-")["cards"]),
+                         ["Ana Visa", "Biz Card", "Visa"])
+
+    def test_in_a_browser(self):
+        node = shutil.which("node")
+        chrome = os.environ.get("CHROME") or next((p for p in (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
+        if not node or not chrome:
+            self.skipTest("node and Chrome are needed for the screen check")
+        self.world()
+        self.system.create_user("solo", "solo-pass-123")
+        self.system.create_env(self.system.q1("SELECT id FROM users WHERE username='solo'")["id"], "Solo")
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "env_bar_check.js")
+        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
+                              json.dumps({"home": self.home, "biz": self.biz, "sid": self.sid, "hchk": self.h_chk,
+                                          "solo": ["solo", "solo-pass-123"]})],
+                             capture_output=True, text=True, encoding="utf-8", timeout=600)
+        r = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertNotIn("error", r, r.get("error"))
+        u = r["upgrade"]   # (the upgrade: where they were, starred; everything as before)
+        self.assertEqual((u["button"], u["starred"], u["underlined"], u["ticks"]), ("Personal", ["Personal"], ["Personal"], 0))
+        self.assertEqual(u["heads"], ["Views", "Shared with me"])
+        self.assertEqual(u["rows"], ["All", "+ New view", "Personal", "Household", "Business", "Ana Visa shared by Ana"])
+        self.assertEqual((u["scopeQS"], u["hasBiz"], u["hasMine"]), ("", False, True))
+        self.assertEqual(u["pickers"], 0)   # (no per-page "Show together" picker on Home, Accounts, Bills, Budget, Reports)
+        a = r["all"]
+        self.assertEqual((a["button"], a["ticks"], a["underlined"]), ("All", 0, ["All"]))
+        self.assertTrue(a["hasBiz"] and a["hasMine"] and a["hasShared"])
+        self.assertTrue("€" in a["home"] and "$" in a["home"])   # (two main currencies: a total each)
+        self.assertIn("Net worth\n$400.00", a["home"])          # (never dollars and euros added up as one)
+        self.assertIn("€200.00", a["home"].split("Net worth")[1])
+        self.assertEqual(r["longPressKept"], 3)
+        n = r["newView"]
+        self.assertEqual((n["button"], n["ticks"], n["checked"]), ("Family", 4, 4))   # (seeded from All, then editable)
+        self.assertFalse(n["hasBiz"])   # (Business ticked off: its accounts leave the page)
+        self.assertTrue(n["emptyAsked"])
+        self.assertEqual(n["dup"], "You already have a view with that name")
+        self.assertEqual(n["ctx"], ["Rename", "Delete"])   # (one view: nothing to reorder)
+        self.assertEqual(n["renamed"], "Our family")
+        self.assertEqual(r["longPress"], ["Rename", "Delete", "Reorder"])
+        o = r["reorder"]
+        self.assertEqual((o["firstArrows"], o["lastArrows"], o["after"]), (["Move down"], ["Move up"], ["All", "Zed", "Our family"]))
+        s = r["stars"]
+        self.assertEqual((s["viewsAfterStar"][0], s["starred"]), ("Our family", ["Our family"]))
+        self.assertEqual(s["afterEnvStar"], ["Business"])   # (one favorite: starring another moves it)
+        self.assertEqual(s["envLine"][0], "Business")        # (first in its line)
+        g = r["navigate"]
+        self.assertEqual((g["button"], g["hash"]), ("Our family", f"#/accounts/{self.h_chk}"))   # (going somewhere never changes it)
+        self.assertEqual(g["unticked"], "#/accounts")    # (Item 4: the page's environment left the view)
+        c = r["create"]
+        self.assertEqual((c["asked"], c["value"]), (True, ""))   # (several in view: asked, nothing chosen)
+        self.assertEqual(c["options"], ["Personal", "Household"])
+        self.assertTrue(c["where"])
+        self.assertFalse(c["askedAlone"])   # (one environment in view: no question)
+        sh = r["sharedOnly"]
+        self.assertEqual(sh["button"], "Ana Visa")
+        self.assertIn("Ana Visa", sh["home"])
+        self.assertNotIn("Personal Checking", sh["home"])
+        self.assertEqual(sh["createOptions"], ["Personal", "Household", "Business"])   # (every own environment, none chosen)
+        self.assertEqual(r["files"], ["Personal", "Household"])   # (search covers what's in view)
+        self.assertEqual(r["oldChoice"], False)   # (the old browser-kept choice changes nothing)
+        p = r["phone"]
+        self.assertTrue(p["fits"], p)
+        self.assertEqual(r["solo"], {"views": False})   # (one environment, nothing shared: no Views)
 
 
 if __name__ == "__main__":

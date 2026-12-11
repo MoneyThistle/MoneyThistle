@@ -75,7 +75,9 @@ const toTools = async env => { await ev(`goEnv(${env}).then(() => { location.has
     await clickBtn("Save"); await sleep(2000);
     res.moved = { toast: await toastText() };
     // In the view-only environment: its own tracker, read only.
-    await toTools(W.anas);
+    // (chosen in the environment bar: what's in view decides, 2026-12-10)
+    await ev(`barPick("e:${W.anas}").then(() => { location.hash = "#/home"; return 1; })`); await sleep(1200);
+    await ev(`location.hash = "#/tools"`); await sleep(2200);
     res.viewOnly = { heads: await heads(), inputs: await ev(`document.querySelector(".promo-sec").querySelectorAll("input, [data-pedit]").length`) };
   } catch (e) { res.error = String(e && e.stack || e); }
   console.log(JSON.stringify(res));

@@ -3,6 +3,25 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## Next release (not released yet; its number comes with the release)
+
+- **The environment button at the top now chooses what's in view:** one environment, one account
+  shared with you, or a view of several together. Home, Accounts, Bills & Deposits, Budget, Reports,
+  Files and the tracker all show exactly that. When you update, it starts on the environment you
+  were using, starred, so everything looks as before.
+- **Views:** make your own (+ New view, type a name, Enter), and while one is chosen tick the
+  environments and shared accounts it holds. "All" is always everything you have. Right-click a view
+  (or press and hold on a phone) to rename, delete or reorder your views.
+- **One favorite:** star a view, an environment or a shared account, and a new sign-in opens there
+  (on All when nothing is starred).
+- **Accounts shared with you directly** are listed on their own under "Shared with me" and count
+  only while they're in view.
+- **Something new asks where it goes** when several environments are in view (nothing chosen for
+  you); with one in view it goes there as before.
+- **Totals in different currencies stay apart:** with environments in dollars and euros in view, net
+  worth shows each currency's own total instead of adding them up.
+- The "Show together" picker on each page is gone: the button at the top does that job now.
+
 ## 1.0.25 (2026-12-10)
 
 - **A split entry's row is tidier:** in the register, an entry split by category shows just its

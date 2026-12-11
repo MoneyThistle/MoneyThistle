@@ -177,7 +177,7 @@ I18N.helpText({
         <li>Les photos sont réduites avant l'envoi (environ 400 Ko au lieu de plusieurs Mo); un PDF peut faire jusqu'à 20 Mo.</li>
         <li>Les fichiers sont gardés dans le dossier de données et vont dans chaque sauvegarde, y compris Nextcloud.</li>
         <li>Supprimer une écriture met ses fichiers de côté pendant 60 jours, donc annuler la suppression (Historique) les ramène.</li>
-              <li><b>Environnement :</b> Fichiers montre les fichiers de cet environnement; cochez-en d'autres parmi les vôtres pour les voir ensemble, ou <i>Tous</i>. Un seul fonctionne aussi; un reste toujours coché.</li>
+              <li><b>Environnement :</b> Fichiers montre les fichiers des environnements affichés en haut de la page; décochez-en pour réduire, ou <i>Tous</i> pour chacun d'eux. Un reste toujours coché.</li>
       </ul>` },
     paystubs: { title: "Paies et talons de paie", body: `
       <p>Inscrivez une paie avec ce que vous savez. Le <b>salaire net</b> (ce qui est arrivé à la banque) suffit; le salaire brut
@@ -367,15 +367,21 @@ I18N.helpText({
           Pour le reste, restaurez une sauvegarde.</li>
       </ul>` },
     allenvs: { title: "Voir plusieurs environnements ensemble", body: `
-      <p>Avec des comptes dans plus d'un environnement (les privés dans l'un, ceux du ménage dans un autre), Accueil, Comptes,
-      Factures et dépôts, Budget et Rapports ont un sélecteur d'<b>Environnements</b> en haut. Cochez ceux à voir ensemble, par
-      exemple le personnel et celui du ménage mais pas l'entreprise. Celui où vous êtes est toujours inclus. <b>Tout</b> les coche
-      tous; <b>Seulement</b> suivi du nom actuel décoche les autres. Le choix est le même sur chaque page et retenu dans ce navigateur.</p>
+      <p>Le bouton en haut de la page choisit ce qui est affiché : un environnement (tous ses comptes), un compte partagé
+      avec vous, ou une <b>vue</b>, plusieurs d'entre eux ensemble. Accueil, Comptes, Factures et dépôts, Budget, Rapports, Fichiers et le
+      suivi montrent ce qui est affiché, et la recherche ne porte que là-dessus.</p>
       <ul>
-        <li>Tout s'additionne entre les environnements cochés; chaque élément indique où il se trouve. Un compte partagé entre deux
-          d'entre eux compte une fois, et les transferts entre eux ne sont pas des dépenses.</li>
-        <li>Les changements se font toujours dans l'environnement propre à l'élément : inscrire une facture, ouvrir un compte ou un
-          relevé d'un autre environnement passe à celui-ci.</li>
+        <li><b>Tout</b> regroupe chaque environnement et compte partagé que vous avez, y compris ceux ajoutés plus tard. Il ne se modifie pas.</li>
+        <li><b>+ Nouvelle vue :</b> tapez un nom et appuyez sur Entrée. Elle commence avec ce qui est affiché et devient le choix. Tant
+          qu'une vue est choisie, les cases à côté des environnements et des comptes partagés la modifient tout de suite. Une vue en garde toujours au moins un.</li>
+        <li><b>Renommer, supprimer ou réordonner</b> une vue : clic droit dessus, ou appui prolongé sur un téléphone. Réordonner montre ▲ ▼ et
+          des poignées à glisser; <b>Terminé</b> garde le nouvel ordre.</li>
+        <li><b>★ Favori :</b> mettez une étoile à une vue, un environnement ou un compte partagé; une nouvelle connexion s'ouvre dessus (sur Tout
+          quand rien n'a d'étoile). Un seul à la fois; celui qui a l'étoile passe en premier dans son groupe.</li>
+        <li>Tout s'additionne dans ce qui est affiché; chaque élément indique son environnement, et les totaux en devises différentes
+          montrent chacun le sien. Un compte partagé entre deux environnements affichés compte une fois.</li>
+        <li>Ouvrir quelque chose d'un autre environnement ne change pas ce qui est affiché. Pour quelque chose de nouveau, quand plusieurs
+          environnements sont affichés, on vous demande où le mettre, sans choix fait d'avance.</li>
         <li>Le budget combiné est pour consulter : les lignes de même catégorie s'additionnent. Les montants du budget se fixent dans
           chaque environnement.</li>
       </ul>` },

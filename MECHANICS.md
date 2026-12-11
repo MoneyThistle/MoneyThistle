@@ -214,6 +214,51 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   with its last promotion). Sections from elsewhere are named with where they live ("Rewards Card
   (Household)", "Ana Visa (shared by Ana)"). Per-section totals are in their own figures; the grand
   total sums what's shown, per environment main currency, never mixing currencies (one total each).
+  RULE REVISED (Mike's rulings, 2026-12-10): the tracker shows only the promotions whose sections live
+  in what the environment bar has in view (a view-only environment in view: read only; a card shared
+  directly: while its share is in view); the grand total covers those. Statements are read as before.
+  Where a new promotion may go is unchanged from 1.0.25 (every card the person can write to): see the
+  environment bar's conflict note below.
+- The environment bar selects what's visible (NEW RULES, Mike's rulings 2026-12-10; Space idea 16). Its
+  selection is exactly one thing: one environment (all its accounts), one account shared directly with
+  the person, or a view (several of them; no ad-hoc picking). The built-in view All is every
+  environment and directly shared account the person has, including later ones; it can't be changed or
+  deleted and shows no ticks. The menu lists Views (only when the person has more than one environment
+  or shared account in total: the favorite view first if starred, then All, then their views in their
+  order, then "+ New view"), a divider, their environments (their own first, others labeled with the
+  owner, "Personal (Mike's)"), then "Shared with me" (each directly shared account, with who shared
+  it). The current selection is underlined, only one. Clicking an entry selects it alone. While a view
+  (not All) is selected, ticks beside the entries change its membership at once (no save or revert);
+  a view is never empty (clearing its last tick explains and offers to delete it). Views are per
+  person, named uniquely (any case; "All" taken; up to 40 characters); a new view starts with what's in
+  view and is selected. Right-click or a long press on a view: Rename (in place), Delete (confirmed;
+  deleting the selected one goes to All, a starred one clears the favorite), Reorder (only when two
+  views can move: grips, Move up/Move down only where a move exists, never for the starred view or
+  All; Done saves). One favorite at any level (never All): starring again clears it, the starred item
+  comes first in its line, and it clears when its target is gone. A new session (a new sign-in) opens
+  on the favorite, else All. At the upgrade each person's selection is the environment they were in,
+  starred. Missing entries in a view are skipped without rewriting it; a view left with nothing, or a
+  selection that's gone, falls back to All. The only new stored state is this per-person bar state
+  (kept with their settings, never with money data). Navigation never moves the selection.
+- What follows the bar (Mike's rulings 2026-12-10): Home (figures, net worth), Accounts, Bills &
+  Deposits, Budget, Reports, Files and the tracker show what's in view, each item labeled with its
+  environment when several are in view; totals in environments with different main currencies are
+  split per currency (the headline in the working environment's main currency, others at its rough
+  rates or listed as not counted). Accounts shared into an environment follow that environment;
+  accounts shared directly count only while selected or in the selected view. Searching (Files)
+  covers only what's in view. A remembered account page reopens only inside the selection. The
+  per-page "Show together" picker and its note are retired (old browser-kept choices are ignored).
+  With one environment in view everything behaves as before. Only a shared account in view: Home and
+  Accounts list it; pages that add up environments say how to choose one.
+- Where something new goes (Mike's rulings 2026-12-10): with one environment in view it goes there,
+  unasked; with several (or only shared accounts) in view, "New account" and "New bill/deposit/
+  transfer" first ask which environment, nothing chosen in advance (only existing environments the
+  person can edit; with only shared accounts in view, every one of theirs), and the form then says
+  where it's going. A shared account is never where something new goes. While a view is being
+  edited, unticking the environment or shared account of the account page being looked at returns
+  to the accounts list.
+- Conflict kept as shipped (reported): the 1.0.25 tracker's "Add promotion" dialog still offers every
+  card the person can write to, whatever is in view (Item 3 would limit it to what's visible).
 - Tracker sections are derived from their promotions (RULE CHANGED, Package F part 1 refinement): a
   section is just the promotions grouped under one card or typed name, not a thing of its own. It
   appears with its first promotion (added through Add promotion: the page's, or a section's own with

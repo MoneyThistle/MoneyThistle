@@ -908,3 +908,35 @@
 @It's already there|Elle y est déjà|Ya está ahí|Já está lá
 @Promotion added to {}|Promotion ajoutée à {}|Promoción agregada a {}|Promoção incluída em {}
 @Promotion moved to {}|Promotion déplacée vers {}|Promoción movida a {}|Promoção movida para {}
+@What's in view|Ce qui est affiché|Lo que está a la vista|O que está à vista
+@Views|Vues|Vistas|Visões
+@+ New view|+ Nouvelle vue|+ Nueva vista|+ Nova visão
+@Shared with me|Partagés avec moi|Compartidas conmigo|Compartilhadas comigo
+@Name the view, then press Enter|Nommez la vue, puis appuyez sur Entrée|Ponle nombre a la vista y presiona Enter|Dê um nome à visão e pressione Enter
+@Name of the new view|Nom de la nouvelle vue|Nombre de la nueva vista|Nome da nova visão
+@New name for the view|Nouveau nom de la vue|Nuevo nombre de la vista|Novo nome da visão
+@Reorder|Réordonner|Reordenar|Reordenar
+@Your favorite: a new session opens here (click to unstar)|Votre favori : une nouvelle session s'ouvre ici (cliquez pour retirer l'étoile)|Tu favorito: una nueva sesión se abre aquí (haz clic para quitar la estrella)|Seu favorito: uma nova sessão abre aqui (clique para tirar a estrela)
+@Make it your favorite: a new session opens here|En faire votre favori : une nouvelle session s'ouvre ici|Hazlo tu favorito: una nueva sesión se abre aquí|Torne-o seu favorito: uma nova sessão abre aqui
+@Make it your favorite|En faire votre favori|Hazlo tu favorito|Torne-o seu favorito
+@A view can't be empty|Une vue ne peut pas être vide|Una vista no puede estar vacía|Uma visão não pode ficar vazia
+@Every view keeps at least one environment or shared account. To stop using this view, delete it.|Chaque vue garde au moins un environnement ou un compte partagé. Pour ne plus utiliser cette vue, supprimez-la.|Cada vista conserva al menos un entorno o una cuenta compartida. Para dejar de usar esta vista, elimínala.|Cada visão mantém pelo menos um ambiente ou uma conta compartilhada. Para parar de usar esta visão, exclua-a.
+@Delete the view|Supprimer la vue|Eliminar la vista|Excluir a visão
+@Delete this view?|Supprimer cette vue?|¿Eliminar esta vista?|Excluir esta visão?
+@The environments and accounts in it stay as they are.|Les environnements et les comptes qu'elle contient restent tels quels.|Los entornos y las cuentas que contiene se quedan como están.|Os ambientes e as contas nela ficam como estão.
+@View deleted|Vue supprimée|Vista eliminada|Visão excluída
+@Which environment it goes in|Dans quel environnement|En qué entorno va|Em qual ambiente vai
+@Choose one|Choisissez-en un|Elige uno|Escolha um
+@Choose the environment it goes in|Choisissez l'environnement où le mettre|Elige el entorno donde va|Escolha o ambiente onde vai
+@Goes in|Va dans|Va en|Vai em
+@New item|Nouvel élément|Nuevo elemento|Novo item
+@Only an account shared with you is in view. {} covers environments: choose one, or a view with one, at the top of the page.|Seul un compte partagé avec vous est affiché. {} porte sur des environnements : choisissez-en un, ou une vue qui en contient un, en haut de la page.|Solo una cuenta compartida contigo está a la vista. {} abarca entornos: elige uno, o una vista con uno, arriba en la página.|Só uma conta compartilhada com você está à vista. {} abrange ambientes: escolha um, ou uma visão com um, no topo da página.
+@Nothing shared with you is in view|Rien de partagé avec vous n'est affiché|Nada compartido contigo está a la vista|Nada compartilhado com você está à vista
+@Give the view a name|Donnez un nom à la vue|Ponle un nombre a la vista|Dê um nome à visão
+@Keep the name to {} characters|Limitez le nom à {} caractères|Limita el nombre a {} caracteres|Limite o nome a {} caracteres
+@You already have a view with that name|Vous avez déjà une vue de ce nom|Ya tienes una vista con ese nombre|Você já tem uma visão com esse nome
+@That isn't there any more|Ce n'est plus là|Eso ya no está|Isso não está mais lá
+@All is where you start when nothing is starred: it isn't starred itself|Tout est le point de départ quand rien n'a d'étoile : il n'en prend pas lui-même|Todo es donde empiezas cuando nada tiene estrella: no lleva estrella|Tudo é onde você começa quando nada tem estrela: ele mesmo não recebe estrela
+@All always means everything you have: it can't be changed|Tout désigne toujours tout ce que vous avez : il ne peut pas être modifié|Todo siempre significa todo lo que tienes: no se puede cambiar|Tudo sempre significa tudo o que você tem: não pode ser alterado
+@No such view|Cette vue n'existe pas|Esa vista no existe|Essa visão não existe
+@Unknown change|Changement inconnu|Cambio desconocido|Alteração desconhecida

@@ -170,7 +170,7 @@ const HELP = {
         <li>Photos are made smaller before they're sent (about 400 KB instead of several MB); a PDF can be up to 20 MB.</li>
         <li>The files are kept in the data folder and go into every backup, including Nextcloud.</li>
         <li>Deleting an entry sets its files aside for 60 days, so undoing the delete (History) brings them back.</li>
-              <li><b>Environment:</b> Files shows this environment's files; tick others of yours to see them together, or <i>All</i>. Any one alone works too; one always stays ticked.</li>
+              <li><b>Environment:</b> Files shows the files of the environments in view at the top of the page; untick some to narrow it, or <i>All</i> for every one in view. One always stays ticked.</li>
       </ul>` },
     { id: "paystubs", title: "Paychecks and paystubs", tab: "accounts", body: `
       <p>Record a paycheck with as much as you know. <b>Take-home pay</b> (what reached your bank) is enough; gross pay and
@@ -353,15 +353,21 @@ const HELP = {
           If it was changed again afterwards, undo the later change first. For anything else, restore a backup.</li>
       </ul>` },
     { id: "allenvs", title: "Seeing several environments together", tab: "home", body: `
-      <p>With accounts in more than one environment (private ones in Personal, shared ones in Household), Home, Accounts,
-      Bills &amp; Deposits, Budget and Reports have an <b>Environments</b> picker at the top. Tick the ones to see together,
-      say Personal and Household but not Business. The one you're in is always included. <b>All</b> ticks every one;
-      <b>Only</b> followed by the current name clears the rest. The choice is the same on every page and remembered in this browser.</p>
+      <p>The button at the top of the page chooses what's in view: one environment (all its accounts), one account shared
+      with you, or a <b>view</b>, several of them together. Home, Accounts, Bills &amp; Deposits, Budget, Reports, Files and the
+      tracker show what's in view, and searching covers only that.</p>
       <ul>
-        <li>Everything adds up across the ticked environments; each item shows which one it's in. An account shared between
-          two of them counts once, and transfers between them aren't spending.</li>
-        <li>Changes are still made in an item's own environment: entering a bill, opening an account or a statement from
-          another environment switches to it.</li>
+        <li><b>All</b> is every environment and shared account you have, including ones added later. It can't be changed.</li>
+        <li><b>+ New view:</b> type a name and press Enter. It starts with what's in view now and is chosen. While a view is
+          chosen, ticks beside the environments and shared accounts change it straight away. A view always keeps at least one.</li>
+        <li><b>Rename, delete or reorder</b> a view: right-click it, or press and hold on a phone. Reorder shows ▲ ▼ and handles
+          to drag; <b>Done</b> keeps the new order.</li>
+        <li><b>★ Favorite:</b> star a view, an environment or a shared account; a new sign-in opens on it (on All when nothing
+          is starred). One at a time; the starred one comes first in its group.</li>
+        <li>Everything adds up across what's in view; each item shows which environment it's in, and totals in different
+          currencies show each currency's own. An account shared between two environments in view counts once.</li>
+        <li>Opening something from another environment doesn't change what's in view. Something new asks which environment
+          it goes in when several are in view, with none chosen for you.</li>
         <li>The combined budget is for looking: lines with the same category add up. Budget amounts are set in each environment.</li>
       </ul>` },
     { id: "signin", title: "Signing in and forgotten passwords", tab: "settings/people", body: `

@@ -21,6 +21,9 @@ async function api(method, url, body, share) {
     opt.headers["X-HomeLedger-Env"] = String(sc.env_id);
     if (sc.share_id) opt.headers["X-HomeLedger-Share"] = String(sc.share_id);   // { env_id } alone: another of my environments
   } else if (S.env) opt.headers["X-HomeLedger-Env"] = String(S.env);
+  // (which accounts shared with me directly are in view: the environment bar's choice)
+  const shh = typeof barSharesHeader === "function" ? barSharesHeader() : null;
+  if (shh !== null) opt.headers["X-HomeLedger-Shares"] = shh;
   if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json"; }
   // A server that stops answering says so, instead of leaving the page on "Loading…".
   // (Only for reading: sending a big photo on a slow connection may take longer.)
@@ -364,10 +367,18 @@ async function loadBasics() {
   if (S.meta.needs_setup) throw new NeedSignIn("setup");
   if (S.meta.signed_in === false) throw new NeedSignIn("Please sign in");
   S.me = await GET("/api/me");
-  // Pick the environment: the last one used here, if still allowed, else the first.
+  // What's in view (the environment bar), then the environment worked in: one of those in view (the
+  // one used last here, if it is), or one opened from a link to something in another (going
+  // somewhere never changes what's in view). With only shared accounts in view: where they arrive.
   const ids = S.me.envs.map(e => e.id);
   const saved = +localStorage.getItem("hl-env");
-  S.env = ids.includes(S.env) ? S.env : (ids.includes(saved) ? saved : (ids[0] || null));
+  S.bar = await GET("/api/envbar").catch(() => null);
+  if (S.bar && !S.bar.state.init)   // (the upgrade: the environment in use here, selected and starred)
+    S.bar = await api("PUT", "/api/envbar", { op: "init", env: ids.includes(S.env) ? S.env : (ids.includes(saved) ? saved : ids[0]) }).catch(() => S.bar);
+  let vis = barEnvs().filter(id => ids.includes(id));
+  if (S.bar && !vis.length) vis = barShareList().filter(s => barRes().shares.includes(s.share_id)).map(s => s.env_b).filter(id => ids.includes(id));
+  const keep = id => ids.includes(id) && (!vis.length || vis.includes(id) || id === S.navEnv);
+  S.env = keep(S.env) ? S.env : (vis.includes(saved) ? saved : (vis[0] || (ids.includes(saved) ? saved : ids[0]) || null));
   const ui = GET("/api/settings").catch(() => ({ theme: "light", accent: "#1c4b8a", currency: "", date_style: "system", due_days: 14 }));
   if (S.env) {
     [S.cats, S.accounts, S.payees, S.ui, S.money] = await Promise.all([GET("/api/categories"), GET(S.shareCtx && S.shareCtx.forBills ? "/api/accounts?scope=bills" : "/api/accounts"), GET("/api/payees"), ui,
@@ -376,7 +387,8 @@ async function loadBasics() {
     S.cats = []; S.accounts = []; S.payees = []; S.ui = await ui; S.money = { home: "USD", rates: {}, codes: ["USD"] };
   }
   // Names people gave things stay as they are in every language.
-  keepAsTyped([...(S.me.envs || []).map(e => e.name), S.me.user.display_name, S.me.user.username,
+  keepAsTyped([...(S.me.envs || []).map(e => e.name), ...barShareList().flatMap(s => [s.name, s.shared_by]), ...barViews().map(v => v.name),
+    S.me.user.display_name, S.me.user.username,
     ...S.accounts.map(a => a.name), ...S.cats.flatMap(c => [c.name, c.full_name]), ...S.payees.map(p => p.name)]);
   i18nCategories(S.cats, [...(S.me.envs || []).map(e => e.name), S.me.user.display_name, S.me.user.username,
     ...S.accounts.map(a => a.name), ...S.payees.map(p => p.name)]);
@@ -469,7 +481,7 @@ function drawTopBar() {
   const role = envRole();
   // The environment picker: hidden in Simple while there's only one environment. The coffee
   // cup before it is the first thing to go when the bar gets narrow.
-  bar.innerHTML = `${showCoffee() ? `<a class="coffee" href="${COFFEE_URL}" target="_blank" rel="noopener noreferrer" title="Buy me a coffee (optional)" aria-label="Buy me a coffee (optional)">${CUP_ICON}</a>` : ""}${S.me.envs.length > 1 || (S.me.envs.length && !simpleMode()) ? envMenu() : ""}
+  bar.innerHTML = `${showCoffee() ? `<a class="coffee" href="${COFFEE_URL}" target="_blank" rel="noopener noreferrer" title="Buy me a coffee (optional)" aria-label="Buy me a coffee (optional)">${CUP_ICON}</a>` : ""}${barTotal() > 1 || (S.me.envs.length && !simpleMode()) ? envMenu() : ""}
     ${role === "viewer" ? '<span class="pill">view only</span>' : ""}
     <span id="undoSlot"></span>
     <span class="who">${esc(S.me.user.display_name || S.me.user.username)}</span>
@@ -522,45 +534,320 @@ function envOrder(envs) {
   return [...envs].sort((a, b) => (a.role === "owner" ? 0 : 1) - (b.role === "owner" ? 0 : 1));   // (stable: id order within)
 }
 // ---------- end of the environment dropdown rules ----------
-// Which environment: a button with a short list (the one you're in is ticked and starts
-// highlighted; the highlight follows the pointer and the arrow keys exactly).
-function envMenu() {
-  const cur = S.me.envs.find(e => e.id === S.env) || S.me.envs[0] || {};
-  const uid = S.me.user.id, label = e => envLabel(e, uid, typeof LANG === "string" ? LANG : "en");
-  return `<span class="envmenu"><button type="button" id="envSel" aria-haspopup="listbox" aria-expanded="false" title="Environment" translate="no">${esc(cur.name ? label(cur) : "")} ▾</button>
-    <span class="menu" role="listbox" aria-label="Environment" hidden>${envOrder(S.me.envs).map(e => `<button type="button" role="option" data-env="${e.id}" aria-selected="${e.id === S.env}" translate="no">${e.id === S.env ? "✓ " : ""}${esc(label(e))}</button>`).join("")}</span></span>`;
+// ---------- the environment bar: what's in view (Mike's rulings, 2026-12-10; Space idea 16) ----------
+// The bar selects what's visible, exactly one thing at a time: one environment (all its accounts),
+// one account shared directly with you, or a view: several of them together, or All (everything you
+// have, now and later). Pages show what's visible; changes still happen in each item's own
+// environment (S.env, the one worked in: one of those in view whenever there is one). Choosing an
+// entry selects it alone; a view selected (not All) shows ticks beside the entries, which change
+// that view as they're ticked. Views also get a menu of their own: right-click or a long press.
+const BAR = { open: false, newing: false, renaming: null, reorder: null, ctx: null, err: "" };
+function barRes() { return (S.bar && S.bar.resolved) || null; }
+function barEnvs() { const r = barRes(); return r ? r.envs : (S.env ? [S.env] : []); }
+function barShareOnly() { const r = barRes(); return !!(r && !r.envs.length && r.shares.length); }
+function barSharesHeader() { const r = barRes(); return r ? (r.shares.join(",") || "-") : null; }
+function barShareList() { return (S.bar && S.bar.shares) || []; }
+function barTotal() { return ((S.me && S.me.envs) || []).length + barShareList().length; }
+function barViews() { return (S.bar && S.bar.state.views) || []; }
+function barViewSel() { const s = S.bar && S.bar.state.sel; return s && s.startsWith("v:") ? barViews().find(v => "v:" + v.id === s) || null : null; }
+function barLang() { return typeof LANG === "string" ? LANG : "en"; }
+// (the name the bar's button shows for the selection)
+function barName(key) {
+  if (key === "all") return tr("All");
+  const id = key.slice(2);
+  if (key[0] === "v") return (barViews().find(v => v.id === id) || {}).name || "";
+  if (key[0] === "e") { const e = S.me.envs.find(x => x.id === +id); return e ? envLabel(e, S.me.user.id, barLang()) : ""; }
+  return (barShareList().find(x => x.share_id === +id) || {}).name || "";
 }
+// Views that can move: every one but the starred one (it stays first).
+function barMovable() { const fav = S.bar.state.fav; return barViews().filter(v => fav !== "v:" + v.id); }
+function envMenu() {
+  if (!S.bar) return "";
+  const sel = S.bar.state.sel;
+  return `<span class="envmenu"><button type="button" id="envSel" aria-haspopup="true" aria-expanded="${BAR.open}" title="What's in view" translate="no">${esc(barName(sel))} ▾</button>
+    <div class="menu barmenu" role="menu" aria-label="What's in view"${BAR.open ? "" : " hidden"}>${barMenuInner()}</div></span>`;
+}
+function barMenuInner() {
+  const st = S.bar.state, sel = st.sel, fav = st.fav, uid = S.me.user.id;
+  const vsel = barViewSel(), members = new Set(vsel ? vsel.members : []);
+  const star = key => `<button type="button" class="mstar" data-barstar="${key}" aria-pressed="${fav === key}"
+    title="${fav === key ? "Your favorite: a new session opens here (click to unstar)" : "Make it your favorite: a new session opens here"}"
+    aria-label="${fav === key ? "Favorite" : "Make it your favorite"}">${fav === key ? "★" : "☆"}</button>`;
+  const front = (list, keyOf) => { const i = list.findIndex(x => keyOf(x) === fav); return i > 0 ? [list[i], ...list.slice(0, i), ...list.slice(i + 1)] : list; };
+  const tick = (key, label) => vsel ? `<input type="checkbox" class="mtick" data-barmember="${key}" ${members.has(key) ? "checked" : ""} aria-label="${esc(label)}" title="In ${esc(vsel.name)}">` : "";
+  const cur = key => sel === key ? " cur" : "";
+  let html = "";
+  if (barTotal() > 1) {
+    const order = BAR.reorder;
+    const favView = barViews().find(v => fav === "v:" + v.id);
+    const rest = order ? order.map(id => barViews().find(v => v.id === id)).filter(Boolean) : barViews().filter(v => v !== favView);
+    const viewRow = (v, movable, i, n) => {
+      const key = "v:" + v.id;
+      const name = BAR.renaming === v.id
+        ? `<input class="mname" id="barRename" value="${esc(v.name)}" maxlength="40" aria-label="New name for the view" data-barren="${v.id}">`
+        : `<button type="button" class="mpick vname" role="menuitemradio" aria-checked="${sel === key}" data-barpick="${key}" data-barview="${v.id}" translate="no">${esc(v.name)}</button>`;
+      const grip = order && movable ? `<span class="mgrip" aria-hidden="true">⋮⋮</span>` : "";
+      const arrows = order && movable ? `<span class="marrows">${i > 0 ? `<button type="button" class="tiny" data-barmove="${v.id}:-1" aria-label="Move up" title="Move up">▲</button>` : ""}${i < n - 1 ? `<button type="button" class="tiny" data-barmove="${v.id}:1" aria-label="Move down" title="Move down">▼</button>` : ""}</span>` : "";
+      const ctx = BAR.ctx === v.id ? `<div class="mctx" role="menu"><button type="button" role="menuitem" data-barctx="rename">Rename</button>
+        <button type="button" role="menuitem" data-barctx="delete">Delete</button>${barMovable().length > 1 ? `<button type="button" role="menuitem" data-barctx="reorder">Reorder</button>` : ""}</div>` : "";
+      return `<div class="mrow view${cur(key)}${order && movable ? " movable" : ""}" data-barrow="${v.id}"${order && movable ? ` draggable="true" data-bardrag="${v.id}"` : ""}>${grip}${name}${arrows}${order ? "" : star(key)}${ctx}</div>
+        ${BAR.renaming === v.id && BAR.err ? `<div class="merr" role="alert">${esc(BAR.err)}</div>` : ""}`;
+    };
+    html += `<div class="mhead">Views</div>`;
+    if (favView) html += viewRow(favView, false);
+    html += `<div class="mrow view${cur("all")}"><button type="button" class="mpick vname" role="menuitemradio" aria-checked="${sel === "all"}" data-barpick="all">All</button></div>`;
+    html += rest.map((v, i) => viewRow(v, true, i, rest.length)).join("");
+    if (order) html += `<div class="mfoot"><button type="button" class="small primary" data-bardone>Done</button></div>`;
+    else html += BAR.newing
+      ? `<div class="mrow"><input class="mname" id="barNewName" maxlength="40" placeholder="Name the view, then press Enter" aria-label="Name of the new view"></div>
+         ${BAR.err ? `<div class="merr" role="alert">${esc(BAR.err)}</div>` : ""}`
+      : `<div class="mrow"><button type="button" class="mpick mnew" data-barnew>+ New view</button></div>`;
+    html += `<hr class="msep">`;
+  }
+  const envs = front(envOrder(S.me.envs), e => "e:" + e.id);
+  html += envs.map(e => { const key = "e:" + e.id, label = envLabel(e, uid, barLang());
+    return `<div class="mrow${cur(key)}">${tick(key, label)}<button type="button" class="mpick" role="menuitemradio" aria-checked="${sel === key}" data-barpick="${key}" translate="no">${esc(label)}</button>${barTotal() > 1 ? star(key) : ""}</div>`; }).join("");
+  const shares = front(barShareList(), s => "s:" + s.share_id);
+  if (shares.length) {
+    html += `<div class="mhead">Shared with me</div>` + shares.map(s => { const key = "s:" + s.share_id;
+      return `<div class="mrow${cur(key)}">${tick(key, s.name)}<button type="button" class="mpick" role="menuitemradio" aria-checked="${sel === key}" data-barpick="${key}"><span translate="no">${esc(s.name)}</span> <span class="small muted">shared by ${esc(s.shared_by)}</span></button>${star(key)}</div>`; }).join("");
+  }
+  return html;
+}
+// Redraw the open menu where it is (its button's name too), keeping it open.
+function barRedraw(focusSel) {
+  const box = q(".envmenu");
+  if (!box) return;
+  box.outerHTML = envMenu();
+  const f = focusSel && q(focusSel);
+  if (f) f.focus();
+}
+function barClose() {
+  BAR.open = false; BAR.newing = false; BAR.renaming = null; BAR.reorder = null; BAR.ctx = null; BAR.err = "";
+  const m = q(".envmenu .menu"); if (m) m.hidden = true;
+  const b = q("#envSel"); if (b) b.setAttribute("aria-expanded", "false");
+}
+async function barPut(op, data) {
+  S.bar = await api("PUT", "/api/envbar", Object.assign({ op }, data || {}));
+  return S.bar;
+}
+// After what's in view changed: the environment worked in follows, and the page shows the new set.
+async function barReload() {
+  S.navEnv = null;
+  if (S.shareCtx) S.shareCtx = null;
+  await loadBasics();
+  await render();
+}
+async function barPick(key) {
+  barClose();
+  if (key === S.bar.state.sel) return;
+  try { await barPut("select", { key }); } catch (e) { toast(e.message, true); }
+  await barReload();
+}
+async function barMember(key, on, box) {
+  const v = barViewSel();
+  if (!v) return;
+  try { await barPut("members", { view: v.id, key, on }); }
+  catch (e) {
+    if (box) box.checked = !on;
+    if (/can't be empty/.test(e.message)) {
+      const del = await dialog("A view can't be empty", `<p><b translate="no">${esc(v.name)}</b></p>
+        <p>Every view keeps at least one environment or shared account. To stop using this view, delete it.</p>`,
+        [{ label: "Keep it", value: false }, { label: "Delete the view", cls: "danger", value: true }]);
+      if (del) { await barPut("delete", { view: v.id }).catch(err => toast(err.message, true)); barClose(); await barReload(); }
+      return;
+    }
+    toast(e.message, true); return;
+  }
+  // Item 4: the page being looked at left the view: back to the accounts list.
+  const parts = (location.hash || "#/home").slice(2).split("/");
+  const showing = parts[0] === "accounts" && parts[1]
+    ? (String(parts[1]).startsWith("s") ? (S.shareCtx ? "s:" + S.shareCtx.share_id : "") : "e:" + S.env) : "";
+  if (!on && showing && key === showing && !(barRes().members || []).includes(key)) {
+    S.navEnv = null; S.shareCtx = null; await loadBasics(); location.hash = "#/accounts";
+  } else await barReload();
+  barRedraw(`[data-barmember="${key}"]`);
+}
+async function barStar(key) {
+  try { await barPut("star", { key }); } catch (e) { toast(e.message, true); return; }
+  barRedraw(`[data-barstar="${key}"]`);
+}
+async function barCreate(name) {
+  try { await barPut("create", { name }); }
+  catch (e) { BAR.err = e.message; barRedraw("#barNewName"); const i = q("#barNewName"); if (i) i.value = name; return; }
+  BAR.newing = false; BAR.err = "";
+  await barReload();
+  barRedraw();
+}
+async function barRename(id, name) {
+  try { await barPut("rename", { view: id, name }); }
+  catch (e) { BAR.err = e.message; barRedraw("#barRename"); const i = q("#barRename"); if (i) i.value = name; return; }
+  BAR.renaming = null; BAR.err = "";
+  drawTopBar(); barRedraw(`[data-barview="${id}"]`);
+}
+async function barDelete(id) {
+  const v = barViews().find(x => x.id === id);
+  if (!v) return;
+  const wasSel = S.bar.state.sel === "v:" + id;
+  barClose();
+  if (!await dialog("Delete this view?", `<p><b translate="no">${esc(v.name)}</b></p><p>The environments and accounts in it stay as they are.</p>`,
+    [{ label: "Cancel", value: false }, { label: "Delete", cls: "danger", value: true }])) return;
+  try { await barPut("delete", { view: id }); } catch (e) { toast(e.message, true); return; }
+  toast("View deleted");
+  if (wasSel) await barReload(); else drawTopBar();
+}
+function barMove(id, by) {
+  const o = BAR.reorder, i = o.indexOf(id), j = i + by;
+  if (i < 0 || j < 0 || j >= o.length) return;
+  [o[i], o[j]] = [o[j], o[i]];
+  barRedraw(`[data-barmove="${id}:${by}"]`) ;
+  if (!q(`[data-barmove="${id}:${by}"]`)) { const b = q(`[data-barmove="${id}:${-by}"]`); if (b) b.focus(); }
+}
+async function barDone() {
+  const fav = barViews().find(v => S.bar.state.fav === "v:" + v.id);
+  const order = (fav ? [fav.id] : []).concat(BAR.reorder);
+  BAR.reorder = null;
+  try { await barPut("reorder", { order }); } catch (e) { toast(e.message, true); }
+  barRedraw();
+}
+function barCtxAt(id) { BAR.ctx = id; BAR.renaming = null; BAR.newing = false; BAR.err = ""; barRedraw(`[data-barrow="${id}"] [data-barctx]`); }
 document.addEventListener("click", async e => {
   if (!e.target.closest) return;
-  const btn = e.target.closest("#envSel"), item = e.target.closest(".envmenu [data-env]");
   const menu = q(".envmenu .menu");
   if (!menu) return;
-  if (btn) {
-    menu.hidden = !menu.hidden; btn.setAttribute("aria-expanded", String(!menu.hidden));
-    if (!menu.hidden) { const on = q("[aria-selected=true]", menu) || q("[data-env]", menu); if (on) on.focus(); }
+  if (e.target.closest("#envSel")) {
+    if (BAR.open) barClose();
+    else { BAR.open = true; barRedraw(); const on = q(".envmenu .mrow.cur .mpick") || q(".envmenu .mpick"); if (on) on.focus(); }
     return;
   }
-  menu.hidden = true; const b = q("#envSel"); if (b) b.setAttribute("aria-expanded", "false");
-  if (!item || +item.dataset.env === S.env) return;
-  S.env = +item.dataset.env; localStorage.setItem("hl-env", S.env);
-  await loadBasics(); drawTopBar(); render();
+  if (!e.target.closest(".envmenu .menu")) { if (BAR.open) barClose(); return; }
+  if (BAR.longPressed) { BAR.longPressed = false; e.preventDefault(); return; }   // (the press that opened a view's own menu)
+  const t = e.target;
+  const ctx = t.closest("[data-barctx]");
+  if (ctx) {
+    const id = BAR.ctx, what = ctx.dataset.barctx;
+    BAR.ctx = null;
+    if (what === "rename") { BAR.renaming = id; BAR.err = ""; barRedraw("#barRename"); const i = q("#barRename"); if (i) i.select(); }
+    else if (what === "delete") barDelete(id);
+    else if (what === "reorder") { BAR.reorder = barMovable().map(v => v.id); barRedraw(".envmenu [data-barmove]"); }
+    return;
+  }
+  if (BAR.ctx) { BAR.ctx = null; barRedraw(); return; }
+  if (t.closest("[data-bardone]")) { await barDone(); return; }
+  const mv = t.closest("[data-barmove]");
+  if (mv) { const [id, by] = mv.dataset.barmove.split(":"); barMove(id, +by); return; }
+  if (BAR.reorder) return;   // (reordering: Done first)
+  const st = t.closest("[data-barstar]");
+  if (st) { await barStar(st.dataset.barstar); return; }
+  if (t.closest("[data-barnew]")) { BAR.newing = true; BAR.err = ""; barRedraw("#barNewName"); return; }
+  const pick = t.closest("[data-barpick]");
+  if (pick) { await barPick(pick.dataset.barpick); return; }
+});
+document.addEventListener("change", e => {
+  const box = e.target.closest && e.target.closest(".envmenu [data-barmember]");
+  if (box) barMember(box.dataset.barmember, box.checked, box);
+});
+// A view's own menu: right-click, or a long press on a touch screen.
+document.addEventListener("contextmenu", e => {
+  const row = e.target.closest && e.target.closest(".envmenu [data-barrow]");
+  if (!row || BAR.reorder) return;
+  e.preventDefault();
+  barCtxAt(row.dataset.barrow);
+});
+document.addEventListener("pointerdown", e => {
+  const row = e.target.closest && e.target.closest(".envmenu [data-barrow]");
+  clearTimeout(BAR.pressTimer);
+  BAR.longPressed = false;
+  if (!row || e.pointerType === "mouse" || BAR.reorder) return;
+  const id = row.dataset.barrow;
+  BAR.pressTimer = setTimeout(() => { BAR.longPressed = true; barCtxAt(id); }, 550);
+});
+["pointerup", "pointercancel", "pointermove"].forEach(ev => document.addEventListener(ev, e => {
+  if (ev === "pointermove" && !(Math.abs(e.movementX) + Math.abs(e.movementY) > 6)) return;
+  clearTimeout(BAR.pressTimer);
+}));
+// Reorder mode: drag a view up or down among the ones that move (or its ▲ ▼).
+document.addEventListener("dragstart", e => {
+  const r = e.target.closest && e.target.closest(".envmenu [data-bardrag]");
+  if (r) { e.dataTransfer.setData("text/x-barview", r.dataset.bardrag); e.dataTransfer.effectAllowed = "move"; }
+});
+document.addEventListener("dragover", e => { if (e.target.closest && e.target.closest(".envmenu [data-bardrag]") && BAR.reorder) e.preventDefault(); });
+document.addEventListener("drop", e => {
+  const r = e.target.closest && e.target.closest(".envmenu [data-bardrag]");
+  const id = e.dataTransfer && e.dataTransfer.getData("text/x-barview");
+  if (!r || !id || !BAR.reorder || r.dataset.bardrag === id) return;
+  e.preventDefault();
+  const o = BAR.reorder.filter(x => x !== id), at = o.indexOf(r.dataset.bardrag), box = r.getBoundingClientRect();
+  o.splice(at + (e.clientY > box.top + box.height / 2 ? 1 : 0), 0, id);
+  BAR.reorder = o; barRedraw();
 });
 // (one highlight only: the row under the pointer takes the keyboard's place)
 document.addEventListener("mouseover", e => {
-  const it = e.target.closest && e.target.closest(".envmenu [data-env], .newmenu [data-newkind]");
-  if (it && document.activeElement !== it) it.focus();
+  const it = e.target.closest && e.target.closest(".envmenu .mpick, .newmenu [data-newkind]");
+  if (it && document.activeElement !== it && !(document.activeElement && document.activeElement.matches("input.mname"))) it.focus();
 });
-document.addEventListener("keydown", e => {
+document.addEventListener("keydown", async e => {
   const menu = q(".envmenu .menu");
   if (!menu || menu.hidden) return;
-  const items = qa("[data-env]", menu), i = items.indexOf(document.activeElement);
-  if (e.key === "Escape") { e.preventDefault(); menu.hidden = true; q("#envSel").focus(); }
-  else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+  const a = document.activeElement;
+  if (a && a.id === "barNewName") {
+    if (e.key === "Enter") { e.preventDefault(); await barCreate(a.value); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); BAR.newing = false; BAR.err = ""; barRedraw("[data-barnew]"); }
+    return;
+  }
+  if (a && a.id === "barRename") {
+    if (e.key === "Enter") { e.preventDefault(); await barRename(a.dataset.barren, a.value); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); const id = BAR.renaming; BAR.renaming = null; BAR.err = ""; barRedraw(`[data-barview="${id}"]`); }
+    return;
+  }
+  if (e.key === "Escape") {
+    e.preventDefault(); e.stopPropagation();
+    if (BAR.ctx) { const id = BAR.ctx; BAR.ctx = null; barRedraw(`[data-barview="${id}"]`); return; }
+    barClose(); q("#envSel").focus();
+  } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+    const row = a && a.closest && a.closest("[data-barrow]");
+    if (row) { e.preventDefault(); barCtxAt(row.dataset.barrow); }
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
+    const items = qa(".mctx button", menu).length ? qa(".mctx button", menu) : qa(".mpick", menu), i = items.indexOf(a);
     const j = i < 0 ? 0 : (i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
-    items[j].focus();
+    if (items[j]) items[j].focus();
   }
 }, true);
+// Item 3: where something new goes. One environment in view: there, without asking. Several (or
+// only shared accounts in view): asked each time, nothing chosen in advance (shared accounts are
+// never where something new goes). The form then says where it's going.
+async function pickCreateEnv(what) {
+  const can = (S.me.envs || []).filter(e => ["owner", "editor"].includes(e.role));
+  const vis = barShareOnly() ? can : can.filter(e => scopeEnvs().includes(e.id));
+  if (vis.length <= 1) { if (vis.length === 1 && vis[0].id !== S.env) await goEnv(vis[0].id); return true; }
+  const uid = S.me.user.id;
+  const pick = await dialog(what, `<div class="form"><div class="wide"><label class="req" for="newEnvPick">Which environment it goes in</label>
+      <select id="newEnvPick" name="env"><option value="" selected disabled>Choose one</option>${envOrder(vis).map(e =>
+        `<option value="${e.id}" translate="no">${esc(envLabel(e, uid, barLang()))}</option>`).join("")}</select></div></div>`,
+    [{ label: "Cancel", value: false }, { label: "Continue", cls: "primary", action: root => {
+      const v = +q("#newEnvPick", root).value;
+      if (!v) throw Object.assign(new Error("Choose the environment it goes in"), { field: "env" });
+      return v; } }]);
+  if (!pick) return false;
+  await new Promise(r => setTimeout(r, 60));   // (this dialog's closing mustn't answer the next one)
+  await goEnv(pick);
+  S.newWhere = (vis.find(e => e.id === pick) || {}).name || "";
+  return true;
+}
+// (the form for something new, once open, says which environment it goes in)
+function markNewWhere() {
+  const name = S.newWhere; S.newWhere = "";
+  if (!name) return;
+  let n = 0;
+  const t = setInterval(() => {
+    const b = q("#dlgBody"), d = document.getElementById("dlg");
+    if (d && d.open && b && !q("#newWhere", b)) {
+      b.insertAdjacentHTML("afterbegin", `<p class="small muted" id="newWhere">Goes in <b translate="no">${esc(name)}</b></p>`);
+      clearInterval(t);
+    } else if (++n > 40) clearInterval(t);
+  }, 50);
+}
 
 const TAGLINE = "A Slightly Better Money App";
 
@@ -1341,9 +1628,8 @@ async function renderHome() {
   view().innerHTML = `
   <div class="pagehead"><h1>${new Date().toLocaleDateString(LOCALE, { weekday: "long", month: "long", day: "numeric" })}</h1>
     <a class="btn small primary" href="#/quick" title="Enter a purchase, deposit or transfer">+ Quick add</a>
-    ${scopeSwitch()}<button class="small" id="homeCustom" title="Choose which cards show here and where">Customize</button></div>
+    <button class="small" id="homeCustom" title="Choose which cards show here and where">Customize</button></div>
   <p class="small muted scopenote" title="Balances and net worth count entries dated today or earlier; each register shows every entry">As of today, ${niceDate(d.today || todayISO())}</p>
-  ${scopeNote("changes are made in each item's own environment (choosing one switches there)")}
   ${updateNote(upd)}
   ${statementsDueNote(d.statements_due)}
   ${cols.length ? `<div class="grid home" style="--home-cols:${template}">${cols.map(c => `<div class="grid" style="align-content:start">${c.html}</div>`).join("")}</div>`
@@ -3374,7 +3660,9 @@ function closeNewMenus() {
 function newAccountMenu() { return newMenu("newAcct", NEW_KINDS); }
 NEW_PICK.newAcct = async kind => {
   if (S.shareCtx) { S.shareCtx = null; await loadBasics(); }   // (new accounts go in this environment)
+  if (!await pickCreateEnv(kind === "loan" ? "New loan" : "New account")) return;
   if (kind === "loan") editLoan(null); else editAccount(null, kind);
+  markNewWhere();
 };
 document.addEventListener("click", e => {
   const open = e.target.closest && e.target.closest("[data-newmenu]");
@@ -3563,6 +3851,17 @@ async function renderShared(sid) {
     q("#entry").innerHTML = `<div class="small muted">Shared with this environment to view. Changes are made in ${esc(sh.env_name)}.</div>`;
   }
 }
+// Only accounts shared with me directly in view (no environment): Home and Accounts list them; the
+// pages that add up environments (Bills & Deposits, Budget, Reports, Files) say how to see more.
+async function renderSharedOnly(tab) {
+  const shared = (await GET("/api/shares/incoming").catch(() => [])).filter(a => a.direct);
+  const titles = { home: "Home", accounts: "Accounts", bills: "Bills & Deposits", budget: "Budget", reports: "Reports", files: "Files" };
+  const rows = shared.map(a => `<a class="acctrow" href="#/accounts/s${a.share_id}"><span>${esc(a.name)} <span class="small muted">· shared by ${esc(a.shared_by)}</span>${a.can_edit ? "" : ' <span class="pill">view only</span>'}</span>
+      <span class="num">${fmt(nowBal(a), false, a)}</span></a>`).join("");
+  view().innerHTML = `<div class="pagehead"><h1>${esc(titles[tab] || "Home")}</h1></div>
+    ${["home", "accounts"].includes(tab) ? "" : `<p class="notice">Only an account shared with you is in view. ${esc(tr(titles[tab] || ""))} covers environments: choose one, or a view with one, at the top of the page.</p>`}
+    <div class="card acctlist"><div class="head"><h2>Shared with me</h2>${tab === "accounts" ? newAccountMenu() : ""}</div><div class="acctgroup">${rows || `<div class="empty">Nothing shared with you is in view</div>`}</div></div>`;
+}
 // Run a dialog (edit or record a bill) as the shared account's environment: its
 // categories and the shared account; back to this environment afterwards.
 async function withShare(sh, fn) {
@@ -3603,8 +3902,8 @@ async function renderAccounts(id, sub) {
   const shared = await GET("/api/shares/incoming").catch(() => []);
   const list = accountsList(id, shared, null, await otherEnvAccounts());
   if (!id) {
-    view().innerHTML = `<div class="pagehead"><h1>Accounts</h1>${scopeSwitch()}</div>
-    ${scopeNote("each account is changed in its own environment (choosing one switches there)")}<div class="grid side">${list}<div class="card flush">
+    view().innerHTML = `<div class="pagehead"><h1>Accounts</h1></div>
+<div class="grid side">${list}<div class="card flush">
       <table><tr><th>Account</th><th>Type</th><th class="num">Transactions</th><th class="num">Cleared</th><th class="num">Current Balance</th><th class="num">Register Balance ${BAL_HELP}</th></tr>
       ${accs.map(a => `<tr class="click" data-id="${a.id}"><td>${esc(a.name)} ${a.closed ? '<span class="pill">closed</span>' : ""}${equityLine(a)}</td><td>${esc(a.type)}</td>
       <td class="num">${a.tx_count}</td><td class="num">${fmt(a.cleared_balance, false, a)}</td><td class="num">${fmt(nowBal(a), false, a)}</td><td class="num">${fmt(a.balance, false, a)}</td></tr>`).join("")}
@@ -4171,7 +4470,8 @@ function navRecord(tab, sub) {
   try { sessionStorage.setItem(k, JSON.stringify(navRemember(navLoad(), tab, sub))); } catch (e) { }
 }
 function navValid(tab, sub) {
-  if (tab === "accounts") return /^\d+$/.test(sub) && S.accounts.some(a => String(a.id) === sub);
+  // (an account reopens only while its environment is in view: the environment bar decides)
+  if (tab === "accounts") return /^\d+$/.test(sub) && S.accounts.some(a => String(a.id) === sub) && barEnvs().includes(S.env) && !barShareOnly();
   if (tab === "settings") return settingsTabs().some(([k]) => k === sub);
   if (tab === "reports") return reportKinds().includes(sub);
   return true;
@@ -4493,9 +4793,9 @@ function promoSectionPlan(rows) {
 }
 // ---------- end of the inline balance rules
 // The tracker is environment neutral (Mike's ruling, 2026-12-09: "Tools like this should be environment
-// neutral"). It shows, merged, the promotions of every card the person can write to (their editable
-// environments, and cards shared with them with edit access) plus the typed-name promotions of the
-// environments they can edit; a section from elsewhere is named with where it lives. Each promotion is
+// neutral") and follows the environment bar (2026-12-10): it shows, merged, the promotions living in what's
+// in view (its environments, read only where the person only views; cards shared with them while the
+// share is in view); a section from elsewhere is named with where it lives. Each promotion is
 // changed in its own environment (/api/tracker/...). Keys are "<environment>:<id>".
 const promoWhere = s => s.shared_by ? tr(`shared by ${s.shared_by}`) : envNameOf(s.env_id, s.env_name);
 function envNameOf(env, fallback) {
@@ -4507,7 +4807,8 @@ const tpath = p => `/api/tracker/promos/${p.env_id}/${p.id}`;
 async function renderPromoTool(focusKey) {
   const box = q("#promoTool");
   if (!box) return;
-  const d = await GET("/api/tracker");
+  // (only the promotions living in what the environment bar has in view: Mike's ruling, 2026-12-10)
+  const d = await GET("/api/tracker?envs=" + (barShareOnly() ? "-" : scopeEnvs().join(",")));
   const all = d.sections.flatMap(s => s.promos.map(p => Object.assign(p, { _sec: s })));
   for (const k of [...PROMO_PENDING.keys()]) if (!all.some(p => p.key === k)) PROMO_PENDING.delete(k);
   const canAdd = d.cards.length > 0 || d.envs.length > 0;
@@ -4737,8 +5038,9 @@ async function renderFiles() {
   const qs = new URLSearchParams();
   // Which environments' files: any of yours together, ticked in a list (this one until you
   // choose). One always stays ticked; any one alone works, this one or another.
-  const envs = (S.me && S.me.envs) || [];
-  let pick = envs.filter(e => (st.envs || [S.env]).includes(e.id)).map(e => e.id);
+  // (searching covers what the environment bar shows: its environments, and only those)
+  const envs = ((S.me && S.me.envs) || []).filter(e => barEnvs().includes(e.id) || e.id === S.env);
+  let pick = envs.filter(e => (st.envs || barEnvs()).includes(e.id)).map(e => e.id);
   if (!pick.length) pick = [S.env];
   const one = pick.length === 1, every = envs.length > 1 && pick.length === envs.length;
   if (st.q) qs.set("q", st.q); if (st.account && one) qs.set("account", st.account);
@@ -5702,15 +6004,19 @@ function billWhat(b) {
 // The kinds of scheduled item, as the schedule dialog's Type names them; the page's New ▾ menu
 // opens that dialog with the kind picked.
 const BILL_KINDS = [["bill", "Bill (money out)"], ["deposit", "Deposit (money in)"], ["transfer", "Transfer"]];
-NEW_PICK.newBill = kind => editBill(null, kind);
+NEW_PICK.newBill = async kind => {
+  if (!await pickCreateEnv({ bill: "New bill", deposit: "New deposit", transfer: "New transfer" }[kind] || "New item")) return;
+  const done = editBill(null, kind);
+  markNewWhere();
+  return done;
+};
 
 async function renderBills(sub) {
   await loadBasics();
   const tab = sub === "all" ? "all" : "upcoming";
   const data = await loadBillData(tab === "all" ? 31 : billView.days);
   const canNew = canEdit();
-  view().innerHTML = `<div class="pagehead"><h1>Bills &amp; Deposits</h1>${scopeSwitch()}</div>
-  ${scopeNote("new items are added to " + esc((S.me.envs.find(e => e.id === S.env) || {}).name || "this environment"))}
+  view().innerHTML = `<div class="pagehead"><h1>Bills &amp; Deposits</h1></div>
   <div class="toolbar" style="justify-content:flex-end">
     <div class="subtabs"><a href="#/bills" class="${tab === "upcoming" ? "on" : ""}">Coming up</a><a href="#/bills/all" class="${tab === "all" ? "on" : ""}">All scheduled items <span class="pill">${data.bills.length}</span></a></div>
     <span class="grow"></span>
@@ -5893,8 +6199,7 @@ async function renderBudget() {
       </table>${rows.length ? "" : `<div class="empty">No ${kind} categories in the budget</div>`}</div>`;
   };
   const inBudget = new Set(b.rows.map(r => r.category_id));
-  view().innerHTML = `<div class="pagehead"><h1>Budget</h1>${scopeSwitch()}${budgetStyleToggle("categories")}</div>
-  ${scopeNote("lines with the same category add up. To change amounts, switch to one environment")}
+  view().innerHTML = `<div class="pagehead"><h1>Budget</h1>${budgetStyleToggle("categories")}</div>
   <div class="toolbar"><button id="prev">◀</button><b style="min-width:150px;text-align:center">${esc(monthName(b.month))}</b><button id="next">▶</button>
     <span class="grow"></span>${ro ? "" : `<select id="addcat"><option value="">Add a category to the budget…</option>
     ${S.cats.filter(c => c.kind !== "none" && !inBudget.has(c.id)).map(c => `<option value="${c.id}">${esc(catFull(c))}</option>`).join("")}</select>
@@ -5994,8 +6299,7 @@ function renderScheduleBudget(b) {
         <td class="num">${fmt(Math.max(0, r.expected - r.actual), true)}${r.to_come ? `<div class="small muted">${r.to_come} to come</div>` : ""}</td></tr>`; }).join("")}
       </table></div>${rows.length ? "" : `<div class="empty">Nothing scheduled this month. <a href="#/bills">Add bills and deposits</a>.</div>`}</div>`;
   };
-  view().innerHTML = `<div class="pagehead"><h1>Budget</h1>${scopeSwitch()}${budgetStyleToggle("schedule")}</div>
-  ${scopeNote("each item shows its environment")}
+  view().innerHTML = `<div class="pagehead"><h1>Budget</h1>${budgetStyleToggle("schedule")}</div>
   <div class="toolbar"><button id="prev" aria-label="Previous month">◀</button><b style="min-width:150px;text-align:center">${esc(monthName(b.month))}</b><button id="next" aria-label="Next month">▶</button>
     <span class="grow"></span><a class="btn" href="#/bills">Bills &amp; Deposits</a></div>
   <div class="grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:16px">
@@ -6024,44 +6328,17 @@ function rangeDates(r) {
   if (r === "last-year") return [iso(new Date(y - 1, 0, 1)), iso(new Date(y - 1, 11, 31))];
   return [iso(new Date(y, m - 11, 1)), iso(t)];
 }
-// Home, Accounts, Bills & Deposits, Budget and Reports can show the environment in view,
-// or every environment you belong to (your private accounts in Personal plus the shared
-// ones in Household, say). One choice for all of them, remembered per browser. Changes
-// are still made in an item's own environment: acting on one switches there.
-// Which environments to show together: the one in view, plus any others ticked (say
-// Personal and Household, leaving Business out).
+// What Home, Accounts, Bills & Deposits, Budget and Reports show: the environments the bar has in
+// view (Mike's rulings, 2026-12-10, retiring each page's own "Show together" picker). The one worked in
+// comes first; an item is still changed in its own environment. (Old browser-kept choices are ignored.)
 function scopeEnvs() {
   const mine = ((S.me && S.me.envs) || []).map(e => e.id);
-  let picked = null;
-  try { picked = JSON.parse(localStorage.getItem("hl-scope-envs") || "null"); } catch (e) { picked = null; }
-  if (!Array.isArray(picked)) picked = localStorage.getItem("hl-report-scope") === "all" ? mine : [];   // the earlier one-or-all switch
-  return [S.env].concat(mine.filter(id => id !== S.env && picked.includes(id)));
+  const vis = barEnvs().filter(id => mine.includes(id));
+  if (!vis.includes(S.env)) return [S.env];   // (opened from a link elsewhere, or only shared accounts in view)
+  return [S.env].concat(vis.filter(id => id !== S.env));
 }
 function reportScopeAll() { return scopeEnvs().length > 1; }
 function scopeQS() { return reportScopeAll() ? "&scope=all&envs=" + scopeEnvs().join(",") : ""; }
-function scopeNames() { const ids = scopeEnvs(); return S.me.envs.filter(e => ids.includes(e.id)).map(e => e.name); }
-function scopeSwitch() {
-  const envs = (S.me && S.me.envs) || [];
-  if (envs.length < 2) return "";
-  const ids = scopeEnvs();
-  const label = ids.length === 1 ? `${scopeNames()[0]} only` : (ids.length === envs.length ? "All my environments" : scopeNames().join(" + "));
-  setTimeout(() => {
-    if (S.envpickOpen) { S.envpickOpen = false; const d = q(".envpick"); if (d) d.open = true; }
-    const save = (list, keep) => { localStorage.setItem("hl-scope-envs", JSON.stringify(list)); localStorage.removeItem("hl-report-scope"); S.envpickOpen = keep; render(); };
-    qa("[data-scopeenv]").forEach(c => c.onchange = () => save(qa("[data-scopeenv]").filter(x => x.checked).map(x => +x.dataset.scopeenv), true));
-    qa("[data-scopeall]").forEach(b => b.onclick = e => { e.preventDefault(); save(b.dataset.scopeall === "all" ? envs.map(x => x.id) : []); });
-  }, 0);
-  return `<details class="envpick noprint"><summary class="btn small" title="Which environments to show together">🗂 ${esc(label)} ▾</summary>
-      <div class="envpick-menu"><div class="small muted" style="margin-bottom:4px">Show together:</div>
-      ${envs.map(e => `<label class="check"><input type="checkbox" data-scopeenv="${e.id}" ${ids.includes(e.id) ? "checked" : ""} ${e.id === S.env ? "disabled" : ""}>
-        ${esc(e.name)}${e.id === S.env ? ' <span class="small muted">(in view)</span>' : ""}</label>`).join("")}
-      <div class="small" style="margin-top:6px"><a href="#" data-scopeall="all">All</a> · <a href="#" data-scopeall="none">Only ${esc((envs.find(e => e.id === S.env) || {}).name || "this one")}</a></div></div></details>`;
-}
-function scopeNote(what) {
-  if (!reportScopeAll()) return "";
-  return `<p class="small muted scopenote">Showing ${esc(scopeNames().join(" + "))} together${what ? `: ${what}` : ""}.
-    Accounts shared between them count once.</p>`;
-}
 // The note tucks up under the page title; when the title's buttons wrap to a row of their own
 // (phones, long translations), it starts below them instead (measured, with the header layout).
 function fitScopeNotes() {
@@ -6073,20 +6350,17 @@ function fitScopeNotes() {
     n.classList.toggle("below", kids.some(k => k.getBoundingClientRect().top >= bottom - 2));
   });
 }
-// Open something that lives in another of my environments: switch there first.
+// Open something that lives in another of my environments: work there (what's in view stays as it is).
 async function goEnv(envId) {
   if (!envId || +envId === S.env) return;
-  S.env = +envId; S.shareCtx = null; localStorage.setItem("hl-env", S.env);
+  S.env = +envId; S.navEnv = S.env; S.shareCtx = null; localStorage.setItem("hl-env", S.env);
   await loadBasics();
-  drawTopBar();
-  toast("Switched to " + ((S.me.envs.find(e => e.id === S.env) || {}).name || "that environment"));
 }
 function envTag(x) {
   return reportScopeAll() && x && x.env_name ? ` <span class="pill plain env-tag" title="In ${esc(x.env_name)}">${esc(x.env_name)}</span>` : "";
 }
 function reportsHead(tabs, st) {
-  return `<div class="head" style="display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap"><h1 style="margin-right:auto">Reports</h1>${scopeSwitch()}</div>
-    ${scopeNote("")}
+  return `<div class="head" style="display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap"><h1 style="margin-right:auto">Reports</h1></div>
     <nav class="settabs noprint reptabs" id="repTabs" aria-label="Reports">${tabs.map(([k, l]) =>
       `<a href="#/reports" data-kind="${k}" class="${st.kind === k ? "on" : ""}" ${st.kind === k ? 'aria-current="page"' : ""}>${esc(l)}</a>`).join("")}</nav>
     <select class="reptab-select noprint" id="repSel" aria-label="Report">${tabs.map(([k, l]) => `<option value="${k}" ${st.kind === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
@@ -7752,10 +8026,15 @@ async function render() {
       S.shareCtx = null; await loadBasics();
     }
     if (!S.meta || !S.me) await loadBasics();
+    // Back on a page that shows what's in view: work in one of those again (not one a link opened).
+    const listPage = ["home", "bills", "budget", "reports", "files", "tools", "quick"].includes(tab) || (tab === "accounts" && !parts[1]);
+    if (listPage && S.navEnv) { S.navEnv = null; if (barEnvs().length && !barEnvs().includes(S.env)) await loadBasics(); }
     if (tab === "help") { renderHelp(parts[1]); return; }
     if (tab === "history") { await renderHistory(); return; }
     if (!S.env) { await renderPeople(true); return; }
-    if (tab === "accounts" && String(parts[1] || "").startsWith("s")) await renderShared(+parts[1].slice(1));
+    if (barShareOnly() && ["home", "accounts", "bills", "budget", "reports", "files"].includes(tab) && !String(parts[1] || "").startsWith("s")
+      && !(tab === "accounts" && parts[1] && S.navEnv)) await renderSharedOnly(tab);
+    else if (tab === "accounts" && String(parts[1] || "").startsWith("s")) await renderShared(+parts[1].slice(1));
     else if (tab === "accounts") await renderAccounts(parts[1] ? +parts[1] : null);
     else if (tab === "bills") {
       await renderBills(parts[1]);

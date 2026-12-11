@@ -275,7 +275,10 @@ class App:
         r("DELETE", r"/api/transactions/group/(\d+)", lambda q, b, g: self.store.delete_group(int(g)))
         r("PUT", r"/api/transactions/group/(\d+)", lambda q, b, g: self.store.set_group_date(int(g), b.get("date")))
         r("GET", r"/api/links/usable", lambda q, b: [] if self.share else self.system.usable_links(self.env_id, int(q.get("account", 0))), share="read")
-        r("GET", r"/api/shares/incoming", lambda q, b: self.system.incoming_shares(self.uid, self.env_id))
+        r("GET", r"/api/shares/incoming", lambda q, b: self._visible_shares(self.system.incoming_shares(self.uid, self.env_id)))
+        # The environment bar (per person): its selection, views and favorite.
+        r("GET", r"/api/envbar", self.envbar_get, "user")
+        r("PUT", r"/api/envbar", self.envbar_put, "user")
         r("POST", r"/api/loans/preview", lambda q, b: loans.preview(self.store, b))
         # The loan calculator and a loan's "what if": arithmetic only, nothing is saved.
         # (GET, so people who may only look can use them too)
@@ -885,6 +888,38 @@ class App:
         read_only = set()
         if cur and cur not in show:
             show[cur], read_only = None, {cur}   # (view-only here: its own tracker, as ever, read only)
+        # The tracker follows what's visible (Mike's ruling, 2026-12-10, superseding 1.0.25's gathering):
+        # with the environment bar's visible set given (?envs=), only the promotions living in it show, a
+        # view-only environment in view read only; a shared card shows while its share is in view.
+        # (Where a new promotion may go stays as 1.0.25 shipped it: every card and environment the person
+        # can write to, whatever is in view; the ruling on creating left that dialog as it was.)
+        all_show, all_ro = dict(show), set(read_only)
+        asked = getattr(self.ctx, "req_envs", None)
+        if asked:
+            vis = {int(x) for x in str(asked).split(",") if x.strip().isdigit()}
+            if cur and asked != "-":   # ("-": only accounts shared with this person are in view)
+                vis.add(cur)
+            want = getattr(self.ctx, "req_shares", None)
+            shown_shares = None if want is None else {int(x) for x in str(want).split(",") if x.strip().isdigit()}
+            for e in vis:
+                if e in mine and e not in show:
+                    show[e] = None
+                    read_only.add(e)
+            seen = {}
+            for s in self.system.q("SELECT id, env_a, account_a, env_b, target_user_id FROM shares WHERE status='active' "
+                                   "AND access='edit'"):
+                direct = s["target_user_id"] == self.uid
+                if (direct and (shown_shares is None or s["id"] in shown_shares)) or (not direct and s["env_b"] in vis):
+                    seen.setdefault(s["env_a"], set()).add(s["account_a"])
+            for e in list(show):
+                if show[e] is None and e not in vis:
+                    del show[e]
+                elif show[e] is not None:
+                    keep = show[e] & seen.get(e, set())
+                    if keep:
+                        show[e] = keep
+                    else:
+                        del show[e]
         names = {u["id"]: u["display_name"] or u["username"] for u in self.system.users()}
         sharer = {}
         for s in self.system.q("SELECT env_a, account_a, created_by FROM shares WHERE status='active' AND access='edit'"):
@@ -911,9 +946,12 @@ class App:
                 else:
                     g["total"] += h
                     g["approximate"] = g["approximate"] or s["currency"] != home
-            if env in read_only:
+        all_order = ([cur] if cur in all_show else []) + sorted(e for e in all_show if e != cur)
+        for env in all_order:
+            limit = all_show[env]
+            if env in all_ro:
                 continue
-            for c in page["cards"]:
+            for c in self.system.store(env).promotions()["cards"]:
                 if limit is None or c["id"] in limit:
                     cards.append(dict(c, env_id=env, member=env in mine, env_name=self.system.env_name(env),
                                       shared_by=sharer.get((env, c["id"])) if limit is not None else None))
@@ -921,7 +959,7 @@ class App:
         totals = sorted(grand.values(), key=lambda g: (g["currency"] != first, g["currency"]))
         return {"today": dt.date.today().isoformat(), "sections": sections, "grand": totals, "left_out": sorted(left_out),
                 "cards": cards, "current": cur,
-                "envs": [{"id": e, "name": self.system.env_name(e)} for e in order if scope.get(e, 0) is None]}
+                "envs": [{"id": e, "name": self.system.env_name(e)} for e in all_order if scope.get(e, 0) is None]}
 
     def tracker_create(self, q, b):
         """A new promotion, filed in its card's home environment (or, under a typed name, the chosen one)."""
@@ -1491,8 +1529,52 @@ class App:
         # Reporting across every environment: accounts shared from one of them are
         # counted where they live, not a second time where they're shared into.
         skip = getattr(self.ctx, "skip_shares_from", None) or ()
-        return [a for a in self.system.incoming_shares(self.uid, self.env_id)
+        return [a for a in self._visible_shares(self.system.incoming_shares(self.uid, self.env_id))
                 if not a["closed"] and a["env_id"] not in skip]
+
+    def _visible_shares(self, rows):
+        """An account shared with this person directly counts only while the environment bar has it in
+        view (the screens send which: X-HomeLedger-Shares); shares into an environment follow that
+        environment. Without the header (an older screen, the API), every one counts, as before."""
+        want = getattr(self.ctx, "req_shares", None)
+        if want is None:
+            return rows
+        ids = {int(x) for x in str(want).split(",") if x.strip().isdigit()}
+        return [a for a in rows if not a.get("direct") or a["share_id"] in ids]
+
+    # ----- the environment bar: what's visible (Mike's rulings, 2026-12-10) ---------------------------
+    def _bar_inputs(self):
+        envs = [e["id"] for e in self.system.my_envs(self.uid)]
+        shares = self.system.direct_shares(self.uid)
+        return envs, shares
+
+    def envbar_get(self, q=None, b=None):
+        from . import envbar
+        envs, shares = self._bar_inputs()
+        sids = [s["share_id"] for s in shares]
+        ui = self.system.ui_settings(self.uid)
+        state, res = envbar.resolve(ui.get("envbar"), envs, sids)
+        # A new session (a new sign-in) opens on the favorite, or on All when nothing is starred.
+        sess = self.system._th(self.ctx.token or "")[:16] if getattr(self.ctx, "token", None) else ""
+        if sess and state.get("sess") != sess and state["init"]:
+            state = envbar.apply(state, "session", {}, envs, sids, "")
+            state["sess"] = sess
+            ui["envbar"] = state
+            self.system.save_ui_settings(self.uid, ui)
+            state, res = envbar.resolve(state, envs, sids)
+        return {"state": state, "resolved": res, "shares": shares}
+
+    def envbar_put(self, q, b):
+        import uuid
+        from . import envbar
+        envs, shares = self._bar_inputs()
+        ui = self.system.ui_settings(self.uid)
+        state = envbar.apply(ui.get("envbar"), str(b.get("op") or ""), b, envs, [s["share_id"] for s in shares],
+                             uuid.uuid4().hex[:10])
+        ui = self.system.ui_settings(self.uid)
+        ui["envbar"] = envbar.resolve(state, envs, [s["share_id"] for s in shares])[0]
+        self.system.save_ui_settings(self.uid, ui)
+        return self.envbar_get()
 
     # ----- reports across all my environments --------------------------------------------
     def _member_envs(self):
@@ -1554,6 +1636,32 @@ class App:
         out["budget"] = self._merge_budgets(res and [(e, s["budget"]) for e, s in res])
         for k in ("assets", "debts", "net_worth"):
             out[k] = sum(s[k] for _, s in res)
+        # Environments with different main currencies (Mike's rulings, 2026-12-10: totals split per
+        # currency): never one sum of dollars and euros. Each currency's own total; the headline in the
+        # main currency of the environment worked in, others at its rough rates (or said to be left out).
+        homes = {s["money"]["home"] for _, s in res if s.get("money")}
+        if len(homes) > 1:
+            st = self.store
+            home = st.money_settings()["home"]
+            per = {}
+            for _, s in res:
+                for c in s["money"]["currencies"]:
+                    p = per.setdefault(c["currency"], {"currency": c["currency"], "assets": 0, "debts": 0, "net_worth": 0, "accounts": 0})
+                    for k in ("assets", "debts", "net_worth", "accounts"):
+                        p[k] += c[k]
+            assets = debts = 0
+            left, approx = set(), False
+            for p in per.values():
+                ha, hd = st.to_home(p["assets"], p["currency"]), st.to_home(p["debts"], p["currency"])
+                if ha is None or hd is None:
+                    left.add(p["currency"])
+                    continue
+                approx = approx or p["currency"] != home
+                assets, debts = assets + ha, debts + hd
+            out["money"] = {"home": home, "currencies": sorted(per.values(), key=lambda p: (p["currency"] != home, p["currency"])),
+                            "assets": assets, "debts": debts, "net_worth": assets + debts, "approximate": approx,
+                            "left_out": sorted(left), "rates": st.money_settings()["rates"]}
+            out["assets"], out["debts"], out["net_worth"] = assets, debts, assets + debts
         return out
 
     def all_envs_budget(self, month=None, mode=None):
@@ -2363,6 +2471,8 @@ def make_handler(app):
                         # Changes made while serving this request are this person's, as one action.
                         history.set_actor(ctx.user["id"] if getattr(ctx, "user", None) else None)
                         ctx.req_envs = q.get("envs")   # which environments a combined view covers
+                        # (which accounts shared directly with this person the environment bar shows)
+                        ctx.req_shares = self.headers.get("X-HomeLedger-Shares")
                         op = None
                         try:
                             res = fn(q, body, *mt.groups())

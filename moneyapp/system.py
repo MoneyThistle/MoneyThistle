@@ -1202,11 +1202,28 @@ class System:
                 continue
             out.append({"share_id": s["id"], "env_id": s["env_a"], "env_name": self.env_name(s["env_a"]),
                         "shared_by": names.get(s["created_by"], "someone"),
+                        # (shared with this person directly: its own entry in the environment bar)
+                        "direct": s["target_user_id"] == uid,
                         "id": acc["id"], "name": acc["name"], "type": acc["type"], "balance": acc["balance"],
                         "cleared_balance": acc["cleared_balance"], "balance_today": acc["balance_today"],
                         "liability": acc["liability"],
                         "closed": acc["closed"], "access": s["access"], "include_bills": bool(s["include_bills"]),
                         "can_edit": s["access"] == "edit" and ROLES[role] >= ROLES["editor"]})
+        return out
+
+    def direct_shares(self, uid):
+        """Accounts shared with this person directly (active), each its own entry in the environment
+        bar: the account, who shared it, its home and the environment it was put in."""
+        names = {u["id"]: u["display_name"] or u["username"] for u in self.users()}
+        out = []
+        for s in self.q("SELECT * FROM shares WHERE status='active' AND target_user_id=? AND env_b>0 ORDER BY id", (uid,)):
+            try:
+                acc = self.store(s["env_a"]).account(s["account_a"])
+            except ApiError:
+                continue
+            out.append({"share_id": s["id"], "env_id": s["env_a"], "env_b": s["env_b"], "account_id": acc["id"],
+                        "name": acc["name"], "type": acc["type"], "shared_by": names.get(s["created_by"], "someone"),
+                        "access": s["access"]})
         return out
 
     def tracker_scope(self, uid):

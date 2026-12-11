@@ -164,6 +164,28 @@ nav.tabs a { padding-left: 12px; padding-right: 12px; white-space: nowrap; }
 .envmenu .menu button { background: none; border: none; text-align: left; padding: 8px 10px; border-radius: 6px; font-size: 14px; color: var(--text); cursor: pointer; white-space: nowrap; }
 .envmenu .menu button[aria-selected="true"] { font-weight: 600; }
 .envmenu .menu button:focus { background: var(--sel); outline: none; }
+/* The bar's menu: views, then environments, then accounts shared with me (Mike's rulings, 2026-12-10) */
+.envmenu .barmenu { min-width: 260px; max-width: min(380px, calc(100vw - 16px)); max-height: min(70vh, 560px); overflow-y: auto; }
+.barmenu .mhead { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; padding: 8px 10px 2px; }
+.barmenu .mrow { display: flex; align-items: center; gap: 4px; position: relative; border-radius: 6px; }
+.barmenu .mrow .mpick { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.barmenu .mrow.cur > .mpick { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 2px; }
+.barmenu .mpick.vname { font-size: 15px; font-weight: 600; }
+.barmenu .mpick.mnew { font-size: 14px; font-weight: 400; }
+.barmenu .mtick { margin: 0 2px 0 8px; flex: none; }
+.envmenu .menu .mstar { flex: none; padding: 4px 8px; color: var(--muted); font-size: 15px; }
+.envmenu .menu .mstar[aria-pressed="true"] { color: #d9a400; }
+.barmenu .msep { border: none; border-top: 1px solid var(--line); margin: 4px 6px; }
+.barmenu .mname { flex: 1; margin: 4px 6px; min-width: 0; }
+.barmenu .merr { color: var(--red, #b3261e); font-size: 13px; padding: 0 10px 6px; white-space: normal; }
+.barmenu .mgrip { color: var(--muted); padding-left: 6px; cursor: grab; user-select: none; }
+.barmenu .mrow.movable { cursor: grab; }
+.barmenu .marrows { display: inline-flex; gap: 2px; flex: none; }
+.envmenu .menu .marrows button { padding: 2px 6px; font-size: 11px; }
+.barmenu .mctx { position: absolute; right: 4px; top: calc(100% - 2px); z-index: 2; display: flex; flex-direction: column; background: var(--card);
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.25); padding: 4px; min-width: 140px; }
+.barmenu .mfoot { display: flex; justify-content: flex-end; padding: 6px; }
+.envmenu .menu .mfoot button.primary { background: var(--accent); color: #fff; }
 .envbar select option { color: #1d2733; background: #fff; }
 .envbar .who { color: #dbe7f7; font-size: 13px; }
 .envbar button { background: transparent; color: #dbe7f7; border-color: rgba(255,255,255,.35); }
@@ -692,6 +714,10 @@ header.top.menu #envbar #signOut, header.top.menu #envbar #shutDown { display: n
 @media (max-width: 600px) {
   .envbar .who { display: none; }
   .envbar select { max-width: 140px; }
+  #envSel { max-width: 150px; }
+  /* (a phone: the bar's menu spans the screen under the header) */
+  .envmenu .barmenu { position: fixed; left: 8px; right: 8px; top: 56px; max-width: none; min-width: 0; }
+  .barmenu .mrow .mpick, .envmenu .menu .mstar { padding-top: 10px; padding-bottom: 10px; }
   .brand { font-size: 16px; }
   .menubtn .mlabel { display: none; }
   main { padding: 10px 8px 28px; }

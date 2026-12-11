@@ -172,7 +172,7 @@ I18N.helpText({
         <li>As fotos são reduzidas antes de serem enviadas (cerca de 400 KB em vez de vários MB); um PDF pode ter até 20 MB.</li>
         <li>Os arquivos ficam na pasta de dados e entram em todo backup, inclusive no Nextcloud.</li>
         <li>Excluir um lançamento deixa os arquivos dele guardados por 60 dias, então desfazer a exclusão (Histórico) os traz de volta.</li>
-              <li><b>Ambiente:</b> Arquivos mostra os arquivos deste ambiente; marque outros dos seus para vê-los juntos, ou <i>Todos</i>. Um só também funciona; um sempre fica marcado.</li>
+              <li><b>Ambiente:</b> Arquivos mostra os arquivos dos ambientes à vista no topo da página; desmarque alguns para restringir, ou <i>Todos</i> para cada um deles. Um sempre fica marcado.</li>
       </ul>` },
     paystubs: { title: "Salários e holerites", body: `
       <p>Registre um salário com o que você souber. O <b>salário líquido</b> (o que chegou no banco) é suficiente; o salário bruto
@@ -359,15 +359,21 @@ I18N.helpText({
           Se foi alterado de novo depois, desfaça primeiro a alteração mais recente. Para o resto, restaure um backup.</li>
       </ul>` },
     allenvs: { title: "Ver vários ambientes juntos", body: `
-      <p>Com contas em mais de um ambiente (as particulares num, as da casa em outro), Início, Contas, Contas e depósitos,
-      Orçamento e Relatórios têm um seletor de <b>Ambientes</b> no topo. Marque os que quer ver juntos, por exemplo o pessoal e
-      o da casa, mas não o da empresa. Aquele em que você está sempre entra. <b>Todos</b> marca cada um; <b>Só</b> seguido do
-      nome atual desmarca o resto. A escolha vale em todas as páginas e é lembrada neste navegador.</p>
+      <p>O botão no topo da página escolhe o que está à vista: um ambiente (todas as suas contas), uma conta compartilhada
+      com você, ou uma <b>visão</b>, vários deles juntos. Início, Contas, Contas e depósitos, Orçamento, Relatórios, Arquivos e o
+      acompanhamento mostram o que está à vista, e a busca só abrange isso.</p>
       <ul>
-        <li>Tudo é somado entre os ambientes marcados; cada item mostra em qual está. Uma conta compartilhada entre dois deles
-          conta uma vez, e transferências entre eles não são gastos.</li>
-        <li>As alterações continuam sendo feitas no ambiente do próprio item: lançar uma conta, abrir uma conta ou uma fatura
-          de outro ambiente muda para ele.</li>
+        <li><b>Tudo</b> é cada ambiente e conta compartilhada que você tem, inclusive os adicionados depois. Não pode ser alterado.</li>
+        <li><b>+ Nova visão:</b> digite um nome e pressione Enter. Ela começa com o que está à vista e fica escolhida. Enquanto uma
+          visão está escolhida, as caixas ao lado dos ambientes e das contas compartilhadas a alteram na hora. Uma visão sempre mantém pelo menos um.</li>
+        <li><b>Renomear, excluir ou reordenar</b> uma visão: clique com o botão direito nela, ou mantenha pressionado num celular. Reordenar
+          mostra ▲ ▼ e alças para arrastar; <b>Concluído</b> guarda a nova ordem.</li>
+        <li><b>★ Favorito:</b> dê estrela a uma visão, um ambiente ou uma conta compartilhada; um novo login abre nele (em Tudo quando
+          nada tem estrela). Um de cada vez; o que tem estrela vem primeiro no seu grupo.</li>
+        <li>Tudo é somado no que está à vista; cada item mostra em qual ambiente está, e totais em moedas diferentes mostram cada
+          um o seu. Uma conta compartilhada entre dois ambientes à vista conta uma vez.</li>
+        <li>Abrir algo de outro ambiente não muda o que está à vista. Para algo novo, com vários ambientes à vista, pergunta-se em
+          qual vai, sem nada escolhido de antemão.</li>
         <li>O orçamento combinado é para olhar: linhas com a mesma categoria se somam. Os valores do orçamento são definidos em
           cada ambiente.</li>
       </ul>` },
