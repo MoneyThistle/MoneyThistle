@@ -441,7 +441,9 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   are), brought in line with its entry as an edit would, and the others are unrecorded. A row whose
   date isn't its entry's date is unrecorded too when that entry is plainly not the item's (another
   payee); one with the item's payee is an entry whose date was edited before 1.0.16 (history didn't
-  follow edits then) and stays. The amount is never a signal. A deletion's undo
+  follow edits then) and stays. The amount is never a signal. The kept record takes its entry's
+  figure: a plain entry's amount, or, when the entry is a paystub's, the paystub's deposit (what
+  reached the item's account after parts split elsewhere), as the paystub's own save writes it. A deletion's undo
   still brings its history back from the undo record. Editing a paystub so that a part deposited into
   another account is removed unrecords that part on the other account's schedule (its entry is
   gone); the main schedule's record is untouched.

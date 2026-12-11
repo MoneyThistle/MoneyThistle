@@ -7475,6 +7475,26 @@ class HistorySweepTests(unittest.TestCase):
         self.reopen()
         self.assertEqual(self.history(bid), [("2026-11-27", 110000), ("2026-12-11", 120000)])
 
+    def test_the_masked_paystub_redo(self):
+        # First entered as a plain value ($1,000), deleted before 1.0.16, redone as a paystub whose first
+        # line took the deleted entry's id; the paystub's deposit (what reached checking) is $1,100.
+        from moneyapp import paystubs
+        st, bid = self.st, self.paycheck(paycheck=True)
+        st.enter_bill(bid, {"amount": "1000", "take_home": True})
+        gone = self.tx_of(bid, "2026-11-27")
+        st.db.execute("DELETE FROM transactions WHERE id=?", (gone,))
+        st.db.execute("UPDATE bills SET next_date='2026-11-27' WHERE id=?", (bid,))
+        st.db.commit()
+        tax = st.q1("SELECT id FROM categories WHERE kind='expense' ORDER BY id LIMIT 1")["id"]
+        lines = [{"side": "earn", "label": "Gross pay", "amount": "1500", "category_id": self.inc},
+                 {"side": "deduct", "label": "Tax", "amount": "200", "category_id": tax},
+                 {"side": "split", "amount": "200", "account_id": self.sav}]
+        g = paystubs.save(st, {"account_id": self.chk, "date": "2026-11-27", "employer": "Honeywell", "lines": lines, "bill_id": bid})
+        self.assertEqual((g["ids"][0], g["deposit"]), (gone, 110000))
+        self.assertEqual(self.history(bid), [("2026-11-27", 100000), ("2026-11-27", 110000)])
+        self.reopen()
+        self.assertEqual(self.history(bid), [("2026-11-27", 110000)])   # (once, at what the paystub says reached checking)
+
     def test_an_unrelated_entry_took_the_id(self):
         st, bid = self.st, self.paycheck()
         st.enter_bill(bid, {"amount": "1000"})

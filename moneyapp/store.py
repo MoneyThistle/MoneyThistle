@@ -2003,12 +2003,30 @@ class Store:
                     # (the row kept where two shared an entry now says what that entry says, as any
                     # edit of it would have it: the leftover may have carried the deleted entry's amount)
                     self._sync_history(kept)
+                    self._kept_paystub_figures(kept)
                     self.db.commit()
         except Exception:   # (an odd old file: left as it was, never a refusal to open)
             try:
                 self.db.rollback()
             except Exception:
                 pass
+
+    def _kept_paystub_figures(self, tids):
+        """The kept record of an entry that's a paystub's (its first line) takes the paystub's figure: what
+        reached the item's account, after parts split to other accounts, as the paystub's own save writes
+        it (finding 60 follow-up). The sync above sets a group's date only, so a leftover's stale amount
+        (say, the paycheck first entered as a plain value) would otherwise stay."""
+        from . import paystubs
+        for tid in tids:
+            x = self.q1("SELECT group_id FROM transactions WHERE id=?", (tid,))
+            p = x and x["group_id"] and self.q1("SELECT net, lines FROM paystubs WHERE group_id=?", (x["group_id"],))
+            if not p:
+                continue   # (a plain entry: synced already; a split by category keeps its figure, as an edit would)
+            try:
+                lines = (json.loads(p["lines"] or "{}") or {}).get("lines") or []
+            except ValueError:
+                continue
+            self.db.execute("UPDATE bill_history SET amount=? WHERE transaction_id=?", (paystubs.deposit_of(p["net"], lines), tid))
 
     def _masked_history(self):
         """Leftovers whose entry id was handed out again (finding 60 strengthening): the deleted entry
