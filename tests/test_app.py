@@ -7399,6 +7399,142 @@ class EnvBarTests(unittest.TestCase):
         self.assertEqual(r["solo"], {"views": False})   # (one environment, nothing shared: no Views)
 
 
+class HistorySweepTests(unittest.TestCase):
+    """Finding 60: history rows left behind by deletions before 1.0.16 are swept at open (history follows
+    the register); a paystub edit that removes a split part unrecords that part; the Average card's dates
+    don't wrap."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "money.db")
+        self.st = Store(self.path)
+        self.chk = self.st.save_account({"name": "Checking", "type": "Checking", "opening_date": "2026-01-01"})
+        self.sav = self.st.save_account({"name": "Savings", "type": "Savings", "opening_date": "2026-01-01"})
+        self.inc = self.st.q1("SELECT id FROM categories WHERE kind='income' ORDER BY id LIMIT 1")["id"]
+
+    def tearDown(self):
+        self.st.db.close()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def reopen(self):
+        self.st.db.close()
+        self.st = Store(self.path)
+        return self.st
+
+    def paycheck(self, **k):
+        return self.st.save_bill(dict({"kind": "deposit", "payee": "Honeywell", "account_id": self.chk, "amount": "1000",
+                                       "category_id": self.inc, "frequency": "Every other week", "next_date": "2026-11-27",
+                                       "amount_mode": "average"}, **k))
+
+    def history(self, bid):
+        return [(r["date"], r["amount"]) for r in self.st.q("SELECT date, amount FROM bill_history WHERE bill_id=? ORDER BY date, id", (bid,))]
+
+    def next_date(self, bid):
+        return self.st.q1("SELECT next_date FROM bills WHERE id=?", (bid,))["next_date"]
+
+    def tx_of(self, bid, date):
+        return self.st.q1("SELECT transaction_id t FROM bill_history WHERE bill_id=? AND date=? ORDER BY id DESC LIMIT 1", (bid, date))["t"]
+
+    def test_mikes_paycheck(self):
+        st, bid = self.st, self.paycheck()
+        st.enter_bill(bid, {"amount": "1000"})
+        # (another entry after it, as in any real register: the deleted entry's id isn't handed out again)
+        st.save_transaction({"account_id": self.chk, "date": "2026-11-28", "payee": "Grocer", "amount": "-20"})
+        # A pre-1.0.16 deletion: the entry goes, its history row stays, the schedule doesn't move.
+        st.db.execute("DELETE FROM transactions WHERE id=?", (self.tx_of(bid, "2026-11-27"),))
+        st.db.execute("UPDATE bills SET next_date='2026-11-27' WHERE id=?", (bid,))   # (and redone)
+        st.db.commit()
+        st.enter_bill(bid, {"amount": "1100"})
+        st.enter_bill(bid, {"amount": "1200"})
+        self.assertEqual(self.history(bid), [("2026-11-27", 100000), ("2026-11-27", 110000), ("2026-12-11", 120000)])
+        before = self.next_date(bid)
+        st = self.reopen()
+        self.assertEqual(self.history(bid), [("2026-11-27", 110000), ("2026-12-11", 120000)])   # (Nov 27 once)
+        self.assertEqual(self.next_date(bid), before)                                         # (the schedule unmoved)
+        self.assertEqual(next(b for b in st.bills() if b["id"] == bid)["amount"], 115000)     # (the average counts it once)
+        self.reopen()   # (idempotent)
+        self.assertEqual(self.history(bid), [("2026-11-27", 110000), ("2026-12-11", 120000)])
+
+    def test_the_latest_occurrence_is_due_again(self):
+        st, bid = self.st, self.paycheck()
+        st.enter_bill(bid, {"amount": "1000"})
+        self.assertEqual(self.next_date(bid), "2026-12-11")
+        st.db.execute("DELETE FROM transactions WHERE id=?", (self.tx_of(bid, "2026-11-27"),))
+        st.db.commit()
+        self.reopen()
+        self.assertEqual((self.history(bid), self.next_date(bid)), ([], "2026-11-27"))
+
+    def test_nothing_to_sweep_changes_nothing(self):
+        st, bid = self.st, self.paycheck()
+        st.enter_bill(bid, {"amount": "1000"})
+        st.enter_bill(bid, {"amount": "1050"})
+        st.db.execute("INSERT INTO bill_history(bill_id, date, amount, transaction_id) VALUES(?, '2026-10-30', 90000, NULL)", (bid,))
+        st.db.commit()
+        rows = [dict(r) for r in st.q("SELECT * FROM bill_history ORDER BY id")]
+        bills = [dict(r) for r in st.q("SELECT * FROM bills ORDER BY id")]
+        st = self.reopen()
+        self.assertEqual([dict(r) for r in st.q("SELECT * FROM bill_history ORDER BY id")], rows)   # (a row with no entry noted stays)
+        self.assertEqual([dict(r) for r in st.q("SELECT * FROM bills ORDER BY id")], bills)
+
+    def test_removing_a_paystubs_split_part(self):
+        from moneyapp import paystubs
+        st = self.st
+        bid = self.paycheck(amount="3000", paycheck=True, splits=[{"account_id": self.sav, "amount": "", "amount_mode": "average"}])
+        child = next(b for b in st.bills() if b["id"] == bid)["splits"][0]["id"]
+        gross = st.q1("SELECT id FROM categories WHERE kind='income' ORDER BY id LIMIT 1")["id"]
+        lines = [{"side": "earn", "label": "Gross pay", "amount": "4000", "category_id": gross},
+                 {"side": "split", "amount": "300", "account_id": self.sav}]
+        g = paystubs.save(st, {"account_id": self.chk, "date": "2026-11-27", "employer": "Honeywell", "lines": lines, "bill_id": bid})
+        self.assertEqual(self.history(child), [("2026-11-27", 30000)])
+        main_before = [(r["date"], r["transaction_id"] is not None) for r in st.q("SELECT * FROM bill_history WHERE bill_id=?", (bid,))]
+        # The edit removes the split part: the savings schedule no longer remembers it.
+        paystubs.save(st, {"account_id": self.chk, "date": "2026-11-27", "employer": "Honeywell", "lines": lines[:1]}, g["group_id"])
+        self.assertEqual(self.history(child), [])
+        self.assertFalse(st.q1("SELECT 1 FROM bill_history h WHERE NOT EXISTS (SELECT 1 FROM transactions x WHERE x.id=h.transaction_id)"))
+        self.assertEqual([(r["date"], r["transaction_id"] is not None) for r in st.q("SELECT * FROM bill_history WHERE bill_id=?", (bid,))],
+                         main_before)
+        self.assertEqual(self.history(bid), [("2026-11-27", 400000)])   # (the paycheck itself: now all of it reached checking)
+        self.assertEqual(st.account(self.sav)["balance"], 0)
+
+
+class AverageCardTests(unittest.TestCase):
+    """Mike's ruling (2026-12-11): the "Average of the last N" card's dates never wrap; it sizes to its
+    contents, capped at the screen less a margin."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+
+    def test_in_a_browser(self):
+        node = shutil.which("node")
+        chrome = os.environ.get("CHROME") or next((p for p in (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
+        if not node or not chrome:
+            self.skipTest("node and Chrome are needed for the screen check")
+        RegisterActionTests.serve(self)
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        st = self.system.store(1)
+        chk = st.save_account({"name": "Checking", "type": "Checking", "opening_date": self.day(-120)})
+        inc = st.q1("SELECT id FROM categories WHERE kind='income' ORDER BY id LIMIT 1")["id"]
+        payee = "Honeywell International Aerospace Payroll Services"
+        bid = st.save_bill({"kind": "deposit", "payee": payee, "account_id": chk, "amount": "1000", "category_id": inc,
+                            "frequency": "Every other week", "next_date": self.day(-50), "amount_mode": "average"})
+        for amt in ("1234567.89", "1198765.43", "1250000.01"):
+            st.enter_bill(bid, {"amount": amt})
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "avg_card_check.js")
+        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse", str(bid)],
+                             capture_output=True, text=True, encoding="utf-8", timeout=300)
+        r = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertNotIn("error", r, r.get("error"))
+        d = r["desktop"]
+        self.assertTrue(d["rows"] >= 2, d)
+        self.assertTrue(all(x["oneLine"] for x in d["cells"]), d)       # (a full date and a full amount, one line each row)
+        self.assertRegex(d["cells"][0]["date"], r"20\d\d")
+        self.assertTrue(any("1,2" in x["amount"] for x in d["cells"]), d)
+        self.assertTrue(d["inScreen"], d)
+        n = r["narrow"]
+        self.assertTrue(n["inScreen"], n)                                 # (a phone: still within the screen)
+
+
 class DialogEnterTests(unittest.TestCase):
     """Finding 59 (Mike's ruling, 2026-12-11): Enter in a dialog does what its primary button does, and a
     dialog never closes from Enter alone (a one-field dialog's form used to submit and close, unsaved)."""

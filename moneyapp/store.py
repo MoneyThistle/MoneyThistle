@@ -526,6 +526,7 @@ class Store:
         if not self.db.execute("SELECT 1 FROM categories LIMIT 1").fetchone():
             self._seed_categories()
         self.db.commit()
+        self._sweep_history()
         self._add_new_categories()
         self._name_starting_categories()
         # fx(amount, account_id): an amount in this file's main currency, for totals across
@@ -1983,6 +1984,26 @@ class Store:
                                 (x["date"], abs(x["amount"]), x["account_id"], h["id"]))
         if gone:
             self._unrecord(gone)
+
+    def _sweep_history(self):
+        """Finding 60: before 1.0.16 deleting an entry left its history row behind, and nothing swept
+        those rows since (an average counted a deposit twice). At every open, a row whose entry is no
+        longer in this file is unrecorded as a deletion today would have it: the row goes, and its item
+        steps back only when nothing was entered for it since. Rows with no entry noted aren't
+        touched. One pass, idempotent; opening never fails because of it."""
+        try:
+            with self.lock:
+                rows = [dict(r) for r in self.db.execute(
+                    "SELECT h.* FROM bill_history h WHERE h.transaction_id IS NOT NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM transactions x WHERE x.id=h.transaction_id)")]
+                if rows:
+                    self._unrecord(rows)
+                    self.db.commit()
+        except Exception:   # (an odd old file: left as it was, never a refusal to open)
+            try:
+                self.db.rollback()
+            except Exception:
+                pass
 
     def _unrecord(self, rows):
         """These history rows' entries are gone: drop the rows, and step each item back to the

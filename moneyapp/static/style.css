@@ -532,7 +532,10 @@ dialog.ask { max-width: 400px; }
 .bar-saved { display: none !important; }
 .settabs a.dirty::after { content: " ●"; color: var(--link); }
 /* The amounts behind an average: a small card; a long list scrolls inside it */
-dialog.avgcard { max-width: 340px; max-height: 70vh; overflow: auto; }
+/* (Mike's ruling, 2026-12-11: its dates never wrap; the card is as wide as a full date and a full amount
+   need, capped at the screen less a margin, like the environment bar's menu) */
+dialog.avgcard { width: max-content; max-width: calc(100vw - 16px); max-height: 70vh; overflow: auto; }
+dialog.avgcard td { white-space: nowrap; }
 dialog.avgcard .dbody { padding: 6px 12px 12px; }
 a.avglink { font-weight: 600; text-decoration: underline dotted; cursor: pointer; }
 dialog .dbody { padding: 16px; }

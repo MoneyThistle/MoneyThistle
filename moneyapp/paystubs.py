@@ -248,6 +248,16 @@ def save(store, data, gid=None):
             bill_id = b["id"] if b else None
         ids = _write_lines(store, p, gid, status)
         _split_history(store, p, ids, bill_id, old_by_acct if old_ids else {}, not old_ids)
+        if old_ids:
+            # A part deposited into another account that the edit removed: its entry is gone, so that
+            # account's schedule no longer remembers it as entered (finding 60; history follows the
+            # register, as a deletion would have it). The main schedule's row is untouched.
+            kept = {ln["account_id"] for ln in p["lines"] if ln["side"] == "split"}
+            gone = [tid for acct, tid in old_by_acct.items() if acct not in kept]
+            if gone:
+                rows = store.q(f"SELECT * FROM bill_history WHERE transaction_id IN ({','.join('?' * len(gone))})", gone)
+                if rows:
+                    store._unrecord(rows)
         # An edited paystub's files move to its new take-home entry.
         for oid in old_ids:
             attachments.relink(store, oid, ids[0])

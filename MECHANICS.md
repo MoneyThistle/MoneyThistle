@@ -431,6 +431,14 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   when nothing was entered for it since); one edited, moved to another day or moved to another
   account keeps its record with the entry's amount, date and account (a paystub keeps what reached
   the account). Moving an entered occurrence severs nothing (Mike, 2026-12-04).
+  Enforcement for entries already gone (finding 60, no rule change): every time a money file opens,
+  history rows whose entry is no longer in it (left by deletions before 1.0.16) are unrecorded as a
+  deletion today would have it: the row goes, and its item steps back only when nothing was entered
+  for it since (a later occurrence entered: the schedule doesn't move). Rows with no entry noted are
+  left alone; the sweep is one idempotent pass and never stops a file opening. A deletion's undo
+  still brings its history back from the undo record. Editing a paystub so that a part deposited into
+  another account is removed unrecords that part on the other account's schedule (its entry is
+  gone); the main schedule's record is untouched.
 - A loan that's paid off (owes nothing) has no more payments scheduled; deleting its last payment
   brings the schedule back.
 - A loan's start date (audit finding 52, Mike's ruling: "The Loan should have a start date associated
