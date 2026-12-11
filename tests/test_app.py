@@ -4947,8 +4947,8 @@ class EnvironmentDropdownTests(unittest.TestCase):
         self.assertEqual(self.rules(f"envOrder({own}).map(x => envLabel(x, 2, 'en'))"), ["Personal", "Work"])
         js = RegisterFilterTests.app_js(self)
         # The bar lists them in that order with those labels (it selects what's in view since 2026-12-10).
-        self.assertIn("const envs = front(envOrder(S.me.envs), e => \"e:\" + e.id);", js)
-        self.assertIn("label = envLabel(e, uid, barLang());", js)
+        self.assertIn("const envs = envOrder(S.me.envs);", js)   # (own first, then shared: barEnvGroups)
+        self.assertIn("label = envLabel(e, uid, barLang()), mv = barMoveBits(key);", js)
 
 
 class RegisterActionScreenTests(unittest.TestCase):
@@ -7094,12 +7094,68 @@ class EnvBarTests(unittest.TestCase):
     def bar(self, op=None, **k):
         return self.c.call("PUT", "/api/envbar", dict(op=op, **k)) if op else self.c.call("GET", "/api/envbar")
 
-    def get(self, path, env=1, shares=None):
+    def get(self, path, env=1, shares=None, anchor=None, view=None):
         req = self.c._req("GET", path, None, env)
         if shares is not None:
             req.add_header("X-HomeLedger-Shares", shares)
+        if anchor is not None:
+            req.add_header("X-HomeLedger-Anchor", str(anchor))
+        if view is not None:
+            req.add_header("X-HomeLedger-View", view)
         with self.c.opener.open(req) as r:
             return json.loads(r.read())
+
+    def test_a_direct_share_in_the_view_counts_wherever_it_was_accepted(self):
+        # Finding 58: a view of Personal + Ana's Visa (accepted into Household, which isn't in view).
+        self.world()
+        ast = self.system.store(self.anacards)
+        groc = ast.q1("SELECT id FROM categories WHERE name='Groceries'")["id"]
+        ast.save_transaction({"account_id": self.ana_visa, "date": self.day(-2), "amount": "-45", "payee": "Market", "category_id": groc})
+        frm = f"from={self.day(-10)}&to={self.day(0)}"
+        view = dict(env=1, shares=str(self.sid), anchor=1, view="1")
+        self.assertEqual([a["name"] for a in self.get("/api/shares/incoming", **view)], ["Ana Visa"])   # (the Accounts list)
+        self.assertEqual(sum(r["total"] for r in self.get(f"/api/reports/spending?kind=expense&{frm}", **view)), 4500)
+        s = self.get("/api/summary", **view)
+        self.assertEqual(([a["name"] for a in s["shared_accounts"]], s["net_worth"]), (["Ana Visa"], 10000 - 4500))
+        # Not in view: exactly as before (d019c1d).
+        out = dict(env=1, shares="-", anchor=1, view="1")
+        self.assertEqual(self.get("/api/shares/incoming", **out), [])
+        self.assertEqual(self.get("/api/summary", **out), self.get("/api/summary", env=1, shares="-"))
+        self.assertEqual(self.get(f"/api/reports/spending?kind=expense&{frm}", **out), [])
+        # Only another environment's own call (the screens asking Business for its list): nothing added there.
+        self.assertEqual(self.get("/api/shares/incoming", env=self.biz, shares=str(self.sid), anchor=1, view="1"), [])
+        # Household in view too: counted once, where it was accepted.
+        both = dict(env=1, shares=str(self.sid), anchor=1, view=f"1,{self.home}")
+        self.assertEqual(sum(r["total"] for r in self.get(f"/api/reports/spending?kind=expense&{frm}&scope=all&envs=1,{self.home}", **both)), 4500)
+        s = self.get(f"/api/summary?scope=all&envs=1,{self.home}", **both)
+        self.assertEqual([a["name"] for a in s["shared_accounts"]], ["Ana Visa"])
+        self.assertEqual([a["name"] for a in self.get("/api/shares/incoming", **both)], [])   # (listed with Household instead)
+        self.assertEqual([a["name"] for a in self.get("/api/shares/incoming", env=self.home, shares=str(self.sid), anchor=1,
+                                                      view=f"1,{self.home}")], ["Ana Visa"])
+        # Selected alone (the shared-only pages ask from where it was accepted): once.
+        self.assertEqual([a["name"] for a in self.get("/api/shares/incoming", env=self.home, shares=str(self.sid), anchor=self.home,
+                                                      view="-")], ["Ana Visa"])
+
+    def test_the_personal_order(self):
+        self.world()
+        rules = lambda expr: EnvironmentDropdownTests.rules(self, expr)
+        mine = lambda i, n: {"id": i, "name": n, "role": "owner", "members": []}
+        theirs = {"id": 9, "name": "Ana's", "role": "editor", "members": [{"id": 2, "role": "owner", "display_name": "Ana"}]}
+        envs = json.dumps([mine(1, "Personal"), mine(2, "Household"), mine(3, "Business"), theirs, mine(4, "Cabin")])
+        # A stored order ranks within each group: own before shared holds; one not in it (Cabin) comes after.
+        self.assertEqual(rules(f"envOrder({envs}, [9, 3, 1]).map(e => e.name)"), ["Business", "Personal", "Household", "Cabin", "Ana's"])
+        self.assertEqual(rules(f"envOrder({envs}).map(e => e.name)"), ["Personal", "Household", "Business", "Cabin", "Ana's"])
+        # Kept per person with the bar, across a fresh sign-in; views keep theirs when only environments move.
+        b = self.bar("reorder", envs=[self.biz, 1, self.home], shares=[self.sid])
+        self.assertEqual((b["state"]["eorder"], b["state"]["sorder"]), ([self.biz, 1, self.home], [self.sid]))
+        again = Client(self.c.base)
+        again.call("POST", "/api/login", {"username": "alex", "password": "correct-horse"})
+        self.assertEqual(again.call("GET", "/api/envbar")["state"]["eorder"], [self.biz, 1, self.home])
+        self.assertEqual(self.ana.call("GET", "/api/envbar")["state"]["eorder"], [])
+        js = RegisterFilterTests.app_js(self)
+        # The same order for the bar's menu and the chooser of where something new goes.
+        self.assertIn("const envs = envOrder(S.me.envs);", js)
+        self.assertIn("${envOrder(vis).map(e =>", js)
 
     def test_the_rules(self):
         from moneyapp import envbar
@@ -7246,11 +7302,16 @@ class EnvBarTests(unittest.TestCase):
         if not node or not chrome:
             self.skipTest("node and Chrome are needed for the screen check")
         self.world()
+        # (a second account shared directly, so the "Shared with me" line can be ordered)
+        amex = self.system.store(self.anacards).save_account({"name": "Ana Amex", "type": "Credit Card", "opening_balance": "0",
+                                                               "opening_date": self.day(-60)})
+        sid2 = self.ana.call("POST", "/api/shares", {"env_id": self.anacards, "account_id": amex, "to_user": "alex", "access": "view"})["id"]
+        self.c.call("POST", f"/api/shares/{sid2}/approve", {"env_id": self.home})
         self.system.create_user("solo", "solo-pass-123")
         self.system.create_env(self.system.q1("SELECT id FROM users WHERE username='solo'")["id"], "Solo")
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "env_bar_check.js")
         out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
-                              json.dumps({"home": self.home, "biz": self.biz, "sid": self.sid, "hchk": self.h_chk,
+                              json.dumps({"home": self.home, "biz": self.biz, "sid": self.sid, "sid2": sid2, "hchk": self.h_chk,
                                           "solo": ["solo", "solo-pass-123"]})],
                              capture_output=True, text=True, encoding="utf-8", timeout=600)
         r = json.loads(out.stdout.strip().splitlines()[-1])
@@ -7258,7 +7319,7 @@ class EnvBarTests(unittest.TestCase):
         u = r["upgrade"]   # (the upgrade: where they were, starred; everything as before)
         self.assertEqual((u["button"], u["starred"], u["underlined"], u["ticks"]), ("Personal", ["Personal"], ["Personal"], 0))
         self.assertEqual(u["heads"], ["Views", "Shared with me"])
-        self.assertEqual(u["rows"], ["All", "+ New view", "Personal", "Household", "Business", "Ana Visa shared by Ana"])
+        self.assertEqual(u["rows"], ["All", "+ New view", "Personal", "Household", "Business", "Ana Visa shared by Ana", "Ana Amex shared by Ana"])
         self.assertEqual((u["scopeQS"], u["hasBiz"], u["hasMine"]), ("", False, True))
         self.assertEqual(u["pickers"], 0)   # (no per-page "Show together" picker on Home, Accounts, Bills, Budget, Reports)
         a = r["all"]
@@ -7269,11 +7330,12 @@ class EnvBarTests(unittest.TestCase):
         self.assertIn("€200.00", a["home"].split("Net worth")[1])
         self.assertEqual(r["longPressKept"], 3)
         n = r["newView"]
-        self.assertEqual((n["button"], n["ticks"], n["checked"]), ("Family", 4, 4))   # (seeded from All, then editable)
+        self.assertEqual((n["button"], n["ticks"], n["checked"]), ("Family", 5, 5))   # (seeded from All, then editable)
         self.assertFalse(n["hasBiz"])   # (Business ticked off: its accounts leave the page)
         self.assertTrue(n["emptyAsked"])
         self.assertEqual(n["dup"], "You already have a view with that name")
-        self.assertEqual(n["ctx"], ["Rename", "Delete"])   # (one view: nothing to reorder)
+        # (one view, but environments and shared accounts can still be ordered: Reorder is offered)
+        self.assertEqual(n["ctx"], ["Rename", "Delete", "Reorder"])
         self.assertEqual(n["renamed"], "Our family")
         self.assertEqual(r["longPress"], ["Rename", "Delete", "Reorder"])
         o = r["reorder"]
@@ -7297,8 +7359,39 @@ class EnvBarTests(unittest.TestCase):
         self.assertEqual(sh["createOptions"], ["Personal", "Household", "Business"])   # (every own environment, none chosen)
         self.assertEqual(r["files"], ["Personal", "Household"])   # (search covers what's in view)
         self.assertEqual(r["oldChoice"], False)   # (the old browser-kept choice changes nothing)
-        p = r["phone"]
-        self.assertTrue(p["fits"], p)
+        # Environments order within their group (right-click an environment: reorder mode); the starred one
+        # (Business) leads; the chooser of where something new goes follows the same order; kept per person.
+        e = r["envOrder"]
+        self.assertTrue(e["entered"] > 0)
+        self.assertEqual(e["arrows"], {"Personal": ["Move down"], "Household": ["Move up"], "Business": []})
+        self.assertEqual(e["after"], ["Business", "Household", "Personal"])
+        self.assertEqual(e["chooser"], ["Household", "Personal"])
+        fresh = Client(self.c.base)
+        fresh.call("POST", "/api/login", {"username": "alex", "password": "correct-horse"})
+        st = fresh.call("GET", "/api/envbar")["state"]
+        self.assertEqual((st["eorder"], st["sorder"]), ([self.biz, self.home, 1], [sid2, self.sid]))
+        # Shared accounts order within their section; a starred one leads it.
+        self.assertEqual(r["shareOrder"]["after"], ["Ana Amex shared by Ana", "Ana Visa shared by Ana"])
+        self.assertEqual(r["shareOrder"]["starred"], ["Ana Visa shared by Ana", "Ana Amex shared by Ana"])
+        # The menu's width and anchoring (Mike's ruling, 2026-12-10): its contents' width up to the cap,
+        # hanging from the button (left edges lined up) when that fits, else its right edge at the screen's
+        # right edge less the margin; never off screen, never the full screen width on a phone.
+        for w in r["widths"]:
+            vw, cap = w["vw"], min(380, w["vw"] - 16)
+            self.assertFalse(w["overflow"], w)
+            self.assertLessEqual(w["right"], vw - 8 + 1, w)
+            self.assertGreaterEqual(w["left"], -0.5, w)
+            self.assertLessEqual(w["width"], cap + 1, w)
+            self.assertLess(w["width"], vw - 16 - 1, w)
+            if w["btnLeft"] + w["width"] <= vw - 8:
+                self.assertAlmostEqual(w["left"], w["btnLeft"], delta=1, msg=w)
+            else:
+                self.assertAlmostEqual(w["right"], vw - 8, delta=1, msg=w)
+        self.assertEqual(sorted(w["vw"] for w in r["widths"]), [360, 390, 1400])
+        lw = r["longWidth"]   # (a long view name at 360 wide: the menu moves left to fit, fully on screen)
+        self.assertAlmostEqual(lw["right"], lw["vw"] - 8, delta=1, msg=lw)
+        self.assertGreaterEqual(lw["left"], -0.5, lw)
+        self.assertLess(lw["left"], lw["btnLeft"] - 1, lw)
         self.assertEqual(r["solo"], {"views": False})   # (one environment, nothing shared: no Views)
 
 

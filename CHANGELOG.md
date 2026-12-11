@@ -21,6 +21,16 @@ can need you to do something when updating, MINOR adds features, PATCH fixes thi
 - **Totals in different currencies stay apart:** with environments in dollars and euros in view, net
   worth shows each currency's own total instead of adding them up.
 - The "Show together" picker on each page is gone: the button at the top does that job now.
+- **A shared account in your view always counts:** an account shared with you that's in the chosen
+  view now adds up on Home, Accounts, Bills & Deposits, Budget and Reports even when the environment
+  you accepted it into isn't in the view (and still only once when it is).
+- **The menu fits its contents:** on a phone it no longer stretches across the whole screen; it
+  hangs from the button at the width its names need, moving left only as far as it must to stay on
+  screen.
+- **Put your environments in your own order:** right-click an environment in the menu (or press and
+  hold on a phone) and move it with the arrows or by dragging, then Done. Accounts shared with you
+  can be ordered the same way. Your own environments still come before ones shared with you, and a
+  starred one still comes first.
 
 ## 1.0.25 (2026-12-10)
 

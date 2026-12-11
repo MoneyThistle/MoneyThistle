@@ -368,6 +368,8 @@ I18N.helpText({
           vista está elegida, las casillas junto a los entornos y las cuentas compartidas la cambian al instante. Una vista siempre conserva al menos uno.</li>
         <li><b>Cambiar el nombre, eliminar o reordenar</b> una vista: haz clic derecho sobre ella, o mantenla presionada en un teléfono. Reordenar
           muestra ▲ ▼ y asas para arrastrar; <b>Listo</b> guarda el nuevo orden.</li>
+        <li><b>Tu propio orden:</b> haz clic derecho en un entorno o una cuenta compartida (o mantenlo presionado) para reordenarlos igual.
+          Cada uno se mueve solo dentro de su grupo: tus entornos siguen antes que los compartidos contigo.</li>
         <li><b>★ Favorito:</b> pon una estrella a una vista, un entorno o una cuenta compartida; un nuevo inicio de sesión se abre ahí (en Todo
           cuando nada tiene estrella). Uno a la vez; el que tiene estrella va primero en su grupo.</li>
         <li>Todo se suma en lo que está a la vista; cada elemento muestra en qué entorno está, y los totales en monedas distintas muestran

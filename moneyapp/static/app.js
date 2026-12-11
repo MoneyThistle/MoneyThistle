@@ -23,7 +23,13 @@ async function api(method, url, body, share) {
   } else if (S.env) opt.headers["X-HomeLedger-Env"] = String(S.env);
   // (which accounts shared with me directly are in view: the environment bar's choice)
   const shh = typeof barSharesHeader === "function" ? barSharesHeader() : null;
-  if (shh !== null) opt.headers["X-HomeLedger-Shares"] = shh;
+  if (shh !== null) {
+    opt.headers["X-HomeLedger-Shares"] = shh;
+    // (with the environment worked in and those in view: an account shared directly that's in view
+    // counts even when the environment it was accepted into isn't; finding 58)
+    if (S.env) opt.headers["X-HomeLedger-Anchor"] = String(S.env);
+    opt.headers["X-HomeLedger-View"] = barEnvs().join(",") || "-";
+  }
   if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json"; }
   // A server that stops answering says so, instead of leaving the page on "Loading…".
   // (Only for reading: sending a big photo on a slow connection may take longer.)
@@ -491,6 +497,7 @@ function drawTopBar() {
   if (q("#shutDown")) q("#shutDown").onclick = shutDownApp;
 
   layoutHeader();
+  barPlace();
   setTimeout(refreshUndo, 0);
   q("#signOut").onclick = signOutNow;
 }
@@ -530,8 +537,13 @@ function envLabel(e, uid, lang) {
   const fmtOwner = { fr: n => `de ${n}`, es: n => `de ${n}`, pt: n => `de ${n}` }[lang] || (n => `${n}'s`);
   return `${e.name} (${fmtOwner(names)})`;
 }
-function envOrder(envs) {
-  return [...envs].sort((a, b) => (a.role === "owner" ? 0 : 1) - (b.role === "owner" ? 0 : 1));   // (stable: id order within)
+// Within each group, the person's own order (Mike's ruling, 2026-12-10; kept with the environment bar's
+// state); one not in it (new, or newly shared) goes after the ordered ones, in creation order.
+function envOrder(envs, order) {
+  const ord = order || (typeof S !== "undefined" && S.bar && S.bar.state && S.bar.state.eorder) || [];
+  const rank = e => { const i = ord.indexOf(e.id); return i < 0 ? Infinity : i; };
+  return [...envs].sort((a, b) => ((a.role === "owner" ? 0 : 1) - (b.role === "owner" ? 0 : 1))
+    || (rank(a) === rank(b) ? 0 : rank(a) - rank(b)));   // (stable: id order within)
 }
 // ---------- end of the environment dropdown rules ----------
 // ---------- the environment bar: what's in view (Mike's rulings, 2026-12-10; Space idea 16) ----------
@@ -546,7 +558,12 @@ function barRes() { return (S.bar && S.bar.resolved) || null; }
 function barEnvs() { const r = barRes(); return r ? r.envs : (S.env ? [S.env] : []); }
 function barShareOnly() { const r = barRes(); return !!(r && !r.envs.length && r.shares.length); }
 function barSharesHeader() { const r = barRes(); return r ? (r.shares.join(",") || "-") : null; }
-function barShareList() { return (S.bar && S.bar.shares) || []; }
+// (in the person's own order; one shared since goes after the ordered ones until moved)
+function barShareList() {
+  const list = (S.bar && S.bar.shares) || [], ord = (S.bar && S.bar.state.sorder) || [];
+  const rank = s => { const i = ord.indexOf(s.share_id); return i < 0 ? Infinity : i; };
+  return [...list].sort((a, b) => rank(a) === rank(b) ? 0 : rank(a) - rank(b));
+}
 function barTotal() { return ((S.me && S.me.envs) || []).length + barShareList().length; }
 function barViews() { return (S.bar && S.bar.state.views) || []; }
 function barViewSel() { const s = S.bar && S.bar.state.sel; return s && s.startsWith("v:") ? barViews().find(v => "v:" + v.id === s) || null : null; }
@@ -561,6 +578,34 @@ function barName(key) {
 }
 // Views that can move: every one but the starred one (it stays first).
 function barMovable() { const fav = S.bar.state.fav; return barViews().filter(v => fav !== "v:" + v.id); }
+// Reorder mode (Mike's ruling, 2026-12-10: anything orders within its logical group): views, the
+// person's own environments, environments shared with them, and accounts shared with them each move
+// only among themselves; the starred one stays first in its line and doesn't move.
+function barEnvGroups() {
+  const envs = envOrder(S.me.envs);
+  return [envs.filter(e => e.role === "owner"), envs.filter(e => e.role !== "owner")];
+}
+function barGroups() {
+  const fav = S.bar.state.fav, [own, other] = barEnvGroups(), not = k => k !== fav;
+  return { v: barMovable().map(v => "v:" + v.id), eo: own.map(e => "e:" + e.id).filter(not), es: other.map(e => "e:" + e.id).filter(not),
+    s: barShareList().map(s => "s:" + s.share_id).filter(not) };
+}
+function barCanReorder() { return Object.values(barGroups()).some(g => g.length > 1); }
+function barStartReorder() {
+  if (!barCanReorder()) return;
+  BAR.ctx = null; BAR.renaming = null; BAR.newing = false; BAR.err = "";
+  BAR.reorder = barGroups();
+  barRedraw(".envmenu [data-barmove]");
+}
+function barGroupOf(key) { return Object.keys(BAR.reorder || {}).find(g => BAR.reorder[g].includes(key)) || null; }
+// (a row's grip and ▲ ▼ in reorder mode, each arrow only where that move can happen)
+function barMoveBits(key) {
+  const g = barGroupOf(key);
+  if (!g || BAR.reorder[g].length < 2) return { grip: "", arrows: "", attrs: "", cls: "" };
+  const list = BAR.reorder[g], i = list.indexOf(key);
+  return { grip: `<span class="mgrip" aria-hidden="true">⋮⋮</span>`, cls: " movable", attrs: ` draggable="true" data-bardrag="${key}"`,
+    arrows: `<span class="marrows">${i > 0 ? `<button type="button" class="tiny" data-barmove="${key}|-1" aria-label="Move up" title="Move up">▲</button>` : ""}${i < list.length - 1 ? `<button type="button" class="tiny" data-barmove="${key}|1" aria-label="Move down" title="Move down">▼</button>` : ""}</span>` };
+}
 function envMenu() {
   if (!S.bar) return "";
   const sel = S.bar.state.sel;
@@ -573,52 +618,69 @@ function barMenuInner() {
   const star = key => `<button type="button" class="mstar" data-barstar="${key}" aria-pressed="${fav === key}"
     title="${fav === key ? "Your favorite: a new session opens here (click to unstar)" : "Make it your favorite: a new session opens here"}"
     aria-label="${fav === key ? "Favorite" : "Make it your favorite"}">${fav === key ? "★" : "☆"}</button>`;
-  const front = (list, keyOf) => { const i = list.findIndex(x => keyOf(x) === fav); return i > 0 ? [list[i], ...list.slice(0, i), ...list.slice(i + 1)] : list; };
-  const tick = (key, label) => vsel ? `<input type="checkbox" class="mtick" data-barmember="${key}" ${members.has(key) ? "checked" : ""} aria-label="${esc(label)}" title="In ${esc(vsel.name)}">` : "";
+  // (the starred one first in its own line; in reorder mode the line follows the order being made)
+  const line = (list, keyOf, g) => {
+    const f = list.find(x => keyOf(x) === fav), rest = list.filter(x => x !== f);
+    const ordered = BAR.reorder && g ? BAR.reorder[g].map(k => rest.find(x => keyOf(x) === k)).filter(Boolean) : rest;
+    return (f ? [f] : []).concat(ordered);
+  };
+  const order = BAR.reorder;
+  const tick = (key, label) => vsel && !order ? `<input type="checkbox" class="mtick" data-barmember="${key}" ${members.has(key) ? "checked" : ""} aria-label="${esc(label)}" title="In ${esc(vsel.name)}">` : "";
   const cur = key => sel === key ? " cur" : "";
   let html = "";
   if (barTotal() > 1) {
-    const order = BAR.reorder;
     const favView = barViews().find(v => fav === "v:" + v.id);
-    const rest = order ? order.map(id => barViews().find(v => v.id === id)).filter(Boolean) : barViews().filter(v => v !== favView);
-    const viewRow = (v, movable, i, n) => {
-      const key = "v:" + v.id;
+    const rest = line(barViews(), v => "v:" + v.id, "v").filter(v => v !== favView);
+    const viewRow = v => {
+      const key = "v:" + v.id, mv = barMoveBits(key);
       const name = BAR.renaming === v.id
         ? `<input class="mname" id="barRename" value="${esc(v.name)}" maxlength="40" aria-label="New name for the view" data-barren="${v.id}">`
         : `<button type="button" class="mpick vname" role="menuitemradio" aria-checked="${sel === key}" data-barpick="${key}" data-barview="${v.id}" translate="no">${esc(v.name)}</button>`;
-      const grip = order && movable ? `<span class="mgrip" aria-hidden="true">⋮⋮</span>` : "";
-      const arrows = order && movable ? `<span class="marrows">${i > 0 ? `<button type="button" class="tiny" data-barmove="${v.id}:-1" aria-label="Move up" title="Move up">▲</button>` : ""}${i < n - 1 ? `<button type="button" class="tiny" data-barmove="${v.id}:1" aria-label="Move down" title="Move down">▼</button>` : ""}</span>` : "";
       const ctx = BAR.ctx === v.id ? `<div class="mctx" role="menu"><button type="button" role="menuitem" data-barctx="rename">Rename</button>
-        <button type="button" role="menuitem" data-barctx="delete">Delete</button>${barMovable().length > 1 ? `<button type="button" role="menuitem" data-barctx="reorder">Reorder</button>` : ""}</div>` : "";
-      return `<div class="mrow view${cur(key)}${order && movable ? " movable" : ""}" data-barrow="${v.id}"${order && movable ? ` draggable="true" data-bardrag="${v.id}"` : ""}>${grip}${name}${arrows}${order ? "" : star(key)}${ctx}</div>
+        <button type="button" role="menuitem" data-barctx="delete">Delete</button>${barCanReorder() ? `<button type="button" role="menuitem" data-barctx="reorder">Reorder</button>` : ""}</div>` : "";
+      return `<div class="mrow view${cur(key)}${mv.cls}" data-barrow="${v.id}"${mv.attrs}>${mv.grip}${name}${mv.arrows}${order ? "" : star(key)}${ctx}</div>
         ${BAR.renaming === v.id && BAR.err ? `<div class="merr" role="alert">${esc(BAR.err)}</div>` : ""}`;
     };
     html += `<div class="mhead">Views</div>`;
-    if (favView) html += viewRow(favView, false);
+    if (favView) html += viewRow(favView);
     html += `<div class="mrow view${cur("all")}"><button type="button" class="mpick vname" role="menuitemradio" aria-checked="${sel === "all"}" data-barpick="all">All</button></div>`;
-    html += rest.map((v, i) => viewRow(v, true, i, rest.length)).join("");
-    if (order) html += `<div class="mfoot"><button type="button" class="small primary" data-bardone>Done</button></div>`;
-    else html += BAR.newing
+    html += rest.map(viewRow).join("");
+    if (!order) html += BAR.newing
       ? `<div class="mrow"><input class="mname" id="barNewName" maxlength="40" placeholder="Name the view, then press Enter" aria-label="Name of the new view"></div>
          ${BAR.err ? `<div class="merr" role="alert">${esc(BAR.err)}</div>` : ""}`
       : `<div class="mrow"><button type="button" class="mpick mnew" data-barnew>+ New view</button></div>`;
     html += `<hr class="msep">`;
   }
-  const envs = front(envOrder(S.me.envs), e => "e:" + e.id);
-  html += envs.map(e => { const key = "e:" + e.id, label = envLabel(e, uid, barLang());
-    return `<div class="mrow${cur(key)}">${tick(key, label)}<button type="button" class="mpick" role="menuitemradio" aria-checked="${sel === key}" data-barpick="${key}" translate="no">${esc(label)}</button>${barTotal() > 1 ? star(key) : ""}</div>`; }).join("");
-  const shares = front(barShareList(), s => "s:" + s.share_id);
+  // Environments: their own first, then shared with them (finding 38), each group in the person's order.
+  const [own, other] = barEnvGroups();
+  const envs = line(own, e => "e:" + e.id, "eo").concat(line(other, e => "e:" + e.id, "es"));
+  html += envs.map(e => { const key = "e:" + e.id, label = envLabel(e, uid, barLang()), mv = barMoveBits(key);
+    return `<div class="mrow${cur(key)}${mv.cls}" data-barentry="${key}"${mv.attrs}>${mv.grip}${tick(key, label)}<button type="button" class="mpick" role="menuitemradio" aria-checked="${sel === key}" data-barpick="${key}" translate="no">${esc(label)}</button>${mv.arrows}${barTotal() > 1 && !order ? star(key) : ""}</div>`; }).join("");
+  const shares = line(barShareList(), s => "s:" + s.share_id, "s");
   if (shares.length) {
-    html += `<div class="mhead">Shared with me</div>` + shares.map(s => { const key = "s:" + s.share_id;
-      return `<div class="mrow${cur(key)}">${tick(key, s.name)}<button type="button" class="mpick" role="menuitemradio" aria-checked="${sel === key}" data-barpick="${key}"><span translate="no">${esc(s.name)}</span> <span class="small muted">shared by ${esc(s.shared_by)}</span></button>${star(key)}</div>`; }).join("");
+    html += `<div class="mhead">Shared with me</div>` + shares.map(s => { const key = "s:" + s.share_id, mv = barMoveBits(key);
+      return `<div class="mrow${cur(key)}${mv.cls}" data-barentry="${key}"${mv.attrs}>${mv.grip}${tick(key, s.name)}<button type="button" class="mpick" role="menuitemradio" aria-checked="${sel === key}" data-barpick="${key}"><span translate="no">${esc(s.name)}</span> <span class="small muted">shared by ${esc(s.shared_by)}</span></button>${mv.arrows}${order ? "" : star(key)}</div>`; }).join("");
   }
+  if (order) html += `<div class="mfoot"><button type="button" class="small primary" data-bardone>Done</button></div>`;
   return html;
 }
+// The menu hangs from the bar's button, left edges lined up, as wide as its rows need (up to its cap);
+// when that would run past the screen's right edge it moves left until it fits, a small margin kept
+// (Mike's ruling, 2026-12-10).
+function barPlace() {
+  const m = q(".envmenu .barmenu");
+  if (!m || m.hidden) return;
+  m.style.left = "0px";
+  const r = m.getBoundingClientRect(), edge = document.documentElement.clientWidth - 8;
+  if (r.right > edge) m.style.left = Math.round(edge - r.right) + "px";
+}
+window.addEventListener("resize", () => barPlace());
 // Redraw the open menu where it is (its button's name too), keeping it open.
 function barRedraw(focusSel) {
   const box = q(".envmenu");
   if (!box) return;
   box.outerHTML = envMenu();
+  barPlace();
   const f = focusSel && q(focusSel);
   if (f) f.focus();
 }
@@ -696,18 +758,26 @@ async function barDelete(id) {
   toast("View deleted");
   if (wasSel) await barReload(); else drawTopBar();
 }
-function barMove(id, by) {
-  const o = BAR.reorder, i = o.indexOf(id), j = i + by;
+function barMove(key, by) {
+  const g = barGroupOf(key);
+  if (!g) return;
+  const o = BAR.reorder[g], i = o.indexOf(key), j = i + by;
   if (i < 0 || j < 0 || j >= o.length) return;
   [o[i], o[j]] = [o[j], o[i]];
-  barRedraw(`[data-barmove="${id}:${by}"]`) ;
-  if (!q(`[data-barmove="${id}:${by}"]`)) { const b = q(`[data-barmove="${id}:${-by}"]`); if (b) b.focus(); }
+  barRedraw(`[data-barmove="${key}|${by}"]`);
+  if (!q(`[data-barmove="${key}|${by}"]`)) { const b = q(`[data-barmove="${key}|${-by}"]`); if (b) b.focus(); }
 }
+// Done: every group's order is kept, each starred one stored at the front of its own line.
 async function barDone() {
-  const fav = barViews().find(v => S.bar.state.fav === "v:" + v.id);
-  const order = (fav ? [fav.id] : []).concat(BAR.reorder);
+  const fav = S.bar.state.fav, o = BAR.reorder, [own, other] = barEnvGroups();
+  const lead = (keys, all) => (fav && all.includes(fav) ? [fav] : []).concat(keys);
+  const ids = keys => keys.map(k => k.slice(2));
+  const order = ids(lead(o.v, barViews().map(v => "v:" + v.id)));
+  const envs = ids(lead(o.eo, own.map(e => "e:" + e.id)).concat(lead(o.es, other.map(e => "e:" + e.id)))).map(Number);
+  const shares = ids(lead(o.s, barShareList().map(s => "s:" + s.share_id))).map(Number);
   BAR.reorder = null;
-  try { await barPut("reorder", { order }); } catch (e) { toast(e.message, true); }
+  try { await barPut("reorder", { order, envs, shares }); } catch (e) { toast(e.message, true); }
+  drawTopBar();
   barRedraw();
 }
 function barCtxAt(id) { BAR.ctx = id; BAR.renaming = null; BAR.newing = false; BAR.err = ""; barRedraw(`[data-barrow="${id}"] [data-barctx]`); }
@@ -729,13 +799,13 @@ document.addEventListener("click", async e => {
     BAR.ctx = null;
     if (what === "rename") { BAR.renaming = id; BAR.err = ""; barRedraw("#barRename"); const i = q("#barRename"); if (i) i.select(); }
     else if (what === "delete") barDelete(id);
-    else if (what === "reorder") { BAR.reorder = barMovable().map(v => v.id); barRedraw(".envmenu [data-barmove]"); }
+    else if (what === "reorder") barStartReorder();
     return;
   }
   if (BAR.ctx) { BAR.ctx = null; barRedraw(); return; }
   if (t.closest("[data-bardone]")) { await barDone(); return; }
   const mv = t.closest("[data-barmove]");
-  if (mv) { const [id, by] = mv.dataset.barmove.split(":"); barMove(id, +by); return; }
+  if (mv) { const [key, by] = mv.dataset.barmove.split("|"); barMove(key, +by); return; }
   if (BAR.reorder) return;   // (reordering: Done first)
   const st = t.closest("[data-barstar]");
   if (st) { await barStar(st.dataset.barstar); return; }
@@ -747,39 +817,47 @@ document.addEventListener("change", e => {
   const box = e.target.closest && e.target.closest(".envmenu [data-barmember]");
   if (box) barMember(box.dataset.barmember, box.checked, box);
 });
-// A view's own menu: right-click, or a long press on a touch screen.
+// A view's own menu: right-click, or a long press on a touch screen. On an environment or a shared
+// account the same gesture goes straight to reorder mode (they have no other menu here: renaming and
+// deleting an environment live in its settings).
+const barHold = row => row.dataset.barrow ? barCtxAt(row.dataset.barrow) : barStartReorder();
 document.addEventListener("contextmenu", e => {
-  const row = e.target.closest && e.target.closest(".envmenu [data-barrow]");
+  const row = e.target.closest && e.target.closest(".envmenu [data-barrow], .envmenu [data-barentry]");
   if (!row || BAR.reorder) return;
   e.preventDefault();
-  barCtxAt(row.dataset.barrow);
+  barHold(row);
 });
 document.addEventListener("pointerdown", e => {
-  const row = e.target.closest && e.target.closest(".envmenu [data-barrow]");
+  const row = e.target.closest && e.target.closest(".envmenu [data-barrow], .envmenu [data-barentry]");
   clearTimeout(BAR.pressTimer);
   BAR.longPressed = false;
-  if (!row || e.pointerType === "mouse" || BAR.reorder) return;
-  const id = row.dataset.barrow;
-  BAR.pressTimer = setTimeout(() => { BAR.longPressed = true; barCtxAt(id); }, 550);
+  if (!row || e.pointerType === "mouse" || BAR.reorder || e.target.closest(".mtick, .mstar")) return;
+  BAR.pressTimer = setTimeout(() => { BAR.longPressed = true; barHold(row); }, 550);
 });
 ["pointerup", "pointercancel", "pointermove"].forEach(ev => document.addEventListener(ev, e => {
   if (ev === "pointermove" && !(Math.abs(e.movementX) + Math.abs(e.movementY) > 6)) return;
   clearTimeout(BAR.pressTimer);
 }));
-// Reorder mode: drag a view up or down among the ones that move (or its ▲ ▼).
+// Reorder mode: drag a row up or down among the ones of its own group (or its ▲ ▼).
 document.addEventListener("dragstart", e => {
   const r = e.target.closest && e.target.closest(".envmenu [data-bardrag]");
-  if (r) { e.dataTransfer.setData("text/x-barview", r.dataset.bardrag); e.dataTransfer.effectAllowed = "move"; }
+  if (r) { BAR.dragging = r.dataset.bardrag; e.dataTransfer.setData("text/x-barrow", r.dataset.bardrag); e.dataTransfer.effectAllowed = "move"; }
 });
-document.addEventListener("dragover", e => { if (e.target.closest && e.target.closest(".envmenu [data-bardrag]") && BAR.reorder) e.preventDefault(); });
+document.addEventListener("dragover", e => {
+  const r = e.target.closest && e.target.closest(".envmenu [data-bardrag]");
+  if (r && BAR.reorder && barGroupOf(r.dataset.bardrag) === barGroupOf(BAR.dragging)) e.preventDefault();
+});
 document.addEventListener("drop", e => {
   const r = e.target.closest && e.target.closest(".envmenu [data-bardrag]");
-  const id = e.dataTransfer && e.dataTransfer.getData("text/x-barview");
-  if (!r || !id || !BAR.reorder || r.dataset.bardrag === id) return;
+  const key = (e.dataTransfer && e.dataTransfer.getData("text/x-barrow")) || BAR.dragging;
+  BAR.dragging = null;
+  if (!r || !key || !BAR.reorder || r.dataset.bardrag === key) return;
+  const g = barGroupOf(key);
+  if (!g || barGroupOf(r.dataset.bardrag) !== g) return;   // (never across a group's edge)
   e.preventDefault();
-  const o = BAR.reorder.filter(x => x !== id), at = o.indexOf(r.dataset.bardrag), box = r.getBoundingClientRect();
-  o.splice(at + (e.clientY > box.top + box.height / 2 ? 1 : 0), 0, id);
-  BAR.reorder = o; barRedraw();
+  const o = BAR.reorder[g].filter(x => x !== key), at = o.indexOf(r.dataset.bardrag), box = r.getBoundingClientRect();
+  o.splice(at + (e.clientY > box.top + box.height / 2 ? 1 : 0), 0, key);
+  BAR.reorder[g] = o; barRedraw();
 });
 // (one highlight only: the row under the pointer takes the keyboard's place)
 document.addEventListener("mouseover", e => {
@@ -805,8 +883,8 @@ document.addEventListener("keydown", async e => {
     if (BAR.ctx) { const id = BAR.ctx; BAR.ctx = null; barRedraw(`[data-barview="${id}"]`); return; }
     barClose(); q("#envSel").focus();
   } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
-    const row = a && a.closest && a.closest("[data-barrow]");
-    if (row) { e.preventDefault(); barCtxAt(row.dataset.barrow); }
+    const row = a && a.closest && a.closest("[data-barrow], [data-barentry]");
+    if (row && !BAR.reorder) { e.preventDefault(); barHold(row); }
   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     const items = qa(".mctx button", menu).length ? qa(".mctx button", menu) : qa(".mpick", menu), i = items.indexOf(a);
@@ -3900,6 +3978,12 @@ async function renderAccounts(id, sub) {
   await loadBasics();
   const accs = S.accounts;
   const shared = await GET("/api/shares/incoming").catch(() => []);
+  // (several environments in view: the accounts shared into each of them too, each once)
+  if (reportScopeAll()) {
+    const more = await Promise.all(scopeEnvs().slice(1).map(e => api("GET", "/api/shares/incoming", undefined, { env_id: e }).catch(() => [])));
+    const seen = new Set(shared.map(a => a.share_id));
+    for (const a of more.flat()) if (!seen.has(a.share_id)) { seen.add(a.share_id); shared.push(a); }
+  }
   const list = accountsList(id, shared, null, await otherEnvAccounts());
   if (!id) {
     view().innerHTML = `<div class="pagehead"><h1>Accounts</h1></div>

@@ -362,6 +362,8 @@ const HELP = {
           chosen, ticks beside the environments and shared accounts change it straight away. A view always keeps at least one.</li>
         <li><b>Rename, delete or reorder</b> a view: right-click it, or press and hold on a phone. Reorder shows ▲ ▼ and handles
           to drag; <b>Done</b> keeps the new order.</li>
+        <li><b>Your own order:</b> right-click an environment or a shared account (or press and hold) to reorder them the same way.
+          Each moves only within its group: your own environments stay before ones shared with you.</li>
         <li><b>★ Favorite:</b> star a view, an environment or a shared account; a new sign-in opens on it (on All when nothing
           is starred). One at a time; the starred one comes first in its group.</li>
         <li>Everything adds up across what's in view; each item shows which environment it's in, and totals in different

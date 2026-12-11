@@ -368,6 +368,8 @@ I18N.helpText({
           visão está escolhida, as caixas ao lado dos ambientes e das contas compartilhadas a alteram na hora. Uma visão sempre mantém pelo menos um.</li>
         <li><b>Renomear, excluir ou reordenar</b> uma visão: clique com o botão direito nela, ou mantenha pressionado num celular. Reordenar
           mostra ▲ ▼ e alças para arrastar; <b>Concluído</b> guarda a nova ordem.</li>
+        <li><b>Sua própria ordem:</b> clique com o botão direito num ambiente ou numa conta compartilhada (ou mantenha pressionado) para reordená-los do mesmo jeito.
+          Cada um só se move dentro do seu grupo: seus ambientes continuam antes dos compartilhados com você.</li>
         <li><b>★ Favorito:</b> dê estrela a uma visão, um ambiente ou uma conta compartilhada; um novo login abre nele (em Tudo quando
           nada tem estrela). Um de cada vez; o que tem estrela vem primeiro no seu grupo.</li>
         <li>Tudo é somado no que está à vista; cada item mostra em qual ambiente está, e totais em moedas diferentes mostram cada

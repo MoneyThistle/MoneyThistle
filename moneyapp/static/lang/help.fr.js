@@ -376,6 +376,8 @@ I18N.helpText({
           qu'une vue est choisie, les cases à côté des environnements et des comptes partagés la modifient tout de suite. Une vue en garde toujours au moins un.</li>
         <li><b>Renommer, supprimer ou réordonner</b> une vue : clic droit dessus, ou appui prolongé sur un téléphone. Réordonner montre ▲ ▼ et
           des poignées à glisser; <b>Terminé</b> garde le nouvel ordre.</li>
+        <li><b>Votre propre ordre :</b> clic droit sur un environnement ou un compte partagé (ou appui prolongé) pour les réordonner de la même façon.
+          Chacun ne bouge que dans son groupe : vos environnements restent avant ceux partagés avec vous.</li>
         <li><b>★ Favori :</b> mettez une étoile à une vue, un environnement ou un compte partagé; une nouvelle connexion s'ouvre dessus (sur Tout
           quand rien n'a d'étoile). Un seul à la fois; celui qui a l'étoile passe en premier dans son groupe.</li>
         <li>Tout s'additionne dans ce qui est affiché; chaque élément indique son environnement, et les totaux en devises différentes

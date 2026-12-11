@@ -257,6 +257,28 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   where it's going. A shared account is never where something new goes. While a view is being
   edited, unticking the environment or shared account of the account page being looked at returns
   to the accounts list.
+- Directly shared accounts in view (finding 58, idea 16 Item 2 as written): one that's the selection
+  or in the selected view counts in Home figures and net worth, the Accounts list, Bills & Deposits,
+  Budget and Reports wherever it was accepted into. When that environment isn't in view it counts with
+  the environment being worked in (the screens send it, X-HomeLedger-Anchor, with what's in view,
+  X-HomeLedger-View); when it is in view it counts there; never twice. Shares into an environment
+  still follow that environment. Without those headers nothing is added.
+- The bar menu's width and anchoring (Mike's ruling, 2026-12-10): as wide as its widest row needs
+  (text and star unsqueezed), capped at the smaller of 380px and the screen's width less 16px. It
+  hangs from the bar's button with their left edges lined up, at every screen width; when that would
+  pass the screen's right edge it moves left until its right edge is 8px from it. Never off screen;
+  no full-width sheet on phones (phones keep the taller rows).
+- Personal ordering (Mike's ruling, 2026-12-10: anything orders within its logical group): views, the
+  person's own environments, environments shared with them, and accounts shared directly with them
+  each order only among themselves, per person (kept with the bar's state, eorder and sorder). One
+  order for environments everywhere envOrder lists them (the bar's menu, the chooser of where
+  something new goes); own environments still list before shared ones (finding 38); the starred
+  item still leads its line; one not in the stored order (new, newly shared) lists after the ordered
+  ones in its group, in creation order. Reorder mode is entered from a view's menu (Reorder, offered
+  when any group has a move), or by right-click or a long press on an environment or a shared
+  account (they get no other menu there: renaming and deleting environments stay in their settings).
+  Grips and arrows show only where a move can happen; dragging stays inside a group; Done saves
+  every group's order.
 - Conflict kept as shipped (reported): the 1.0.25 tracker's "Add promotion" dialog still offers every
   card the person can write to, whatever is in view (Item 3 would limit it to what's visible).
 - Tracker sections are derived from their promotions (RULE CHANGED, Package F part 1 refinement): a

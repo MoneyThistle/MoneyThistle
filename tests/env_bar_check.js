@@ -81,7 +81,7 @@ const tick = async k => { await click(`.envmenu [data-barmember="${k}"]`); await
     res.newView = { button: n.button, ticks: n.ticks, checked: n.checked };
     await tick(`e:${W.biz}`);
     res.newView.hasBiz = (await text()).includes("Biz Account");
-    await tick("e:1"); await tick(`e:${W.home}`);
+    await tick("e:1"); await tick(`e:${W.home}`); await tick(`s:${W.sid2}`);
     await click(`.envmenu [data-barmember="s:${W.sid}"]`); await sleep(1200);
     res.newView.emptyAsked = await ev(`document.querySelector("#dlgTitle").textContent.trim() === "A view can't be empty"`);
     await clickBtn("Keep it"); await sleep(600); await open();
@@ -112,7 +112,7 @@ const tick = async k => { await click(`.envmenu [data-barmember="${k}"]`); await
     await click('.envmenu [data-barctx="reorder"]'); await sleep(300);
     const arrows = i => ev(`[...document.querySelectorAll(".envmenu .mrow.movable")][${i}].querySelectorAll("[data-barmove]").length ? [...[...document.querySelectorAll(".envmenu .mrow.movable")][${i}].querySelectorAll("[data-barmove]")].map(b => b.getAttribute("aria-label")) : []`);
     res.reorder = { firstArrows: await arrows(0), lastArrows: await arrows(1), grips: await ev(`document.querySelectorAll(".envmenu .mgrip").length`) };
-    await click(`.envmenu [data-barmove="${fam}:1"]`); await sleep(200);
+    await click(`.envmenu [data-barmove="v:${fam}|1"]`); await sleep(200);
     await click(".envmenu [data-bardone]"); await sleep(1200); await open();
     res.reorder.after = (await menu()).views;
     // 5. Stars: a view first in its line; one favorite at a time; an environment's star moves it first too.
@@ -159,11 +159,49 @@ const tick = async k => { await click(`.envmenu [data-barmember="${k}"]`); await
     await open(); await click('[data-barpick="e:1"]'); await sleep(2500);
     await go("#/home");
     res.oldChoice = (await text()).includes("Biz Account");
-    // 11. A phone: the open menu fits the screen.
-    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    await sleep(800); await go("#/home"); await open(); await sleep(300);
-    res.phone = await ev(`(() => { const r = document.querySelector(".envmenu .menu").getBoundingClientRect(); return { fits: r.left >= 0 && r.right <= 390 && r.top >= 0 && r.width > 200, left: r.left, right: r.right, top: r.top }; })()`);
+    // 11. Environments order within their group: right-click one; Business (starred) leads and stays.
+    await open();
+    await ev(`document.querySelector('.envmenu [data-barentry="e:${W.home}"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); 1`);
+    await sleep(400);
+    res.envOrder = { entered: await ev(`document.querySelectorAll(".envmenu [data-barentry] .mgrip").length`),
+      arrows: await ev(`Object.fromEntries([...document.querySelectorAll(".envmenu [data-barentry^='e:']")].map(r => [${T}(r.querySelector(".mpick")),
+        [...r.querySelectorAll("[data-barmove]")].map(b => b.getAttribute("aria-label"))]))`) };
+    await click(`.envmenu [data-barmove="e:${W.home}|-1"]`); await sleep(200);
+    await click(".envmenu [data-bardone]"); await sleep(1200); await open();
+    res.envOrder.after = (await menu()).envLine;
     await shut();
+    await open(); await click(`[data-barpick="v:${fam}"]`); await sleep(2500);
+    await go("#/accounts"); await newAcct();
+    res.envOrder.chooser = (await pickInfo()).options;
+    await clickBtn("Cancel"); await sleep(800);
+    // 12. Shared accounts order within their section (a long press works the same); a starred one leads.
+    const shareLine = () => ev(`(() => { const m = document.querySelector(".envmenu .menu"); const out = []; let on = false;
+      for (const c of m.children) { if (c.matches(".mhead")) { on = c.textContent.trim() === "Shared with me"; continue; } if (on && c.matches(".mrow")) out.push(${T}(c.querySelector(".mpick"))); }
+      return out; })()`);
+    await open();
+    await ev(`document.querySelector('.envmenu [data-barentry="s:${W.sid}"] .mpick').dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" })); 1`);
+    await sleep(900);
+    await ev(`document.querySelector('.envmenu [data-barentry="s:${W.sid}"] .mpick').click(); 1`); await sleep(200);   // (the long press's own release)
+    await click(`.envmenu [data-barmove="s:${W.sid2}|-1"]`); await sleep(200);
+    await click(".envmenu [data-bardone]"); await sleep(1200); await open();
+    res.shareOrder = { after: await shareLine() };
+    await click(`.envmenu [data-barstar="s:${W.sid}"]`); await sleep(1000); await open();
+    res.shareOrder.starred = await shareLine();
+    await shut();
+    // 13. The menu's width and where it hangs, at a desktop width and two phone widths.
+    const measure = async (vw, h, mobile) => {
+      await send("Emulation.setDeviceMetricsOverride", { width: vw, height: h, deviceScaleFactor: mobile ? 2 : 1, mobile });
+      await sleep(800); await go("#/home"); await open(); await sleep(300);
+      const m = await ev(`(() => { const m = document.querySelector(".envmenu .menu"), r = m.getBoundingClientRect(), b = document.querySelector("#envSel").getBoundingClientRect();
+        return { vw: document.documentElement.clientWidth, left: r.left, right: r.right, width: r.width, btnLeft: b.left, overflow: m.scrollWidth > m.clientWidth + 1 }; })()`);
+      await shut();
+      return m;
+    };
+    res.widths = [await measure(1400, 1100, false), await measure(390, 844, true), await measure(360, 780, true)];
+    await open(); await click("[data-barnew]"); await sleep(300);
+    await typeIn("#barNewName", "The whole household and business budget");
+    await shut();
+    res.longWidth = await measure(360, 780, true);
     await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 1100, deviceScaleFactor: 1, mobile: false });
     // 12. Someone with one environment and nothing shared: no Views.
     await ev("signOutNow().then(() => 1)"); await sleep(1500);

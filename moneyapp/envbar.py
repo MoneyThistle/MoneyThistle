@@ -27,7 +27,16 @@ NAME_MAX = 40
 
 
 def empty():
-    return {"init": False, "sess": "", "sel": ALL, "views": [], "fav": None}
+    return {"init": False, "sess": "", "sel": ALL, "views": [], "fav": None, "eorder": [], "sorder": []}
+
+
+def _ids(seq):
+    """A list of whole-number ids, each once (the person's order for environments or shared accounts)."""
+    out = []
+    for x in seq if isinstance(seq, list) else []:
+        if isinstance(x, (int, str)) and str(x).isdigit() and int(x) not in out:
+            out.append(int(x))
+    return out[:500]
 
 
 def clean(state):
@@ -36,6 +45,7 @@ def clean(state):
     if not isinstance(state, dict):
         return s
     s["init"] = bool(state.get("init"))
+    s["eorder"], s["sorder"] = _ids(state.get("eorder")), _ids(state.get("sorder"))
     sess = state.get("sess")
     if isinstance(sess, str) and re.fullmatch(r"[0-9a-f]{1,32}", sess):
         s["sess"] = sess
@@ -140,9 +150,17 @@ def apply(state, op, data, env_ids, share_ids, new_id):
         s["fav"] = None if s["fav"] == key else key
         return s
     if op == "reorder":
-        order = [str(x) for x in data.get("order") or []]
-        by = {x["id"]: x for x in s["views"]}
-        s["views"] = [by[i] for i in order if i in by] + [x for x in s["views"] if x["id"] not in order]
+        # Views, environments and shared accounts each in the person's own order (Mike's ruling,
+        # 2026-12-10). Grouping (own environments before shared ones, the favorite first in its line)
+        # is applied where they're listed, never stored here.
+        if "order" in data:
+            order = [str(x) for x in data.get("order") or []]
+            by = {x["id"]: x for x in s["views"]}
+            s["views"] = [by[i] for i in order if i in by] + [x for x in s["views"] if x["id"] not in order]
+        if "envs" in data:
+            s["eorder"] = _ids(data.get("envs"))
+        if "shares" in data:
+            s["sorder"] = _ids(data.get("shares"))
         return s
     if data.get("view") == ALL:
         raise ApiError("All always means everything you have: it can't be changed")

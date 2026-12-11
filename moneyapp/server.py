@@ -275,7 +275,8 @@ class App:
         r("DELETE", r"/api/transactions/group/(\d+)", lambda q, b, g: self.store.delete_group(int(g)))
         r("PUT", r"/api/transactions/group/(\d+)", lambda q, b, g: self.store.set_group_date(int(g), b.get("date")))
         r("GET", r"/api/links/usable", lambda q, b: [] if self.share else self.system.usable_links(self.env_id, int(q.get("account", 0))), share="read")
-        r("GET", r"/api/shares/incoming", lambda q, b: self._visible_shares(self.system.incoming_shares(self.uid, self.env_id)))
+        r("GET", r"/api/shares/incoming", lambda q, b: self._visible_shares(self.system.incoming_shares(self.uid, self.env_id))
+          + self._view_shares_elsewhere())
         # The environment bar (per person): its selection, views and favorite.
         r("GET", r"/api/envbar", self.envbar_get, "user")
         r("PUT", r"/api/envbar", self.envbar_put, "user")
@@ -1529,8 +1530,26 @@ class App:
         # Reporting across every environment: accounts shared from one of them are
         # counted where they live, not a second time where they're shared into.
         skip = getattr(self.ctx, "skip_shares_from", None) or ()
-        return [a for a in self._visible_shares(self.system.incoming_shares(self.uid, self.env_id))
-                if not a["closed"] and a["env_id"] not in skip]
+        rows = self._visible_shares(self.system.incoming_shares(self.uid, self.env_id)) + self._view_shares_elsewhere()
+        return [a for a in rows if not a["closed"] and a["env_id"] not in skip]
+
+    def _view_shares_elsewhere(self):
+        """Finding 58 (idea 16, Item 2, as written): an account shared directly with this person counts
+        while it's the selection or in the selected view, wherever it was accepted into. One accepted
+        into an environment that isn't in view is counted with the environment being worked in (the
+        screens send which: X-HomeLedger-Anchor, and what's in view: X-HomeLedger-View); one whose
+        environment is in view counts there, once. Without those headers (an older screen, the API),
+        nothing is added."""
+        want, anchor = getattr(self.ctx, "req_shares", None), getattr(self.ctx, "req_anchor", None)
+        if want is None or not anchor or self.share or str(self.env_id) != str(anchor).strip():
+            return []
+        ids = {int(x) for x in str(want).split(",") if x.strip().isdigit()}
+        view = {int(x) for x in str(getattr(self.ctx, "req_view", None) or "").split(",") if x.strip().isdigit()}
+        out = []
+        for s in self.system.direct_shares(self.uid):
+            if s["share_id"] in ids and s["env_b"] not in view and s["env_b"] != self.env_id:
+                out += [a for a in self.system.incoming_shares(self.uid, s["env_b"]) if a["share_id"] == s["share_id"]]
+        return out
 
     def _visible_shares(self, rows):
         """An account shared with this person directly counts only while the environment bar has it in
@@ -2473,6 +2492,9 @@ def make_handler(app):
                         ctx.req_envs = q.get("envs")   # which environments a combined view covers
                         # (which accounts shared directly with this person the environment bar shows)
                         ctx.req_shares = self.headers.get("X-HomeLedger-Shares")
+                        # (the environment worked in, and every environment the bar has in view)
+                        ctx.req_anchor = self.headers.get("X-HomeLedger-Anchor")
+                        ctx.req_view = self.headers.get("X-HomeLedger-View")
                         op = None
                         try:
                             res = fn(q, body, *mt.groups())
