@@ -3,6 +3,14 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.29 (2026-12-11)
+
+- **Averages count each payment once, the last case:** an older version could save a record of a
+  payment without connecting it to its entry, so a paycheck could be counted twice even after the
+  earlier fixes. When MoneyThistle opens, it now removes such a record if the same payment is already
+  recorded with its entry. A record like that standing alone (the only record of an old payment) is
+  kept. Your schedule's next date stays where it is.
+
 ## 1.0.28 (2026-12-11)
 
 - **Averages count each payment once, now in every case:** 1.0.27's tidy-up missed a leftover from
