@@ -3,7 +3,7 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
-## Next release (not released yet; its number comes with the release)
+## 1.0.26 (2026-12-11)
 
 - **The environment button at the top now chooses what's in view:** one environment, one account
   shared with you, or a view of several together. Home, Accounts, Bills & Deposits, Budget, Reports,
