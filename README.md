@@ -25,6 +25,8 @@ Portuguese.
 <td><img src="docs/screenshots/bills.png" alt="Bills &amp; Deposits"></td></tr>
 <tr><td><img src="docs/screenshots/budget.png" alt="The budget"></td>
 <td><img src="docs/screenshots/home-dark.png" alt="Home in the dark look"></td></tr>
+<tr><td><img src="docs/screenshots/home-colorblind.png" alt="Home in the colorblind-safe light look"></td>
+<td><img src="docs/screenshots/home-colorblind-dark.png" alt="Home in the colorblind-safe dark look"></td></tr>
 </table>
 
 *(Made-up sample data. Try it yourself: a new install offers "Try it with sample data", and
