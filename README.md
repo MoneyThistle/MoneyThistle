@@ -2,6 +2,12 @@
 
 <img src="moneyapp/static/brand/wordmark-900.png" alt="MoneyThistle: A Slightly Better Money App" width="450">
 
+[![Version](https://img.shields.io/github/v/release/MoneyThistle/MoneyThistle)](https://github.com/MoneyThistle/MoneyThistle/releases/latest)
+[![Tests](https://github.com/MoneyThistle/MoneyThistle/actions/workflows/tests.yml/badge.svg)](https://github.com/MoneyThistle/MoneyThistle/actions/workflows/tests.yml)
+[![Downloads](https://img.shields.io/github/downloads/MoneyThistle/MoneyThistle/total)](https://github.com/MoneyThistle/MoneyThistle/releases)
+[![License](https://img.shields.io/github/license/MoneyThistle/MoneyThistle)](https://github.com/MoneyThistle/MoneyThistle/blob/main/LICENSE)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/ItsMNLOP)
+
 *A Slightly Better Money App*
 
 A simple personal money manager that opens in your web browser. It runs as a program on Windows,
