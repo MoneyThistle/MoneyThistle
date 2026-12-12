@@ -286,8 +286,8 @@ I18N.helpText({
       o <b>controle de saldos promocionais</b>: quanto pagar por mês para que cada saldo promocional dos seus cartões (uma
       compra a 0% até uma data, por exemplo) seja quitado antes de a promoção acabar.</p>
       <p>Cada ferramenta tem sua aba. Em Ferramentas, Relatórios e Configurações, a <b>☆</b> ao lado de uma aba a torna a padrão
-      daquela página: ao entrar de novo, a página abre ali (na primeira aba se nada tiver estrela). Até lá, ela reabre onde você
-      parou. Clique de novo na estrela para tirá-la.</p>
+      daquela página: uma nova aba do navegador abre a página ali (na primeira aba se nada tiver estrela). Numa aba que você
+      já está usando, ela reabre onde você parou. Clique de novo na estrela para tirá-la.</p>
       <ul>
         <li><b>O que você digita:</b> o nome de cada promoção, o saldo atual e a data de fim, sob a conta em que ela está: um
           cartão no MoneyThistle, ou só um nome que você digita. Mantenha cada saldo em dia à mão, como o valor de um bem; a
@@ -386,8 +386,9 @@ I18N.helpText({
           mostra ▲ ▼ e alças para arrastar; <b>Concluído</b> guarda a nova ordem.</li>
         <li><b>Sua própria ordem:</b> clique com o botão direito num ambiente ou numa conta compartilhada (ou mantenha pressionado) para reordená-los do mesmo jeito.
           Cada um só se move dentro do seu grupo: seus ambientes continuam antes dos compartilhados com você.</li>
-        <li><b>★ Favorito:</b> dê estrela a uma visão, um ambiente ou uma conta compartilhada; um novo login abre nele (em Tudo quando
-          nada tem estrela). Um de cada vez; o que tem estrela vem primeiro no seu grupo.</li>
+        <li><b>★ Favorito:</b> dê estrela a uma visão, um ambiente ou uma conta compartilhada; uma nova aba do navegador abre nele
+          (sem estrela, no que você escolheu por último). Um de cada vez; o que tem estrela vem primeiro no seu grupo. Cada aba do
+          navegador guarda a sua escolha: mudá-la numa não muda a outra.</li>
         <li>Tudo é somado no que está à vista; cada item mostra em qual ambiente está, e totais em moedas diferentes mostram cada
           um o seu. Uma conta compartilhada entre dois ambientes à vista conta uma vez.</li>
         <li>Abrir algo de outro ambiente não muda o que está à vista. Para algo novo, com vários ambientes à vista, pergunta-se em

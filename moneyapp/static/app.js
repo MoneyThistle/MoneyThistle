@@ -378,13 +378,17 @@ async function loadBasics() {
   // somewhere never changes what's in view). With only shared accounts in view: where they arrive.
   const ids = S.me.envs.map(e => e.id);
   const saved = +localStorage.getItem("hl-env");
-  S.bar = await GET("/api/envbar").catch(() => null);
+  // The defaults follow the browser tab (Mike's ruling, 2026-12-11): this tab keeps its own selection;
+  // a new tab starts on the favorite, else on the person's remembered selection.
+  const own = barTabSel();
+  barSet(await GET("/api/envbar" + (own ? "?sel=" + encodeURIComponent(own) : "")).catch(() => null));
   if (S.bar && !S.bar.state.init)   // (the upgrade: the environment in use here, selected and starred)
-    S.bar = await api("PUT", "/api/envbar", { op: "init", env: ids.includes(S.env) ? S.env : (ids.includes(saved) ? saved : ids[0]) }).catch(() => S.bar);
-  // (each tab strip's default and last tab used; what this page used last wins over an answer that
-  // crossed its own "last used" on the way)
-  if (S.tabLastUser !== S.me.user.id) { S.tabLast = {}; S.tabLastUser = S.me.user.id; }
-  tabsApply((S.bar && S.bar.tabs) || S.tabs);
+    barSet(await api("PUT", "/api/envbar", { op: "init", env: ids.includes(S.env) ? S.env : (ids.includes(saved) ? saved : ids[0]) }).catch(() => S.bar));
+  if (S.bar && !own) {   // (a new tab)
+    const start = S.bar.state.fav || S.bar.remembered;
+    if (start && start !== S.bar.resolved.sel) barSet(await GET("/api/envbar?sel=" + encodeURIComponent(start)).catch(() => S.bar));
+  }
+  tabsApply((S.bar && S.bar.tabs) || S.tabs);   // (each strip's starred default)
   let vis = barEnvs().filter(id => ids.includes(id));
   if (S.bar && !vis.length) vis = barShareList().filter(s => barRes().shares.includes(s.share_id)).map(s => s.env_b).filter(id => ids.includes(id));
   const keep = id => ids.includes(id) && (!vis.length || vis.includes(id) || id === S.navEnv);
@@ -507,7 +511,10 @@ function drawTopBar() {
 }
 const canShutDown = () => !!(S.me && S.me.user.is_admin && S.meta && S.meta.can_shutdown);
 async function signOutNow() {
-  undoClearAll(); await api("POST", "/api/logout"); S.me = null; S.env = null; S.tabLast = {}; S.tabLastUser = null; drawCoffeeNote(); drawMenuActions();
+  undoClearAll(); await api("POST", "/api/logout"); S.me = null; S.env = null; S.bar = null; drawCoffeeNote(); drawMenuActions();
+  // (this tab's memory of where it was goes with the sign-in: the navigation memory, each strip's last
+  // tab and the bar's selection; the next sign-in here starts from the defaults, like a new tab)
+  try { Object.keys(sessionStorage).filter(k => /^mt-(nav|tabs|bar)-/.test(k)).forEach(k => sessionStorage.removeItem(k)); } catch (e) { }
   location.hash = "#/home"; renderSignIn(false);
 }
 // Narrow screens (the Menu button showing: header.top has "menu", the one condition both use): Sign out
@@ -620,7 +627,7 @@ function barMenuInner() {
   const st = S.bar.state, sel = st.sel, fav = st.fav, uid = S.me.user.id;
   const vsel = barViewSel(), members = new Set(vsel ? vsel.members : []);
   const star = key => `<button type="button" class="mstar" data-barstar="${key}" aria-pressed="${fav === key}"
-    title="${fav === key ? "Your favorite: a new session opens here (click to unstar)" : "Make it your favorite: a new session opens here"}"
+    title="${fav === key ? "Your favorite: a new browser tab opens here (click to unstar)" : "Make it your favorite: a new browser tab opens here"}"
     aria-label="${fav === key ? "Favorite" : "Make it your favorite"}">${fav === key ? "★" : "☆"}</button>`;
   // (the starred one first in its own line; in reorder mode the line follows the order being made)
   const line = (list, keyOf, g) => {
@@ -694,8 +701,18 @@ function barClose() {
   const b = q("#envSel"); if (b) b.setAttribute("aria-expanded", "false");
 }
 async function barPut(op, data) {
-  S.bar = await api("PUT", "/api/envbar", Object.assign({ op }, data || {}));
+  barSet(await api("PUT", "/api/envbar", Object.assign({ op, sel: barTabSel() }, data || {})));
   return S.bar;
+}
+// This browser tab's own selection (its session storage): what it shows, whatever another tab chooses.
+const barTabKey = () => S.me ? `mt-bar-${S.me.user.id}` : null;
+function barTabSel() { try { return sessionStorage.getItem(barTabKey()) || null; } catch (e) { return null; } }
+function barSet(r) {
+  S.bar = r || null;
+  if (!r) return;
+  r.remembered = r.state.sel;          // (the person's remembered selection: where a new tab starts with no favorite)
+  r.state.sel = r.resolved.sel;        // (what this tab shows)
+  try { sessionStorage.setItem(barTabKey(), r.resolved.sel); } catch (e) { }
 }
 // After what's in view changed: the environment worked in follows, and the page shows the new set.
 async function barReload() {
@@ -4558,29 +4575,26 @@ function undoList(list, line) {
 
 // ---------- tab strips: a default-tab star on every strip (Mike's ruling, 2026-12-11) ----------
 // Tools, Reports and Settings each have a strip of tabs (a drop-down on narrow screens). A star beside
-// each tab sets that area's default: a new session (a new sign-in, as for the environment bar's
-// favorite) opens there, the first tab when nothing is starred. Within a session the area reopens on
-// the last tab used; the star never moves anyone mid-session. One default per area, per person, kept
-// with their settings; starring the default again clears it.
+// each tab sets that area's default, per person, kept with their settings; starring the default again
+// clears it. The defaults follow the browser tab (Mike's ruling, 2026-12-11; the sign-in is unchanged):
+// a new browser tab opens each area on its star, its first tab without one; within a browser tab the
+// area reopens on the last tab used there (kept in that tab's session storage, beside the navigation
+// memory), and two open tabs never move each other.
 const TAB_KEYS = { tools: () => TOOL_TABS.map(t => t[0]), reports: () => reportKinds(), settings: () => settingsTabs().map(t => t[0]) };
-function tabsOf(area) { return (S.tabs && S.tabs[area]) || {}; }
-function tabsApply(t) {
-  S.tabs = Object.assign({}, t || {});
-  for (const [a, k] of Object.entries(S.tabLast || {})) S.tabs[a] = Object.assign({}, S.tabs[a], { last: k });
-}
+const tabLastKey = () => S.me ? `mt-tabs-${S.me.user.id}` : null;
+function tabLastLoad() { try { return JSON.parse(sessionStorage.getItem(tabLastKey()) || "{}") || {}; } catch (e) { return {}; } }
+function tabsOf(area) { return Object.assign({}, (S.tabs && S.tabs[area]) || {}, { last: tabLastLoad()[area] || null }); }
+function tabsApply(t) { S.tabs = Object.assign({}, t || {}); }
 function areaStart(area, keys) { const t = tabsOf(area); return [t.last, t.fav, keys[0]].find(k => k && keys.includes(k)); }
 function tabVisit(area, key) {
-  const t = tabsOf(area);
-  if (!S.me) return;
-  S.tabLast = Object.assign({}, S.tabLast, { [area]: key });
-  if (t.last === key) return;
-  S.tabs = Object.assign({}, S.tabs, { [area]: Object.assign({}, t, { last: key }) });
-  api("PUT", "/api/tabs", { area, op: "visit", tab: key }).catch(() => { });
+  const k = tabLastKey();
+  if (!k) return;
+  try { sessionStorage.setItem(k, JSON.stringify(Object.assign(tabLastLoad(), { [area]: key }))); } catch (e) { }
 }
 function tabStar(area, key) {
   const fav = tabsOf(area).fav === key;
   return `<button type="button" class="tabstar" data-tabstar="${area}|${key}" aria-pressed="${fav}"
-    title="${fav ? "The default tab: a new session opens here (click to clear)" : "Make this the default tab: a new session opens here"}"
+    title="${fav ? "The default tab: a new browser tab opens here (click to clear)" : "Make this the default tab: a new browser tab opens here"}"
     aria-label="${fav ? "Default tab; activate to clear" : "Set as the default tab"}">${fav ? "★" : "☆"}</button>`;
 }
 // The row of tabs and the same tabs as a drop-down (shown instead where the row would crowd), each tab
@@ -4605,7 +4619,7 @@ document.addEventListener("click", async e => {
     qa(`[data-tabstar^="${area}|"]`).forEach(b => {
       const k = b.dataset.tabstar.split("|")[1], fav = tabsOf(area).fav === k;
       b.setAttribute("aria-pressed", String(fav)); b.textContent = fav ? "★" : "☆";
-      b.title = fav ? tr("The default tab: a new session opens here (click to clear)") : tr("Make this the default tab: a new session opens here");
+      b.title = fav ? tr("The default tab: a new browser tab opens here (click to clear)") : tr("Make this the default tab: a new browser tab opens here");
       b.setAttribute("aria-label", fav ? tr("Default tab; activate to clear") : tr("Set as the default tab"));
     });
     return;

@@ -288,8 +288,8 @@ I18N.helpText({
       primera es el <b>control de saldos promocionales</b>: cuánto pagar cada mes para que cada saldo promocional de tus
       tarjetas (una compra al 0 % hasta una fecha, por ejemplo) quede saldado antes de que termine su promoción.</p>
       <p>Cada herramienta tiene su pestaña. En Herramientas, Informes y Configuración, la <b>☆</b> junto a una pestaña la hace la
-      predeterminada de esa página: al iniciar sesión de nuevo, la página se abre ahí (en su primera pestaña si nada tiene estrella).
-      Mientras tanto se reabre donde la dejaste. Haz clic de nuevo en la estrella para quitarla.</p>
+      predeterminada de esa página: una nueva pestaña del navegador abre la página ahí (en su primera pestaña si nada tiene
+      estrella). En una pestaña que ya usas, se reabre donde la dejaste. Haz clic de nuevo en la estrella para quitarla.</p>
       <ul>
         <li><b>Lo que escribes:</b> el nombre de cada promoción, su saldo actual y su fecha de fin, bajo la cuenta donde está:
           una tarjeta en MoneyThistle, o simplemente un nombre que escribes. Mantén cada saldo al día a mano, como el valor de
@@ -386,8 +386,9 @@ I18N.helpText({
           muestra ▲ ▼ y asas para arrastrar; <b>Listo</b> guarda el nuevo orden.</li>
         <li><b>Tu propio orden:</b> haz clic derecho en un entorno o una cuenta compartida (o mantenlo presionado) para reordenarlos igual.
           Cada uno se mueve solo dentro de su grupo: tus entornos siguen antes que los compartidos contigo.</li>
-        <li><b>★ Favorito:</b> pon una estrella a una vista, un entorno o una cuenta compartida; un nuevo inicio de sesión se abre ahí (en Todo
-          cuando nada tiene estrella). Uno a la vez; el que tiene estrella va primero en su grupo.</li>
+        <li><b>★ Favorito:</b> pon una estrella a una vista, un entorno o una cuenta compartida; una nueva pestaña del navegador
+          se abre ahí (sin estrella, en lo último que elegiste). Uno a la vez; el que tiene estrella va primero en su grupo. Cada
+          pestaña del navegador guarda su propia elección: cambiarla en una no cambia otra.</li>
         <li>Todo se suma en lo que está a la vista; cada elemento muestra en qué entorno está, y los totales en monedas distintas muestran
           cada uno el suyo. Una cuenta compartida entre dos entornos a la vista cuenta una vez.</li>
         <li>Abrir algo de otro entorno no cambia lo que está a la vista. Para algo nuevo, con varios entornos a la vista, se te pregunta

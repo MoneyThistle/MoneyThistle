@@ -183,10 +183,12 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   breakpoint), every tab with a star beside it. Clicking a tab opens it; clicking its star sets or
   clears that area's default without changing what's shown. One default per area, per person, kept
   with their settings (so it follows them across devices); starring another moves it; starring the
-  default again clears it. A new session (a new sign-in, as for the environment bar's favorite) opens
-  each area on its starred tab, its first tab when none is; within a session an area reopens on the
-  last tab used there, never yanked back to the default. A link naming a tab always opens that tab.
-  Each report has its own address (#/reports/<kind>).
+  default again clears it. RULE REVISED (Mike's ruling, 2026-12-11: the defaults follow the browser
+  tab; the sign-in stays as it is): a new browser tab opens each area on its starred tab, its first
+  tab when none is; within a browser tab an area reopens on the last tab used there (kept in that
+  tab's session storage, with the navigation memory, and cleared with it at sign-out), never yanked
+  back to the default; two open tabs never move each other. Only the stars are kept per person. A
+  link naming a tab always opens that tab. Each report has its own address (#/reports/<kind>).
 - Promotional balance payoff rule (BUILT, Package F part 1; was a decided, not yet built row): months
   remaining = floor(days remaining / 30), days remaining = the promotion's end date minus today, based
   solely on the end date (promo length, start date and when it was typed don't matter); monthly payment
@@ -258,8 +260,14 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   deleting the selected one goes to All, a starred one clears the favorite), Reorder (only when two
   views can move: grips, Move up/Move down only where a move exists, never for the starred view or
   All; Done saves). One favorite at any level (never All): starring again clears it, the starred item
-  comes first in its line, and it clears when its target is gone. A new session (a new sign-in) opens
-  on the favorite, else All. At the upgrade each person's selection is the environment they were in,
+  comes first in its line, and it clears when its target is gone. RULE AMENDED (Mike's ruling,
+  2026-12-11: the defaults follow the tab, the sign-in keeps its definition): a new browser tab
+  starts on the favorite; with nothing starred, on the person's remembered selection (Nova's
+  completion of the ruling). Each browser tab keeps its own selection (its session storage); a
+  change in one saves as the remembered selection and never moves another open tab. A sign-out
+  clears the tab's selection with its other memory, so the next sign-in there starts like a new
+  tab. Sign-ins themselves (kept 30 days, or ending at browser close or after an idle hour) are
+  unchanged. At the upgrade each person's selection is the environment they were in,
   starred. Missing entries in a view are skipped without rewriting it; a view left with nothing, or a
   selection that's gone, falls back to All. The only new stored state is this per-person bar state
   (kept with their settings, never with money data). Navigation never moves the selection.

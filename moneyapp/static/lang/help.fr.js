@@ -293,8 +293,8 @@ I18N.helpText({
       <b>suivi des soldes promotionnels</b> : combien payer chaque mois pour que chaque solde promotionnel sur vos cartes (un
       achat à 0 % jusqu'à une date, par exemple) soit soldé avant la fin de sa promotion.</p>
       <p>Chaque outil a son onglet. Dans Outils, Rapports et Réglages, l'<b>☆</b> à côté d'un onglet en fait l'onglet par défaut
-      de la page : à votre prochaine connexion, la page s'ouvre là (sur son premier onglet si rien n'a d'étoile). D'ici là, elle
-      rouvre où vous l'avez laissée. Cliquez de nouveau sur l'étoile pour la retirer.</p>
+      de la page : un nouvel onglet du navigateur ouvre la page là (sur son premier onglet si rien n'a d'étoile). Dans un onglet
+      déjà ouvert, elle rouvre où vous l'avez laissée. Cliquez de nouveau sur l'étoile pour la retirer.</p>
       <ul>
         <li><b>Ce que vous tapez :</b> le nom de chaque promotion, son solde actuel et sa date de fin, sous le compte où elle
           se trouve : une carte dans MoneyThistle, ou simplement un nom que vous tapez. Gardez chaque solde à jour à la main,
@@ -394,8 +394,9 @@ I18N.helpText({
           des poignées à glisser; <b>Terminé</b> garde le nouvel ordre.</li>
         <li><b>Votre propre ordre :</b> clic droit sur un environnement ou un compte partagé (ou appui prolongé) pour les réordonner de la même façon.
           Chacun ne bouge que dans son groupe : vos environnements restent avant ceux partagés avec vous.</li>
-        <li><b>★ Favori :</b> mettez une étoile à une vue, un environnement ou un compte partagé; une nouvelle connexion s'ouvre dessus (sur Tout
-          quand rien n'a d'étoile). Un seul à la fois; celui qui a l'étoile passe en premier dans son groupe.</li>
+        <li><b>★ Favori :</b> mettez une étoile à une vue, un environnement ou un compte partagé; un nouvel onglet du navigateur
+          s'ouvre dessus (sans étoile, sur votre dernier choix). Un seul à la fois; celui qui a l'étoile passe en premier dans son
+          groupe. Chaque onglet du navigateur garde son propre choix : le changer dans l'un ne change pas l'autre.</li>
         <li>Tout s'additionne dans ce qui est affiché; chaque élément indique son environnement, et les totaux en devises différentes
           montrent chacun le sien. Un compte partagé entre deux environnements affichés compte une fois.</li>
         <li>Ouvrir quelque chose d'un autre environnement ne change pas ce qui est affiché. Pour quelque chose de nouveau, quand plusieurs

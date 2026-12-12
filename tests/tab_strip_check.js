@@ -4,7 +4,8 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const [BASE, CHROME, USER, PASS, USER2, PASS2] = process.argv.slice(2);
+const [BASE, CHROME, USER, PASS, USER2, PASS2, JS] = process.argv.slice(2);
+const W2 = JSON.parse(JS || "{}");
 const PORT = 9400 + Math.floor(Math.random() * 90);
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), "mt_tabs_"));
 const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${prof}`,
@@ -21,6 +22,8 @@ async function ev(expr) {
 const settle = async () => { await sleep(80); for (let i = 0; i < 200; i++) { if (await ev("window.__pending || 0") === 0) break; await sleep(50); } await sleep(200); };
 const click = async sel => { await ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) throw new Error("no " + ${JSON.stringify(sel)}); e.click(); return 1; })()`); await settle(); };
 const go = async h => { await ev(`location.hash = ${JSON.stringify(h)}; 1`); await sleep(500); await settle(); };
+const open = async () => { await ev(`(() => { const m = document.querySelector(".envmenu .menu"); if (!m || m.hidden) document.querySelector("#envSel").click(); return 1; })()`); await sleep(300); };
+const shut = async () => { await ev(`(() => { const m = document.querySelector(".envmenu .menu"); if (m && !m.hidden) document.querySelector("#envSel").click(); return 1; })()`); await sleep(200); };
 const topTab = async t => { await click(`#tabs a[data-tab="${t}"]`); await sleep(300); await settle(); };
 const signIn = async (u, p) => {
   await ev(`(() => { const f = document.querySelector("#signForm"); f.querySelector("[name=username]").value = ${JSON.stringify(u)}; f.querySelector("[name=password]").value = ${JSON.stringify(p)}; f.querySelector("button.primary").click(); return 1; })()`);
@@ -96,6 +99,51 @@ const stars = area => ev(`Object.fromEntries([...document.querySelectorAll('nav.
     await fresh(USER, PASS); await topTab("tools");
     res.phone.fresh = await tools();
     await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
+    // 9. The defaults follow the browser tab (Mike's ruling, 2026-12-11), the sign-in unchanged.
+    const newTab = async hash => {
+      const t = await (await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method: "PUT" })).json();
+      const w = new WebSocket(t.webSocketDebuggerUrl); await new Promise(r => w.onopen = r);
+      let n = 0; const waiting = new Map();
+      w.onmessage = m => { const d = JSON.parse(m.data); if (d.id && waiting.has(d.id)) { const p = waiting.get(d.id); waiting.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
+      const s2 = (method, params = {}) => new Promise((res, rej) => { const i = ++n; waiting.set(i, { res, rej }); w.send(JSON.stringify({ id: i, method, params })); });
+      const e2 = async expr => { const r = await s2("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
+        if (r.exceptionDetails) throw new Error(expr.slice(0, 120) + " :: " + JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
+      await s2("Page.enable"); await s2("Runtime.enable");
+      await s2("Emulation.setDeviceMetricsOverride", { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
+      await s2("Page.navigate", { url: BASE + "/" + hash }); await sleep(3500);
+      const top = async tab => { await e2(`document.querySelector('#tabs a[data-tab="${tab}"]').click(); 1`); await sleep(2200); };
+      return { e2, top, w };
+    };
+    const tabTools = e => e(`({ tracker: !!document.querySelector("#promoTool"), loan: !!document.querySelector("#loanTool") })`);
+    await go("#/tools/promos");                       // (this tab: the tracker, last used)
+    const t2 = await newTab("#/home");
+    res.tabs = { signedIn: !(await t2.e2(`!!document.querySelector("#signForm")`)) };   // (the sign-in carries over, as ever)
+    await t2.top("tools");
+    res.tabs.secondTools = await tabTools(t2.e2);    // (a new tab: the star, the Loan Calculator)
+    await topTab("accounts"); await topTab("tools");
+    res.tabs.firstTools = await tools();               // (this tab: still the tracker)
+    await t2.top("reports"); res.tabs.secondReports = await t2.e2("location.hash");
+    await t2.top("settings"); res.tabs.secondSettings = await t2.e2("location.hash");
+    await t2.top("reports");
+    await t2.e2(`document.querySelector('nav.settabs [data-tabstar="reports|income"]').click(); 1`); await sleep(1200);   // (clear it)
+    const t3 = await newTab("#/home");
+    await t3.top("reports"); res.tabs.thirdReports = await t3.e2("location.hash");
+    // The bar: with an environment starred a new tab starts on it; tabs don't move each other; with nothing
+    // starred a new tab starts on the remembered selection.
+    const barSel = e => e(`document.querySelector("#envSel").textContent.replace(" ▾", "").trim()`);
+    await go("#/home"); await open(); await click(`[data-barpick="e:1"]`); await sleep(1500);
+    await open(); await click(`.envmenu [data-barstar="e:${W2.home}"]`); await shut();
+    const t4 = await newTab("#/home");
+    res.bar = { newTabStar: await barSel(t4.e2) };
+    await t4.e2(`document.querySelector("#envSel").click(); 1`); await sleep(300);
+    await t4.e2(`document.querySelector('[data-barpick="all"]').click(); 1`); await sleep(2500);
+    res.bar.secondNow = await barSel(t4.e2);
+    await go("#/accounts"); await go("#/home");
+    res.bar.firstStill = await barSel(ev);
+    await open(); await click(`.envmenu [data-barstar="e:${W2.home}"]`); await shut();   // (unstarred)
+    const t5 = await newTab("#/home");
+    res.bar.newTabRemembered = await barSel(t5.e2);
+    for (const t of [t2, t3, t4, t5]) try { t.w.close(); } catch (e) { }
     // 8. Another person: their own defaults (none yet).
     await ev("signOutNow().then(() => 1)"); await sleep(1200); await signIn(USER2, PASS2);
     await topTab("tools");

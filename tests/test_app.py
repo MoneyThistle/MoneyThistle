@@ -7226,15 +7226,22 @@ class EnvBarTests(unittest.TestCase):
         self.assertEqual(self.c.status("PUT", "/api/envbar", {"op": "members", "view": vid, "key": f"e:{self.anacards}", "on": True}), 404)
         # Kept per person: Ana's bar is her own.
         self.assertEqual(self.ana.call("GET", "/api/envbar")["state"]["views"], [])
-        # A new session (a new sign-in) opens on the favorite (Household, from the upgrade) ...
+        # The defaults follow the browser tab, not the sign-in (Mike's ruling, 2026-12-11; revised from the
+        # sign-in rule): a new sign-in changes nothing here; the remembered selection and the favorite are as
+        # they were, and each tab asks for what it shows (?sel=), its own, never stored by asking.
         again = Client(self.c.base)
         again.call("POST", "/api/login", {"username": "alex", "password": "correct-horse"})
-        self.assertEqual(again.call("GET", "/api/envbar")["state"]["sel"], f"e:{self.home}")
-        # ... or on All with nothing starred.
-        again.call("PUT", "/api/envbar", {"op": "star", "key": f"e:{self.home}"})
-        third = Client(self.c.base)
-        third.call("POST", "/api/login", {"username": "alex", "password": "correct-horse"})
-        self.assertEqual(third.call("GET", "/api/envbar")["state"]["sel"], "all")
+        b = again.call("GET", "/api/envbar")
+        self.assertEqual((b["state"]["sel"], b["state"]["fav"]), (f"v:{vid}", f"e:{self.home}"))
+        b = again.call("GET", f"/api/envbar?sel=e:{self.home}")
+        self.assertEqual((b["resolved"]["sel"], b["resolved"]["envs"], b["state"]["sel"]), (f"e:{self.home}", [self.home], f"v:{vid}"))
+        self.assertEqual(again.call("GET", "/api/envbar?sel=v:gone")["resolved"]["sel"], "all")   # (a tab's view deleted elsewhere: All)
+        # A change made in one tab keeps that tab's selection in the answer (a star, here), and selecting
+        # saves the person's remembered selection (where a new tab starts with nothing starred).
+        b = again.call("PUT", "/api/envbar", {"op": "star", "key": f"e:{self.home}", "sel": "e:1"})
+        self.assertEqual((b["resolved"]["sel"], b["state"]["fav"]), ("e:1", None))
+        b = again.call("PUT", "/api/envbar", {"op": "select", "key": f"e:{self.biz}", "sel": "e:1"})
+        self.assertEqual((b["resolved"]["sel"], b["state"]["sel"]), (f"e:{self.biz}", f"e:{self.biz}"))
         # Nothing about the bar is kept with the money data.
         self.assertNotIn("envbar", json.dumps(self.system.store(1).q("SELECT * FROM accounts")))
 
@@ -7755,25 +7762,25 @@ class LoanToolTests(unittest.TestCase):
 
 class TabStripTests(unittest.TestCase):
     """Tools gets a tab per tool, and every tab strip (Tools, Reports, Settings) a default-tab star (Mike's
-    rulings, 2026-12-11): a new session opens on the starred tab (the first without one); within a session
-    the last tab used; one default per area, per person; a drop-down with the same stars on narrow screens."""
+    rulings, 2026-12-11): a new browser tab opens on the starred tab (the first without one); within a browser
+    tab the last tab used there; one default per area, per person; a drop-down with the same stars on narrow
+    screens. (The defaults follow the browser tab, the sign-in unchanged: revised the same day.)"""
     setUp, tearDown = OvernightFixTests.setUp, OvernightFixTests.tearDown
 
     def test_over_the_api(self):
         RegisterActionTests.serve(self)
         c = self.c
         t = c.call("GET", "/api/envbar")["tabs"]
-        self.assertEqual(t, {a: {"fav": None, "last": None} for a in ("tools", "reports", "settings")})
+        self.assertEqual(t, {a: {"fav": None} for a in ("tools", "reports", "settings")})
         t = c.call("PUT", "/api/tabs", {"area": "tools", "op": "star", "tab": "loan"})
-        c.call("PUT", "/api/tabs", {"area": "tools", "op": "visit", "tab": "promos"})
-        t = c.call("GET", "/api/envbar")["tabs"]["tools"]
-        self.assertEqual(t, {"fav": "loan", "last": "promos"})              # (within the session: the last tab used)
+        self.assertEqual(c.call("GET", "/api/envbar")["tabs"]["tools"], {"fav": "loan"})
+        # (only the defaults are kept here; the last tab used is each browser tab's own, in its session storage)
         again = Client(c.base)
         again.call("POST", "/api/login", {"username": "alex", "password": "correct-horse"})
-        self.assertEqual(again.call("GET", "/api/envbar")["tabs"]["tools"], {"fav": "loan", "last": None})   # (a new session)
+        self.assertEqual(again.call("GET", "/api/envbar")["tabs"]["tools"], {"fav": "loan"})   # (a sign-in changes nothing)
         self.assertEqual(again.call("PUT", "/api/tabs", {"area": "tools", "op": "star", "tab": "loan"})["tools"]["fav"], None)
         for bad in ({"area": "home", "op": "star", "tab": "x"}, {"area": "tools", "op": "pin", "tab": "x"},
-                    {"area": "tools", "op": "star", "tab": "Bad Tab!"}):
+                    {"area": "tools", "op": "visit", "tab": "loan"}, {"area": "tools", "op": "star", "tab": "Bad Tab!"}):
             self.assertEqual(c.status("PUT", "/api/tabs", bad), 400)
         self.assertEqual(Client(c.base).status("PUT", "/api/tabs", {"area": "tools", "op": "star", "tab": "loan"}), 401)
 
@@ -7793,8 +7800,10 @@ class TabStripTests(unittest.TestCase):
         b = Client(self.c.base)
         b.call("POST", "/api/login", {"username": "bea", "password": "bea-pass-123"})
         b.call("PUT", "/api/settings", {"tour_done": True})
+        home = self.system.create_env(self.c.call("GET", "/api/me")["user"]["id"], "Household")
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tab_strip_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse", "bea", "bea-pass-123"],
+        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse", "bea", "bea-pass-123",
+                              json.dumps({"home": home})],
                              capture_output=True, text=True, encoding="utf-8", timeout=600)
         r = json.loads(out.stdout.strip().splitlines()[-1])
         self.assertNotIn("error", r, r.get("error"))
@@ -7819,6 +7828,15 @@ class TabStripTests(unittest.TestCase):
         self.assertEqual(p["picked"], loan)
         self.assertEqual(p["afterStar"], {"tools": loan, "pressed": "true", "open": True})
         self.assertEqual(p["fresh"], loan)                                        # (set in the drop-down, honored next session)
+        # The defaults follow the browser tab; the sign-in carries over to a new tab as it always has.
+        t = r["tabs"]
+        self.assertTrue(t["signedIn"])
+        self.assertEqual(t["secondTools"], {"tracker": False, "loan": True})   # (a new tab: the star)
+        self.assertEqual(t["firstTools"], tracker)                             # (this tab: its own last used)
+        self.assertEqual((t["secondReports"], t["secondSettings"]), ("#/reports/income", "#/settings/categories"))
+        self.assertEqual(t["thirdReports"], "#/reports/spending")              # (star cleared: the first tab)
+        self.assertEqual(r["bar"], {"newTabStar": "Household", "secondNow": "All", "firstStill": "Personal",
+                                    "newTabRemembered": "All"})
         o = r["other"]   # (another person: their own defaults)
         self.assertEqual(o["tools"], tracker)
         self.assertEqual(o["stars"], {"promos": False, "loan": False})

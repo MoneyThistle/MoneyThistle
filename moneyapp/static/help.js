@@ -282,8 +282,8 @@ const HELP = {
       <b>Promotional Balances Tracker</b>: what to pay each month so every promotional balance on your cards (a purchase at
       0% until a date, say) is cleared before its promotion ends.</p>
       <p>Each tool has its own tab. In Tools, Reports and Settings, the <b>☆</b> beside a tab makes it that page's default:
-      when you sign in again, the page opens there (on its first tab when nothing is starred). Until then it reopens where you
-      left it. Click the star again to clear it.</p>
+      a new browser tab opens the page there (on its first tab when nothing is starred). In a tab you're using, it reopens
+      where you left it. Click the star again to clear it.</p>
       <ul>
         <li><b>What you type:</b> each promotion's name, its current balance and its end date, under the account it's on: a
           card in MoneyThistle, or just a name you type. Keep each balance current by hand, like an asset's value; the date
@@ -380,8 +380,9 @@ const HELP = {
           to drag; <b>Done</b> keeps the new order.</li>
         <li><b>Your own order:</b> right-click an environment or a shared account (or press and hold) to reorder them the same way.
           Each moves only within its group: your own environments stay before ones shared with you.</li>
-        <li><b>★ Favorite:</b> star a view, an environment or a shared account; a new sign-in opens on it (on All when nothing
-          is starred). One at a time; the starred one comes first in its group.</li>
+        <li><b>★ Favorite:</b> star a view, an environment or a shared account; a new browser tab opens on it (with nothing
+          starred, on what you chose last). One at a time; the starred one comes first in its group. Each browser tab keeps
+          its own choice: changing it in one doesn't change another.</li>
         <li>Everything adds up across what's in view; each item shows which environment it's in, and totals in different
           currencies show each currency's own. An account shared between two environments in view counts once.</li>
         <li>Opening something from another environment doesn't change what's in view. Something new asks which environment

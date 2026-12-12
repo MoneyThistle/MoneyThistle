@@ -78,13 +78,18 @@ def view_of(state, key):
     return next((v for v in state["views"] if v["id"] == vid), None) if vid else None
 
 
-def resolve(state, env_ids, share_ids):
+def resolve(state, env_ids, share_ids, sel=None):
     """What the selection shows now. Entries that are gone (an environment deleted, a share revoked)
     are skipped without touching the stored view; a view left with nothing, or a selection that's gone,
-    falls back to All. The favorite clears when its target is gone. Returns (state, resolved)."""
+    falls back to All. The favorite clears when its target is gone. Returns (state, resolved).
+    `sel`: a browser tab's own selection (Mike's ruling, 2026-12-11: the defaults follow the tab), shown
+    instead of the remembered one and never stored by this."""
     s = clean(state)
     have = entries(env_ids, share_ids)
     ok = set(have)
+    if sel is not None:
+        sel = str(sel)
+        s = dict(s, sel=sel if sel == ALL or re.fullmatch(r"[esv]:[a-z0-9]{1,12}", sel) else ALL)
     sel = s["sel"]
     if sel == ALL:
         members = list(have)
@@ -115,8 +120,11 @@ def _name(state, name, skip=None):
 
 
 def apply(state, op, data, env_ids, share_ids, new_id):
-    """One change to the state (`op`), checked. Returns the new state."""
+    """One change to the state (`op`), checked. Returns the new state. data["sel"]: the browser tab's
+    own selection (a new view starts with what that tab has in view)."""
     s, now = resolve(state, env_ids, share_ids)
+    if data and data.get("sel") is not None:
+        now = resolve(state, env_ids, share_ids, data.get("sel"))[1]
     ok = set(entries(env_ids, share_ids))
     data = data or {}
     if op == "init":   # (the upgrade: the environment they were in, selected and starred)

@@ -1569,41 +1569,28 @@ class App:
         return envs, shares
 
     def envbar_get(self, q=None, b=None):
+        """The bar's state, and what a browser tab's own selection shows (?sel=). The defaults follow
+        the tab (Mike's ruling, 2026-12-11): a new tab starts on the favorite, else on the remembered
+        selection (the screens decide which and send it); the sign-in plays no part in that."""
         from . import envbar
         envs, shares = self._bar_inputs()
         sids = [s["share_id"] for s in shares]
         ui = self.system.ui_settings(self.uid)
-        state, res = envbar.resolve(ui.get("envbar"), envs, sids)
-        # A new session (a new sign-in) opens on the favorite, or on All when nothing is starred.
-        sess = self.system._th(self.ctx.token or "")[:16] if getattr(self.ctx, "token", None) else ""
-        if sess and state.get("sess") != sess and state["init"]:
-            state = envbar.apply(state, "session", {}, envs, sids, "")
-            state["sess"] = sess
-            ui["envbar"] = state
-            self.system.save_ui_settings(self.uid, ui)
-            state, res = envbar.resolve(state, envs, sids)
-        return {"state": state, "resolved": res, "shares": shares, "tabs": self._tabs(sess)}
+        sel = (q or {}).get("sel")
+        state, _ = envbar.resolve(ui.get("envbar"), envs, sids)
+        res = envbar.resolve(ui.get("envbar"), envs, sids, sel)[1]
+        return {"state": state, "resolved": res, "shares": shares, "tabs": self._tabs(ui)}
 
-    # ----- tab strips: the default-tab star and the last tab used (Mike's ruling, 2026-12-11) ---------
-    # Tools, Reports and Settings each remember, per person: a starred default tab (a new session opens
-    # there; the first tab without one) and, within a session, the last tab used. A new session (a new
-    # sign-in, as for the environment bar's favorite) forgets the last tab used.
+    # ----- tab strips: the default-tab star (Mike's rulings, 2026-12-11) ---------------------------
+    # Tools, Reports and Settings each keep, per person, one starred default tab: a new browser tab
+    # opens the area there (its first tab without one). The last tab used is each browser tab's own
+    # (the screens keep it in that tab's session storage), never kept here.
     TAB_AREAS = ("tools", "reports", "settings")
 
-    def _tabs(self, sess=None, ui=None):
-        if sess is None:
-            sess = self.system._th(self.ctx.token or "")[:16] if getattr(self.ctx, "token", None) else ""
-        own = ui is None
+    def _tabs(self, ui=None):
         ui = ui if ui is not None else self.system.ui_settings(self.uid)
         t = ui.get("tabs") if isinstance(ui.get("tabs"), dict) else {}
-        out = {a: {"fav": (t.get(a) or {}).get("fav"), "last": (t.get(a) or {}).get("last")} for a in self.TAB_AREAS}
-        if sess and t.get("sess") != sess:   # (a new session: start from each area's default)
-            for a in out:
-                out[a]["last"] = None
-            if own:
-                ui["tabs"] = dict(out, sess=sess)
-                self.system.save_ui_settings(self.uid, ui)
-        return out
+        return {a: {"fav": (t.get(a) or {}).get("fav") if isinstance(t.get(a), dict) else None} for a in self.TAB_AREAS}
 
     def tabs_put(self, q, b):
         area, tab, op = str(b.get("area") or ""), str(b.get("tab") or ""), str(b.get("op") or "")
@@ -1611,16 +1598,12 @@ class App:
             raise ApiError("Unknown area")
         if not re.fullmatch(r"[a-z0-9_-]{1,30}", tab):
             raise ApiError("Unknown tab")
-        if op not in ("star", "visit"):
+        if op != "star":
             raise ApiError("Unknown change")
-        sess = self.system._th(self.ctx.token or "")[:16] if getattr(self.ctx, "token", None) else ""
         ui = self.system.ui_settings(self.uid)
-        out = self._tabs(sess, ui)
-        if op == "star":   # (one default per area: starring it again clears it)
-            out[area]["fav"] = None if out[area]["fav"] == tab else tab
-        else:
-            out[area]["last"] = tab
-        ui["tabs"] = dict(out, sess=sess)
+        out = self._tabs(ui)
+        out[area]["fav"] = None if out[area]["fav"] == tab else tab   # (one default per area: starring it again clears it)
+        ui["tabs"] = out
         self.system.save_ui_settings(self.uid, ui)
         return out
 
@@ -1629,12 +1612,14 @@ class App:
         from . import envbar
         envs, shares = self._bar_inputs()
         ui = self.system.ui_settings(self.uid)
-        state = envbar.apply(ui.get("envbar"), str(b.get("op") or ""), b, envs, [s["share_id"] for s in shares],
-                             uuid.uuid4().hex[:10])
+        op = str(b.get("op") or "")
+        state = envbar.apply(ui.get("envbar"), op, b, envs, [s["share_id"] for s in shares], uuid.uuid4().hex[:10])
         ui = self.system.ui_settings(self.uid)
         ui["envbar"] = envbar.resolve(state, envs, [s["share_id"] for s in shares])[0]
         self.system.save_ui_settings(self.uid, ui)
-        return self.envbar_get()
+        # (the tab that asked shows what it chose, or a view it made; any other change keeps its selection)
+        sel = ui["envbar"]["sel"] if op in ("select", "create", "init") or b.get("sel") is None else b.get("sel")
+        return self.envbar_get({"sel": sel})
 
     # ----- reports across all my environments --------------------------------------------
     def _member_envs(self):
