@@ -3,6 +3,23 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.30 (2026-12-11)
+
+- **A Loan Calculator in Tools:** work out a loan before you apply. Type the price (or the payment you
+  can afford), the rate and the years to see each payment, the interest, the total and the payoff
+  date, with the whole payment schedule a click away. Nothing is saved; **Set up this loan…** starts
+  the new loan account from it once you've taken it. The calculator under the account list stays too.
+- **Each tool has its own tab:** Tools shows one tool at a time, the Promotional Balances Tracker and
+  the Loan Calculator side by side as tabs.
+- **Star a tab to start there:** in Tools, Reports and Settings, the ☆ beside a tab makes it that
+  page's default. A new browser tab opens the page there (on its first tab when nothing is starred);
+  in a tab you're using, it reopens where you left it. On a phone the tabs become a drop-down, stars
+  included.
+- **Each browser tab keeps its own view:** the environment button's choice is now kept per browser
+  tab, so changing it in one doesn't change another. A new tab starts on your starred favorite, or
+  on what you chose last when nothing is starred. Signing in works exactly as before.
+- Each report now has its own address, so a bookmark can open a particular report.
+
 ## 1.0.29 (2026-12-11)
 
 - **Averages count each payment once, the last case:** an older version could save a record of a
