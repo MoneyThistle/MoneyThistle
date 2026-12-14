@@ -287,6 +287,7 @@ I18N.helpText({
       Facturas y depósitos, Presupuesto, Informes). Cada una responde una pregunta con cifras que ya están en MoneyThistle. La
       primera es el <b>control de saldos promocionales</b>: cuánto pagar cada mes para que cada saldo promocional de tus
       tarjetas (una compra al 0 % hasta una fecha, por ejemplo) quede saldado antes de que termine su promoción.</p>
+      <p>Esta herramienta está pensada para revisarse con frecuencia, cada vez que programas un pago. Actualiza cada saldo cuando cambie y paga el monto que muestre en ese momento. Está hecha para las promociones habituales al 0 % de las tarjetas, cortas y contadas en meses. Para un pago largo de monto fijo, te servirá mejor una cuenta de préstamo al 0 %, porque su pago es el mismo cada mes.</p>
       <p>Cada herramienta tiene su pestaña. En Herramientas, Informes y Configuración, la <b>☆</b> junto a una pestaña la hace la
       predeterminada de esa página: una nueva pestaña del navegador abre la página ahí (en su primera pestaña si nada tiene
       estrella). En una pestaña que ya usas, se reabre donde la dejaste. Haz clic de nuevo en la estrella para quitarla.</p>
@@ -295,6 +296,7 @@ I18N.helpText({
           una tarjeta en MoneyThistle, o simplemente un nombre que escribes. Mantén cada saldo al día a mano, como el valor de
           un bien; la fecha a su lado dice cuándo lo actualizaste, para que una cifra vieja se vea vieja. Guardar el saldo pone
           esa fecha en hoy, aunque el monto sea el mismo de antes; cambiar lo demás, no. Los saldos son valores, sin signo.</li>
+        <li><b>La fecha de fin:</b> no puede ser una fecha que ya pasó. Una a más de 12 meses se guarda una vez que la confirmas (el formulario indica la fecha y los meses que quedan).</li>
         <li><b>Cómo se calcula el pago:</b> los meses restantes son los días que faltan hasta la fecha de fin divididos entre
           30, redondeados hacia abajo; el pago mensual es el saldo actual dividido entre esos meses (redondeado al centavo
           hacia arriba). Redondear hacia abajo salda el monto alrededor de un mes antes: una promoción de 12 meses se paga en

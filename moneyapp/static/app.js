@@ -5116,7 +5116,11 @@ async function renderPromoTool(focusKey) {
       ${s.likely_non_promo != null ? `<div class="promo-stmt"><div><span>${esc(tr("Likely non-promo amount"))}</span> <b>${fmt(s.likely_non_promo, true, cur)}</b>
           <div class="small muted">${esc(tr("the statement of"))} ${niceDate(s.statement_date)} (${fmt(s.statement_balance, true, cur)}) ${esc(tr("less these promo balances"))}: ${esc(tr("likely to need paying in full this month to avoid interest"))}</div></div>
         <div class="promo-suggest"><span>${esc(tr("Suggested payment for this card"))}</span> <b>${fmt(s.suggested_payment, true, cur)}</b>${copyBtn(s.suggested_payment, "suggested")}
-          <div class="small muted">${esc(tr("the promo total plus the likely non-promo amount"))}</div></div></div>` : ""}</div>`;
+          <div class="small muted">${esc(tr("the promo total plus the likely non-promo amount"))}</div></div>
+        ${s.promos_exceed_statement ? `<div class="small muted promo-note" style="flex-basis:100%">${esc(tr("The promotions add up to more than this statement's balance, so the likely non-promo amount is counted as zero."))}</div>` : ""}</div>`
+      // (finding 62: a statement over a month old is shown, but nothing is worked out from it)
+      : s.statement_stale ? `<div class="promo-stmt"><div><span>${esc(tr("Latest statement"))}</span> <b>${fmt(s.statement_balance, true, cur)}</b>
+          <div class="small muted">${niceDate(s.statement_date)}: ${esc(tr("this statement is over a month old, so no payment is suggested from it. Enter the card's newest statement to see one."))}</div></div></div>` : ""}</div>`;
   };
   // The grand total sums what's shown, in each environment's main currency; it never adds two
   // currencies together: environments kept in different ones get a total each.
@@ -5172,7 +5176,10 @@ async function renderPromoTool(focusKey) {
     try {
       if (t.kind === "revert") { revert(p); lights(); return; }
       if (t.kind === "zero") { await removeZero(p); return again(); }
-      await api("PUT", tpath(p), { balance: (t.cents / 100).toFixed(2) });
+      // (more than 12 months left: asked first, as in the form; declined, the typed balance waits unsaved)
+      const body = await promoConfirmed({ balance: (t.cents / 100).toFixed(2) }, p.end_date);
+      if (!body) return;
+      await api("PUT", tpath(p), body);
       PROMO_PENDING.delete(p.key);
       again(next);
     } catch (e) { toast(e.message, true); }
@@ -5181,7 +5188,13 @@ async function renderPromoTool(focusKey) {
     const plan = promoSectionPlan(s.promos.map(p => ({ id: p.key, saved: p.balance, typed: q(`[data-pbal="${p.key}"]`, box).value })));
     try {
       plan.revert.forEach(k => revert(byKey(k)));
-      for (const r of plan.save) { await api("PUT", tpath(byKey(r.id)), { balance: (r.cents / 100).toFixed(2) }); PROMO_PENDING.delete(r.id); }
+      let saved = 0;
+      for (const r of plan.save) {
+        const body = await promoConfirmed({ balance: (r.cents / 100).toFixed(2) }, byKey(r.id).end_date);
+        if (!body) continue;   // (declined: that one waits unsaved)
+        await api("PUT", tpath(byKey(r.id)), body); PROMO_PENDING.delete(r.id); saved++;
+      }
+      plan.save.length = saved;   // (the count below says what was saved)
       for (const k of plan.zero) await removeZero(byKey(k));   // (each its own confirmation; declining undoes nothing saved)
       if (plan.save.length) toast(tr(plan.save.length === 1 ? "1 balance saved" : `${plan.save.length} balances saved`));
     } catch (e) { toast(e.message, true); }
@@ -5229,6 +5242,37 @@ function promoWhereBody(where) {
   if (kind === "s") return { env_id: +env, section_id: +id };
   return {};
 }
+// Finding 80: more than 12 months left (the settled count: days to the end date / 30, rounded down) is
+// saved only once confirmed, naming the end date and the months; the server refuses it otherwise.
+function promoMonthsLeft(end) {
+  const [y, m, d] = String(end || "").split("-").map(Number), [ty, tm, td] = todayISO().split("-").map(Number);
+  if (!y) return 0;
+  return Math.max(0, Math.floor(Math.round((Date.UTC(y, m - 1, d) - Date.UTC(ty, tm - 1, td)) / 86400000) / 30));
+}
+// (its own small dialog, so it can ask over the promotion's form without closing it)
+function askLongPromo(months, end) {
+  return new Promise(resolve => {
+    let a = document.getElementById("dlgAsk");
+    if (!a) { a = document.createElement("dialog"); a.id = "dlgAsk"; a.className = "ask"; document.body.appendChild(a); }
+    a.innerHTML = `<div class="dhead"><span>${esc(tr("A long promotion"))}</span></div>
+      <div class="dbody" id="longPromoText">This promotion has ${months} months left, ending ${esc(niceDate(end))}. Is that right?</div>
+      <div class="dfoot"><button type="button" data-pick="no">${esc(tr("Cancel"))}</button>
+        <button type="button" class="primary" data-pick="yes">${esc(tr("Confirm"))}</button></div>`;
+    let done = false;
+    const finish = v => { if (done) return; done = true; a.close(); resolve(v); };
+    qa("[data-pick]", a).forEach(b => b.onclick = () => finish(b.dataset.pick === "yes"));
+    a.oncancel = e => { e.preventDefault(); finish(false); };
+    a.onclose = () => finish(false);
+    a.showModal();
+    q("button.primary", a).focus();
+  });
+}
+// The body to save, confirmed when it needs to be; null when the person said no.
+async function promoConfirmed(body, end) {
+  const months = promoMonthsLeft(end);
+  if (months <= 12) return body;
+  return (await askLongPromo(months, end)) ? Object.assign(body, { confirmed: true }) : null;
+}
 // Add (preset: a section's own Add promotion, its section filled in) or edit a promotion. Saving a zero
 // balance here asks too, once the form is closed: yes removes it, no leaves it as it was.
 async function promoDialog(d, p, done, preset) {
@@ -5257,6 +5301,8 @@ async function promoDialog(d, p, done, preset) {
       if (w === null && !String(f.section_name || "").trim()) { const e = new Error(tr("Enter the account's name")); e.field = "section_name"; throw e; }
       if (p && p.balance === Math.round((parseAmount(f.balance) || 0) * 100)) delete body.balance;   // (unchanged: its date stays)
       if (p && promoTyped(f.balance).kind === "zero") return { zero: true, body };
+      // (a past end date is the server's to refuse, with its message; a far one is asked about here)
+      if (f.end_date && f.end_date >= todayISO() && !(await promoConfirmed(body, f.end_date))) return false;
       // Where it ends up, and what to call that place in the confirmation.
       const target = w === null ? { env_id: chosenEnv } : w;
       const card = w && w.account_id ? d.cards.find(c => c.env_id === w.env_id && c.id === w.account_id) : null;

@@ -6348,7 +6348,7 @@ class PromoInlineTests(unittest.TestCase):
         a2 = st.save_promo({"name": "Phone", "balance": "450", "end_date": self.day(155), "account_id": visa})
         a3 = st.save_promo({"name": "Television", "balance": "1100", "end_date": self.day(350), "account_id": visa})
         b1 = st.save_promo({"name": "Bed frame", "balance": "500", "end_date": self.day(125), "section_name": "Store card"})
-        b2 = st.save_promo({"name": "Rug", "balance": "80", "end_date": self.day(400), "section_name": "Store card"})
+        b2 = st.save_promo({"name": "Rug", "balance": "80", "end_date": self.day(365), "section_name": "Store card"})   # (12 months: since finding 80 more asks first)
         for pid in (a2, a3, b1, b2):
             self.old_date(pid)
         before = self.snap()
@@ -7841,6 +7841,206 @@ class TabStripTests(unittest.TestCase):
         self.assertEqual(o["tools"], tracker)
         self.assertEqual(o["stars"], {"promos": False, "loan": False})
         self.assertEqual(o["reports"], "#/reports/spending")
+
+
+class DuetPackageOneTests(unittest.TestCase):
+    """Duet Package 1 (2026-12-14): stale statements and the suggested-payment floor (finding 62), promo
+    end-date rules (finding 80), the tracker's intended-use note (task 22), the translation checker on
+    Node 21+ (finding 82) and the port /api/meta reports (finding 83)."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+
+    def card(self, stmt=None, ago=5, promos=()):
+        st = self.system.store(1)
+        cid = st.save_account({"name": f"Card {len(st.accounts())}", "type": "Credit Card", "opening_balance": "0",
+                               "opening_date": self.day(-200)})
+        if stmt is not None:
+            st.enter_statement(cid, self.day(-ago), stmt)
+        for i, bal in enumerate(promos):
+            st.save_promo({"name": f"P{i}", "balance": bal, "end_date": self.day(185), "account_id": cid})
+        return st, cid
+
+    def section(self, st, cid):
+        return next(s for s in st.promotions()["sections"] if s["account_id"] == cid)
+
+    # ----- Item 1: finding 62 -----
+    def test_a_statement_above_the_promotions(self):
+        st, cid = self.card("3000", 5, ["2500"])
+        s = self.section(st, cid)
+        self.assertEqual((s["likely_non_promo"], s["suggested_payment"]), (50000, s["promo_total"] + 50000))
+        self.assertFalse(s["promos_exceed_statement"])
+
+    def test_promotions_above_the_statement(self):
+        st, cid = self.card("3000", 5, ["3500"])
+        s = self.section(st, cid)
+        self.assertEqual((s["likely_non_promo"], s["suggested_payment"]), (0, s["promo_total"]))   # (floored, never below the promotions)
+        self.assertTrue(s["promos_exceed_statement"])
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn("${copyBtn(s.suggested_payment, \"suggested\")}", js)   # (Copy takes the floored figure)
+        self.assertIn('tr("The promotions add up to more than this statement\'s balance, so the likely non-promo amount is counted as zero.")', js)
+
+    def test_a_stale_statement(self):
+        st, cid = self.card("3000", 31, ["2500"])
+        s = self.section(st, cid)
+        self.assertNotIn("likely_non_promo", s)
+        self.assertNotIn("suggested_payment", s)
+        self.assertEqual((s["statement_stale"], s["statement_balance"]), (True, 300000))   # (shown, said to be old)
+        self.assertIn("this statement is over a month old, so no payment is suggested from it.", RegisterFilterTests.app_js(self))
+        st, cid = self.card("3000", 30, ["2500"])   # (exactly 30 days: still worked out)
+        s = self.section(st, cid)
+        self.assertEqual((s["likely_non_promo"], s.get("statement_stale")), (50000, None))
+
+    def test_no_statement_untouched(self):
+        st, cid = self.card(None, promos=["2500"])
+        s = self.section(st, cid)
+        for k in ("statement_balance", "likely_non_promo", "suggested_payment", "statement_stale", "promos_exceed_statement"):
+            self.assertNotIn(k, s)
+
+    # ----- Item 2: finding 80 -----
+    def test_end_dates(self):
+        st, cid = self.card()
+        P = lambda end, **k: st.save_promo(dict({"name": "TV", "balance": "1200", "end_date": end, "account_id": cid}, **k))
+        with self.assertRaises(ApiError) as e:
+            P(self.day(-1))                                            # (yesterday: refused on create)
+        self.assertIn("passed", str(e.exception))
+        pid = P(self.day(31))                                          # (next month: as ever)
+        with self.assertRaises(ApiError):
+            st.save_promo({"end_date": self.day(-1)}, pid)             # (and on edit)
+        self.assertEqual(st.q1("SELECT end_date FROM promos WHERE id=?", (pid,))["end_date"], self.day(31))
+        twelve = P(self.day(365))                                      # (exactly 12 months left: no question)
+        self.assertEqual(st.promo_math(120000, self.day(365))["months"], 12)
+        with self.assertRaises(ApiError) as e:
+            P(self.day(400))                                           # (13 months: refused unconfirmed)
+        self.assertEqual(e.exception.status, 409)
+        self.assertIn(f"13 months left, ending {self.day(400)}", str(e.exception))
+        n = st.q1("SELECT COUNT(*) n FROM promos")["n"]
+        long_ = P(self.day(400), confirmed=True)                       # (confirmed: saved, no hard cap)
+        self.assertEqual(st.q1("SELECT COUNT(*) n FROM promos")["n"], n + 1)
+        P(self.day(365 * 9), confirmed=True)
+        # Editing only the balance: asks again past 12 months, not within them.
+        with self.assertRaises(ApiError):
+            st.save_promo({"balance": "1100"}, long_)
+        st.save_promo({"balance": "1100", "confirmed": True}, long_)
+        st.save_promo({"balance": "1100"}, twelve)
+        # The settled payoff formula is unchanged.
+        self.assertEqual(st.promo_math(120000, self.day(185)), {"days": 185, "months": 6, "payment": 20000, "urgent": False})
+
+    def test_unconfirmed_over_the_api(self):
+        RegisterActionTests.serve(self)
+        st, cid = self.card()
+        body = {"env_id": 1, "account_id": cid, "name": "Sofa", "balance": "900", "end_date": self.day(420)}
+        self.assertEqual(self.c.status("POST", "/api/tracker/promos", body, env=1), 409)
+        self.assertEqual(self.c.status("POST", "/api/tracker/promos", dict(body, end_date=self.day(-2)), env=1), 400)
+        self.assertEqual(st.q1("SELECT COUNT(*) n FROM promos")["n"], 0)
+        made = self.c.call("POST", "/api/tracker/promos", dict(body, confirmed=True), env=1)
+        self.assertEqual(self.c.status("PUT", f"/api/tracker/promos/1/{made['id']}", {"balance": "800"}, env=1), 409)
+        self.assertEqual(self.c.status("PUT", f"/api/tracker/promos/1/{made['id']}", {"balance": "800", "confirmed": True}, env=1), 200)
+
+    def test_the_long_promotion_dialog_in_a_browser(self):
+        node = shutil.which("node")
+        chrome = os.environ.get("CHROME") or next((p for p in (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
+        if not node or not chrome:
+            self.skipTest("node and Chrome are needed for the screen check")
+        RegisterActionTests.serve(self)
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        st, cid = self.card()
+        short = st.save_promo({"name": "Desk", "balance": "300", "end_date": self.day(200), "account_id": cid})
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "promo_long_check.js")
+        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
+                              json.dumps({"end": self.day(400), "card": f"c:1:{cid}", "short": f"1:{short}"})],
+                             capture_output=True, text=True, encoding="utf-8", timeout=300)
+        r = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertNotIn("error", r, r.get("error"))
+        months = st.promo_math(100, self.day(400))["months"]
+        self.assertEqual(months, 13)
+        self.assertEqual(r["asked"], f"This promotion has 13 months left, ending {r['endShown']}. Is that right?")
+        self.assertIn(self.day(400)[:4], r["endShown"])
+        self.assertEqual((r["afterCancel"]["formOpen"], r["afterCancel"]["promos"]), (True, 1))   # (cancelled: nothing saved)
+        self.assertEqual((r["afterConfirm"]["promos"], r["afterConfirm"]["formOpen"]), (2, False), r["afterConfirm"])
+        self.assertTrue(r["inlineLongAsked"])        # (the long one's balance alone: asked)
+        self.assertFalse(r["inlineShortAsked"])      # (12 months or fewer: not)
+        long_ = st.q1("SELECT * FROM promos WHERE name='Chair'")
+        self.assertEqual((long_["end_date"], long_["balance"]), (self.day(400), 45000))
+
+    # ----- Item 3: task 22 -----
+    def test_the_intended_use_note(self):
+        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
+        en = "<p>This tool is meant to be checked regularly, each time you schedule a payment. Update each balance as it changes, and pay the amount it shows then. It is built for the usual short 0% card promotions, measured in months. For a long payoff at a fixed amount, a loan account at 0% will serve you better, because its payment stays the same every month.</p>"
+        firsts = {"help.js": "<p>This tool is meant", "lang/help.fr.js": "<p>Cet outil est fait pour être consulté régulièrement",
+                  "lang/help.es.js": "<p>Esta herramienta está pensada para revisarse con frecuencia",
+                  "lang/help.pt.js": "<p>Esta ferramenta foi feita para ser consultada com frequência"}
+        for f, first in firsts.items():
+            s = open(os.path.join(static, f), encoding="utf-8").read()
+            start = re.search(r'(id: "promos"|\n    promos: \{)', s).end()
+            opening_end = s.index("</p>", start) + len("</p>")
+            self.assertEqual(s[opening_end:].lstrip().find(first), 0, f)   # (right after the opening paragraph)
+        self.assertIn(en, open(os.path.join(static, "help.js"), encoding="utf-8").read())
+
+    # ----- Item 4: finding 82 -----
+    def test_the_translation_checker(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        check = os.path.join(root, "tests", "i18n_check.js")
+        self.assertIn('Object.defineProperty(globalThis, "navigator", { value: { languages: ["en"] }', open(check, encoding="utf-8").read())
+        # Node 21+ has a navigator only a getter can give: made so here, the checker still runs to the end.
+        stub = os.path.join(self.dir, "node21.js")
+        with open(stub, "w", encoding="utf-8") as f:
+            f.write('Object.defineProperty(globalThis, "navigator", { get() { return {}; }, configurable: true });\n')
+        out = subprocess.run([node, "-r", stub, check, "fr", "Latest statement"], capture_output=True, text=True, encoding="utf-8", timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn('"Latest statement" => "Dernier relevé"', out.stdout)
+        # A translation taken out: the checker says so again.
+        tmp = os.path.join(self.dir, "copy")
+        shutil.copytree(os.path.join(root, "moneyapp", "static"), os.path.join(tmp, "moneyapp", "static"))
+        os.makedirs(os.path.join(tmp, "tests"))
+        shutil.copy(check, os.path.join(tmp, "tests"))
+        fr = os.path.join(tmp, "moneyapp", "static", "lang", "fr.js")
+        s = open(fr, encoding="utf-8").read()
+        s2 = s.replace('"Latest statement": "Dernier relevé",', "")
+        self.assertNotEqual(s, s2)
+        open(fr, "w", encoding="utf-8").write(s2)
+        out = subprocess.run([node, "-r", stub, os.path.join(tmp, "tests", "i18n_check.js"), "fr", "Latest statement"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=120)
+        self.assertNotIn('=> "Dernier relevé"', out.stdout)
+        self.assertRegex(out.stdout, r"untranslated [1-9]")
+
+    # ----- Item 5: finding 83 -----
+    def test_meta_reports_the_bound_port(self):
+        import socket
+        def free():
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                return s.getsockname()[1]
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for args, env in (([f"--port", str(free())], {}), ([], {"PORT": str(free())})):
+            port = int(args[1]) if args else int(env["PORT"])
+            data = tempfile.mkdtemp()
+            e = dict(os.environ, **env, NO_SHORTCUTS="1")
+            e.pop("PUBLIC_PORT", None)
+            if not env:
+                e.pop("PORT", None)
+            p = subprocess.Popen([sys.executable, os.path.join(root, "main.py"), *args, "--data", data, "--no-browser"],
+                                 env=e, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                meta = None
+                for _ in range(120):
+                    try:
+                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/meta", timeout=2) as r:
+                            meta = json.loads(r.read()); break
+                    except OSError:
+                        time.sleep(0.25)
+                self.assertIsNotNone(meta, "the server didn't start")
+                self.assertEqual(meta["port"], port)   # (started with --port, or with no port argument: what it bound)
+            finally:
+                p.terminate(); p.wait(timeout=30)
+                shutil.rmtree(data, ignore_errors=True)
+        # A server bound to a port the system picked reports that one, never 8080.
+        RegisterActionTests.serve(self)
+        self.assertEqual(self.c.call("GET", "/api/meta")["port"], int(self.c.base.rstrip("/").rsplit(":", 1)[1]))
 
 
 class DialogEnterTests(unittest.TestCase):

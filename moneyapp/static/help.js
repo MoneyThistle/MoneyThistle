@@ -281,6 +281,7 @@ const HELP = {
       Budget and Reports. Each answers one question with figures already in MoneyThistle. The first is the
       <b>Promotional Balances Tracker</b>: what to pay each month so every promotional balance on your cards (a purchase at
       0% until a date, say) is cleared before its promotion ends.</p>
+      <p>This tool is meant to be checked regularly, each time you schedule a payment. Update each balance as it changes, and pay the amount it shows then. It is built for the usual short 0% card promotions, measured in months. For a long payoff at a fixed amount, a loan account at 0% will serve you better, because its payment stays the same every month.</p>
       <p>Each tool has its own tab. In Tools, Reports and Settings, the <b>☆</b> beside a tab makes it that page's default:
       a new browser tab opens the page there (on its first tab when nothing is starred). In a tab you're using, it reopens
       where you left it. Click the star again to clear it.</p>
@@ -289,6 +290,7 @@ const HELP = {
           card in MoneyThistle, or just a name you type. Keep each balance current by hand, like an asset's value; the date
           beside it says when you last updated it, so an old figure shows as old. Saving the balance moves that date to
           today, even when the amount is the same as before; changing anything else doesn't. Balances are values, without a sign.</li>
+        <li><b>The end date:</b> it can't be a date that has passed. One more than 12 months away is saved once you confirm it (the form names the date and the months left).</li>
         <li><b>How the payment is worked out:</b> the months left are the days left until the end date divided by 30, rounded
           down; the monthly payment is the current balance divided by those months (rounded up to the cent). Rounding down
           means the balance is paid off about a month early: a 12-month promotion is paid over 11 months. The payment is

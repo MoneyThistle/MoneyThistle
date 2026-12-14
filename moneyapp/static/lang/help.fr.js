@@ -292,6 +292,7 @@ I18N.helpText({
       dépôts, Budget, Rapports). Chacun répond à une question avec des chiffres déjà dans MoneyThistle. Le premier est le
       <b>suivi des soldes promotionnels</b> : combien payer chaque mois pour que chaque solde promotionnel sur vos cartes (un
       achat à 0 % jusqu'à une date, par exemple) soit soldé avant la fin de sa promotion.</p>
+      <p>Cet outil est fait pour être consulté régulièrement, chaque fois que vous prévoyez un paiement. Mettez chaque solde à jour quand il change, et payez le montant qu'il affiche à ce moment-là. Il est conçu pour les promotions habituelles à 0 % sur les cartes, courtes et comptées en mois. Pour un long remboursement à montant fixe, un compte de prêt à 0 % vous servira mieux, car son versement reste le même chaque mois.</p>
       <p>Chaque outil a son onglet. Dans Outils, Rapports et Réglages, l'<b>☆</b> à côté d'un onglet en fait l'onglet par défaut
       de la page : un nouvel onglet du navigateur ouvre la page là (sur son premier onglet si rien n'a d'étoile). Dans un onglet
       déjà ouvert, elle rouvre où vous l'avez laissée. Cliquez de nouveau sur l'étoile pour la retirer.</p>
@@ -300,6 +301,7 @@ I18N.helpText({
           se trouve : une carte dans MoneyThistle, ou simplement un nom que vous tapez. Gardez chaque solde à jour à la main,
           comme la valeur d'un bien ; la date à côté indique sa dernière mise à jour, pour qu'un vieux chiffre se voie. Enregistrer
           le solde met cette date à aujourd'hui, même quand le montant est le même qu'avant ; changer le reste, non. Les soldes sont des valeurs, sans signe.</li>
+        <li><b>La date de fin :</b> elle ne peut pas être une date passée. Une date à plus de 12 mois est enregistrée une fois que vous la confirmez (le formulaire indique la date et les mois restants).</li>
         <li><b>Le calcul du paiement :</b> les mois restants sont les jours restants jusqu'à la date de fin divisés par 30,
           arrondis vers le bas ; le paiement mensuel est le solde actuel divisé par ces mois (arrondi au cent supérieur).
           Arrondir vers le bas solde le montant environ un mois plus tôt : une promotion de 12 mois se paie en 11 mois. Le

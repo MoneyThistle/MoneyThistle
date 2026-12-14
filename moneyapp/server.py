@@ -696,7 +696,8 @@ class App:
                 # Your own addresses (Settings) first, then the ones found at start.
                 "addresses": self._addresses(),
                 "custom_addresses": self._network_saved().get("custom_urls") or [],
-                "port": int(os.environ.get("PUBLIC_PORT") or os.environ.get("PORT") or 8080),
+                # (the port this server bound at startup: finding 83; a server not started yet, the configured one)
+                "port": getattr(self, "bound_port", None) or int(os.environ.get("PUBLIC_PORT") or os.environ.get("PORT") or 8080),
                 "api_version": API_VERSION, "build": self.build_id, "ui_build": version.static_id(),
                 "version": version.VERSION,
                 "needs_setup": not self.system.has_users(),
@@ -2615,6 +2616,8 @@ def make_server(app, host, port):
     cls = _Server6 if ":" in host else ThreadingHTTPServer
     httpd = cls((host.strip("[]"), port), make_handler(app))
     httpd.daemon_threads = True
+    if getattr(app, "bound_port", None) is None:   # (the port it really listens on, for /api/meta: finding 83)
+        app.bound_port = httpd.server_address[1]
     return httpd
 
 

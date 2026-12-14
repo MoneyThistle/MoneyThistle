@@ -285,6 +285,7 @@ I18N.helpText({
       depósitos, Orçamento, Relatórios). Cada uma responde uma pergunta com números que já estão no MoneyThistle. A primeira é
       o <b>controle de saldos promocionais</b>: quanto pagar por mês para que cada saldo promocional dos seus cartões (uma
       compra a 0% até uma data, por exemplo) seja quitado antes de a promoção acabar.</p>
+      <p>Esta ferramenta foi feita para ser consultada com frequência, a cada vez que você agenda um pagamento. Atualize cada saldo quando ele mudar e pague o valor que ele mostrar naquele momento. Ela serve para as promoções habituais de 0% nos cartões, curtas e contadas em meses. Para uma quitação longa com valor fixo, uma conta de empréstimo a 0% vai servir melhor, porque a parcela é a mesma todo mês.</p>
       <p>Cada ferramenta tem sua aba. Em Ferramentas, Relatórios e Configurações, a <b>☆</b> ao lado de uma aba a torna a padrão
       daquela página: uma nova aba do navegador abre a página ali (na primeira aba se nada tiver estrela). Numa aba que você
       já está usando, ela reabre onde você parou. Clique de novo na estrela para tirá-la.</p>
@@ -293,6 +294,7 @@ I18N.helpText({
           cartão no MoneyThistle, ou só um nome que você digita. Mantenha cada saldo em dia à mão, como o valor de um bem; a
           data ao lado diz quando você atualizou, para um número antigo aparecer como antigo. Salvar o saldo põe essa data em
           hoje, mesmo quando o valor é o mesmo de antes; mudar o resto, não. Saldos são valores, sem sinal.</li>
+        <li><b>A data de término:</b> não pode ser uma data que já passou. Uma a mais de 12 meses é salva depois que você confirma (o formulário mostra a data e os meses que faltam).</li>
         <li><b>Como o pagamento é calculado:</b> os meses restantes são os dias até a data de fim divididos por 30, arredondados
           para baixo; o pagamento mensal é o saldo atual dividido por esses meses (arredondado para cima no centavo).
           Arredondar para baixo quita o saldo cerca de um mês antes: uma promoção de 12 meses é paga em 11. O pagamento é

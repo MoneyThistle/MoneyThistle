@@ -7,7 +7,8 @@ const here = path.join(__dirname, "..", "moneyapp", "static");
 global.document = { documentElement: {}, head: { appendChild() { } }, body: {}, getElementById() { return null } };
 global.location = { search: "" };
 global.localStorage = { getItem() { return null }, setItem() { } };
-global.navigator = { languages: ["en"] };
+// (Node 21+ has its own navigator, read only: the stub is defined over it, its contents the same)
+Object.defineProperty(globalThis, "navigator", { value: { languages: ["en"] }, writable: true, configurable: true });
 const lang = process.argv[2] || "pt";
 const locale = { pt: "pt-BR", fr: "fr-CA", es: "es-419" }[lang];
 const src = fs.readFileSync(path.join(here, "i18n.js"), "utf8") +

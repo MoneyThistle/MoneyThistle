@@ -104,6 +104,8 @@
     {"name": "promo months remaining", "group": "tools", "value": "floor(days to the end date / 30)", "source": "person's ruling 2026-12-03 (Package F part 1)"},
     {"name": "promo monthly payment", "group": "tools", "value": "current balance / months remaining, rounded up to the cent; the whole balance at 0 months", "source": "person's ruling 2026-12-03 (Package F part 1)"},
     {"name": "days per promo month", "group": "tools", "value": 30, "unit": "days", "source": "person's ruling 2026-12-03 (Package F part 1)"},
-    {"name": "promo likely non-promo amount", "group": "tools", "value": "the pointed card's last entered statement balance less its promo balances (read only)", "source": "person's ruling 2026-12-07 (Package F part 1)"}
+    {"name": "promo likely non-promo amount", "group": "tools", "value": "the pointed card's last entered statement balance less its promo balances (read only), floored at 0; none from a statement over 30 days old", "source": "person's ruling 2026-12-07 (Package F part 1); finding 62 (Duet Package 1)"},
+    {"name": "promo statement staleness", "group": "tools", "value": "a statement more than 30 days before today: shown with a note, nothing worked out from it; exactly 30 days still fresh", "source": "finding 62 (Duet Package 1)"},
+    {"name": "promo end date", "group": "tools", "value": "not before today (create, or an edit setting it); more than 12 months left saves only once confirmed (any save of it); no hard cap", "source": "finding 80 (Duet Package 1)"}
   ]
 }

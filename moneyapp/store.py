@@ -4195,9 +4195,22 @@ class Store:
                 except ValueError:
                     last = {}
                 if last.get("date") and last.get("balance") is not None:
-                    likely = last["balance"] - sec["promo_balance"]
-                    sec.update(statement_date=last["date"], statement_balance=last["balance"],
-                               likely_non_promo=likely, suggested_payment=total + likely)
+                    sec.update(statement_date=last["date"], statement_balance=last["balance"])
+                    try:
+                        age = (t - dt.date.fromisoformat(str(last["date"])[:10])).days
+                    except ValueError:
+                        age = None
+                    # Finding 62: a statement more than 30 days old is spent (its due date has passed; a
+                    # newer one exists or is about to): it's shown, said to be old, and nothing is worked
+                    # out from it. A fresh one: the non-promo part never goes below zero, so the suggested
+                    # payment is never less than the promotions' own payments (a note says when the
+                    # promotions add up to more than the statement balance).
+                    if age is None or age > 30:
+                        sec["statement_stale"] = True
+                    else:
+                        likely = max(0, last["balance"] - sec["promo_balance"])
+                        sec.update(likely_non_promo=likely, suggested_payment=total + likely,
+                                   promos_exceed_statement=sec["promo_balance"] > last["balance"])
             h = self.to_home(total, cur)
             if h is None:
                 left_out.add(cur)
@@ -4295,8 +4308,17 @@ class Store:
                 raise ApiError("Enter the date the promotion ends", field="end_date")
             with about("end_date"):
                 end = parse_date(data.get("end_date"), "End date").isoformat()
+            # Finding 80: an end date that has passed is refused (a new promotion, or a date being changed;
+            # a promotion carried over from another environment comes as it was: balance_date).
+            if end < today().isoformat() and not balance_date:
+                raise ApiError("That end date has passed: enter the date the promotion ends, today or later", field="end_date")
         else:
             end = old["end_date"]
+        # More than 12 months left (the settled count, days / 30 rounded down) is saved only once confirmed:
+        # the tracker is for the usual short promotions, and a far-off date is most often a typing slip.
+        months = self.promo_math(bal, end)["months"]
+        if months > 12 and not data.get("confirmed") and not balance_date:
+            raise ApiError(f"This promotion has {months} months left, ending {end}. Confirm to save it.", 409, field="end_date")
         with self.lock:
             moving = not old or any(data.get(k) not in (None, "") for k in ("section_id", "account_id", "section_name"))
             sid = self._promo_section_for(data) if moving else old["section_id"]

@@ -223,6 +223,21 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   Totals row: the likely non-promo amount (naming the statement read, by its date and amount) and the
   suggested payment (promo total plus that likely amount). No statement, no block. Within a section,
   promotions are ordered by end date, earliest first (ties keep the order they were added in).
+  RULES ADDED (finding 62, Duet Package 1): a statement dated more than 30 days before today is stale
+  (its due date has passed; a newer one exists or is imminent): its balance is shown with a note that
+  it is over a month old, and no likely non-promo amount or suggested payment is worked out from it
+  (exactly 30 days still counts as fresh). With a fresh statement the likely non-promo amount floors at
+  zero, so the suggested payment is never less than the promotions' own payments; when the promo
+  balances exceed the statement balance a note says so. Copy takes the floored figure.
+- Promotion end dates (finding 80, Duet Package 1): an end date before today is refused on create and
+  whenever an edit sets the end date. More than 12 months remaining (the settled count: days / 30,
+  rounded down) saves only once confirmed: the screens ask, naming the end date and the months
+  remaining (Confirm or Cancel; cancel saves nothing), and send a confirmed flag; the server refuses an
+  unconfirmed save past 12 months, on any save of that promotion (a balance alone included). Exactly 12
+  months needs no confirmation; there is no hard cap once confirmed. A promotion moved to another
+  environment carries over as it is. The payoff formula is unchanged.
+- /api/meta's port (finding 83): the port the server actually bound at startup (from --port, or the
+  PORT default), not the PORT/PUBLIC_PORT setting; nothing in the screens reads it.
   A card that's deleted or moved away leaves its section under the card's last name, pointing at
   nothing.
 - The tracker is environment neutral (Mike's ruling, 2026-12-09: "Tools like this should be environment
