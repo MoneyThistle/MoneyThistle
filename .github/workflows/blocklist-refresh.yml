@@ -1,0 +1,57 @@
+# Once a month (and on demand): is the bundled list of common passwords (moneyapp/common_passwords.txt,
+# finding 87) still what its source has? When the source changed, this opens a pull request with the
+# refreshed list and its provenance header updated (source version, date retrieved, entry count,
+# hash), so the release-time check in release.yml usually finds the list already current.
+#
+# GitHub must allow it to open pull requests: the repository's Settings, Actions, General,
+# "Allow GitHub Actions to create and approve pull requests". A pull request opened this way doesn't
+# start the tests workflow by itself; close and reopen it (or push to its branch) to run them.
+name: blocklist-refresh
+on:
+  schedule:
+    - cron: "17 6 3 * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Refresh the list from its source
+        run: python tools/blocklist.py refresh | tee refresh.txt
+      - name: Open a pull request when it changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- moneyapp/common_passwords.txt; then
+            echo "The bundled list is current."
+            exit 0
+          fi
+          python tools/blocklist.py verify
+          branch="blocklist-refresh-$(date -u +%Y-%m-%d)"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "A refresh branch for today already exists."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add moneyapp/common_passwords.txt
+          git commit -m "Refresh the common-password list from its source"
+          git push origin "$branch"
+          {
+            echo "The source of the bundled common-password list changed; this is the refreshed list."
+            echo
+            echo '```'
+            cat refresh.txt
+            echo '```'
+            echo
+            grep '^# ' moneyapp/common_passwords.txt | head -12
+          } > body.md
+          gh pr create --base "${{ github.event.repository.default_branch }}" --head "$branch" \
+            --title "Refresh the common-password list" --body-file body.md

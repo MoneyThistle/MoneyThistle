@@ -120,6 +120,11 @@
     {"name": "account name uniqueness", "group": "accounts", "value": "one per environment, trimmed, any case; closed accounts keep theirs; deleted free theirs; suggestion: name + \" - 1234\"", "source": "finding 75, Mike's rulings (Duet Package 5)"},
     {"name": "not in the budget", "group": "budget", "value": "this month's spending in expense categories without a budget line (loans and paystubs aside); no line when 0", "source": "finding 81 (Duet Package 5)"},
     {"name": "csv columns viewable", "group": "imports", "value": "every CSV review: Check the columns, the mapping screen with the columns in use", "source": "addendum to finding 69 (Duet Package 5)"},
-    {"name": "privilege drop", "group": "server", "value": "only in a container or with PUID set; default 99:100", "source": "finding 64 (Duet Package 5)"}
+    {"name": "privilege drop", "group": "server", "value": "only in a container or with PUID set; default 99:100", "source": "finding 64 (Duet Package 5)"},
+    {"name": "password minimum length", "group": "people", "value": 12, "unit": "characters", "source": "finding 87, Mike's ruling (Duet Package 6); was 8"},
+    {"name": "common-password list", "group": "people", "value": "NCSC top 100,000 (Have I Been Pwned) via SecLists, commit 1a7bb9127eca, normalised: 97,746 entries; checked trimmed, any case, on this computer only", "source": "finding 87 (Duet Package 6)"},
+    {"name": "password composition rules", "group": "people", "value": "none", "source": "finding 87, Mike's ruling (Duet Package 6)"},
+    {"name": "password policy applies", "group": "people", "value": "when a password is set (create, change, admin set, reset, command line); never at sign-in", "source": "finding 87, Mike's ruling (Duet Package 6)"},
+    {"name": "release list check", "group": "release", "value": "stops on any difference from the source's newest list unless refreshed or overridden with a recorded reason; monthly refresh opens a pull request", "source": "finding 87, Mike's ruling (Duet Package 6)"}
   ]
 }

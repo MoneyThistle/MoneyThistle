@@ -44,6 +44,14 @@ one address in 10 minutes, that address must wait. The count is kept in the peop
 restarting doesn't reset it. "Forgot your password?" emails are limited to a few per address
 every 15 minutes, and their links work once, for 30 minutes.
 
+**Obvious passwords.** A new password (a new sign-in, a change, a reset) needs at least 12
+characters and must not be on the list of about 98,000 common passwords that ships with the app
+(`moneyapp/common_passwords.txt`: the UK NCSC's top 100,000 from Have I Been Pwned, as kept in
+SecLists; its header names the source, version, date, entry count and hash). The check is
+local: the app never looks a password up online, so it works on offline installs. There are no
+rules about symbols or digits. Passwords set before this rule keep working until changed.
+Each release compares the list with its source and stops when it's out of date.
+
 **Other websites acting through your browser** (cross-site request forgery). Every change must
 carry a header that other websites' pages can't send, and the browser's own report of where the
 request came from (Sec-Fetch-Site, or Origin) must be this server.

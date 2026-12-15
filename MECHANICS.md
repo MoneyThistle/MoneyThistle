@@ -720,3 +720,20 @@ split) are used when there are at least two. Worked out by the server (`store.gu
 - Starting as root (RULE REVISED, finding 64, Duet Package 5): MoneyThistle gives up root (to PUID/PGID,
   99:100 by default, handing its data folders over first) only in a container or when PUID is set.
   Started as root anywhere else it keeps running as root and leaves the data folders' owners alone.
+- Passwords (RULES REVISED, finding 87, Mike's rulings, Duet Package 6): every new password (the first
+  administrator, a person added, a password changed, set by an administrator, reset by link or from
+  the command line, and APP_PASSWORD) goes through one check: at least 12 characters (was 8), then
+  not on the bundled list of common passwords, compared trimmed and in any case ("That password is
+  too common; choose another."). No composition rules. A password already set is never checked
+  again: sign-in is unchanged (10 wrong tries from one address in 10 minutes, then a wait). The list
+  (moneyapp/common_passwords.txt) is the NCSC top 100,000 (from Have I Been Pwned) as kept in
+  SecLists, pinned to a commit and normalised (trimmed, lower case, no duplicates or blanks, sorted:
+  97,746 entries); its header gives the source, URL, version, date retrieved, entry count and SHA-256.
+  It's read from disk once, into memory; the app never uses the network for it. Without the file, no
+  password can be set (refused with a message) rather than set unchecked.
+- The list's lifecycle (finding 87): a release first compares the bundled list with its source's
+  newest version (tools/blocklist.py check). Identical: it goes on. Different: it stops with the size
+  of the change, until the list is refreshed and checked again, or an override for exactly that
+  difference is recorded with a reason (tools/blocklist_override.json; the reason goes into the
+  release notes). Once a month a scheduled workflow refreshes the list and, when it changed, opens a
+  pull request with it.

@@ -3,6 +3,7 @@
 import base64
 import datetime as dt
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -877,14 +878,14 @@ DATA:OFXSGML
         a = Client(base)
         a.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
         me = a.call("GET", "/api/me")["user"]["id"]
-        a.call("POST", "/api/users", {"username": "tati", "password": "tati-pass-1", "display_name": "Tati"})
+        a.call("POST", "/api/users", {"username": "tati", "password": "tati-pass-1234", "display_name": "Tati"})
         home = self.system.create_env(me, "Household")
         self.system.set_member(home, "tati", "editor")
         h = self.system.store(home)
         chk = h.save_account({"name": "Joint Checking", "type": "Checking", "opening_balance": "1000"})
         sav = h.save_account({"name": "Joint Savings", "type": "Savings"})
         t = Client(base)
-        t.call("POST", "/api/login", {"username": "tati", "password": "tati-pass-1"})
+        t.call("POST", "/api/login", {"username": "tati", "password": "tati-pass-1234"})
         tid = t.call("POST", "/api/transactions", {"account_id": chk, "amount": "-42.10", "payee": "Market"}, env=home)["id"]
         t.call("PUT", f"/api/transactions/{tid}", {"account_id": chk, "amount": "-45.10", "payee": "Market"}, env=home)
         t.call("DELETE", f"/api/transactions/{tid}", env=home)
@@ -1220,9 +1221,9 @@ DATA:OFXSGML
         c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
         self.assertTrue(c.call("GET", "/api/settings")["coffee"])
         self.assertFalse(c.call("GET", "/api/me")["coffee_off"])
-        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-12"})
+        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-1234"})
         v = Client(base)
-        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-12"})
+        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-1234"})
         self.assertFalse(v.call("PUT", "/api/settings", {"coffee": False})["coffee"])
         self.assertTrue(c.call("GET", "/api/settings")["coffee"])          # just for vic
         self.assertEqual(v.status("PUT", "/api/admin/coffee", {"off": True}), 403)
@@ -1282,9 +1283,9 @@ DATA:OFXSGML
         self.assertIn("'SYSTEM'", script)
         self.assertIn(self.dir.replace("'", "''"), script)
         # Shutting down: administrators only.
-        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-12"})
+        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-1234"})
         v = Client(base)
-        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-12"})
+        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-1234"})
         self.assertEqual(v.status("POST", "/api/admin/shutdown"), 403)
         self.assertTrue(c.call("POST", "/api/admin/shutdown")["stopping"])
         time.sleep(0.8)
@@ -1744,9 +1745,9 @@ DATA:OFXSGML
         self.assertEqual(os.listdir(folder), [second])
         self.assertEqual(self.system.backup_log(1)[0]["kind"], "delete")
         # Administrators only.
-        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-12"})
+        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-1234"})
         v = Client(base)
-        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-12"})
+        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-1234"})
         self.assertEqual(v.status("POST", "/api/backup/delete", {"destination": "folder", "name": second}), 403)
 
     def test_source_code_of_this_copy(self):
@@ -1941,10 +1942,10 @@ DATA:OFXSGML
         moved = c.call("GET", "/api/attachments?q=warranty", env=biz)["files"]
         self.assertEqual([(f["name"], f["account_name"], f["date"]) for f in moved], [("tv.pdf", "Costco Visa", "2026-03-14")])
         # A viewer can look but not add.
-        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-12"})
+        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-1234"})
         self.system.set_member(1, "vic", "viewer")
         v = Client(base)
-        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-12"})
+        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-1234"})
         self.assertEqual(len(v.call("GET", f"/api/transactions/{back}/attachments", env=1)), 1)
         self.assertEqual(v.status("POST", f"/api/transactions/{back}/attachments", {"name": "a.pdf", "data": base64.b64encode(b"%PDF-1").decode()}, env=1), 403)
 
@@ -2793,9 +2794,9 @@ DATA:OFXSGML
         calls = []
         app.request_restart = lambda: calls.append(1)
         admin, user = Client(base), Client(base)
-        admin.call("POST", "/api/setup", {"username": "boss", "password": "pw-boss-123"})
-        admin.call("POST", "/api/users", {"username": "kim", "password": "pw-kim-1234"})
-        user.call("POST", "/api/login", {"username": "kim", "password": "pw-kim-1234"})
+        admin.call("POST", "/api/setup", {"username": "boss", "password": "pw-boss-12345"})
+        admin.call("POST", "/api/users", {"username": "kim", "password": "pw-kim-123456"})
+        user.call("POST", "/api/login", {"username": "kim", "password": "pw-kim-123456"})
         app.build_id = version.build_id()                 # up to date
         self.assertFalse(user.call("GET", "/api/version")["can_restart"])
         self.assertEqual(user.status("POST", "/api/admin/restart"), 403)
@@ -2815,9 +2816,9 @@ DATA:OFXSGML
     def test_shared_transfers_and_loans(self):
         app, base = self._serve()
         me, wife = Client(base), Client(base)
-        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-123"})
-        me.call("POST", "/api/users", {"username": "wife", "password": "pw-wife-123"})
-        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-123"})
+        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-1234567"})
+        me.call("POST", "/api/users", {"username": "wife", "password": "pw-wife-12345"})
+        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-12345"})
         hers = wife.call("POST", "/api/envs", {"name": "Personal"})["id"]
         chk = me.call("POST", "/api/accounts", {"name": "Checking", "type": "Checking", "opening_balance": "5000"}, env=1)["id"]
         sav = me.call("POST", "/api/accounts", {"name": "Savings", "type": "Savings"}, env=1)["id"]
@@ -2872,9 +2873,9 @@ DATA:OFXSGML
     def test_transfer_between_shared_and_own_account(self):
         app, base = self._serve()
         me, wife = Client(base), Client(base)
-        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-123", "display_name": "Me"})
-        me.call("POST", "/api/users", {"username": "wife", "password": "pw-wife-123"})
-        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-123"})
+        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-1234567", "display_name": "Me"})
+        me.call("POST", "/api/users", {"username": "wife", "password": "pw-wife-12345"})
+        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-12345"})
         hers = wife.call("POST", "/api/envs", {"name": "Personal"})["id"]
         joint = me.call("POST", "/api/accounts", {"name": "Joint Checking", "type": "Checking", "opening_balance": "3000"}, env=1)["id"]
         mine = wife.call("POST", "/api/accounts", {"name": "Her Checking", "type": "Checking"}, env=hers)["id"]
@@ -2920,11 +2921,11 @@ DATA:OFXSGML
     def test_shared_account(self):
         app, base = self._serve()
         me, wife, other = Client(base), Client(base), Client(base)
-        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-123"})
+        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-1234567"})
         for u in ("wife", "other"):
-            me.call("POST", "/api/users", {"username": u, "password": f"pw-{u}-123"})
-        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-123"})
-        other.call("POST", "/api/login", {"username": "other", "password": "pw-other-123"})
+            me.call("POST", "/api/users", {"username": u, "password": f"pw-{u}-12345"})
+        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-12345"})
+        other.call("POST", "/api/login", {"username": "other", "password": "pw-other-12345"})
         chk = me.call("POST", "/api/accounts", {"name": "Personal Checking", "type": "Checking",
                                                 "opening_balance": "1000"}, env=1)["id"]
         sav = me.call("POST", "/api/accounts", {"name": "My Savings", "type": "Savings"}, env=1)["id"]
@@ -3043,11 +3044,11 @@ DATA:OFXSGML
     def test_environments_and_access(self):
         app, base = self._serve()
         me, wife, inlaw = Client(base), Client(base), Client(base)
-        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-123"})
+        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-1234567"})
         for u in ("wife", "inlaw"):
-            me.call("POST", "/api/users", {"username": u, "password": f"pw-{u}-123"})
-        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-123"})
-        inlaw.call("POST", "/api/login", {"username": "inlaw", "password": "pw-inlaw-123"})
+            me.call("POST", "/api/users", {"username": u, "password": f"pw-{u}-12345"})
+        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-12345"})
+        inlaw.call("POST", "/api/login", {"username": "inlaw", "password": "pw-inlaw-12345"})
         self.assertEqual(wife.status("POST", "/api/login", {"username": "wife", "password": "nope-nope"}), 401)
         # Personal (env 1) shared with my wife as editor.
         me.call("PUT", "/api/envs/1/members", {"username": "wife", "role": "editor"})
@@ -5375,7 +5376,7 @@ class MigrateTests(unittest.TestCase):
         self.assertEqual(again["accounts"], 0)
         self.assertEqual(self.bal("Main Checking"), 274785)
         # Leaving an account out: its transfers are kept as plain entries with a note.
-        st2 = self.system.store(self.system.create_env(self.system.create_user("sam", "password-1"), "Other"))
+        st2 = self.system.store(self.system.create_env(self.system.create_user("sam", "long-password-1"), "Other"))
         out = migrate.bring_in(st2, [{"filename": "money-export.qif", "content": data}], {"Vacation Savings": {"to": "skip"}})
         self.assertEqual(out["unmatched_transfers"], 1)
         self.assertEqual(len(st2.accounts()), 2)
@@ -5416,7 +5417,7 @@ class MigrateTests(unittest.TestCase):
         chk = next(a["id"] for a in self.st.accounts() if a["name"] == "Checking")
         self.assertEqual(next(t for t in self.st.transactions(account_id=chk, limit=20) if t["payee"] == "Corner Market")["category_name"], "Groceries")
         # Mint: positive amounts with debit/credit; card payments paired across accounts.
-        st2 = self.system.store(self.system.create_env(self.system.create_user("sam", "password-1"), "Mint"))
+        st2 = self.system.store(self.system.create_env(self.system.create_user("sam", "long-password-1"), "Mint"))
         mint = ('"Date","Description","Original Description","Amount","Transaction Type","Category","Account Name","Labels","Notes"\n'
                 '"1/05/2026","Visa Payment","VISA PMT","250.00","debit","Credit Card Payment","Everyday Checking","",""\n'
                 '"1/06/2026","Payment Thank You","PAYMENT","250.00","credit","Credit Card Payment","Rewards Visa","",""\n'
@@ -5428,7 +5429,7 @@ class MigrateTests(unittest.TestCase):
         self.assertEqual(bal["Rewards Visa"]["balance"], 25000 - 450)
         self.assertEqual(bal["Everyday Checking"]["balance"], -25000)
         # GnuCash: one row per split; opening balances from Equity; a two-way split.
-        st3 = self.system.store(self.system.create_env(self.system.create_user("kim", "password-1"), "Gnu"))
+        st3 = self.system.store(self.system.create_env(self.system.create_user("kim", "long-password-1"), "Gnu"))
         gnu = ('"Date","Transaction ID","Number","Description","Notes","Commodity/Currency","Void Reason","Action","Memo","Full Account Name","Account Name","Amount With Sym","Amount Num.","Value With Sym","Value Num.","Reconcile","Reconcile Date","Rate/Price"\n'
                '"01/01/2026","t1","","Opening","","USD","","","","Assets:Current Assets:Checking Account","Checking Account","$1,000.00","1,000.00","","1,000.00","n","",""\n'
                '"01/01/2026","t1","","Opening","","USD","","","","Equity:Opening Balances","Opening Balances","-$1,000.00","-1,000.00","","-1,000.00","n","",""\n'
@@ -5464,8 +5465,8 @@ class MoveAccountsTests(unittest.TestCase):
     def test_move_to_household(self):
         from moneyapp import moveacct
         sy = self.system
-        me = sy.create_user("alex", "password-1")
-        tati = sy.create_user("tati", "password-2")
+        me = sy.create_user("alex", "long-password-1")
+        tati = sy.create_user("tati", "long-password-2")
         home = sy.create_env(me, "Household")
         sy.set_member(home, "tati", "owner")
         p, h = sy.store(1), sy.store(home)
@@ -5535,7 +5536,7 @@ class MoveAccountsTests(unittest.TestCase):
     def test_loan_moves_with_its_payer(self):
         from moneyapp import moveacct, loans
         sy = self.system
-        me = sy.create_user("alex", "password-1")
+        me = sy.create_user("alex", "long-password-1")
         home = sy.create_env(me, "Household")
         p = sy.store(1)
         chk = p.save_account({"name": "Chk", "type": "Checking", "opening_balance": "5000"})
@@ -8823,6 +8824,194 @@ class DuetPackageFiveTests(unittest.TestCase):
         self.assertTrue(r["reviewAfter"]["title"].startswith("Review import"))
         self.assertEqual(r["reviewAfter"]["payees"], ["bread", "food"])
         self.assertEqual(r["reviewAfter"]["note"], "Columns as you chose them")
+
+
+def _blocklist_tool():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("blocklist_tool", os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "tools", "blocklist.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class PasswordPolicyTests(unittest.TestCase):
+    """Duet Package 6 (finding 87, Mike's rulings): 12 characters and not on the bundled list of common
+    passwords, through one check for every new password; the list ships with the app (no network at
+    any point) and says where it came from; the release stops on a stale list unless refreshed or
+    overridden with a reason."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    serve = RegisterActionTests.serve
+    GOOD = "lantern-orchard-47"
+
+    def refused(self, client, method, path, body):
+        try:
+            client.call(method, path, body, env=1)
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())["error"]
+        self.fail(f"{path} accepted {body}")
+
+    def test_the_rule_on_creating_a_person(self):
+        from moneyapp import passwords
+        # The very first person (setup), and one an administrator adds.
+        self.bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
+        anon = Client(MoneyTests._serve(self)[1])
+        for pw, why in (("password", passwords.TOO_SHORT), ("passwordpassword", passwords.TOO_COMMON),
+                        ("PasswordPassword", passwords.TOO_COMMON), ("tulip-vase7", passwords.TOO_SHORT)):
+            self.assertEqual(self.refused(anon, "POST", "/api/setup", {"username": "alex", "password": pw}), (400, why), pw)
+        self.assertEqual(len("tulip-vase7"), 11)
+        self.assertFalse(self.system.has_users())
+        anon.call("POST", "/api/setup", {"username": "alex", "password": self.GOOD})
+        for pw, why in (("password", passwords.TOO_SHORT), ("passwordpassword", passwords.TOO_COMMON),
+                        ("iloveyou1234", passwords.TOO_COMMON), ("tulip-vase7", passwords.TOO_SHORT)):
+            self.assertEqual(self.refused(anon, "POST", "/api/users", {"username": "kim", "password": pw}), (400, why), pw)
+        anon.call("POST", "/api/users", {"username": "kim", "password": "tulip-vase-77"})   # (12+ and uncommon)
+        Client(anon.base).call("POST", "/api/login", {"username": "kim", "password": "tulip-vase-77"})
+        # No composition rules: twelve lower-case letters are enough when they aren't common.
+        self.system.create_user("lee", "quietmeadows")
+
+    def test_the_rule_on_changing_a_password(self):
+        from moneyapp import passwords
+        self.serve()
+        me = {"current_password": "correct-horse"}
+        for pw, why in (("password", passwords.TOO_SHORT), ("passwordpassword", passwords.TOO_COMMON),
+                        ("tulip-vase7", passwords.TOO_SHORT)):
+            self.assertEqual(self.refused(self.c, "PUT", "/api/me", dict(me, password=pw)), (400, why), pw)
+        self.c.call("PUT", "/api/me", dict(me, password=self.GOOD), env=1)
+        Client(self.c.base).call("POST", "/api/login", {"username": "alex", "password": self.GOOD})
+        # An administrator setting someone's, a reset link, and the command line all go through the same check.
+        kim = self.system.create_user("kim", "tulip-vase-77")
+        self.assertEqual(self.refused(self.c, "PUT", f"/api/users/{kim}", {"password": "passwordpassword"})[1], passwords.TOO_COMMON)
+        with self.assertRaises(ApiError) as e:
+            self.system.set_password(kim, "password")
+        self.assertEqual(str(e.exception), passwords.TOO_SHORT)
+        js_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "moneyapp", "system.py"), encoding="utf-8").read()
+        self.assertEqual(js_src.count("check_new_password(password)"), 2)   # (creating and setting: one shared check)
+        self.assertNotIn("< 8", js_src)
+
+    def test_a_password_from_before_the_rule_still_signs_in(self):
+        from moneyapp import passwords
+        from moneyapp.system import hash_password
+        self.serve()
+        # Set under the old rule (8 characters, no list): kept, never checked at sign-in.
+        kim = self.system.create_user("kim", "tulip-vase-77")
+        self.system.exec("UPDATE users SET pw_hash=? WHERE id=?", (hash_password("password"), kim))
+        k = Client(self.c.base)
+        k.call("POST", "/api/login", {"username": "kim", "password": "password"})
+        self.assertEqual(k.call("GET", "/api/me")["user"]["username"], "kim")
+        # Held to the rule when it's next changed.
+        self.assertEqual(self.refused(k, "PUT", "/api/me", {"current_password": "password", "password": "password1"})[1],
+                         passwords.TOO_SHORT)
+        k.call("PUT", "/api/me", {"current_password": "password", "password": self.GOOD}, env=1)
+        Client(self.c.base).call("POST", "/api/login", {"username": "kim", "password": self.GOOD})
+
+    def test_the_list_is_checked_with_no_network(self):
+        import socket
+        from unittest import mock
+        from moneyapp import passwords
+        src = open(passwords.__file__, encoding="utf-8").read()
+        for net in ("import socket", "urllib", "http.client", "requests"):
+            self.assertNotIn(net, src)
+        def no_network(*a, **k):
+            raise OSError("the network is off")
+        with mock.patch.object(socket, "socket", side_effect=no_network), \
+                mock.patch.object(socket, "create_connection", side_effect=no_network), \
+                mock.patch.object(socket, "getaddrinfo", side_effect=no_network), \
+                mock.patch.object(passwords, "_common", None):   # (read from disk again, with the network off)
+            self.assertTrue(passwords.is_common("PasswordPassword"))
+            with self.assertRaises(ApiError) as e:
+                self.system.create_user("kim", "passwordpassword")
+            self.assertEqual(str(e.exception), passwords.TOO_COMMON)
+            self.assertTrue(self.system.create_user("kim", "tulip-vase-77"))
+
+    def test_the_bundled_list_says_where_it_came_from(self):
+        from moneyapp import passwords
+        header, entries = passwords.read_list()
+        for key in ("source-name", "source-url", "source-version", "source-file-sha256", "retrieved", "entries", "sha256"):
+            self.assertTrue(header.get(key), key)
+        self.assertEqual(int(header["entries"]), len(entries))
+        self.assertEqual(header["sha256"], hashlib.sha256("".join(e + "\n" for e in entries).encode("utf-8")).hexdigest())
+        self.assertIn(header["source-version"], header["source-url"])
+        self.assertRegex(header["retrieved"], r"^\d{4}-\d\d-\d\d$")
+        self.assertTrue(10000 <= len(entries) <= 100000)
+        self.assertEqual(entries, passwords.normalise(entries))
+        self.assertEqual(_blocklist_tool().verify(), [])
+        # It ships: the Windows setup and the container image both copy moneyapp/ whole.
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        self.assertIn("COPY moneyapp ./moneyapp", open(os.path.join(here, "Dockerfile"), encoding="utf-8").read())
+        self.assertIn('shutil.copytree(os.path.join(HERE, "moneyapp")', open(os.path.join(here, "tools", "build_windows.py"), encoding="utf-8").read())
+
+    def test_the_release_check(self):
+        from moneyapp import passwords
+        tool = _blocklist_tool()
+        d = tempfile.mkdtemp()
+        try:
+            upstream = os.path.join(d, "upstream.txt")
+            with open(upstream, "w", encoding="utf-8") as f:
+                f.write("123456\nPassword\npassword\n\nqwerty \nletmein\n")
+            mine = os.path.join(d, "list.txt")
+            tool.refresh(mine, commit="abc123", upstream_file=upstream, today="2026-12-15", out=lambda *_: None)
+            self.assertEqual(tool.verify(mine), [])
+            self.assertEqual(passwords.read_list(mine)[1], ["123456", "letmein", "password", "qwerty"])
+            note, over = os.path.join(d, "note.md"), os.path.join(d, "override.json")
+            said = []
+            # Identical (normalised, so case, blanks and order don't count): passes silently.
+            with open(upstream, "w", encoding="utf-8") as f:
+                f.write("letmein\nQWERTY\n123456\npassword\n")
+            self.assertEqual(tool.check(mine, upstream, over, said.append, note), 0)
+            self.assertEqual(said, [])
+            # Stale: stops, with the size of the change.
+            with open(upstream, "w", encoding="utf-8") as f:
+                f.write("letmein\nqwerty\n123456\npassword\ndragon\nmonkey\n")
+            self.assertEqual(tool.check(mine, upstream, over, said.append, note), 1)
+            text = "\n".join(said)
+            self.assertIn("Bundled list: 4 entries. Source's latest: 6 entries.", text)
+            self.assertIn("In the source but not bundled: 2. Bundled but no longer in the source: 0.", text)
+            self.assertIn("First added: dragon, monkey", text)
+            self.assertFalse(os.path.exists(note))
+            # An override recorded for exactly this difference, with a reason: proceeds, and says why.
+            h = passwords.entries_hash(["123456", "dragon", "letmein", "monkey", "password", "qwerty"])
+            with open(over, "w", encoding="utf-8") as f:
+                json.dump({"upstream_sha256": "0" * 64, "reason": "an older override"}, f)
+            self.assertEqual(tool.check(mine, upstream, over, said.append, note), 1)   # (another difference's: no)
+            with open(over, "w", encoding="utf-8") as f:
+                json.dump({"upstream_sha256": h, "reason": ""}, f)
+            self.assertEqual(tool.check(mine, upstream, over, said.append, note), 1)   # (no reason: no)
+            with open(over, "w", encoding="utf-8") as f:
+                json.dump({"upstream_sha256": h, "reason": "source changed the day of the release"}, f)
+            self.assertEqual(tool.check(mine, upstream, over, said.append, note), 0)
+            self.assertIn("source changed the day of the release", open(note, encoding="utf-8").read())
+            # Refreshed and checked again: passes; its header says the new version.
+            self.assertTrue(tool.refresh(mine, commit="def456", upstream_file=upstream, out=lambda *_: None))
+            self.assertEqual(tool.check(mine, upstream, None, said.append, note), 0)
+            self.assertEqual(passwords.read_list(mine)[0]["source-version"], "def456")
+            self.assertFalse(tool.refresh(mine, commit="ghi789", upstream_file=upstream, out=lambda *_: None))   # (unchanged: not rewritten)
+            # A damaged file never passes.
+            with open(mine, "a", encoding="utf-8") as f:
+                f.write("extra\n")
+            self.assertEqual(tool.check(mine, upstream, None, said.append, note), 1)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows")
+        rel = open(os.path.join(here, "release.yml"), encoding="utf-8").read()
+        self.assertIn("python tools/blocklist.py check", rel)
+        self.assertEqual(rel.count("needs: blocklist"), 2)   # (neither the setup nor the image without it)
+        ref = open(os.path.join(here, "blocklist-refresh.yml"), encoding="utf-8").read()
+        self.assertIn("schedule:", ref)
+        self.assertIn("python tools/blocklist.py refresh", ref)
+        self.assertIn("gh pr create", ref)
+
+    def test_sign_in_throttling_is_unchanged(self):
+        from moneyapp import system as sysmod
+        self.assertEqual((sysmod.LOGIN_TRIES, sysmod.LOGIN_WINDOW), (10, 600))   # (as in 1.0.31)
+        self.system.create_user("alex", "correct-horse")
+        for _ in range(sysmod.LOGIN_TRIES):
+            with self.assertRaises(ApiError) as e:
+                self.system.login("alex", "wrong", addr="10.0.0.7")
+            self.assertEqual(e.exception.status, 401)
+        with self.assertRaises(ApiError) as e:
+            self.system.login("alex", "correct-horse", addr="10.0.0.7")
+        self.assertEqual(e.exception.status, 429)
 
 
 if __name__ == "__main__":

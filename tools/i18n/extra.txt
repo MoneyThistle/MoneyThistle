@@ -1018,3 +1018,8 @@
 @Columns as you chose them|Colonnes telles que vous les avez choisies|Columnas tal como las elegiste|Colunas como você as escolheu
 @Columns matched from the headings|Colonnes reconnues d'après les en-têtes|Columnas reconocidas por los encabezados|Colunas reconhecidas pelos cabeçalhos
 @Continue|Continuer|Continuar|Continuar
+@(12 or more characters)|(12 caractères ou plus)|(12 caracteres o más)|(12 caracteres ou mais)
+@New password (12 or more characters)|Nouveau mot de passe (12 caractères ou plus)|Nueva contraseña (12 caracteres o más)|Nova senha (12 caracteres ou mais)
+@Passwords need at least 12 characters|Les mots de passe doivent avoir au moins 12 caractères|Las contraseñas necesitan al menos 12 caracteres|As senhas precisam ter pelo menos 12 caracteres
+@That password is too common; choose another.|Ce mot de passe est trop courant; choisissez-en un autre.|Esa contraseña es demasiado común; elige otra.|Essa senha é comum demais; escolha outra.
+@The list of common passwords is missing from this installation; reinstall MoneyThistle to set a password.|La liste des mots de passe courants manque à cette installation; réinstallez MoneyThistle pour choisir un mot de passe.|Falta la lista de contraseñas comunes en esta instalación; reinstala MoneyThistle para elegir una contraseña.|A lista de senhas comuns está faltando nesta instalação; reinstale o MoneyThistle para definir uma senha.

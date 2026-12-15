@@ -412,6 +412,7 @@ I18N.helpText({
     signin: { title: "Inicio de sesión y contraseñas olvidadas", body: `
       <p>Cada persona tiene su propio acceso. Cambia tu nombre, correo o contraseña en <b>Personas → Tu acceso</b>.</p>
       <ul>
+        <li><b>Elegir una contraseña:</b> al menos 12 caracteres, y que no sea una de las contraseñas muy comunes de la lista que MoneyThistle lleva consigo (lo comprueba en esta computadora; no se envía nada a ninguna parte). No se exigen símbolos ni números: unas cuantas palabras sin relación entre sí hacen una buena contraseña. Una contraseña elegida antes de esta regla sigue funcionando; la regla se aplica la próxima vez que se cambie.</li>
         <li><b>Mantener la sesión en este dispositivo:</b> si lo marcas al entrar, sigues dentro 30 días, también después de
           reiniciar la computadora. Sin marcar (mejor en dispositivos compartidos), la sesión se cierra al cerrar el navegador, o
           tras una hora sin uso. <b>Cerrar sesión</b> la termina de inmediato.</li>

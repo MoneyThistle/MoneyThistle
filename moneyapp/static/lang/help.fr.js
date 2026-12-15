@@ -420,6 +420,7 @@ I18N.helpText({
     signin: { title: "Connexion et mots de passe oubliés", body: `
       <p>Chaque personne a sa propre connexion. Changez votre nom, courriel ou mot de passe sous <b>Personnes → Votre connexion</b>.</p>
       <ul>
+        <li><b>Choisir un mot de passe :</b> au moins 12 caractères, et pas un des mots de passe très courants dont MoneyThistle garde une liste (la vérification se fait sur cet ordinateur; rien n'est envoyé ailleurs). Aucun symbole ni chiffre n'est exigé : quelques mots sans lien entre eux font un bon mot de passe. Un mot de passe choisi avant cette règle continue de fonctionner; la règle s'applique la prochaine fois qu'il est changé.</li>
         <li><b>Rester connecté sur cet appareil :</b> coché à la connexion, vous restez connecté 30 jours, même après un redémarrage
           de l'ordinateur. Décoché (mieux sur les appareils partagés), vous êtes déconnecté quand le navigateur se ferme, ou après
           une heure sans utilisation. <b>Se déconnecter</b> y met fin tout de suite.</li>

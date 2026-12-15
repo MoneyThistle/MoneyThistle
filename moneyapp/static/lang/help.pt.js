@@ -412,6 +412,7 @@ I18N.helpText({
     signin: { title: "Login e senhas esquecidas", body: `
       <p>Cada pessoa tem o próprio acesso. Mude seu nome, e-mail ou senha em <b>Pessoas → Seu acesso</b>.</p>
       <ul>
+        <li><b>Escolher uma senha:</b> pelo menos 12 caracteres, e não uma das senhas muito comuns da lista que o MoneyThistle traz consigo (a verificação é feita neste computador; nada é enviado a lugar nenhum). Não é preciso usar símbolos nem números: algumas palavras sem relação entre si fazem uma boa senha. Uma senha escolhida antes desta regra continua funcionando; a regra vale na próxima vez que ela for mudada.</li>
         <li><b>Manter conectado neste dispositivo:</b> marcado ao entrar, você fica conectado por 30 dias, inclusive depois de
           reiniciar o computador. Desmarcado (melhor em dispositivos compartilhados), você sai quando o navegador fecha, ou
           depois de uma hora sem uso. <b>Sair</b> encerra na hora.</li>

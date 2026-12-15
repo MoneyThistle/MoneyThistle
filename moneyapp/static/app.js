@@ -1018,7 +1018,7 @@ function renderSignIn(setup) {
     <form id="signForm" class="form" style="grid-template-columns:1fr">
       ${setup ? `<div><label>Your name</label><input name="display_name" autocomplete="name"></div>` : ""}
       <div><label>User name</label><input name="username" autocomplete="username" required></div>
-      <div><label>Password${setup ? " (8 or more characters)" : ""}</label><input type="password" name="password" autocomplete="${setup ? "new-password" : "current-password"}" required></div>
+      <div><label>Password${setup ? " (12 or more characters)" : ""}</label><input type="password" name="password" autocomplete="${setup ? "new-password" : "current-password"}" required></div>
       ${setup ? `<div><label>Password again</label><input type="password" name="password2" autocomplete="new-password" required></div>` : ""}
       ${setup ? "" : `<div><label class="check" style="margin:0"><input type="checkbox" name="remember"> Keep me signed in on this device</label>
         <div class="small muted">For 30 days, also after the computer restarts. Leave it off on shared devices: you're then signed out when the browser closes, or after an hour without use.</div></div>`}
@@ -1091,7 +1091,7 @@ async function renderReset(token) {
   catch (e) { card(`<h2>Set a new password</h2><div class="notice err">${esc(e.message)}</div><p><a href="#/home">Go to sign in</a></p>`); return; }
   card(`<h2>Set a new password</h2><p class="small muted">For the sign-in <b>${esc(who.username)}</b>. Every device using it will be signed out.</p>
     <form id="resetForm" class="form" style="grid-template-columns:1fr">
-      <div><label>New password (8 or more characters)</label><input type="password" name="password" autocomplete="new-password" required></div>
+      <div><label>New password (12 or more characters)</label><input type="password" name="password" autocomplete="new-password" required></div>
       <div><label>New password again</label><input type="password" name="password2" autocomplete="new-password" required></div>
       <div><button class="primary" type="submit">Set password</button></div>
       <div class="notice err" id="resetErr" style="display:none;margin:0"></div></form>`);
@@ -8124,7 +8124,7 @@ async function renderPeople(noEnv) {
           <div class="wide"><label>Your name</label><input name="display_name" value="${esc(me.display_name)}"></div>
           <div class="wide"><label>Email <span class="muted">(for "forgot password" links)</span></label><input type="email" name="email" autocomplete="email" value="${esc(me.email || "")}" placeholder="you@example.com"></div>
           <div><label>Current password</label><input type="password" name="current_password" autocomplete="current-password"></div>
-          <div><label>New password</label><input type="password" name="password" autocomplete="new-password"></div>
+          <div><label>New password (12 or more characters)</label><input type="password" name="password" autocomplete="new-password"></div>
           <div><button class="small primary" type="submit">Save</button></div></form>
         <p class="small muted" style="margin-bottom:0">Signed in as <b>${esc(me.username)}</b>${me.is_admin ? " (administrator)" : ""}.</p></div>
       ${me.is_admin ? `<div class="card"><h2>People who can sign in</h2>
@@ -8211,7 +8211,7 @@ async function renderPeople(noEnv) {
       toast(`Welcome sent to ${r.welcome_sent_to}` + (r.welcome_note ? ". " + r.welcome_note : ""), !!r.welcome_note);
     } catch (err) { toast(err.message, true); }
   });
-  qa("[data-reset]").forEach(b => b.onclick = () => dialog("Set a new password", `<label>New password (8+ characters)</label><input type="password" name="password" autocomplete="new-password">
+  qa("[data-reset]").forEach(b => b.onclick = () => dialog("Set a new password", `<label>New password (12 or more characters)</label><input type="password" name="password" autocomplete="new-password">
     <p class="small muted">They'll be signed out everywhere and use this password next time.</p>`,
     [{ label: "Cancel" }, { label: "Set password", cls: "primary", action: async root => { await api("PUT", "/api/users/" + b.dataset.reset, formData(root)); again("Password set"); } }]));
   qa("[data-uemail]").forEach(b => b.onclick = () => {

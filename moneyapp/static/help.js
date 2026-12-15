@@ -405,6 +405,7 @@ const HELP = {
     { id: "signin", title: "Signing in and forgotten passwords", tab: "settings/people", body: `
       <p>Everyone has their own sign-in. Change your name, email or password under <b>People → Your sign-in</b>.</p>
       <ul>
+        <li><b>Choosing a password:</b> at least 12 characters, and not one of the very common passwords MoneyThistle carries a list of (it checks on this computer; nothing is sent anywhere). No symbols or digits are required: a few unrelated words make a good one. A password set before this rule keeps working; the rule applies the next time it's changed.</li>
         <li><b>Keep me signed in on this device:</b> ticked when signing in, you stay signed in for 30 days, also after the computer
           restarts. Left off (best on shared devices), you're signed out when the browser closes, or after an hour without use.
           <b>Sign out</b> ends it at once.</li>

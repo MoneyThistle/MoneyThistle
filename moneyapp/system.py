@@ -28,6 +28,7 @@ import threading
 import time
 import zipfile
 
+from .passwords import check_new_password
 from .store import KIND_SIGN, ApiError, Store, db_bytes, to_cents, typed_amount
 
 ROLES = {"viewer": 1, "editor": 2, "owner": 3}
@@ -364,8 +365,7 @@ class System:
     def _check_new_user(self, username, password):
         if not re.fullmatch(r"[A-Za-z0-9._@-]{2,40}", username or ""):
             raise ApiError("User names are 2-40 letters, numbers or . _ @ -")
-        if len(password or "") < 8:
-            raise ApiError("Passwords need at least 8 characters")
+        check_new_password(password)   # (finding 87: 12 characters and not a common password)
 
     def create_user(self, username, password, display_name="", is_admin=False, detail="simple"):
         self._check_new_user(username, password)
@@ -403,9 +403,9 @@ class System:
         return v
 
     def set_password(self, uid, password):
-        """A new password: every sign-in of that person ends, and unused reset links stop working."""
-        if len(password or "") < 8:
-            raise ApiError("Passwords need at least 8 characters", field="password")
+        """A new password: every sign-in of that person ends, and unused reset links stop working.
+        The same check as a new person's (finding 87); a password already set is never checked again."""
+        check_new_password(password)
         with self.lock:
             self.db.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(password), uid))
             self.db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))

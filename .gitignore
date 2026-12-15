@@ -19,3 +19,5 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+# Written by tools/blocklist.py check on the release machine
+blocklist-note.md

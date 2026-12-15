@@ -385,7 +385,7 @@ def recover(args):
                 print("Run this in a terminal (with docker exec, add -it) so it can ask for the new password.",
                       file=sys.stderr)
                 return 2
-            pw = getpass.getpass(f"New password for {u['username']} (8+ characters, not shown): ")
+            pw = getpass.getpass(f"New password for {u['username']} (12 or more characters, not shown): ")
             if pw != getpass.getpass("Type it again: "):
                 print("The two didn't match; nothing was changed.", file=sys.stderr)
                 return 1
