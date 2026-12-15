@@ -77,6 +77,15 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   price: loan = payment × (1 − (1 + r)^−n) ÷ r (payment × n at 0%), rounded down to the cent;
   price = loan + down payment. Interest is summed over the schedule. The schedule runs from today;
   its last payment's date is the payoff date (both now in the engine's answer, for the Tools page).
+  RULES ADDED (Duet Package 3): the rate is read like the years, with a decimal comma or point ("5,5"
+  is 5.5), in the calculator and when a loan is created or changed; a blank rate is refused with a
+  message, never taken as 0% (a typed 0 is a genuine 0% loan; finding 67). An optional First payment
+  date (both homes: Tools and the Accounts dialog) anchors the schedule: the first payment on that
+  date, the rest following, the payoff date with them; blank is today, as before; the payment amount
+  is the same either way (finding 70). A down payment that meets or exceeds the price is explained
+  ("The down payment covers the whole price, so there's no loan to calculate."), not calculated and
+  not refused; one cent below calculates as before (finding 77). The Accounts dialog now shows the
+  payoff date too.
 
 ## Other rules
 

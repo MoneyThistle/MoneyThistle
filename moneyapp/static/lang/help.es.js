@@ -332,7 +332,11 @@ I18N.helpText({
         <li><b>Sé el pago que me alcanza:</b> escribe el pago para ver el precio que puede pagar.</li>
         <li>Con la tasa, los años y cada cuánto pagarías, muestra cada pago, cuántos son, el monto del préstamo, el precio, los
           intereses durante el préstamo, el total de los pagos y la <b>fecha de liquidación</b>. Abre el <b>Calendario de pagos</b>
-          para ver cada pago desde hoy: su fecha, el capital, los intereses y el saldo que queda.</li>
+          para ver cada pago: su fecha, el capital, los intereses y el saldo que queda.</li>
+        <li><b>Fecha del primer pago</b> (opcional): el calendario y la fecha de liquidación empiezan ahí. En blanco, el primer
+          pago es hoy; el monto del pago es el mismo en ambos casos.</li>
+        <li>Escribe la tasa con punto o con coma (5.5 o 5,5); pon 0 para un préstamo sin intereses. Una tasa en blanco no se toma
+          como 0 %. Cuando el enganche cubre todo el precio, lo dice: no hay préstamo que calcular.</li>
         <li>Es una estimación: no incluye impuestos de venta, comisiones ni seguros, y los prestamistas redondean un poco distinto.</li>
         <li>¿Tomaste el préstamo? <b>Crear este préstamo…</b> crea la nueva cuenta de préstamo con estos términos ya puestos.</li>
       </ul>

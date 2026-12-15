@@ -987,3 +987,9 @@
 @A promotion's balance can't be negative.|Le solde d'une promotion ne peut pas être négatif.|El saldo de una promoción no puede ser negativo.|O saldo de uma promoção não pode ser negativo.
 @'{}' can't be negative|« {} » ne peut pas être négatif|'{}' no puede ser negativo|'{}' não pode ser negativo
 @'{}' can't be positive|« {} » ne peut pas être positif|'{}' no puede ser positivo|'{}' não pode ser positivo
+@Blank: today|Vide : aujourd'hui|En blanco: hoy|Em branco: hoje
+@The down payment covers the whole price, so there's no loan to calculate.|L'acompte couvre tout le prix, donc il n'y a pas de prêt à calculer.|El enganche cubre todo el precio, así que no hay préstamo que calcular.|A entrada cobre o preço todo, então não há empréstimo a calcular.
+@Enter the interest rate (APR %): 0 for a loan without interest|Inscrivez le taux d'intérêt (TAP %) : 0 pour un prêt sans intérêt|Escribe la tasa de interés (TAE %): 0 para un préstamo sin intereses|Informe a taxa de juros (% a.a.): 0 para um empréstimo sem juros
+@The interest rate must be a number|Le taux d'intérêt doit être un nombre|La tasa de interés debe ser un número|A taxa de juros deve ser um número
+@Payments per year and years must be numbers|Les versements par année et les années doivent être des nombres|Los pagos por año y los años deben ser números|Os pagamentos por ano e os anos devem ser números
+@Payments per year and number of payments must be numbers|Les versements par année et le nombre de versements doivent être des nombres|Los pagos por año y el número de pagos deben ser números|Os pagamentos por ano e o número de pagamentos devem ser números

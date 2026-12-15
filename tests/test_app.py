@@ -7745,8 +7745,12 @@ class LoanToolTests(unittest.TestCase):
             self.skipTest("node and Chrome are needed for the screen check")
         RegisterActionTests.serve(self)
         self.c.call("PUT", "/api/settings", {"tour_done": True})
+        from moneyapp import loans
+        from moneyapp.store import add_months
+        first = add_months(dt.date.today(), 1).isoformat()
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "loan_tool_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse"],
+        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
+                              json.dumps({"first": first})],
                              capture_output=True, text=True, encoding="utf-8", timeout=300)
         r = json.loads(out.stdout.strip().splitlines()[-1])
         self.assertNotIn("error", r, r.get("error"))
@@ -7772,6 +7776,72 @@ class LoanToolTests(unittest.TestCase):
         self.assertEqual(r["setup"]["amount"], "20000.00")
         # (the Accounts sidebar calculator still opens and computes)
         self.assertEqual(r["sidebar"]["Each payment"], "$386.66")
+        # Duet Package 3, in both homes: a first payment date a month out moves the payoff a month later, the
+        # payment the same; a down payment covering the price is explained; a blank rate is asked for.
+        nice = lambda iso: (lambda d: f"{d:%b} {d.day}, {d.year}")(dt.date.fromisoformat(iso))
+        base = {"apr": "6", "years": "5", "payments_per_year": "12", "price": "20000"}
+        blank, moved = loans.calculate(base)["payoff_date"], loans.calculate(dict(base, first_payment=first))["payoff_date"]
+        self.assertEqual(moved, add_months(dt.date.fromisoformat(blank), 1).isoformat())
+        for home_blank, home_first in ((r["sidebar"], r["sidebarFirst"]), (r["toolBlank"], r["toolFirst"])):
+            self.assertEqual((home_blank["Payoff date"], home_first["Payoff date"]), (nice(blank), nice(moved)))
+            self.assertEqual(home_blank["Each payment"], home_first["Each payment"])
+        msg = "The down payment covers the whole price, so there's no loan to calculate."
+        self.assertEqual(r["sidebarCovered"], msg)
+        self.assertEqual(r["toolCovered"], {"text": msg, "sched": False})
+        self.assertIn("Enter the interest rate", r["toolBlankRate"])
+
+
+class DuetPackageThreeTests(unittest.TestCase):
+    """Duet Package 3 (2026-12-15), loans: decimal-comma rates and a blank rate refused (finding 67), the
+    calculator's first payment date (finding 70), and a down payment that covers the price (finding 77)."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+
+    def calc(self, **k):
+        from moneyapp import loans
+        return loans.calculate(dict({"apr": "5.5", "years": "5", "payments_per_year": "12", "price": "20000"}, **k))
+
+    def test_rates(self):
+        from moneyapp import loans
+        self.assertEqual(self.calc(apr="5,5")["payment"], self.calc(apr="5.5")["payment"])
+        self.assertEqual(self.calc(apr="5,5")["apr"], 5.5)
+        for blank in ("", "  ", None):
+            with self.assertRaises(ApiError) as e:
+                self.calc(apr=blank)
+            self.assertIn("Enter the interest rate", str(e.exception))
+        z = self.calc(apr="0", price="1200", years="1")
+        self.assertEqual((z["apr"], z["payment"], z["interest"]), (0.0, 10000, 0))   # (a typed 0: a genuine 0% loan)
+        # Loan creation reads the rate the same way.
+        RegisterActionTests.serve(self)
+        terms = {"name": "Car", "original_amount": "18000", "apr": "5,5", "payments_per_year": 12, "num_payments": 60,
+                 "first_payment": self.day(10), "payment_mode": "calc"}
+        lid = self.c.call("POST", "/api/loans", terms, env=1)["id"]
+        self.assertEqual(loans.get(self.system.store(1), lid)["apr"], 5.5)
+        self.assertEqual(self.c.status("POST", "/api/loans", dict(terms, name="Van", apr=""), env=1), 400)
+        with self.assertRaises(ApiError) as e:
+            loans._terms(self.system.store(1), dict(terms, apr=""))
+        self.assertIn("Enter the interest rate", str(e.exception))
+
+    def test_the_first_payment_date(self):
+        from moneyapp.store import add_months
+        t = dt.date.today()
+        blank = self.calc()
+        self.assertEqual((blank["schedule"][0]["date"], blank["first_payment"]), (t.isoformat(), t.isoformat()))   # (blank: today, as before)
+        payoff = dt.date.fromisoformat(blank["payoff_date"])
+        self.assertEqual(payoff, add_months(t, 59))
+        for months in (1, 3):
+            r = self.calc(first_payment=add_months(t, months).isoformat())
+            self.assertEqual(r["schedule"][0]["date"], add_months(t, months).isoformat())
+            self.assertEqual(r["payoff_date"], add_months(payoff, months).isoformat())
+            self.assertEqual((r["payment"], r["interest"], len(r["schedule"])), (blank["payment"], blank["interest"], 60))
+
+    def test_a_down_payment_covering_the_price(self):
+        for down in ("20000", "25000"):
+            r = self.calc(down=down)
+            self.assertEqual((r["covered"], r["schedule"], r["payment"]), (True, [], 0))
+        r = self.calc(down="19999.99")
+        self.assertEqual((r["covered"], r["amount"], len(r["schedule"])), (False, 1, 1))
+        self.assertFalse(self.calc()["covered"])
+        self.assertIn('if (r.covered) { last = null; out.innerHTML = LOAN_COVERED_HTML(); return; }', RegisterFilterTests.app_js(self))
 
 
 class TabStripTests(unittest.TestCase):

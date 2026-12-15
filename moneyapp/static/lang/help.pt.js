@@ -330,7 +330,11 @@ I18N.helpText({
         <li><b>Sei a parcela que cabe no bolso:</b> digite a parcela para ver o preço que ela pode pagar.</li>
         <li>Com a taxa, os anos e a frequência dos pagamentos, mostra cada parcela, quantas são, o valor do empréstimo, o preço,
           os juros ao longo do empréstimo, o total das parcelas e a <b>data de quitação</b>. Abra o <b>Cronograma de pagamentos</b>
-          para ver cada parcela a partir de hoje: a data, o principal, os juros e o saldo que resta.</li>
+          para ver cada parcela: a data, o principal, os juros e o saldo que resta.</li>
+        <li><b>Data do primeiro pagamento</b> (opcional): o cronograma e a data de quitação começam ali. Em branco, o primeiro
+          pagamento é hoje; o valor da parcela é o mesmo nos dois casos.</li>
+        <li>Digite a taxa com ponto ou vírgula (5.5 ou 5,5); informe 0 para um empréstimo sem juros. Uma taxa em branco não é
+          tomada como 0%. Quando a entrada cobre o preço todo, ela avisa: não há empréstimo a calcular.</li>
         <li>É uma estimativa: impostos sobre vendas, taxas e seguros não entram, e os credores arredondam um pouco diferente.</li>
         <li>Fez o empréstimo? <b>Criar este empréstimo…</b> cria a nova conta de empréstimo com estas condições já preenchidas.</li>
       </ul>

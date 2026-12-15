@@ -2635,6 +2635,14 @@ async function loanWhatIf(L) {
   return p;
 }
 
+// Shared by both homes of the calculator (the Accounts dialog and Tools). The rate goes as typed: blank is
+// the server's to refuse, never 0% (finding 67). An optional first payment date anchors the schedule;
+// blank is today (finding 70). A down payment meeting the price is explained, not calculated (finding 77).
+const LOAN_FIRST_FIELD = `<div><label>First payment date</label><input type="date" name="first_payment">
+  <div class="small muted">Blank: today</div></div>`;
+const loanCalcQuery = (f, m) => new URLSearchParams({ mode: m, price: f.price || "", payment: f.payment || "", down: f.down || "",
+  apr: f.apr || "", years: f.years, payments_per_year: f.payments_per_year, first_payment: f.first_payment || "" }).toString();
+const LOAN_COVERED_HTML = () => `<div class="notice">${esc(tr("The down payment covers the whole price, so there's no loan to calculate."))}</div>`;
 // The loan calculator: the payment for a price, or the price a payment can buy. Nothing is
 // saved; "Set up this loan…" starts a new loan from it.
 async function loanCalculator() {
@@ -2649,6 +2657,7 @@ async function loanCalculator() {
       <div><label>Interest rate (APR %)</label><input name="apr" class="num" placeholder="6.5"></div>
       <div><label>Years</label><input name="years" class="num" value="5"></div>
       <div><label>Payments per year</label><select name="payments_per_year">${PPY.map(([v, l]) => `<option value="${v}" ${v === 12 ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      ${LOAN_FIRST_FIELD}
     </div>
     <div id="lcOut" style="margin-top:12px"><div class="notice">Fill in the amounts, the rate and the years.</div></div>
     <p class="small muted" style="margin-bottom:0">An estimate: sales tax, fees and insurance aren't included, and lenders round a little differently.</p>`;
@@ -2672,10 +2681,9 @@ async function loanCalculator() {
       const f = formData(root), m = mode();
       const out = q("#lcOut", root);
       if (!(m === "payment" ? f.price : f.payment) || !f.years) { last = null; return; }
-      const qs = new URLSearchParams({ mode: m, price: f.price || "", payment: f.payment || "", down: f.down || "",
-        apr: f.apr || "0", years: f.years, payments_per_year: f.payments_per_year }).toString();
       try {
-        const r = last = await GET("/api/loans/calculate?" + qs);
+        const r = last = await GET("/api/loans/calculate?" + loanCalcQuery(f, m));
+        if (r.covered) { last = null; out.innerHTML = LOAN_COVERED_HTML(); return; }
         const line = (label, v, strong) => `<tr><td>${label}</td><td class="num">${strong ? `<b>${v}</b>` : v}</td></tr>`;
         out.innerHTML = `<table style="max-width:460px">
           ${line("Each payment", fmt(r.payment, true), m === "payment")}
@@ -2685,6 +2693,7 @@ async function loanCalculator() {
           ${line("Price", fmt(r.price, true), m === "amount")}
           ${line("Interest over the loan", fmt(r.interest, true))}
           ${line("Total of the payments", fmt(r.total, true))}
+          ${r.payoff_date ? line("Payoff date", niceDate(r.payoff_date)) : ""}
         </table>`;
       } catch (e) { last = null; out.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
     }, 250);
@@ -4937,6 +4946,7 @@ function renderLoanTool() {
       <div><label for="ltApr">Interest rate (APR %)</label><input id="ltApr" name="apr" class="num" placeholder="6.5" inputmode="decimal"></div>
       <div><label for="ltYears">Years</label><input id="ltYears" name="years" class="num" value="5" inputmode="decimal"></div>
       <div><label for="ltPpy">Payments per year</label><select id="ltPpy" name="payments_per_year">${PPY.map(([v, l]) => `<option value="${v}" ${v === 12 ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      ${LOAN_FIRST_FIELD}
     </div>
     <div id="ltOut" style="margin-top:12px"><div class="notice">Fill in the amounts, the rate and the years.</div></div>
     <p class="small muted" style="margin-bottom:0">An estimate: sales tax, fees and insurance aren't included, and lenders round a little differently.</p>`;
@@ -4955,11 +4965,10 @@ function renderLoanTool() {
         out.innerHTML = `<div class="notice">Fill in the amounts, the rate and the years.</div>`;
         return;
       }
-      const qs = new URLSearchParams({ mode: m, price: f.price || "", payment: f.payment || "", down: f.down || "",
-        apr: f.apr || "0", years: f.years, payments_per_year: f.payments_per_year }).toString();
       try {
-        const r = last = await GET("/api/loans/calculate?" + qs);
+        const r = last = await GET("/api/loans/calculate?" + loanCalcQuery(f, m));
         if (setup) setup.disabled = !r.amount;
+        if (r.covered) { last = null; out.innerHTML = LOAN_COVERED_HTML(); return; }
         const line = (label, v, strong) => `<tr><td>${label}</td><td class="num">${strong ? `<b>${v}</b>` : v}</td></tr>`;
         out.innerHTML = `<table class="lt-sum" style="max-width:460px">
           ${line("Each payment", fmt(r.payment, true), m === "payment")}

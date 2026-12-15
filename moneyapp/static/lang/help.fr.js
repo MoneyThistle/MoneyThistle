@@ -337,7 +337,11 @@ I18N.helpText({
         <li><b>Je connais le versement que je peux me permettre :</b> tapez le versement pour voir le prix qu'il permet de payer.</li>
         <li>Avec le taux, les années et la fréquence des versements, elle montre chaque versement, leur nombre, le montant du prêt,
           le prix, les intérêts sur la durée du prêt, le total des versements et la <b>date de remboursement final</b>. Ouvrez le
-          <b>Calendrier des versements</b> pour voir chaque versement à partir d'aujourd'hui : sa date, le capital, les intérêts et le solde restant.</li>
+          <b>Calendrier des versements</b> pour voir chaque versement : sa date, le capital, les intérêts et le solde restant.</li>
+        <li><b>Date du premier versement</b> (facultative) : le calendrier et la date de remboursement final partent de là. Laissée vide,
+          le premier versement est aujourd'hui; le montant du versement est le même dans les deux cas.</li>
+        <li>Tapez le taux avec un point ou une virgule (5.5 ou 5,5); inscrivez 0 pour un prêt sans intérêt. Un taux laissé vide n'est
+          pas pris pour 0 %. Quand l'acompte couvre tout le prix, elle le dit : il n'y a pas de prêt à calculer.</li>
         <li>C'est une estimation : taxes de vente, frais et assurances ne sont pas inclus, et les prêteurs arrondissent un peu différemment.</li>
         <li>Vous avez pris le prêt? <b>Créer ce prêt…</b> crée le nouveau compte de prêt avec ces conditions déjà remplies.</li>
       </ul>

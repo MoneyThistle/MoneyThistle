@@ -326,7 +326,11 @@ const HELP = {
         <li><b>I know the payment I can afford:</b> type the payment to see the price it can buy.</li>
         <li>With the interest rate, the years and how often you'd pay, it shows each payment, how many there are, the loan
           amount, the price, the interest over the loan, the total of the payments and the <b>payoff date</b>. Open
-          <b>Payment schedule</b> for every payment from today: its date, principal, interest and the balance left.</li>
+          <b>Payment schedule</b> for every payment: its date, principal, interest and the balance left.</li>
+        <li><b>First payment date</b> (optional): the schedule and the payoff date start there. Left blank, the first
+          payment is today; the payment amount is the same either way.</li>
+        <li>Type the interest rate with a point or a comma (5.5 or 5,5); enter 0 for a loan without interest. A blank
+          rate isn't taken as 0%. When the down payment covers the whole price, it says so: there's no loan to work out.</li>
         <li>It's an estimate: sales tax, fees and insurance aren't included, and lenders round a little differently.</li>
         <li>Took the loan? <b>Set up this loan…</b> starts the new loan account with these terms filled in.</li>
       </ul>

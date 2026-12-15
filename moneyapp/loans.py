@@ -87,13 +87,25 @@ def _summary(rows, owed):
             "never_ends": owed > 0 and (not rows or rows[-1]["balance"] > 0)}
 
 
-def _apr_ppy_n(data, need_n=True):
+def _rate(v):
+    """A typed interest rate (finding 67): read like the years, a decimal comma or point ("5,5" is
+    5.5), a % sign allowed. Blank is refused, never taken as 0% (a typed 0 is a genuine 0% loan)."""
+    s = str(v if v is not None else "").replace("%", "").strip()
+    if not s:
+        raise ApiError("Enter the interest rate (APR %): 0 for a loan without interest", field="apr")
     try:
-        apr = float(str(data.get("apr") or 0).replace("%", ""))
+        return float(s.replace(",", "."))
+    except ValueError:
+        raise ApiError("The interest rate must be a number", field="apr")
+
+
+def _apr_ppy_n(data, need_n=True):
+    apr = _rate(data.get("apr"))
+    try:
         ppy = int(data.get("payments_per_year") or 12)
         years = float(str(data.get("years") or 0).replace(",", "."))
     except ValueError:
-        raise ApiError("Rate, payments per year and years must be numbers")
+        raise ApiError("Payments per year and years must be numbers")
     if not 0 <= apr <= 100:
         raise ApiError("APR must be between 0 and 100")
     if ppy not in FREQ_BY_PPY:
@@ -124,12 +136,18 @@ def calculate(data):
             raise ApiError("Enter the price or loan amount")
         amount = max(0, price - down)
         payment = calc_payment(amount, apr, ppy, n) if amount else 0
-    rows = schedule(amount, apr, ppy, payment, dt.date.today(), dt.date.today().day, limit=n + 1) if amount else []
+    # The first payment (finding 70, Mike's design): on the date given, the rest following it; blank is
+    # today, as before (most people want the payment, not the dates).
+    first = parse_date(data["first_payment"], "first payment date") if str(data.get("first_payment") or "").strip() \
+        else dt.date.today()
+    rows = schedule(amount, apr, ppy, payment, first, first.day, limit=n + 1) if amount else []
     interest = sum(r["interest"] for r in rows)
-    # (the Tools page shows these too: its payoff date and the amortization schedule, from today)
+    # (the Tools page shows these too: its payoff date and the amortization schedule)
     return {"apr": apr, "payments_per_year": ppy, "num_payments": n, "payment": payment, "amount": amount,
             "down": down, "price": price, "interest": interest, "total": amount + interest,
-            "payoff_date": rows[-1]["date"] if rows else None, "schedule": rows}
+            "payoff_date": rows[-1]["date"] if rows else None, "schedule": rows, "first_payment": first.isoformat(),
+            # (finding 77: the down payment meets the price, so there's nothing to borrow; said, not refused)
+            "covered": (data.get("mode") or "payment") != "amount" and price > 0 and down >= price}
 
 
 def converted_payment(payment, ppy, new_ppy):
@@ -180,12 +198,12 @@ def _terms(store, data):
     original = typed_amount(data.get("original_amount"), "loan amount", "+", "A loan amount can't be negative.")
     if not original:
         raise ApiError("Enter the loan amount")
+    apr = _rate(data.get("apr"))   # (finding 67: "5,5" is 5.5; blank is refused, not 0%)
     try:
-        apr = float(str(data.get("apr") or 0).replace("%", ""))
         ppy = int(data.get("payments_per_year") or 12)
         n = int(data.get("num_payments") or 0)
     except ValueError:
-        raise ApiError("APR, payments per year and number of payments must be numbers")
+        raise ApiError("Payments per year and number of payments must be numbers")
     if not 0 <= apr <= 100:
         raise ApiError("APR must be between 0 and 100")
     if ppy not in FREQ_BY_PPY:

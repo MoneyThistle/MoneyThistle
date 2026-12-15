@@ -4,7 +4,8 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const [BASE, CHROME, USER, PASS] = process.argv.slice(2);
+const [BASE, CHROME, USER, PASS, JS] = process.argv.slice(2);
+const W = JSON.parse(JS || "{}");
 const PORT = 9300 + Math.floor(Math.random() * 90);
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), "mt_loan_"));
 const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${prof}`,
@@ -66,6 +67,26 @@ const cents = `(t => Math.round(parseFloat(t.replace(/[^0-9.-]/g, "")) * 100))`;
       await ev(`(() => { const e = document.querySelector("#dlgBody [name=${n}]"); e.value = "${v}"; e.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);
     await sleep(600); await settle();
     res.sidebar = await lines("#lcOut");
+    // Duet Package 3 in the sidebar: a first payment date moves the payoff; a covered price is explained.
+    const setD = async (n, v) => { await ev(`(() => { const e = document.querySelector("#dlgBody [name=${n}]"); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`); await sleep(500); await settle(); };
+    await setD("first_payment", W.first);
+    res.sidebarFirst = await lines("#lcOut");
+    await setD("down", "20000");
+    res.sidebarCovered = await ev(`document.querySelector("#lcOut").textContent.trim()`);
+    await ev(`document.getElementById("dlg").close(); 1`); await sleep(300);
+    // ... and the same on the Tools page.
+    await ev(`location.hash = "#/tools/loan"; 1`); await sleep(1200); await settle();
+    await fill("#ltApr", "6"); await fill("#ltYears", "5"); await fill("#ltPriceIn", "20000");
+    res.toolBlank = await lines("#ltOut");
+    await ev(`(() => { const e = document.querySelector('#loanTool [name=first_payment]'); e.value = ${JSON.stringify(W.first)}; e.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
+    await sleep(600); await settle();
+    res.toolFirst = await lines("#ltOut");
+    await fill("#ltDown", "20000");
+    res.toolCovered = { text: await ev(`document.querySelector("#ltOut").textContent.trim()`),
+      sched: await ev(`!!document.querySelector("#ltSched")`) };
+    await fill("#ltApr", "");
+    await fill("#ltDown", "0");
+    res.toolBlankRate = await ev(`document.querySelector("#ltOut").textContent.trim()`);
   } catch (e) { res.error = String(e && e.stack || e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
