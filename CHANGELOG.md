@@ -15,7 +15,7 @@ can need you to do something when updating, MINOR adds features, PATCH fixes thi
   payment, for the usual short 0% card promotions.
 - **Amounts are read exactly as typed:** an amount with letters or a currency symbol in it, or one
   whose separators don't add up ("1.2.3"), is refused with a message instead of being guessed. "0.125"
-  is always twelve and a half cents' worth, never 125. Bank files you import are read as before.
+  is always read as a decimal (12 cents), never as 125. Bank files you import are read as before.
 - **A sign that contradicts the field is refused:** a negative deposit, down payment, loan price,
   budget amount or promotion balance is refused with a message saying why, instead of quietly
   becoming positive. A minus that agrees (pasting -45.67 into a withdrawal) is fine, and an opening
