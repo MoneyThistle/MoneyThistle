@@ -3,6 +3,27 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.31 (2026-12-14)
+
+- **The promotions tracker reads statements more carefully:** a card statement more than a month
+  old is shown with a note, and no payment is suggested from it. With a current statement, the
+  suggested payment never drops below the promotions' own payments, and a note says when the
+  promotions add up to more than the statement.
+- **Promotion end dates:** a date that has already passed isn't accepted, and one more than 12
+  months away is saved once you confirm it (the question names the date and the months left).
+- **Help for the tracker** now says how it's meant to be used: check it each time you schedule a
+  payment, for the usual short 0% card promotions.
+- **Amounts are read exactly as typed:** an amount with letters or a currency symbol in it, or one
+  whose separators don't add up ("1.2.3"), is refused with a message instead of being guessed. "0.125"
+  is always twelve and a half cents' worth, never 125. Bank files you import are read as before.
+- **A sign that contradicts the field is refused:** a negative deposit, down payment, loan price,
+  budget amount or promotion balance is refused with a message saying why, instead of quietly
+  becoming positive. A minus that agrees (pasting -45.67 into a withdrawal) is fine, and an opening
+  balance can still be negative.
+- **A ceiling on amounts:** a single amount can be at most one trillion.
+- Small fixes: the "About" information reports the port MoneyThistle really uses, and the
+  translation check runs on newer versions of Node.
+
 ## 1.0.30 (2026-12-11)
 
 - **A Loan Calculator in Tools:** work out a loan before you apply. Type the price (or the payment you
