@@ -3,6 +3,32 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.32 (2026-12-15)
+
+- **Stronger passwords:** a new password (a new sign-in, a change or a reset) needs at least 12
+  characters and can't be one of the most common passwords. MoneyThistle carries that list with
+  it and checks on your own computer, never online, so it works without internet too. No symbols
+  or digits are required. Passwords you already have keep working; the rule applies the next time
+  you change yours.
+- **Account names are unique:** two accounts in one environment can't have the same name (closed
+  accounts keep theirs). For two cards at one bank, add the last 4 digits: "State Bank Checking - 1234".
+  Accounts that already share a name are left as they are.
+- **Not in the budget:** under the budget's totals, spending this month in categories that have no
+  budget line now shows as one amount. Open it to see those categories and accounts; an account
+  opens its register for that month.
+- **Due lists look the same everywhere:** Bills, Home's due card, shared accounts and Quick add show
+  each due item the same way, and fit a phone's screen. **Skip** has moved into the window that
+  **Enter** opens ("Skip this occurrence").
+- **Importing bank files:** CSV files with French, Spanish or Portuguese headings are recognized;
+  when the headings don't say which column is which, you choose, and MoneyThistle can remember it.
+  Every CSV review now has **Check the columns…** to see or change them. QIF files keep their split
+  entries, and identical lines in a file are both added (marked for a look) instead of one being skipped.
+- **Loans:** the rate can be typed with a decimal comma ("5,5"), a blank rate is asked for instead
+  of being taken as 0%, a first payment date can be chosen, and a down payment as big as the price
+  is explained.
+- Docker and server installs: MoneyThistle only switches away from the root user inside a container
+  or when PUID is set.
+
 ## 1.0.31 (2026-12-14)
 
 - **The promotions tracker reads statements more carefully:** a card statement more than a month
