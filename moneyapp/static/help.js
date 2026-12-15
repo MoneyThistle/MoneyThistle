@@ -340,8 +340,12 @@ const HELP = {
       <b>OFX, QFX or QBO</b> (best: they carry the bank's own ids), <b>CSV</b> (a spreadsheet with Date and Amount
       columns, or Debit/Credit) or <b>QIF</b>.</p>
       <p>Before anything is added you see a review: entries that match one you already have (same amount within
-      a few days) are matched rather than added twice; exact duplicates are skipped; you decide the rest.
-      Importing the same OFX file twice adds nothing.</p>` },
+      a few days) are matched rather than added twice; a line exactly like an entry already in the register is skipped, one
+      for each such entry; you decide the rest. Two identical lines in the file are both added, marked for a look. Importing the
+      same file twice adds nothing.</p>
+      <p>CSV headings in English, French, Spanish and Portuguese are recognized. When they don't say which column is which, you
+      choose the columns yourself (one column per field), and MoneyThistle can remember your choice for files with the same
+      headings. A QIF entry split between categories comes in as one split entry.</p>` },
     { id: "move-in", title: "Moving in from another program", tab: "settings", body: `
       <p>Settings → <b>Bring in everything from another program…</b> brings in every account and its history at once.</p>
       <ul>

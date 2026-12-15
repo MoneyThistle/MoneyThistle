@@ -25,7 +25,7 @@ import datetime as dt
 import io
 import re
 
-from .fileio import match_category, parse_any_date
+from .fileio import match_category, parse_any_date, qif_add, qif_splits
 from . import defaults
 from .store import ApiError, to_cents
 
@@ -210,21 +210,10 @@ def parse_qif_all(text, fallback_name="Imported account"):
                     # "[Account name]" on its opening balance is the account's real name.
                     renamed[0] = transfer
                 return
-            splits = None
-            if r.get("S"):
-                splits = []
-                for i, sc in enumerate(r["S"]):
-                    sc = sc.strip()
-                    st = sc[1:-1].strip() if sc.startswith("[") and sc.endswith("]") else None
-                    amt = to_cents(r["$"][i], strict=False) if i < len(r.get("$", [])) else 0
-                    if amt:
-                        splits.append({"category": None if st is not None else (sc.split("/")[0] or None),
-                                       "transfer_to": st, "memo": r["E"][i] if i < len(r.get("E", [])) else "",
-                                       "amount": amt})
-                if len(splits) <= 1:
-                    if splits:
-                        cat, transfer = splits[0]["category"] or "", splits[0]["transfer_to"]
-                    splits = None
+            # (the split lines, read by the code the register import shares: fileio.qif_splits)
+            splits, one = qif_splits(r)
+            if one:
+                cat, transfer = one["category"] or "", one["transfer_to"]
             acc["rows"].append(_row(acc["name"], date, amount, payee, r.get("M", ""), r.get("N", ""),
                                     None if transfer is not None else (cat or None), transfer, _status(r.get("C")),
                                     splits))
@@ -271,20 +260,7 @@ def parse_qif_all(text, fallback_name="Imported account"):
             flush()
             continue
         code, val = line[0], line[1:]
-        if code in ("S", "E", "$"):
-            rec.setdefault(code, [])
-            if code == "S":
-                rec["S"].append(val)
-                rec.setdefault("E", []), rec.setdefault("$", [])
-                # Keep E and $ aligned with their S.
-            elif code == "E":
-                rec["E"] += [""] * (len(rec.get("S", [])) - 1 - len(rec["E"]))
-                rec["E"].append(val)
-            else:
-                rec["$"] += [""] * (len(rec.get("S", [])) - 1 - len(rec["$"]))
-                rec["$"].append(val)
-        else:
-            rec[code] = val
+        qif_add(rec, code, val)   # (S, E and $ kept aligned: shared with the register import)
     flush()
     accounts = {k: a for k, a in accounts.items() if a["rows"] or a["opening"] or a.get("keep")}
     if renamed[0] and list(accounts) == [fallback_name]:

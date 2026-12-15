@@ -382,6 +382,27 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   files (CSV, QIF, OFX) are read leniently as before (symbols and stray letters stripped). One amount
   may be at most one trillion currency units (10^14 cents; finding 84), typed or imported: over that is
   refused with "Amount is too large." Rounding to whole cents is unchanged.
+- Imports (RULES ADDED, Duet Package 4):
+  - QIF split lines (finding 68): an entry's S/E/$ lines are read by the same code as the move-in
+    (fileio.qif_add and fileio.qif_splits, which migrate.parse_qif_all now calls); two or more parts
+    that add up to the entry import as one split entry (each part in its category, or a transfer), and
+    the review shows the parts. Parts that don't add up, or can't be read, leave the entry in its one
+    category as before; nothing fails.
+  - Duplicates are a pool (finding 71, Mike's model): register entries with the same date, amount and
+    payee are spent one for one by the file's lines; a line is skipped as already in the register only
+    while an unspent one is left. A twin earlier in the same file is never by itself a reason to skip:
+    twins beyond the pool are added and flagged in the review ("Same as another line in this file").
+    Lines with a bank id (OFX FITID) are known by their id as before; the review's per-line choices work
+    as before. Importing the same file twice adds nothing.
+  - CSV headings (finding 69): each field (date, amount, debit, credit, payee or description, memo,
+    category, number) is recognized from English, French, Spanish and Portuguese headings, matched in
+    that order, each column used by one field only; a heading word that is part of another field's
+    heading only matches exactly ("valor" never takes "Fecha valor"). When the headings can't give a
+    date and an amount (or debit/credit), the review asks instead: every field with its matched column,
+    each changeable; one column can't serve two fields (flagged, and the import waits). The choice can
+    be remembered for files with exactly the same headings (per environment), and is then applied by
+    itself to such files and to no others. Without the screens (the API), an unmappable file is refused
+    as before.
 - Balance and Cleared: Balance = opening balance + every entry (any status, any date); Cleared =
   opening balance + entries marked C or R.
 - Figures for now count entries dated today or earlier: Cleared, Home's net worth (the same as

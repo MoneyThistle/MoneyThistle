@@ -2355,7 +2355,24 @@ class App:
         elif name.endswith(".qif") or text.lstrip().startswith("!Type"):
             rows = fileio.parse_qif(text)
         else:
-            rows = fileio.parse_csv(text)
+            # Which column is which (finding 69): the one chosen on the mapping screen, else one remembered
+            # for exactly these headings, else the headings themselves; when they can't say, ask.
+            header, _data = fileio.csv_rows(text)
+            hkey = fileio.csv_header_key(header)
+            saved = self.store.get_setting("csv_mappings", {}) or {}
+            mapping = b.get("mapping") or saved.get(hkey)
+            if not isinstance(mapping, dict):
+                mapping = None
+            try:
+                rows = fileio.parse_csv(text, mapping)
+            except fileio.NeedsMapping as e:
+                if not b.get("preview"):
+                    raise
+                return {"needs_mapping": True, "headers": e.header, "mapping": e.guess,
+                        "fields": [{"key": k, "label": label} for k, label, _n in fileio.CSV_FIELDS]}
+            if isinstance(b.get("mapping"), dict) and b.get("remember") and not b.get("preview"):
+                # (for files with exactly these headings, and no others)
+                self.store.set_setting("csv_mappings", dict(saved, **{hkey: {k: v for k, v in b["mapping"].items()}}))
         plan = fileio.plan_import(self.store, aid, rows)
         if b.get("preview"):
             # Review first: what would happen to each row; nothing is changed.

@@ -1046,3 +1046,8 @@ nav.tabs a.on { font-weight: 700; box-shadow: inset 0 -3px 0 var(--accent); }
 .ntest-result { margin: 4px 0 2px; }
 .ntest-detail { display: inline-block; margin-left: 6px; color: var(--muted); }
 .ntest-detail code { display: block; white-space: pre-wrap; word-break: break-word; font-size: 11px; }
+
+/* The CSV mapping screen (finding 69): a column chosen for two fields is outlined until it's sorted out */
+.imp-map td { padding: 4px 8px 4px 0; }
+.imp-map select { min-width: 220px; }
+.imp-map select.bad { outline: 2px solid var(--red, #b3261e); }

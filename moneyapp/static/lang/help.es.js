@@ -346,8 +346,12 @@ I18N.helpText({
       <b>OFX, QFX o QBO</b> (lo mejor: traen los identificadores del propio banco), <b>CSV</b> (una hoja de cálculo con columnas
       Fecha y Monto, o Débito/Crédito) o <b>QIF</b>.</p>
       <p>Antes de agregar algo ves una revisión: los movimientos que coinciden con uno que ya tienes (mismo monto en pocos días) se
-      emparejan en vez de duplicarse; los duplicados exactos se omiten; tú decides el resto. Importar el mismo archivo OFX dos veces
-      no agrega nada.</p>` },
+      emparejan en vez de duplicarse; una línea igual a un movimiento que ya está en el registro se omite, una por cada
+      movimiento; tú decides el resto. Dos líneas iguales en el archivo se agregan las dos, marcadas para revisarlas. Importar el
+      mismo archivo dos veces no agrega nada.</p>
+      <p>Se reconocen los encabezados CSV en inglés, francés, español y portugués. Cuando no dicen qué columna es cuál, eliges tú
+      las columnas (una por campo), y MoneyThistle puede recordar tu elección para los archivos con los mismos encabezados. Un
+      movimiento QIF dividido entre categorías llega como un solo movimiento dividido.</p>` },
     "move-in": { title: "Mudarse desde otro programa", body: `
       <p>Configuración → <b>Traer todo desde otro programa…</b> trae cada cuenta y su historial de una vez.</p>
       <ul>

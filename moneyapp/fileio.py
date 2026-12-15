@@ -34,21 +34,51 @@ def parse_any_date(s, prefer_dmy=False):
         raise ApiError(f"Can't read the date '{s}'")
 
 
-def _pick(header, *names):
+def _pick(header, *names, taken=()):
+    """The column whose heading is one of these names (exactly, then containing one). A name starting
+    with "=" only ever matches exactly (finding 69: "valor" mustn't take a "Fecha valor" column). A
+    column another field has already taken is never taken again."""
     low = [h.strip().lower() for h in header]
     for n in names:
+        n = n.lstrip("=")
         for i, h in enumerate(low):
-            if h == n:
+            if h == n and i not in taken:
                 return i
     for n in names:
+        if n.startswith("="):
+            continue
         for i, h in enumerate(low):
-            if n in h:
+            if n in h and i not in taken:
                 return i
     return None
 
 
-def parse_csv(text):
-    text = text.lstrip("ï»¿")
+# The fields of a CSV import and the headings banks give them (finding 69: English, French, Spanish
+# and Portuguese). Matched in this order, each column used once.
+CSV_FIELDS = [
+    ("date", "Date", ("date", "posted", "booking date", "transaction date",
+                      "date opération", "date de l'opération", "date operation", "date comptable", "date valeur",
+                      "fecha", "fecha operación", "fecha operacion", "fecha valor", "fecha contable",
+                      "data", "data lançamento", "data lancamento", "data do movimento", "data movimento")),
+    ("amount", "Amount", ("amount", "montant", "importe", "monto", "cantidad", "=valor", "montante", "quantia")),
+    ("debit", "Debit (money out)", ("debit", "withdrawal", "payment", "débit", "cargo", "débito", "debito", "saída", "saida")),
+    ("credit", "Credit (money in)", ("credit", "deposit", "crédit", "abono", "crédito", "credito", "entrada")),
+    ("payee", "Payee or description", ("payee", "description", "name", "merchant",
+                                       "libellé", "libelle", "bénéficiaire", "beneficiaire", "tiers",
+                                       "concepto", "descripción", "descripcion", "beneficiario", "comercio",
+                                       "descrição", "descricao", "histórico", "historico", "favorecido", "estabelecimento")),
+    ("memo", "Memo", ("memo", "note", "notes", "reference",
+                      "commentaire", "référence", "observaciones", "referencia", "nota",
+                      "observação", "observacao", "referência")),
+    ("category", "Category", ("category", "catégorie", "categorie", "categoría", "categoria")),
+    ("number", "Number", ("number", "check", "check number", "=num", "numéro", "numero", "n° de chèque", "chèque",
+                          "número", "cheque", "documento")),
+]
+
+
+def csv_rows(text):
+    """A CSV file's heading row and data rows."""
+    text = text.lstrip("ï»¿﻿")
     sample = text[:4096]
     try:
         dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
@@ -58,19 +88,63 @@ def parse_csv(text):
     rows = [r for r in rows if any(c.strip() for c in r)]
     if len(rows) < 2:
         raise ApiError("The file has no rows to import")
-    header = rows[0]
-    di = _pick(header, "date", "posted", "booking date", "transaction date")
-    pi = _pick(header, "payee", "description", "name", "merchant")
-    ai = _pick(header, "amount")
-    debit = _pick(header, "debit", "withdrawal", "payment")
-    credit = _pick(header, "credit", "deposit")
-    mi = _pick(header, "memo", "note", "notes", "reference")
-    ci = _pick(header, "category")
-    ni = _pick(header, "number", "check", "check number", "num")
-    if di is None or (ai is None and debit is None and credit is None):
-        raise ApiError("The CSV needs a 'Date' column and an 'Amount' column (or 'Debit'/'Credit')")
+    return rows[0], rows[1:]
+
+
+def csv_auto_map(header):
+    """Each field's column from the headings alone ({field: column number or None})."""
+    out, taken = {}, set()
+    for key, _label, names in CSV_FIELDS:
+        i = _pick(header, *names, taken=taken)
+        out[key] = i
+        if i is not None:
+            taken.add(i)
+    return out
+
+
+def csv_header_key(header):
+    """What identifies a set of headings, to remember a mapping for it (and for nothing else)."""
+    return "\x1f".join(h.strip().lower() for h in header)
+
+
+class NeedsMapping(ApiError):
+    """The headings don't say clearly which column is which: the screens ask (finding 69)."""
+
+    def __init__(self, header, guess):
+        super().__init__("The CSV needs a 'Date' column and an 'Amount' column (or 'Debit'/'Credit')")
+        self.header, self.guess = header, guess
+
+
+def csv_mapping_problem(m, ncols):
+    """Why a mapping can't be used, or None: a date, an amount (or debit/credit), each column once."""
+    used = [i for i in m.values() if i is not None]
+    if any(not isinstance(i, int) or not 0 <= i < ncols for i in used):
+        raise ApiError("That column isn't in the file")
+    if len(used) != len(set(used)):
+        return "One column can't be used for two fields: choose a different column for one of them"
+    if m.get("date") is None or (m.get("amount") is None and m.get("debit") is None and m.get("credit") is None):
+        return "Choose the Date column, and the Amount column (or Debit and Credit)"
+    return None
+
+
+def parse_csv(text, mapping=None):
+    """A CSV file's entries. `mapping` ({field: column}) says which column is which; without one the
+    headings decide (csv_auto_map), and when they can't, NeedsMapping says so."""
+    header, data = csv_rows(text)
+    if mapping is None:
+        m = csv_auto_map(header)
+        if csv_mapping_problem(m, len(header)):
+            raise NeedsMapping(header, m)
+    else:
+        m = {k: (int(v) if v not in (None, "") else None) for k, v in mapping.items() if k in dict((f[0], 1) for f in CSV_FIELDS)}
+        for k, _l, _n in CSV_FIELDS:
+            m.setdefault(k, None)
+        problem = csv_mapping_problem(m, len(header))
+        if problem:
+            raise ApiError(problem)
+    di, pi, ai, debit, credit, mi, ci, ni = (m[k] for k in ("date", "payee", "amount", "debit", "credit", "memo", "category", "number"))
     out = []
-    for r in rows[1:]:
+    for r in data:
         def col(i):
             return r[i].strip() if i is not None and i < len(r) else ""
         if ai is not None and col(ai):
@@ -82,8 +156,59 @@ def parse_csv(text):
     return out
 
 
+# ----- QIF split lines (shared by the register import and the move-in, migrate.parse_qif_all) -----
+def qif_add(rec, code, val):
+    """One line of a QIF entry into its record: S (a split's category, or [account] for a transfer),
+    E (its memo) and $ (its amount) collect in order, kept aligned with their S; other codes as is."""
+    if code in ("S", "E", "$"):
+        rec.setdefault(code, [])
+        if code == "S":
+            rec["S"].append(val)
+            rec.setdefault("E", []), rec.setdefault("$", [])
+        elif code == "E":
+            rec["E"] += [""] * (len(rec.get("S", [])) - 1 - len(rec["E"]))
+            rec["E"].append(val)
+        else:
+            rec["$"] += [""] * (len(rec.get("S", [])) - 1 - len(rec["$"]))
+            rec["$"].append(val)
+    else:
+        rec[code] = val
+
+
+def qif_splits(rec):
+    """A QIF entry's split lines as (splits, single): splits when it has two or more parts with an
+    amount ([{category, transfer_to, memo, amount}]), else None; single: the one part when it has
+    exactly one (it says the entry's category or transfer)."""
+    if not rec.get("S"):
+        return None, None
+    splits = []
+    for i, sc in enumerate(rec["S"]):
+        sc = sc.strip()
+        st = sc[1:-1].strip() if sc.startswith("[") and sc.endswith("]") else None
+        amt = to_cents(rec["$"][i], strict=False) if i < len(rec.get("$", [])) else 0
+        if amt:
+            splits.append({"category": None if st is not None else (sc.split("/")[0] or None),
+                           "transfer_to": st, "memo": rec["E"][i] if i < len(rec.get("E", [])) else "",
+                           "amount": amt})
+    if len(splits) <= 1:
+        return None, (splits[0] if splits else None)
+    return splits, None
+
+
 def parse_qif(text):
-    out, cur = [], {}
+    out, cur, rec = [], {}, {}
+
+    def finish():
+        # Split lines (finding 68), read by the code the move-in uses: kept when there are two or more
+        # and they add up to the entry; otherwise the entry stays in its one category, as before.
+        try:
+            splits, _one = qif_splits(rec)
+        except ApiError:   # (a split amount that can't be read: the entry as before, never a failed import)
+            splits = None
+        if splits and "amount" in cur and sum(s["amount"] for s in splits) == cur["amount"]:
+            cur["splits"] = splits
+        if "date" in cur and "amount" in cur:
+            out.append(cur)
     for line in text.splitlines():
         if not line:
             continue
@@ -91,9 +216,11 @@ def parse_qif(text):
         if code == "!":
             continue
         if code == "^":
-            if "date" in cur and "amount" in cur:
-                out.append(cur)
-            cur = {}
+            finish()
+            cur, rec = {}, {}
+            continue
+        if code in ("S", "E", "$"):
+            qif_add(rec, code, val)
         elif code == "D":
             cur["date"] = parse_any_date(val).isoformat()
         elif code in ("T", "U"):
@@ -108,8 +235,7 @@ def parse_qif(text):
             cur["category"] = val
         elif code == "C":
             cur["status"] = "R" if val.upper() in ("X", "R") else ("C" if val == "*" else "")
-    if "date" in cur and "amount" in cur:
-        out.append(cur)
+    finish()
     if not out:
         raise ApiError("No transactions found in the QIF file")
     return out
@@ -220,12 +346,16 @@ def plan_import(store, account_id, rows, skip_duplicates=True):
     # A row with the bank's own id (FITID) that wasn't imported before is a charge of its own,
     # even when another one has the same date, amount and payee (two coffees at one cafe): it's
     # only "already there" if a register entry without a bank id looks the same.
-    existing, by_fitid, open_rows = {}, set(), []
+    # Register entries that look the same (date, amount, payee) are a pool the file's lines spend, one
+    # for one (finding 71, Mike's model): a line is "already in the register" only while an unspent one
+    # is left for it. A twin earlier in the same file is never by itself a reason to skip: twins beyond
+    # the pool are added and flagged for a look.
+    pool, by_fitid, open_rows = {}, set(), []
     if skip_duplicates:
         file_ids = any(r.get("fitid") for r in rows)
         for t in store.transactions(account_id=account_id, limit=100000):
             if not (t.get("fitid") and file_ids):   # (one with a bank id is known by its id)
-                existing.setdefault((t["date"], t["amount"], (t["payee"] or "").lower()), t)
+                pool.setdefault((t["date"], t["amount"], (t["payee"] or "").lower()), []).append(t)
             if t.get("fitid"):
                 by_fitid.add(t["fitid"])
             else:
@@ -233,21 +363,26 @@ def plan_import(store, account_id, rows, skip_duplicates=True):
     near = lambda a, b: abs((dt.date.fromisoformat(a) - dt.date.fromisoformat(b)).days) <= 4
     brief = lambda t: {"id": t["id"], "date": t["date"], "payee": t["payee"], "amount": t["amount"],
                        "auto": bool(t.get("auto"))}
-    plan, seen_keys = [], set()
+    plan, in_file = [], {}
     for i, r in enumerate(rows):
         fitid = r.get("fitid") or ""
         item = {"i": i, "date": r["date"], "payee": r.get("payee", ""), "amount": r["amount"],
                 "memo": r.get("memo", ""), "fitid": fitid}
+        if r.get("splits"):   # (a split entry from a QIF file: its parts, for the review)
+            item["splits"] = [{"category": s["category"] or (f"[{s['transfer_to']}]" if s["transfer_to"] else ""),
+                               "amount": s["amount"], "memo": s.get("memo") or ""} for s in r["splits"]]
         key = (r["date"], r["amount"], (r.get("payee") or "").lower())
         if r["amount"] == 0 or (fitid and fitid in by_fitid):
             item.update(action="skip", why="imported before" if r["amount"] else "zero amount")
-        elif skip_duplicates and (key in existing or (key in seen_keys and not fitid)):
-            same = existing.pop(key, None) if fitid else existing.get(key)
+        elif skip_duplicates and pool.get(key):
+            same = pool[key].pop(0)   # (one register entry spent)
             item.update(action="skip", why="already in the register")
-            if same and same in open_rows:
+            if same in open_rows:
                 open_rows.remove(same)
                 item["same"] = brief(same)
         else:
+            if not fitid and in_file.get(key):
+                item["twin"] = True   # (the same as an earlier line of this file: added, worth a look)
             hit = next((t for t in open_rows if t["amount"] == r["amount"] and near(t["date"], r["date"])), None)
             fix = None if hit else next(   # (a cleared or reconciled entry's amount is locked)
                 (t for t in open_rows if t.get("auto") and t.get("status") not in ("C", "R") and (t["amount"] < 0) == (r["amount"] < 0)
@@ -259,7 +394,7 @@ def plan_import(store, account_id, rows, skip_duplicates=True):
                 item["action"] = "add"
         if fitid:
             by_fitid.add(fitid)
-        seen_keys.add(key)
+        in_file[key] = in_file.get(key, 0) + 1
         plan.append(item)
     return plan
 
@@ -306,6 +441,27 @@ def apply_import(store, account_id, rows, plan, choices=None):
         tx = {"account_id": account_id, "date": r["date"], "payee": r.get("payee", ""),
               "amount_cents": r["amount"], "memo": r.get("memo", ""),
               "number": r.get("number", ""), "status": r.get("status", "")}
+        if r.get("splits"):
+            # A split entry (finding 68): one register entry, its parts grouped like any split, each in
+            # its own category (or a transfer); the parts add up to the entry.
+            ids = []
+            for part in r["splits"]:
+                ptx = dict(tx, amount_cents=part["amount"], memo=part.get("memo") or r.get("memo", ""))
+                other = transfer_account(store, account_id, f"[{part['transfer_to']}]") if part.get("transfer_to") else None
+                if other:
+                    ptx["transfer_account_id"] = other
+                else:
+                    ptx["category_id"] = match_category(store, part.get("category"))
+                ids.append(store.save_transaction(ptx))
+            with store.lock:
+                gid = store.q1("SELECT COALESCE(MAX(group_id),0)+1 AS g FROM transactions")["g"]
+                store.db.execute(f"UPDATE transactions SET group_id=? WHERE id IN ({','.join('?' * len(ids))})", [gid] + ids)
+                if fitid:
+                    store.db.execute("UPDATE transactions SET fitid=? WHERE id=?", (fitid, ids[0]))
+                store.db.commit()
+                store.changed()
+            counts["added"] += 1
+            continue
         other = transfer_account(store, account_id, r.get("category"))
         if other:
             tx["transfer_account_id"] = other

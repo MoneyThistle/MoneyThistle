@@ -8245,6 +8245,157 @@ class DuetPackageTwoTests(unittest.TestCase):
         self.assertIn('[kind === "deposit" ? "deposit" : "payment"]: typed', js)   # (the register sends what was typed)
 
 
+class DuetPackageFourTests(unittest.TestCase):
+    """Duet Package 4 (2026-12-15), imports: QIF split lines kept (finding 68, sharing the move-in's
+    reader), duplicates as a pool the file spends (finding 71), CSV headings in four languages and a
+    mapping screen (finding 69)."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    serve = RegisterActionTests.serve
+
+    def ready(self):
+        self.serve()
+        self.st = self.system.store(1)
+        self.chk = self.st.save_account({"name": "Checking", "type": "Checking", "opening_balance": "0", "opening_date": "2026-01-01"})
+
+    def entries(self):
+        return sorted((t["date"], t["amount"], t["payee"]) for t in self.st.transactions(account_id=self.chk))
+
+    # ----- Item 1: finding 68 -----
+    QIF = "!Type:Bank\nD12/01/2026\nT-80.00\nPShop\nLHousehold\nSGroceries\n$-50.00\nSHousehold\n$-30.00\n^\n"
+
+    def test_qif_split_lines(self):
+        from moneyapp import fileio
+        self.ready()
+        rows = fileio.parse_qif(self.QIF)
+        self.assertEqual([(s["category"], s["amount"]) for s in rows[0]["splits"]], [("Groceries", -5000), ("Household", -3000)])
+        plan = fileio.plan_import(self.st, self.chk, rows)
+        self.assertEqual([(s["category"], s["amount"]) for s in plan[0]["splits"]], [("Groceries", -5000), ("Household", -3000)])
+        fileio.import_rows(self.st, self.chk, rows)
+        ts = self.st.q("SELECT t.amount, t.group_id, c.name FROM transactions t LEFT JOIN categories c ON c.id=t.category_id "
+                       "WHERE t.account_id=? ORDER BY t.id", (self.chk,))
+        self.assertEqual([(t["name"], t["amount"]) for t in ts], [("Groceries", -5000), ("Household", -3000)])
+        self.assertTrue(ts[0]["group_id"] and ts[0]["group_id"] == ts[1]["group_id"])   # (one entry, two splits)
+        self.assertEqual(self.st.account(self.chk)["balance"], -8000)
+
+    def test_qif_without_splits_and_malformed_splits(self):
+        from moneyapp import fileio
+        plain = fileio.parse_qif("!Type:Bank\nD12/01/2026\nT-80.00\nPShop\nLHousehold\n^\n")
+        self.assertEqual(plain, [{"date": "2026-12-01", "amount": -8000, "payee": "Shop", "category": "Household"}])
+        for bad in ("SGroceries\n$-50.00\nSHousehold\n$-20.00\n",   # (the parts don't add up to the entry)
+                    "SGroceries\n$abc\nSHousehold\n$-30.00\n"):     # (a part that can't be read)
+            r = fileio.parse_qif(f"!Type:Bank\nD12/01/2026\nT-80.00\nPShop\nLHousehold\n{bad}^\n")
+            self.assertEqual((r[0]["amount"], r[0]["category"], "splits" in r[0]), (-8000, "Household", False))
+
+    def test_the_move_in_reads_splits_as_before(self):
+        from moneyapp import migrate
+        accts, _k, _s = migrate.parse_qif_all(self.QIF.replace("!Type:Bank", "!Type:Bank"), "Checking")
+        row = next(iter(accts.values()))["rows"][0]
+        self.assertEqual([(s["category"], s["transfer_to"], s["amount"]) for s in row["splits"]],
+                         [("Groceries", None, -5000), ("Household", None, -3000)])
+        one, _k, _s = migrate.parse_qif_all("!Type:Bank\nD12/01/2026\nT-80.00\nPShop\nSGroceries\n$-80.00\n^\n", "Checking")
+        r1 = next(iter(one.values()))["rows"][0]
+        self.assertEqual((r1["splits"], r1["category"]), (None, "Groceries"))   # (one part: its category, as ever)
+
+    # ----- Item 2: finding 71 -----
+    def test_duplicates_are_a_pool(self):
+        from moneyapp import fileio
+        line = {"date": "2026-12-01", "amount": -450, "payee": "Cafe"}
+        cases = ((0, 2, (2, 0)), (1, 2, (1, 1)), (2, 2, (0, 2)), (1, 3, (2, 1)))
+        for in_register, in_file, (added, skipped) in cases:
+            self.tearDown(); self.setUp(); self.ready()
+            for _ in range(in_register):
+                self.st.save_transaction({"account_id": self.chk, "date": "2026-12-01", "amount": "-4.50", "payee": "Cafe"})
+            rows = [dict(line) for _ in range(in_file)]
+            plan = fileio.plan_import(self.st, self.chk, rows)
+            self.assertEqual(sum(p["action"] == "skip" for p in plan), skipped, (in_register, in_file))
+            twins = [p.get("twin", False) for p in plan if p["action"] != "skip"]
+            self.assertEqual(twins.count(True), max(0, added - (1 if in_register == 0 else 0)) if added else 0, (in_register, in_file))
+            got = fileio.import_rows(self.st, self.chk, rows)
+            self.assertEqual((got["added"], got["skipped"]), (added, skipped))
+            self.assertEqual(len(self.entries()), max(in_register, in_file))
+        # The same file twice: the second import adds nothing.
+        self.tearDown(); self.setUp(); self.ready()
+        rows = [dict(line), dict(line), {"date": "2026-12-02", "amount": -900, "payee": "Shop"}]
+        self.assertEqual(fileio.import_rows(self.st, self.chk, rows)["added"], 3)
+        again = fileio.import_rows(self.st, self.chk, [dict(r) for r in rows])
+        self.assertEqual((again["added"], again["skipped"]), (0, 3))
+        # (bank ids are still known by their id)
+        ofx = [{"date": "2026-12-03", "amount": -100, "payee": "X", "fitid": "A1"}, {"date": "2026-12-03", "amount": -100, "payee": "X", "fitid": "A2"}]
+        self.assertEqual(fileio.import_rows(self.st, self.chk, ofx)["added"], 2)
+        self.assertEqual(fileio.import_rows(self.st, self.chk, [dict(r) for r in ofx])["added"], 0)
+
+    # ----- Item 3: finding 69 -----
+    def test_headings_in_four_languages(self):
+        from moneyapp import fileio
+        for text in ("Date;Libellé;Montant\n15/12/2026;Boulangerie;-12,50\n",
+                     "Fecha;Fecha valor;Concepto;Importe\n15/12/2026;16/12/2026;Panadería;-12,50\n",
+                     "Data;Descrição;Valor\n15/12/2026;Padaria;-12,50\n",
+                     "Date opération;Libellé;Débit;Crédit\n15/12/2026;Boulangerie;12,50;\n",
+                     "Data;Histórico;Débito;Crédito\n15/12/2026;Padaria;12,50;\n"):
+            r = fileio.parse_csv(text)
+            self.assertEqual((r[0]["date"], r[0]["amount"]), ("2026-12-15", -1250), text)
+            self.assertIn(r[0]["payee"], ("Boulangerie", "Panadería", "Padaria"), text)
+        # (English files as before)
+        r = fileio.parse_csv("Date,Description,Amount,Memo\n2026-12-15,Bakery,-12.50,bread\n")
+        self.assertEqual((r[0]["payee"], r[0]["amount"], r[0]["memo"]), ("Bakery", -1250, "bread"))
+        # No alias quietly takes another field's column: one that's part of another field's heading only matches exactly.
+        for k, _l, names in fileio.CSV_FIELDS:
+            for k2, _l2, names2 in fileio.CSV_FIELDS:
+                if k == k2:
+                    continue
+                for a in names:
+                    if a.startswith("="):
+                        continue
+                    for b in names2:
+                        self.assertNotIn(a, b.lstrip("="), f"{k}:{a} inside {k2}:{b}")
+
+    def test_the_mapping_screen_over_the_api(self):
+        self.ready()
+        text = "Day;What;How much;Ref\n15/12/2026;Bakery;-12,50;x1\n"
+        pv = self.c.call("POST", "/api/import", {"account_id": self.chk, "text": text, "filename": "a.csv", "preview": True}, env=1)
+        self.assertTrue(pv["needs_mapping"])
+        self.assertEqual([f["key"] for f in pv["fields"]], ["date", "amount", "debit", "credit", "payee", "memo", "category", "number"])
+        self.assertEqual(pv["headers"], ["Day", "What", "How much", "Ref"])
+        both = {"date": 0, "amount": 0}
+        self.assertEqual(self.c.status("POST", "/api/import", {"account_id": self.chk, "text": text, "filename": "a.csv", "preview": True,
+                                                               "mapping": both}, env=1), 400)   # (one column, two fields: refused)
+        m = {"date": 0, "payee": 1, "amount": 2, "memo": 3}
+        pv = self.c.call("POST", "/api/import", {"account_id": self.chk, "text": text, "filename": "a.csv", "preview": True, "mapping": m}, env=1)
+        self.assertEqual([(p["payee"], p["amount"]) for p in pv["plan"]], [("Bakery", -1250)])
+        self.c.call("POST", "/api/import", {"account_id": self.chk, "text": text, "filename": "a.csv", "mapping": m, "remember": True}, env=1)
+        # The same headings next time: matched by the remembered mapping; other headings: asked again.
+        again = "Day;What;How much;Ref\n16/12/2026;Grocer;-30,00;x2\n"
+        pv = self.c.call("POST", "/api/import", {"account_id": self.chk, "text": again, "filename": "b.csv", "preview": True}, env=1)
+        self.assertNotIn("needs_mapping", pv)
+        self.assertEqual([(p["payee"], p["amount"]) for p in pv["plan"]], [("Grocer", -3000)])
+        other = "Day;What;Sum\n16/12/2026;Grocer;-30,00\n"
+        pv = self.c.call("POST", "/api/import", {"account_id": self.chk, "text": other, "filename": "c.csv", "preview": True}, env=1)
+        self.assertTrue(pv.get("needs_mapping"))
+        # (without the screens, a file the headings can't map is refused as before)
+        self.assertEqual(self.c.status("POST", "/api/import", {"account_id": self.chk, "text": other, "filename": "c.csv"}, env=1), 400)
+
+    def test_the_mapping_screen_in_a_browser(self):
+        node = shutil.which("node")
+        chrome = os.environ.get("CHROME") or next((p for p in (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
+        if not node or not chrome:
+            self.skipTest("node and Chrome are needed for the screen check")
+        self.ready()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "import_map_check.js")
+        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse", str(self.chk)],
+                             capture_output=True, text=True, encoding="utf-8", timeout=300)
+        r = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertNotIn("error", r, r.get("error"))
+        self.assertEqual(r["fields"], ["Date", "Amount", "Debit (money out)", "Credit (money in)", "Payee or description", "Memo", "Category", "Number"])
+        self.assertTrue(r["twiceFlagged"] and r["blocked"])                     # (one column for two fields: flagged, the import waits)
+        self.assertEqual(r["review"], ["Bakery"])                               # (sorted out: on to the review)
+        self.assertEqual(self.entries(), [("2026-12-15", -1250, "Bakery")])
+        self.assertTrue(self.system.store(1).get_setting("csv_mappings"))       # (remembered)
+
+
 class DialogEnterTests(unittest.TestCase):
     """Finding 59 (Mike's ruling, 2026-12-11): Enter in a dialog does what its primary button does, and a
     dialog never closes from Enter alone (a one-field dialog's form used to submit and close, unsaved)."""

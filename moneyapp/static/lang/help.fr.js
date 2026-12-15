@@ -351,8 +351,12 @@ I18N.helpText({
       <b>OFX, QFX ou QBO</b> (le mieux : ils portent les identifiants de la banque), <b>CSV</b> (un tableur avec des colonnes Date
       et Montant, ou Débit/Crédit) ou <b>QIF</b>.</p>
       <p>Avant que rien soit ajouté, vous voyez une révision : les écritures qui correspondent à une que vous avez déjà (même
-      montant à quelques jours près) sont associées au lieu d'être ajoutées deux fois; les doublons exacts sont sautés; vous
-      décidez du reste. Importer deux fois le même fichier OFX n'ajoute rien.</p>` },
+      montant à quelques jours près) sont associées au lieu d'être ajoutées deux fois; une ligne identique à une écriture déjà
+      dans le registre est sautée, une par écriture; vous décidez du reste. Deux lignes identiques dans le fichier sont ajoutées
+      toutes les deux, signalées pour vérification. Importer deux fois le même fichier n'ajoute rien.</p>
+      <p>Les en-têtes CSV en anglais, français, espagnol et portugais sont reconnus. Quand ils ne disent pas quelle colonne est
+      laquelle, vous choisissez les colonnes vous-même (une colonne par champ), et MoneyThistle peut retenir votre choix pour les
+      fichiers ayant les mêmes en-têtes. Une écriture QIF ventilée entre catégories arrive comme une seule écriture ventilée.</p>` },
     "move-in": { title: "Emménager depuis un autre programme", body: `
       <p>Paramètres → <b>Tout importer d'un autre programme…</b> importe chaque compte et son historique d'un coup.</p>
       <ul>

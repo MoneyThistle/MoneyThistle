@@ -344,8 +344,12 @@ I18N.helpText({
       <b>OFX, QFX ou QBO</b> (o melhor: trazem os identificadores do próprio banco), <b>CSV</b> (uma planilha com colunas Data e
       Valor, ou Débito/Crédito) ou <b>QIF</b>.</p>
       <p>Antes de adicionar qualquer coisa você vê uma revisão: lançamentos iguais a um que você já tem (mesmo valor em poucos
-      dias) são associados em vez de duplicados; duplicatas exatas são puladas; o resto você decide.
-      Importar o mesmo arquivo OFX duas vezes não adiciona nada.</p>` },
+      dias) são associados em vez de duplicados; uma linha igual a um lançamento que já está no extrato é pulada,
+      uma para cada lançamento; o resto você decide. Duas linhas iguais no arquivo são adicionadas, marcadas para conferir.
+      Importar o mesmo arquivo duas vezes não adiciona nada.</p>
+      <p>Cabeçalhos CSV em inglês, francês, espanhol e português são reconhecidos. Quando não dizem qual coluna é qual, você
+      escolhe as colunas (uma por campo), e o MoneyThistle pode lembrar a escolha para arquivos com os mesmos cabeçalhos. Um
+      lançamento QIF dividido entre categorias chega como um único lançamento dividido.</p>` },
     "move-in": { title: "Trazer tudo de outro programa", body: `
       <p>Configurações → <b>Trazer tudo de outro programa…</b> traz cada conta e o histórico dela de uma vez.</p>
       <ul>

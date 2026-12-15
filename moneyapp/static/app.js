@@ -5735,14 +5735,45 @@ async function importFile(acc) {
       if (!f) { toast("Choose a file", true); return false; }
       const text = await f.text();
       const pv = await api("POST", "/api/import", { account_id: acc.id, text, filename: f.name, preview: true });
-      setTimeout(() => importReview(acc, f.name, text, pv), 0);
+      setTimeout(() => pv.needs_mapping ? importMapping(acc, f.name, text, pv) : importReview(acc, f.name, text, pv), 0);
     }
   }]);
 }
 
+// Which column is which (finding 69, Mike's design): when a CSV's headings don't say, every import field
+// with the column matched to it, each changeable; one column can't serve two fields (flagged, and the
+// import waits). The mapping can be remembered for files with exactly these headings.
+function importMapping(acc, filename, text, pv) {
+  const cols = pv.headers.map((h, i) => [i, h || `${tr("Column")} ${i + 1}`]);
+  const body = `<p>${esc(tr("Which column holds what? Choose a column for each field: a date, and an amount (or a debit and a credit), at least."))}</p>
+    <table class="imp-map">${pv.fields.map(f => `<tr><td><label for="map_${f.key}">${esc(tr(f.label))}</label></td>
+      <td><select id="map_${f.key}" data-map="${f.key}"><option value="">${esc(tr("(not in this file)"))}</option>${cols.map(([i, h]) =>
+        `<option value="${i}" ${pv.mapping[f.key] === i ? "selected" : ""} translate="no">${esc(h)}</option>`).join("")}</select></td></tr>`).join("")}</table>
+    <p class="notice err" id="mapTwice" hidden>${esc(tr("One column can't be used for two fields: choose a different column for one of them"))}</p>
+    <label class="check small"><input type="checkbox" id="mapRemember"> ${esc(tr("Remember these columns for files with these same headings"))}</label>`;
+  const read = root => Object.fromEntries(qa("[data-map]", root).map(s => [s.dataset.map, s.value === "" ? null : +s.value]));
+  const check = root => {
+    const m = read(root), used = Object.values(m).filter(v => v !== null);
+    const twice = used.filter((v, i) => used.indexOf(v) !== i);
+    qa("[data-map]", root).forEach(s => s.classList.toggle("bad", s.value !== "" && twice.includes(+s.value)));
+    q("#mapTwice", root).hidden = !twice.length;
+    return !twice.length;
+  };
+  const p = dialog(tr("Choose the columns") + ": " + filename, body, [{ label: "Cancel" }, { label: "Continue", cls: "primary", action: async root => {
+    if (!check(root)) return false;   // (one column for two fields: not until it's sorted out)
+    const mapping = read(root), remember = q("#mapRemember", root).checked;
+    const next = await api("POST", "/api/import", { account_id: acc.id, text, filename, preview: true, mapping });
+    setTimeout(() => importReview(acc, filename, text, next, { mapping, remember }), 0);
+  } }]);
+  const root = q("#dlgBody");
+  qa("[data-map]", root).forEach(s => s.addEventListener("change", () => check(root)));
+  check(root);
+  return p;
+}
+
 // Review an import before anything is saved: each row's planned action, which the
 // person can change (a match or correction can become a new entry; anything can be skipped).
-function importReview(acc, filename, text, pv) {
+function importReview(acc, filename, text, pv, extra) {
   const plan = pv.plan || [];
   const desc = it => it.action === "match" ? `Match to your entry: ${niceDate(it.target.date)} ${esc(it.target.payee)} ${fmt(it.target.amount, true)}`
     : it.action === "correct" ? `Update your automatic entry ${niceDate(it.target.date)} ${esc(it.target.payee)} from ${fmt(it.target.amount, true)} to ${fmt(it.amount, true)}`
@@ -5757,14 +5788,16 @@ function importReview(acc, filename, text, pv) {
       ? `<p class="small"><span class="pill red">Check</span> This file is for an account ending ${esc(pv.file_account)}, but this account's number ends ${esc(lastFour(acc.details.account_number).slice(-4))}.</p>` : ""}
     <div style="max-height:52vh;overflow:auto"><table class="imp-review"><tr><th>Date</th><th>From the bank</th><th class="num">Amount</th><th>What happens</th></tr>
     ${plan.map(it => `<tr class="${it.action === "skip" ? "muted" : ""}"><td class="small" style="white-space:nowrap">${niceDate(it.date)}</td>
-      <td>${esc(it.payee)}${it.memo ? `<div class="small muted">${esc(it.memo)}</div>` : ""}</td><td class="num">${fmt(it.amount, true)}</td>
+      <td>${esc(it.payee)}${it.memo ? `<div class="small muted">${esc(it.memo)}</div>` : ""}${it.splits ? `<div class="small"><span class="pill plain">${esc(tr("Split"))}</span> ${it.splits.map(s =>
+          `<span translate="no">${esc(s.category || tr("(no category)"))}</span> ${fmt(s.amount, true)}`).join(" · ")}</div>` : ""}${it.twin
+          ? `<div class="small"><span class="pill amber" title="${esc(tr("Another line of this file has the same date, amount and payee. Both are added: check it isn't a mistake."))}">${esc(tr("Same as another line in this file"))}</span></div>` : ""}</td><td class="num">${fmt(it.amount, true)}</td>
       <td class="small">${desc(it)}${opts(it) ? `<div><select data-imp="${it.i}" aria-label="What to do with ${esc(it.payee)}">${opts(it).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>` : ""}</td></tr>`).join("")}
     </table></div>`;
   return dialog("Review import: " + filename, body, [{ label: "Cancel" }, {
     label: "Import these", cls: "primary", action: async root => {
       const choices = {};
       qa("[data-imp]", root).forEach(s => { choices[s.dataset.imp] = s.value; });
-      const r = await api("POST", "/api/import", { account_id: acc.id, text, filename, choices });
+      const r = await api("POST", "/api/import", Object.assign({ account_id: acc.id, text, filename, choices }, extra || {}));
       const parts = [`${r.added} added`];
       if (r.matched) parts.push(`${r.matched} matched to entries you had`);
       if (r.corrected) parts.push(`${r.corrected} automatic entr${r.corrected === 1 ? "y" : "ies"} updated to the bank's amount`);
