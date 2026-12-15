@@ -47,6 +47,7 @@ I18N.helpText({
       Digite um novo na linha de baixo: escolha <b>Saque</b> ou <b>Depósito</b> e preencha o favorecido; o MoneyThistle lembra a
       categoria e o valor habituais de cada favorecido.</p>
       <ul>
+        <li><b>Nomes:</b> duas contas de um mesmo ambiente não podem ter o mesmo nome (sem contar maiúsculas e espaços), contas encerradas incluídas; o nome de uma conta excluída fica livre de novo. Para dois cartões ou contas do mesmo banco, acrescente os 4 últimos dígitos: <i>Conta corrente Banco - 1234</i>.</li>
         <li><b>Alterar um lançamento:</b> clique nele no extrato. Ele aparece na linha de baixo, travado; escolha
           <b>Editar lançamento</b>, altere e depois <b>Salvar alterações</b> (ou <b>Cancelar</b>). A lixeira o exclui.</li>
         <li><b>Holerites e pagamentos divididos</b> aparecem em uma linha; <i>▸ partes</i> mostra cada parte (impostos,
@@ -214,8 +215,8 @@ I18N.helpText({
       (um salário depositado na Poupança num mês): ela continua contando como desse item, que mantém a própria
       conta, a que a Previsão usa.</p>
       <ul>
-        <li><b>Lançar</b> registra o próximo no extrato (você pode mudar o valor e a data antes); <b>Pular</b> passa um que não
-          aconteceu. Um recibo, fatura ou holerite pode ir junto: escolha <b>Adicionar um recibo ou arquivo</b> (ou
+        <li><b>Lançar</b> registra o próximo no extrato (você pode mudar o valor e a data antes); para passar um que não
+          aconteceu, escolha <b>Pular esta ocorrência</b> nessa mesma janela (oferecido para o próximo a vencer). Um recibo, fatura ou holerite pode ir junto: escolha <b>Adicionar um recibo ou arquivo</b> (ou
           <b>Tirar foto</b> no celular) antes de registrar.</li>
         <li><b>Dividir por categoria</b> (contas e depósitos): quando um pagamento cobre vários tipos de gasto desta vez
           (uma compra que é mercado e casa), abra <i>Dividir por categoria</i> no cartão de lançar. A categoria do item começa
@@ -250,6 +251,7 @@ I18N.helpText({
           linha: o que se espera neste mês e o que já foi lançado.</li>
               <li><b>As barras:</b> o traço em cada barra marca em que ponto do mês você está. Uma barra que passa dele diz <i>à frente do ritmo</i>
           (gastando mais rápido do que o mês avança); acima do orçamento, a barra fica listrada e Restante fica negativo.</li>
+        <li><b>Fora do orçamento:</b> o gasto do mês em categorias sem linha no orçamento aparece como um só valor abaixo dos totais. Abra-o para ver essas categorias e as contas de onde o dinheiro saiu; uma conta abre o extrato daquele mês. Nada é adicionado ao orçamento por você.</li>
       </ul>
       <p>Pagamentos de empréstimo contam inteiros (principal, juros e caução juntos). Holerites contam pelo salário líquido.
       Algo lançado antes com a data do mês que vem conta no mês que vem; o orçamento avisa.</p>` },
@@ -349,7 +351,8 @@ I18N.helpText({
       Importar o mesmo arquivo duas vezes não adiciona nada.</p>
       <p>Cabeçalhos CSV em inglês, francês, espanhol e português são reconhecidos. Quando não dizem qual coluna é qual, você
       escolhe as colunas (uma por campo), e o MoneyThistle pode lembrar a escolha para arquivos com os mesmos cabeçalhos. Um
-      lançamento QIF dividido entre categorias chega como um único lançamento dividido.</p>` },
+      lançamento QIF dividido entre categorias chega como um único lançamento dividido.</p>
+      <p>Para qualquer CSV, a revisão tem <b>Verificar as colunas…</b>: a mesma tela de colunas, preenchida com as colunas em uso (reconhecidas pelos cabeçalhos ou lembradas). Mude uma coluna e escolha <b>Continuar</b> para ver a revisão de novo com ela; <b>Cancelar</b> volta à revisão como estava.</p>` },
     "move-in": { title: "Trazer tudo de outro programa", body: `
       <p>Configurações → <b>Trazer tudo de outro programa…</b> traz cada conta e o histórico dela de uma vez.</p>
       <ul>

@@ -111,13 +111,13 @@ def move(system, uid, src, dst, account_ids):
             return hit
 
         # ----- accounts ------------------------------------------------------------------------
-        amap, taken = {}, {a["name"].lower() for a in d.accounts()}
+        amap, taken = {}, {d.account_name_key(a["name"]) for a in d.accounts()}   # (as finding 75 compares names)
         for a in s.q(f"SELECT * FROM accounts WHERE id IN ({','.join('?' * len(ids))})", list(ids)):
             row = {k: a[k] for k in _cols(s, "accounts") if k != "id" and k in _cols(d, "accounts")}
             name, n = a["name"], 2
-            while name.lower() in taken:
+            while d.account_name_key(name) in taken:
                 name, n = f"{a['name']} ({n})", n + 1
-            taken.add(name.lower())
+            taken.add(d.account_name_key(name))
             row["name"] = name
             amap[a["id"]] = _insert(d, "accounts", row)
 

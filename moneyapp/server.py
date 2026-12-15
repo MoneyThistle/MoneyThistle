@@ -1744,6 +1744,16 @@ class App:
                 rows[k]["envs"].append(names[e])
         out["rows"] = sorted(rows.values(), key=lambda x: x["name"].lower())
         out["shared_outside"] = [dict(x, category_id=None) for _, r in res for x in r.get("shared_outside", [])]
+        # Spending outside the budget (finding 81): categories of the same name together, each
+        # account named with its environment (its link opens it there).
+        cats = {}
+        for e, r in res:
+            for g in (r.get("not_in_budget") or {}).get("categories", []):
+                t = cats.setdefault(g["name"].lower(), {"category_id": None, "name": g["name"], "amount": 0, "accounts": []})
+                t["amount"] += g["amount"]
+                t["accounts"] += [dict(a, env_id=e, env_name=names[e]) for a in g["accounts"]]
+        groups = sorted((g for g in cats.values() if g["amount"]), key=lambda g: (-g["amount"], g["name"].lower()))
+        out["not_in_budget"] = {"amount": sum(g["amount"] for g in groups), "categories": groups}
         out["includes_shared"] = any(r.get("includes_shared") for _, r in res)
         return out
 
@@ -2243,7 +2253,7 @@ class App:
 
             def other(asset_id):
                 return self._save_account(dict(b, details=dict(b.get("details") or {}, asset_id=asset_id)), aid)
-            return st.save_with_asset(na, other)[1]
+            return st.save_with_asset(na, other, b.get("name"))[1]
         if link_to:
             with st.lock:
                 st.check_account(b)
@@ -2268,7 +2278,7 @@ class App:
                 lid = loans.save(st, b, aid)
                 st.link_asset(lid, asset_id)
                 return lid
-            return st.save_with_asset(na, other)[1]
+            return st.save_with_asset(na, other, b.get("name"))[1]
         if b.get("asset_id") not in (None, "", 0, "0"):
             st._asset_target(b["asset_id"])   # (checked before the loan is saved)
         with st.lock:
@@ -2349,7 +2359,7 @@ class App:
         self.store.account(aid)
         text = b.get("text") or ""
         name = (b.get("filename") or "").lower()
-        info = {}
+        info, csv_cols = {}, None
         if name.endswith((".ofx", ".qfx", ".qbo")) or "OFXHEADER" in text[:300].upper() or "<OFX" in text[:2000].upper():
             rows, info = fileio.parse_ofx(text)
         elif name.endswith(".qif") or text.lstrip().startswith("!Type"):
@@ -2370,14 +2380,22 @@ class App:
                     raise
                 return {"needs_mapping": True, "headers": e.header, "mapping": e.guess,
                         "fields": [{"key": k, "label": label} for k, label, _n in fileio.CSV_FIELDS]}
+            # The columns in effect, so the review can show them and have them changed (the addendum
+            # to finding 69: always viewable): the ones chosen, the remembered ones, or the headings'.
+            csv_cols = {"headers": header, "mapping": fileio.csv_mapping_clean(mapping) if mapping else fileio.csv_auto_map(header),
+                        "remembered": not isinstance(b.get("mapping"), dict) and mapping is not None,
+                        "fields": [{"key": k, "label": label} for k, label, _n in fileio.CSV_FIELDS]}
             if isinstance(b.get("mapping"), dict) and b.get("remember") and not b.get("preview"):
                 # (for files with exactly these headings, and no others)
                 self.store.set_setting("csv_mappings", dict(saved, **{hkey: {k: v for k, v in b["mapping"].items()}}))
         plan = fileio.plan_import(self.store, aid, rows)
         if b.get("preview"):
             # Review first: what would happen to each row; nothing is changed.
-            return {"plan": plan, "file_account": info.get("account_last4"),
-                    "bank_balance": info.get("balance"), "bank_balance_date": info.get("balance_date")}
+            out = {"plan": plan, "file_account": info.get("account_last4"),
+                   "bank_balance": info.get("balance"), "bank_balance_date": info.get("balance_date")}
+            if csv_cols:
+                out["csv"] = csv_cols
+            return out
         out = fileio.apply_import(self.store, aid, rows, plan, b.get("choices"))
         if info.get("balance") is not None:
             # The bank's balance next to the register's on the same day: a quick check.

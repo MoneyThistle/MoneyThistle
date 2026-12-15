@@ -113,6 +113,13 @@
     {"name": "days per promo month", "group": "tools", "value": 30, "unit": "days", "source": "person's ruling 2026-12-03 (Package F part 1)"},
     {"name": "promo likely non-promo amount", "group": "tools", "value": "the pointed card's last entered statement balance less its promo balances (read only), floored at 0; none from a statement over 30 days old", "source": "person's ruling 2026-12-07 (Package F part 1); finding 62 (Duet Package 1)"},
     {"name": "promo statement staleness", "group": "tools", "value": "a statement more than 30 days before today: shown with a note, nothing worked out from it; exactly 30 days still fresh", "source": "finding 62 (Duet Package 1)"},
-    {"name": "promo end date", "group": "tools", "value": "not before today (create, or an edit setting it); more than 12 months left saves only once confirmed (any save of it); no hard cap", "source": "finding 80 (Duet Package 1)"}
+    {"name": "promo end date", "group": "tools", "value": "not before today (create, or an edit setting it); more than 12 months left saves only once confirmed (any save of it); no hard cap", "source": "finding 80 (Duet Package 1)"},
+    {"name": "due row narrow width", "group": "bills", "value": 518, "unit": "px (the due list's own width)", "source": "finding 61 (Duet Package 5): the width under which Bills' rows already wrapped"},
+    {"name": "due list counts", "group": "bills", "value": "Home: 7 own, 5 shared; Quick add: due today or overdue; Coming up: the chosen days", "source": "finding 61 (Duet Package 5): unchanged by the shared row"},
+    {"name": "skip an occurrence", "group": "bills", "value": "in the record dialog only (Skip this occurrence), for an item's earliest occurrence; moves it to its next date", "source": "finding 61 (Duet Package 5)"},
+    {"name": "account name uniqueness", "group": "accounts", "value": "one per environment, trimmed, any case; closed accounts keep theirs; deleted free theirs; suggestion: name + \" - 1234\"", "source": "finding 75, Mike's rulings (Duet Package 5)"},
+    {"name": "not in the budget", "group": "budget", "value": "this month's spending in expense categories without a budget line (loans and paystubs aside); no line when 0", "source": "finding 81 (Duet Package 5)"},
+    {"name": "csv columns viewable", "group": "imports", "value": "every CSV review: Check the columns, the mapping screen with the columns in use", "source": "addendum to finding 69 (Duet Package 5)"},
+    {"name": "privilege drop", "group": "server", "value": "only in a container or with PUID set; default 99:100", "source": "finding 64 (Duet Package 5)"}
   ]
 }

@@ -305,8 +305,13 @@ def stop_old_copy(url, port, data_dir):
 
 def drop_privileges(paths):
     """In a container started as root (Unraid style), hand the data folders to
-    PUID:PGID (Unraid's nobody:users = 99:100 by default) and run as that user."""
+    PUID:PGID (Unraid's nobody:users = 99:100 by default) and run as that user.
+    Finding 64: only in a container (in_container()) or when PUID is set explicitly. On a plain
+    Linux machine a root start used to hand the data to uid 99 (unnamed there) and drop to it, so
+    the server couldn't read its own files; it now stays as it was started."""
     if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    if not in_container() and not os.environ.get("PUID", "").strip():
         return
     uid = int(os.environ.get("PUID", "99"))
     gid = int(os.environ.get("PGID", "100"))

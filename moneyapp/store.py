@@ -1151,6 +1151,7 @@ class Store:
         two accounts made together are checked before either is written)."""
         if not (data.get("name") or "").strip():
             raise ApiError("An account needs a name", field="name")
+        self.name_free(data.get("name"))
         typ = data.get("type") or "Checking"
         if typ not in defaults.ACCOUNT_TYPES:
             raise ApiError("Unknown account type", field="type")
@@ -1164,13 +1165,17 @@ class Store:
         except ValueError as e:
             raise ApiError(str(e), field="currency")
 
-    def save_with_asset(self, new_asset, save_other):
+    def save_with_asset(self, new_asset, save_other, other_name=None):
         """A loan or line of credit made together with its asset (or the asset made from a loan's
         settings): the new asset is checked, then both are written under one lock, so there's never
-        one without the other. save_other(asset_id) writes (and links) the other side."""
+        one without the other. save_other(asset_id) writes (and links) the other side, named
+        other_name (the two can't share a name either)."""
         asset = dict(new_asset or {}, type="Asset")
         with self.lock:
             self.check_account(asset)
+            if other_name is not None and self.account_name_key(other_name) == self.account_name_key(asset.get("name")):
+                raise ApiError(f'The asset and the account it goes with need names of their own: both are "{asset["name"].strip()}".',
+                               field="name")
             asset_id = self.save_account(asset)
             other = save_other(asset_id)
         return asset_id, other
@@ -1599,6 +1604,27 @@ class Store:
                 return a
         raise ApiError("No such account", 404)
 
+    @staticmethod
+    def account_name_key(name):
+        """How account names compare (finding 75): ignoring case and stray spaces at either end."""
+        return (name or "").strip().casefold()
+
+    def name_free(self, name, aid=None):
+        """Finding 75 (Mike's rulings): two accounts in one environment never share a name, so
+        transfer pickers and old transfers (which show the other account's name as it is now) can
+        always be told apart. A closed account keeps its name (a familiar name used again invites
+        entries in the wrong account); a deleted one holds nothing. The app never renames anything
+        itself: the refusal suggests the house habit, the name and the account's last 4 digits."""
+        key = self.account_name_key(name)
+        for r in self.q("SELECT id, name, closed FROM accounts"):
+            if r["id"] != aid and self.account_name_key(r["name"]) == key:
+                shown = (name or "").strip()
+                if r["closed"]:
+                    raise ApiError(f'A closed account here is already named "{shown}" (closed accounts keep their names). '
+                                   f'Give this one a name of its own, such as its last 4 digits added: "{shown} - 1234".', field="name")
+                raise ApiError(f'Another account here is already named "{shown}". Give this one a name of its own, '
+                               f'such as its last 4 digits added: "{shown} - 1234".', field="name")
+
     def save_account(self, data, aid=None):
         name = (data.get("name") or "").strip()
         if not name:
@@ -1611,6 +1637,12 @@ class Store:
         with about("opening_date"):
             odate = parse_date(data.get("opening_date") or today().isoformat(), "As of").isoformat()
         with self.lock:
+            # Its name: free in this environment when it's new, renamed, or reopened (an account
+            # sharing its name from before this rule keeps it while nothing changes that).
+            was_row = self.q1("SELECT name, closed FROM accounts WHERE id=?", (aid,)) if aid else None
+            if not was_row or self.account_name_key(was_row["name"]) != self.account_name_key(name) \
+                    or (was_row["closed"] and not data.get("closed")):
+                self.name_free(name, aid)
             # Details: replaced when given, kept as they were when not (older screens).
             if "details" in data:
                 det = self._clean_details(typ, data.get("details") or {})
@@ -3926,12 +3958,41 @@ class Store:
                      "kind": s["kind"], "actual": -s["total"] if s["kind"] == "expense" else s["total"]}
                     for s in loose if s["kind"] in ("income", "expense")]
         outside.sort(key=lambda r: (r["kind"] != "income", r["name"].lower()))
+        # Finding 81 (Mike's design): this file's spending in categories with no budget line, which
+        # the budgeted figures leave out, said apart so it isn't silently missing: by category, then
+        # the accounts it was spent from. Nothing is put into the budget by this. Counted as the
+        # lines count (loan payments and paystubs are on their own lines, so their parts aren't here).
+        skip_groups = {g for ln in loans for g in ln["group_ids"]}
+        skip_groups |= {p["group_id"] for p in self.q("SELECT group_id FROM paystubs WHERE date>=? AND date<=?",
+                                                      (start.isoformat(), end.isoformat())) if p["group_id"]}
+        loose_ids = [c["id"] for c in cats if c["kind"] == "expense" and c["id"] not in counted]
+        not_in = {}
+        if loose_ids:
+            marks = ",".join("?" * len(loose_ids))
+            extra, args = "", []
+            if skip_groups:
+                extra, args = f" AND COALESCE(t.group_id,0) NOT IN ({','.join('?' * len(skip_groups))})", list(skip_groups)
+            for r in self.q("SELECT t.category_id, t.account_id, a.name AS account_name, SUM(fx(t.amount, t.account_id)) AS s "
+                            "FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.transfer_id IS NULL "
+                            f"AND t.category_id IN ({marks}) AND t.date>=? AND t.date<=?{extra} GROUP BY 1, 2",
+                            loose_ids + [start.isoformat(), end.isoformat()] + args):
+                if not r["s"]:
+                    continue
+                g = not_in.setdefault(r["category_id"], {"category_id": r["category_id"], "name": by_id[r["category_id"]]["full_name"],
+                                                          "amount": 0, "accounts": []})
+                g["amount"] -= r["s"]
+                g["accounts"].append({"account_id": r["account_id"], "name": r["account_name"], "amount": -r["s"]})
+        groups = sorted((g for g in not_in.values() if g["amount"]), key=lambda g: (-g["amount"], g["name"].lower()))
+        for g in groups:
+            g["accounts"].sort(key=lambda a: (-a["amount"], a["name"].lower()))
+        not_in_budget = {"amount": sum(g["amount"] for g in groups), "categories": groups}
         inc_b = sum(r["budget"] for r in rows if r["kind"] == "income")
         exp_b = sum(r["budget"] for r in rows if r["kind"] == "expense")
         inc_a = sum(r["actual"] for r in rows if r["kind"] == "income")
         exp_a = sum(r["actual"] for r in rows if r["kind"] == "expense")
         return {"month": m, "rows": rows, "income_budget": inc_b, "expense_budget": exp_b,
                 "income_actual": inc_a, "expense_actual": exp_a, "shared_outside": outside,
+                "not_in_budget": not_in_budget,
                 "includes_shared": shared is not None,
                 "days_in_month": end.day,
                 "day_of_month": min(today().day, end.day) if today().strftime("%Y-%m") == m

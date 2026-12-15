@@ -127,6 +127,14 @@ def csv_mapping_problem(m, ncols):
     return None
 
 
+def csv_mapping_clean(mapping):
+    """A mapping as the screens send it, as parse_csv uses it: every field, a column number or None."""
+    m = {k: (int(v) if v not in (None, "") else None) for k, v in mapping.items() if k in dict((f[0], 1) for f in CSV_FIELDS)}
+    for k, _l, _n in CSV_FIELDS:
+        m.setdefault(k, None)
+    return m
+
+
 def parse_csv(text, mapping=None):
     """A CSV file's entries. `mapping` ({field: column}) says which column is which; without one the
     headings decide (csv_auto_map), and when they can't, NeedsMapping says so."""
@@ -136,9 +144,7 @@ def parse_csv(text, mapping=None):
         if csv_mapping_problem(m, len(header)):
             raise NeedsMapping(header, m)
     else:
-        m = {k: (int(v) if v not in (None, "") else None) for k, v in mapping.items() if k in dict((f[0], 1) for f in CSV_FIELDS)}
-        for k, _l, _n in CSV_FIELDS:
-            m.setdefault(k, None)
+        m = csv_mapping_clean(mapping)
         problem = csv_mapping_problem(m, len(header))
         if problem:
             raise ApiError(problem)

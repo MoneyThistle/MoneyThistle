@@ -1056,10 +1056,13 @@ DATA:OFXSGML
         c = Client(base)
         c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
 
+        made = []
+
         def post(headers):
             h = {"X-HomeLedger": "1", "X-HomeLedger-Env": "1", "Content-Type": "application/json", **headers}
+            made.append(1)   # (each a name of its own: two accounts never share one, finding 75)
             req = urllib.request.Request(base + "/api/accounts", method="POST", headers=h,
-                                         data=json.dumps({"name": "X", "type": "Checking"}).encode())
+                                         data=json.dumps({"name": f"X{len(made)}", "type": "Checking"}).encode())
             try:
                 with c.opener.open(req) as r:
                     return r.status
@@ -1101,8 +1104,8 @@ DATA:OFXSGML
         self.assertRegex(js, r'id="e_stub"[^>]*>Paycheck…</button>')
         self.assertIn("const BILL_COL = { gap: 16, max: 832, floor: 520 };", js)
         self.assertNotIn("scopeNote(", js)   # (the per-page picker and its note retired with the environment bar, 2026-12-10)
-        # A row with a bank link: the link on its own line, Enter and Skip together under it.
-        self.assertIn('<div class="billacts"><div>${link}</div>', js)
+        # A row with a bank link: the link on its own line, Enter under it (Skip is in the record dialog, finding 61).
+        self.assertIn('<div class="billacts"><div>${l}</div>', js)
         self.assertIn('<span class="billbtns">', js)
         # A grouped entry (paystub, split) shows the balance after the whole entry in either order.
         self.assertIn("const last = regOldestFirst ? g[g.length - 1] : g[0];", js)
@@ -8441,6 +8444,385 @@ class DialogEnterTests(unittest.TestCase):
         # Escape, the ✕ and the unsaved-changes guard as before.
         self.assertFalse(r["escape"]["open"])
         self.assertTrue(r["guard"]["asked"])
+
+
+def _node_and_chrome(test):
+    node = shutil.which("node")
+    chrome = os.environ.get("CHROME") or next((p for p in (
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
+    if not node or not chrome:
+        test.skipTest("node and Chrome are needed for the screen check")
+    return node, chrome
+
+
+def _run_check(test, name, *args):
+    node, chrome = _node_and_chrome(test)
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
+    out = subprocess.run([node, "--experimental-websocket", script, test.c.base, chrome, *map(str, args)],
+                         capture_output=True, text=True, encoding="utf-8", timeout=600)
+    r = json.loads(out.stdout.strip().splitlines()[-1])
+    test.assertNotIn("error", r, r.get("error"))
+    return r
+
+
+class DuetPackageFiveTests(unittest.TestCase):
+    """Duet Package 5 (2026-12-15): one row for every due list and a phone-width sweep (finding 61),
+    account names unique in an environment (finding 75), spending outside the budget (finding 81),
+    the privilege drop for containers only (finding 64), and the CSV columns always viewable
+    (the addendum to finding 69)."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    serve = RegisterActionTests.serve
+
+    LONG = "Northern Regional Water Sewer And Environmental Services Authority Quarterly Payment Plan"
+
+    # ----- Item 1: finding 61 -----
+    def world(self):
+        """The sample world, a very long payee and a seven-figure amount, and an account shared in with its bills."""
+        self.serve()
+        sysm = self.system
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        self.c.call("POST", "/api/sample", {}, env=1)
+        accts = self.c.call("GET", "/api/accounts", env=1)
+        self.chk = next(a["id"] for a in accts if a["type"] == "Checking")
+        self.c.call("POST", "/api/bills", {"kind": "bill", "payee": self.LONG, "account_id": self.chk, "amount": "1234567.89",
+                                           "frequency": "Monthly", "next_date": self.day(-1)}, env=1)
+        self.c.call("POST", "/api/bills", {"kind": "deposit", "payee": "Supercalifragilisticexpialidocious-Holdings-International",
+                                           "account_id": self.chk, "amount": "2345678.90", "frequency": "Monthly",
+                                           "next_date": self.day(0)}, env=1)
+        self.c.call("POST", "/api/transactions", {"account_id": self.chk, "date": self.day(-2), "payee": self.LONG,
+                                                  "amount": "-1234567.89"}, env=1)
+        sysm.create_user("ana", "ana-pass-123", display_name="Ana")
+        ana_id = sysm.q1("SELECT id FROM users WHERE username='ana'")["id"]
+        anas = sysm.create_env(ana_id, "Ana's home")
+        joint = sysm.store(anas).save_account({"name": "Ana Joint Checking", "type": "Checking", "opening_balance": "0",
+                                               "opening_date": self.day(-60)})
+        ana = Client(self.c.base)
+        ana.call("POST", "/api/login", {"username": "ana", "password": "ana-pass-123"})
+        ana.call("POST", "/api/bills", {"kind": "bill", "payee": self.LONG, "account_id": joint, "amount": "1234567.89",
+                                        "frequency": "Monthly", "next_date": self.day(1)}, env=anas)
+        self.sid = ana.call("POST", "/api/shares", {"env_id": anas, "account_id": joint, "to_user": "alex", "access": "edit",
+                                                    "include_bills": True})["id"]
+        self.c.call("POST", f"/api/shares/{self.sid}/approve", {"env_id": 1})
+
+    def test_one_row_for_every_due_list(self):
+        js = RegisterFilterTests.app_js(self)
+        # Every due list draws its rows with dueRow: no list keeps its own row markup any more.
+        for old in ('data-qenter', 'data-senter', 'data-sskip', 'data-sedit', 'data-enterenv', 'class="qdue', 'function billActions',
+                    'function sharedBillsSection', 'data-skip=', '<a class="btn small" href="#/bills">'):
+            self.assertNotIn(old, js)
+        self.assertEqual(js.count("<tr class=\"duerow"), 1)
+        for surface in ('dueList(g.items.map((u, i) => dueRow(', 'dueList(dueOwn.map((u, i) => dueRow(',
+                        'dueList(dueShared.map((u, i) => dueRow(', 'dueList(dueNow.map((u, i) => dueRow('):
+            self.assertIn(surface, js)
+        css = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "moneyapp", "static", "style.css"), encoding="utf-8").read()
+        self.assertIn("@container duelist (width < 518px)", css)
+        self.assertNotIn(".bill-groups.narrow", css)   # (the narrow form keys off the list's width, once)
+
+    def test_skip_is_in_the_record_dialog(self):
+        js = RegisterFilterTests.app_js(self)
+        # The three record dialogs a row's Enter opens offer it; nothing else does.
+        self.assertEqual(js.count("...skipButton(occ)"), 3)
+        self.assertIn('label: "Skip this occurrence"', js)
+        self.assertIn('u = { ...u, _skip: !!u.first };', js)
+        # The request is the one Skip made: the item moves to its next date.
+        self.serve()
+        chk = self.c.call("POST", "/api/accounts", {"name": "Checking", "type": "Checking", "opening_balance": "0",
+                                                    "opening_date": self.day(-30)}, env=1)["id"]
+        bid = self.c.call("POST", "/api/bills", {"kind": "bill", "payee": "Power", "account_id": chk, "amount": "80",
+                                                 "frequency": "Monthly", "next_date": self.day(0)}, env=1)["id"]
+        self.c.call("POST", f"/api/bills/{bid}/skip", {}, env=1)
+        nxt = next(b for b in self.c.call("GET", "/api/bills", env=1)["bills"] if b["id"] == bid)["next_date"]
+        self.assertGreater(nxt, self.day(0))
+
+    def test_the_phone_width_sweep(self):
+        _node_and_chrome(self)
+        self.world()
+        r = _run_check(self, "phone_sweep_check.js", "alex", "correct-horse", self.chk, self.sid)
+        if os.environ.get("SWEEP_PRINT"):   # (the surface-by-surface results, for a report)
+            print(json.dumps({w: {n: [v["sw"], v["w"], v["ok"]] for n, v in p.items()} for w, p in r["sweep"].items()}, indent=1))
+            print(json.dumps({k: r[k] for k in ("desktop", "skinny", "skipOnRows")}))
+        bad ={f"{w} {name}": (v["sw"], v["w"], v["culprits"]) for w, pages in r["sweep"].items() for name, v in pages.items() if not v["ok"]}
+        self.assertEqual(bad, {})
+        self.assertEqual(sorted(r["sweep"]), ["360", "390"])
+        self.assertEqual(len(r["sweep"]["390"]), 13)
+        for w in ("390", "360"):
+            home = r["sweep"][w]["Home"]["due"]
+            self.assertEqual(len(home), 2)   # (its own items and the Shared accounts block)
+            self.assertTrue(all(d["fits"] and d["amounts"] and d["enters"] and d["rows"] for d in home), home)
+            for page in ("Bills: Coming up", "Quick Add"):
+                self.assertTrue(all(d["fits"] and d["amounts"] and d["enters"] for d in r["sweep"][w][page]["due"]), (w, page))
+        # A wide screen: Home in columns, the due card inside its column, nothing sideways.
+        self.assertGreater(r["desktop"]["columns"], 1)
+        self.assertTrue(r["desktop"]["ok"] and r["desktop"]["card"]["inColumn"], r["desktop"])
+        self.assertTrue(all(d["fits"] for d in r["desktop"]["due"]))
+        self.assertTrue(r["skinny"]["ok"] and all(d["fits"] and d["enters"] for d in r["skinny"]["due"]), r["skinny"])
+        self.assertEqual(r["skipOnRows"], 0)
+
+    # ----- Item 2: finding 75 -----
+    def new(self, name, env=1, status=False, **k):
+        body = dict({"name": name, "type": "Checking", "opening_balance": "0", "opening_date": self.day(-30)}, **k)
+        if status:
+            return self.c.status("POST", "/api/accounts", body, env=env)
+        return self.c.call("POST", "/api/accounts", body, env=env)["id"]
+
+    def refusal(self, method, path, body, env=1):
+        try:
+            self.c.call(method, path, body, env=env)
+        except urllib.error.HTTPError as e:
+            return json.loads(e.read())["error"]
+        self.fail("not refused")
+
+    def test_two_accounts_never_share_a_name(self):
+        self.serve()
+        chase = self.new("Chase Checking")
+        for twin in ("Chase Checking", "chase checking", "  CHASE CHECKING  "):
+            self.assertEqual(self.new(twin, status=True), 400, twin)
+        msg = self.refusal("POST", "/api/accounts", {"name": "Chase Checking ", "type": "Checking", "opening_balance": "0"})
+        self.assertIn('"Chase Checking - 1234"', msg)
+        self.assertNotIn("closed", msg)
+        # Another environment is another file: the same name is fine there.
+        home = self.system.create_env(self.system.q1("SELECT id FROM users WHERE username='alex'")["id"], "Household")
+        self.assertTrue(self.new("Chase Checking", env=home))
+        # Renaming onto a name that's taken is refused; a name of its own is fine; saving it unrenamed is fine.
+        sav = self.new("Chase Savings")
+        acc = lambda aid: self.c.call("GET", f"/api/accounts", env=1)
+        body = {"name": "chase checking", "type": "Savings", "opening_balance": "0", "opening_date": self.day(-30)}
+        self.assertEqual(self.c.status("PUT", f"/api/accounts/{sav}", body, env=1), 400)
+        self.c.call("PUT", f"/api/accounts/{sav}", dict(body, name="Chase Savings - 9876"), env=1)
+        self.c.call("PUT", f"/api/accounts/{chase}", {"name": "Chase Checking", "type": "Checking", "opening_balance": "0",
+                                                       "opening_date": self.day(-30), "notes": "main account"}, env=1)
+        self.assertEqual(sorted(a["name"] for a in acc(1)), ["Chase Checking", "Chase Savings - 9876"])
+
+    def test_a_closed_account_keeps_its_name_and_a_deleted_one_frees_it(self):
+        self.serve()
+        old = self.new("Wells Checking")
+        self.c.call("PUT", f"/api/accounts/{old}", {"name": "Wells Checking", "type": "Checking", "opening_balance": "0",
+                                                     "opening_date": self.day(-30), "closed": True}, env=1)
+        msg = self.refusal("POST", "/api/accounts", {"name": "wells checking", "type": "Checking", "opening_balance": "0"})
+        self.assertIn("A closed account here is already named", msg)
+        self.assertIn('"wells checking - 1234"', msg)
+        # Deleted: the name is free at once (its transfers keep saying "(deleted)").
+        self.c.call("DELETE", f"/api/accounts/{old}", env=1)
+        again = self.new("Wells Checking")
+        self.assertTrue(again)
+
+    def test_reopening_a_duplicate_from_before_runs_the_same_check(self):
+        """Two accounts sharing a name from before this rule: left as they are (never renamed), each can
+        still be saved; reopening the closed one while the other holds the name is refused."""
+        self.serve()
+        st = self.system.store(1)
+        a = self.new("Joint")
+        b = self.new("Joint - old")
+        st.db.execute("UPDATE accounts SET name='Joint', closed=1 WHERE id=?", (b,))   # (as an older version allowed)
+        st.db.commit()
+        keep = {"name": "Joint", "type": "Checking", "opening_balance": "0", "opening_date": self.day(-30)}
+        self.c.call("PUT", f"/api/accounts/{a}", dict(keep, notes="still fine"), env=1)          # (unchanged name: saved)
+        self.c.call("PUT", f"/api/accounts/{b}", dict(keep, notes="still closed", closed=True), env=1)
+        self.assertEqual(self.c.status("PUT", f"/api/accounts/{b}", keep, env=1), 400)        # (reopened: refused)
+        self.assertEqual(st.q1("SELECT closed FROM accounts WHERE id=?", (b,))["closed"], 1)
+        self.c.call("PUT", f"/api/accounts/{b}", dict(keep, name="Joint - 4321"), env=1)      # (with a name of its own: reopened)
+        self.assertEqual(sorted((r["name"], r["closed"]) for r in st.q("SELECT name, closed FROM accounts")),
+                         [("Joint", 0), ("Joint - 4321", 0)])
+        # Account deletion has no undo (History undoes entries and scheduled items); a move from another
+        # environment keeps its own numbering rule, now comparing names the same way.
+        from moneyapp import history
+        self.assertEqual(history.UNDOABLE, {"transaction": "transactions", "bill": "bills"})
+
+    def test_a_loan_and_its_new_asset_need_names_of_their_own(self):
+        self.serve()
+        st = self.system.store(1)
+        with self.assertRaises(Exception):
+            st.save_with_asset({"name": "House", "opening_balance": "300000", "opening_date": self.day(-30)},
+                               lambda asset_id: st.save_account({"name": "house", "type": "Line of Credit", "opening_balance": "0"}),
+                               "house")
+        self.assertEqual(st.q("SELECT name FROM accounts"), [])   # (nothing written)
+
+    # ----- Item 3: finding 81 -----
+    def budget_world(self):
+        self.serve()
+        st = self.system.store(1)
+        self.chk = self.new("Checking")
+        self.card = self.new("Visa", type="Credit Card")
+        cid = lambda n: next(c["id"] for c in st.categories() if c["full_name"] == n)
+        self.groc, self.house = cid("Groceries"), cid("Household")
+        self.c.call("PUT", "/api/budget", {"items": [{"category_id": self.groc, "amount": "100"}]}, env=1)
+        self.month = self.day(0)[:7]
+        first = self.month + "-01"
+        for acc, cat, amt in ((self.chk, self.groc, "-80"), (self.chk, self.house, "-20"), (self.card, self.house, "-10")):
+            self.c.call("POST", "/api/transactions", {"account_id": acc, "date": first, "payee": "Shop", "amount": amt,
+                                                      "category_id": cat}, env=1)
+        return st
+
+    def test_spending_outside_the_budget_is_said(self):
+        self.budget_world()
+        b = self.c.call("GET", f"/api/budget?month={self.month}", env=1)
+        self.assertEqual(b["expense_actual"], 8000)                       # (the budgeted figures as before)
+        self.assertEqual([(r["name"], r["actual"]) for r in b["rows"] if r["kind"] == "expense" and r["actual"]], [("Groceries", 8000)])
+        nib = b["not_in_budget"]
+        self.assertEqual(nib["amount"], 3000)                              # (Not in the budget: $30)
+        self.assertEqual([(g["name"], g["amount"], [(a["name"], a["amount"], a["account_id"]) for a in g["accounts"]])
+                          for g in nib["categories"]],
+                         [("Household", 3000, [("Checking", 2000, self.chk), ("Visa", 1000, self.card)])])
+        # Nothing was put into the budget by saying so.
+        self.assertFalse(next(c for c in self.system.store(1).categories() if c["id"] == self.house)["in_budget"])
+        # A month with none: no line (the screen shows nothing when the amount is 0).
+        nxt = self.c.call("GET", "/api/budget?month=2099-01", env=1)["not_in_budget"]
+        self.assertEqual(nxt, {"amount": 0, "categories": []})
+        # Household put into the budget mid-month: its spending moves out of the disclosure onto its line.
+        self.c.call("PUT", "/api/budget", {"items": [{"category_id": self.house, "amount": "0", "in_budget": True}]}, env=1)
+        b = self.c.call("GET", f"/api/budget?month={self.month}", env=1)
+        self.assertEqual(b["not_in_budget"]["amount"], 0)
+        self.assertEqual(b["expense_actual"], 11000)
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn("if (!n || !n.amount) return \"\";", js)
+        self.assertIn('REG_FILTERS[id] = { date: { month: String(+b.month.slice(5, 7)), year: b.month.slice(0, 4) } };', js)
+
+    def test_spending_outside_the_budget_across_environments(self):
+        self.budget_world()
+        me = self.system.q1("SELECT id FROM users WHERE username='alex'")["id"]
+        home = self.system.create_env(me, "Household")
+        hchk = self.new("Joint", env=home)
+        house2 = next(c["id"] for c in self.system.store(home).categories() if c["full_name"] == "Household")
+        self.c.call("POST", "/api/transactions", {"account_id": hchk, "date": self.month + "-02", "payee": "Shop", "amount": "-5",
+                                                  "category_id": house2}, env=home)
+        b = self.c.call("GET", f"/api/budget?month={self.month}&scope=all&envs=1,{home}", env=1)
+        if not b.get("combined"):
+            self.skipTest("no all-environments budget with this query")
+        g = b["not_in_budget"]["categories"][0]
+        self.assertEqual((g["name"], g["amount"]), ("Household", 3500))
+        self.assertEqual(sorted((a["name"], a["env_id"]) for a in g["accounts"]), [("Checking", 1), ("Joint", home), ("Visa", 1)])
+
+    # ----- Item 4: finding 64 -----
+    def root_start(self, container=False, env=None):
+        """drop_privileges as a root start would run it, with nothing really changed: what it would
+        hand over (chown) and become (setuid/setgid)."""
+        import main
+        from unittest import mock
+        data = os.path.join(self.dir, "data")
+        os.makedirs(data, exist_ok=True)
+        open(os.path.join(data, "money.db"), "w").close()
+        calls = {"chown": [], "setuid": [], "setgid": []}
+        keep = {k: os.environ.get(k) for k in ("PUID", "PGID", "MONEYTHISTLE_INSTALL", "UMASK")}
+        try:
+            for k in keep:
+                os.environ.pop(k, None)
+            os.environ.update(env or {})
+            with mock.patch.object(os, "geteuid", create=True, return_value=0), \
+                    mock.patch.object(main, "in_container", return_value=container), \
+                    mock.patch.object(os, "chown", create=True, side_effect=lambda p, u, g: calls["chown"].append((u, g))), \
+                    mock.patch.object(os, "setgroups", create=True), \
+                    mock.patch.object(os, "setgid", create=True, side_effect=lambda g: calls["setgid"].append(g)), \
+                    mock.patch.object(os, "setuid", create=True, side_effect=lambda u: calls["setuid"].append(u)), \
+                    mock.patch.object(os, "umask"):
+                main.drop_privileges([data])
+        finally:
+            for k, v in keep.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            os.environ.pop("HOME", None) if os.environ.get("HOME") == "/tmp" else None
+        return calls
+
+    def test_the_privilege_drop_is_for_containers(self):
+        home = os.environ.get("HOME")
+        try:
+            # Plain Linux, started as root, no container markers, no PUID: stays root, data untouched.
+            self.assertEqual(self.root_start(), {"chown": [], "setuid": [], "setgid": []})
+            # In a container: dropped as before (Unraid's nobody:users by default).
+            c = self.root_start(container=True)
+            self.assertEqual((c["setuid"], c["setgid"], set(c["chown"])), ([99], [100], {(99, 100)}))
+            # PUID set explicitly (outside a container too): dropped to that uid.
+            c = self.root_start(env={"PUID": "1000", "PGID": "1000"})
+            self.assertEqual((c["setuid"], c["setgid"], set(c["chown"])), ([1000], [1000], {(1000, 1000)}))
+        finally:
+            if home is not None:
+                os.environ["HOME"] = home
+
+    # ----- Item 5: the addendum to finding 69 -----
+    CSV = "Date,Description,Amount,Notes\n2026-12-01,Bakery,-12.50,bread\n2026-12-02,Grocer,-30.00,food\n"
+
+    def preview(self, text=None, filename="b.csv", **k):
+        return self.c.call("POST", "/api/import", dict({"account_id": self.chk, "text": text or self.CSV, "filename": filename,
+                                                        "preview": True}, **k), env=1)
+
+    def test_the_columns_of_any_csv_can_be_checked(self):
+        self.serve()
+        self.chk = self.new("Checking")
+        # Matched from the headings: the review says which column is which.
+        pv = self.preview()
+        cols = pv["csv"]
+        self.assertEqual(cols["headers"], ["Date", "Description", "Amount", "Notes"])
+        self.assertEqual({k: v for k, v in cols["mapping"].items() if v is not None}, {"date": 0, "payee": 1, "amount": 2, "memo": 3})
+        self.assertFalse(cols["remembered"])
+        self.assertEqual([f["key"] for f in cols["fields"]][:2], ["date", "amount"])
+        self.assertEqual([p["payee"] for p in pv["plan"]], ["Bakery", "Grocer"])
+        # Changed on the columns screen: Notes as the payee; the preview follows, nothing saved yet.
+        m = dict(cols["mapping"], payee=3, memo=None)
+        self.assertEqual([p["payee"] for p in self.preview(mapping=m)["plan"]], ["bread", "food"])
+        self.assertEqual(self.system.store(1).q1("SELECT COUNT(*) n FROM transactions")["n"], 0)
+        # The same rules as the screen for headings that can't say: one column for two fields is refused.
+        self.assertEqual(self.c.status("POST", "/api/import", {"account_id": self.chk, "text": self.CSV, "filename": "b.csv",
+                                                               "preview": True, "mapping": dict(m, memo=3)}, env=1), 400)
+        # Remembered (imported with "Remember these columns"): the next file with these headings uses them, and says so.
+        self.c.call("POST", "/api/import", {"account_id": self.chk, "text": self.CSV, "filename": "b.csv", "mapping": m,
+                                            "remember": True}, env=1)
+        pv = self.preview()
+        self.assertTrue(pv["csv"]["remembered"])
+        self.assertEqual(pv["csv"]["mapping"]["payee"], 3)
+        # OFX and QIF are as they were: no columns to check.
+        qif = "!Type:Bank\nD12/03/2026\nT-5.00\nPCoffee\n^\n"
+        self.assertNotIn("csv", self.preview(qif, "b.qif"))
+        ofx = ("OFXHEADER:100\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261203"
+               "<TRNAMT>-5.00<FITID>1<NAME>Coffee</STMTTRN></BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>")
+        self.assertNotIn("csv", self.preview(ofx, "b.ofx"))
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn('importMapping(acc, filename, text, cols,', js)   # (the same screen, not a second one)
+        self.assertEqual(js.count("function importMapping("), 1)
+
+    def test_the_package_five_screens(self):
+        _node_and_chrome(self)
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        self.chk = self.new("Checking")
+        self.c.call("POST", "/api/bills", {"kind": "bill", "payee": "Power", "account_id": self.chk, "amount": "80",
+                                           "frequency": "Monthly", "next_date": self.day(0)}, env=1)
+        st = self.system.store(1)
+        house = next(c["id"] for c in st.categories() if c["full_name"] == "Household")
+        month = self.day(0)[:7]
+        self.c.call("POST", "/api/transactions", {"account_id": self.chk, "date": month + "-01", "payee": "Shop", "amount": "-20",
+                                                  "category_id": house}, env=1)
+        r = _run_check(self, "pkg5_screens_check.js", "alex", "correct-horse", self.chk, month)
+        # Finding 61: no Skip on the rows; the record dialog has it beside Record and Cancel, and it skips.
+        self.assertEqual(r["rowSkips"], 0)
+        self.assertIn("Skip this occurrence", r["recordButtons"])
+        self.assertIn("Cancel", r["recordButtons"])
+        self.assertFalse(r["afterSkip"]["open"])
+        self.assertIn("Skipped", r["afterSkip"]["toast"])
+        self.assertTrue(r["editorTitle"])
+        # Finding 75: the greyed example, gone once typing starts.
+        self.assertEqual(r["placeholder"], {"text": "State Bank Checking - 1234", "shown": True})
+        self.assertFalse(r["placeholderTyping"])
+        # Finding 81: the line, its breakdown, and the register for that month.
+        self.assertTrue(r["nib"]["line"].startswith("Not in the budget:"), r["nib"])
+        self.assertEqual(r["nib"]["cats"], ["Household"])
+        self.assertEqual(len(r["nib"]["accounts"]), 1)
+        self.assertEqual(r["register"]["hash"], f"#/accounts/{self.chk}")
+        self.assertEqual(json.loads(r["register"]["filter"]), {"month": str(int(month[5:])), "year": month[:4]})
+        # The addendum to finding 69.
+        self.assertTrue(r["hasColumnsButton"])
+        self.assertTrue(r["mapTitle"].startswith("Choose the columns"))
+        self.assertEqual({k: v for k, v in r["autoMapping"].items() if v != ""}, {"date": "0", "payee": "1", "amount": "2", "memo": "3"})
+        self.assertTrue(r["afterCancel"]["title"].startswith("Review import"))
+        self.assertEqual(r["afterCancel"]["payees"], r["reviewBefore"])
+        self.assertEqual(r["afterCancel"]["kept"], "skip")
+        self.assertTrue(r["twice"]["flagged"])
+        self.assertTrue(r["twice"]["stillOpen"].startswith("Choose the columns"))
+        self.assertTrue(r["reviewAfter"]["title"].startswith("Review import"))
+        self.assertEqual(r["reviewAfter"]["payees"], ["bread", "food"])
+        self.assertEqual(r["reviewAfter"]["note"], "Columns as you chose them")
 
 
 if __name__ == "__main__":

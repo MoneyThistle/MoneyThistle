@@ -48,6 +48,7 @@ I18N.helpText({
       Escribe uno nuevo en la línea de abajo: elige <b>Retiro</b> o <b>Depósito</b> y llena el beneficiario; MoneyThistle recuerda
       la categoría y el monto habituales de cada beneficiario.</p>
       <ul>
+        <li><b>Nombres:</b> dos cuentas de un mismo entorno no pueden llamarse igual (sin contar mayúsculas ni espacios), cuentas cerradas incluidas; el nombre de una cuenta eliminada vuelve a quedar libre. Para dos tarjetas o cuentas del mismo banco, añade los 4 últimos dígitos: <i>Cuenta corriente Banco - 1234</i>.</li>
         <li><b>Cambiar un movimiento:</b> haz clic en él en el registro. Aparece en la línea de abajo, bloqueado; elige
           <b>Editar movimiento</b>, cámbialo y luego <b>Guardar cambios</b> (o <b>Cancelar</b>). El bote de basura lo elimina.</li>
         <li><b>Recibos de nómina y pagos divididos</b> se ven en una línea; <i>▸ partes</i> muestra cada parte (impuestos,
@@ -215,8 +216,8 @@ I18N.helpText({
       (un pago de nómina depositado en Ahorros un mes): sigue contando como de ese elemento, que conserva su propia
       cuenta, la que usa Lo que viene.</p>
       <ul>
-        <li><b>Registrar</b> anota el siguiente en el registro (puedes cambiar antes el monto y la fecha); <b>Omitir</b> se salta
-          uno que no pasó. Puede ir con un recibo, estado de cuenta o recibo de nómina: elige <b>Agregar un recibo o archivo</b>
+        <li><b>Registrar</b> anota el siguiente en el registro (puedes cambiar antes el monto y la fecha); para saltar uno que no pasó,
+          elige <b>Omitir esta vez</b> en esa misma ventana (se ofrece para el siguiente que vence). Puede ir con un recibo, estado de cuenta o recibo de nómina: elige <b>Agregar un recibo o archivo</b>
           (o <b>Tomar una foto</b> en un teléfono) antes de registrar.</li>
         <li><b>Dividir por categoría</b> (facturas y depósitos): cuando un pago cubre varios tipos de gasto esta vez (una
           compra que es supermercado y hogar), abre <i>Dividir por categoría</i> en la ficha de registro. La categoría del
@@ -252,6 +253,7 @@ I18N.helpText({
           es una línea: lo esperado este mes y lo ya registrado.</li>
               <li><b>Las barras:</b> la raya en cada barra marca en qué punto del mes estás. Una barra que la pasa dice <i>adelantado al ritmo</i>
           (gastas más rápido de lo que avanza el mes); pasado el presupuesto, la barra se ve rayada y Restante queda negativo.</li>
+        <li><b>Fuera del presupuesto:</b> lo gastado este mes en categorías sin línea de presupuesto aparece como un solo monto bajo los totales. Ábrelo para ver esas categorías y las cuentas de donde salió el dinero; una cuenta abre su registro de ese mes. No se añade nada al presupuesto por ti.</li>
       </ul>
       <p>Los pagos de préstamo cuentan completos (capital, intereses y depósito en garantía juntos). Los recibos de nómina cuentan
       por su sueldo neto. Algo registrado antes con fecha del mes siguiente cuenta en el mes siguiente; el presupuesto lo señala.</p>` },
@@ -351,7 +353,8 @@ I18N.helpText({
       mismo archivo dos veces no agrega nada.</p>
       <p>Se reconocen los encabezados CSV en inglés, francés, español y portugués. Cuando no dicen qué columna es cuál, eliges tú
       las columnas (una por campo), y MoneyThistle puede recordar tu elección para los archivos con los mismos encabezados. Un
-      movimiento QIF dividido entre categorías llega como un solo movimiento dividido.</p>` },
+      movimiento QIF dividido entre categorías llega como un solo movimiento dividido.</p>
+      <p>Para cualquier CSV, la revisión tiene <b>Revisar las columnas…</b>: la misma pantalla de columnas, con las columnas en uso (reconocidas por los encabezados o recordadas). Cambia una columna y elige <b>Continuar</b> para ver de nuevo la revisión con ella; <b>Cancelar</b> vuelve a la revisión tal como estaba.</p>` },
     "move-in": { title: "Mudarse desde otro programa", body: `
       <p>Configuración → <b>Traer todo desde otro programa…</b> trae cada cuenta y su historial de una vez.</p>
       <ul>

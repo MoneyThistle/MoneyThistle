@@ -616,7 +616,7 @@ def bring_in(store, files, choices, aliases=None):
             continue
         if to == "new":
             name, n = a["name"], 2
-            while any(x["name"].lower() == name.lower() for x in store.accounts()):
+            while any(store.account_name_key(x["name"]) == store.account_name_key(name) for x in store.accounts()):   # (as finding 75 compares names)
                 name, n = f"{a['name']} ({n})", n + 1
             # (an investment account with none of its own entries starts at the first transfer to it)
             named = [r["date"] for b in p["accounts"].values() for r in b["rows"]

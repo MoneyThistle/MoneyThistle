@@ -49,6 +49,7 @@ I18N.helpText({
       courant. Tapez-en une nouvelle sur la ligne du bas : choisissez <b>Retrait</b> ou <b>Dépôt</b>, puis le bénéficiaire;
       MoneyThistle se souvient de la catégorie et du montant habituels de chaque bénéficiaire.</p>
       <ul>
+        <li><b>Noms :</b> deux comptes d'un même environnement ne peuvent pas porter le même nom (majuscules et espaces mis à part), comptes clôturés compris; le nom d'un compte supprimé redevient libre. Pour deux cartes ou comptes à la même banque, ajoutez les 4 derniers chiffres : <i>Compte courant Banque - 1234</i>.</li>
         <li><b>Modifier une écriture :</b> cliquez-la dans le registre. Elle s'affiche sur la ligne du bas, verrouillée; choisissez
           <b>Modifier l'opération</b>, changez-la, puis <b>Enregistrer les changements</b> (ou <b>Annuler</b>). La poubelle la supprime.</li>
         <li><b>Les talons de paie et paiements répartis</b> tiennent sur une ligne; <i>▸ parties</i> montre chaque partie
@@ -221,7 +222,7 @@ I18N.helpText({
       propre compte, celui qu'utilisent les prévisions.</p>
       <ul>
         <li><b>Inscrire</b> inscrit le prochain dans le registre (vous pouvez d'abord changer le montant et la date);
-          <b>Sauter</b> passe un élément qui n'a pas eu lieu. Un reçu, relevé ou talon de paie peut l'accompagner : choisissez
+          pour passer un élément qui n'a pas eu lieu, choisissez <b>Sauter cette échéance</b> dans cette même fenêtre (offert pour la prochaine due). Un reçu, relevé ou talon de paie peut l'accompagner : choisissez
           <b>Ajouter un reçu ou un fichier</b> (ou <b>Prendre une photo</b> sur un téléphone) avant d'inscrire.</li>
         <li><b>Répartir par catégorie</b> (factures et dépôts) : quand un paiement couvre plusieurs genres de dépenses cette
           fois (des courses qui sont épicerie et maison), ouvrez <i>Répartir par catégorie</i> sur la fiche d'inscription. La
@@ -257,6 +258,7 @@ I18N.helpText({
           calendrier est une ligne : ce qui est prévu ce mois-ci et ce qui a été inscrit.</li>
               <li><b>Les barres :</b> le trait dans chaque barre marque où l'on en est dans le mois. Une barre en avance indique
           <i>en avance sur le rythme</i> (on dépense plus vite que le mois n'avance); au-delà du budget, la barre est rayée et Restant devient négatif.</li>
+        <li><b>Hors budget :</b> les dépenses du mois dans des catégories sans ligne de budget s'affichent en un seul montant sous les totaux. Ouvrez-le pour voir ces catégories et les comptes d'où l'argent est sorti; un compte ouvre son registre pour ce mois. Rien n'est ajouté au budget à votre place.</li>
       </ul>
       <p>Les paiements de prêt comptent en entier (capital, intérêts et entiercement ensemble). Les talons de paie comptent à leur
       salaire net. Quelque chose inscrit d'avance avec la date du mois prochain compte le mois prochain; le budget le signale.</p>` },
@@ -356,7 +358,8 @@ I18N.helpText({
       toutes les deux, signalées pour vérification. Importer deux fois le même fichier n'ajoute rien.</p>
       <p>Les en-têtes CSV en anglais, français, espagnol et portugais sont reconnus. Quand ils ne disent pas quelle colonne est
       laquelle, vous choisissez les colonnes vous-même (une colonne par champ), et MoneyThistle peut retenir votre choix pour les
-      fichiers ayant les mêmes en-têtes. Une écriture QIF ventilée entre catégories arrive comme une seule écriture ventilée.</p>` },
+      fichiers ayant les mêmes en-têtes. Une écriture QIF ventilée entre catégories arrive comme une seule écriture ventilée.</p>
+      <p>Pour tout CSV, la révision offre <b>Vérifier les colonnes…</b> : le même écran des colonnes, rempli avec les colonnes en usage (reconnues d'après les en-têtes ou mémorisées). Changez une colonne puis <b>Continuer</b> pour revoir la révision avec elle; <b>Annuler</b> revient à la révision telle qu'elle était.</p>` },
     "move-in": { title: "Emménager depuis un autre programme", body: `
       <p>Paramètres → <b>Tout importer d'un autre programme…</b> importe chaque compte et son historique d'un coup.</p>
       <ul>

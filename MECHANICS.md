@@ -403,6 +403,13 @@ split) are used when there are at least two. Worked out by the server (`store.gu
     be remembered for files with exactly the same headings (per environment), and is then applied by
     itself to such files and to no others. Without the screens (the API), an unmappable file is refused
     as before.
+  - The columns are always viewable (RULE ADDED, the addendum to finding 69, Duet Package 5): the review
+    of any CSV says which columns are in use (matched from the headings, remembered for these headings,
+    or as chosen) and offers "Check the columns…", the same column screen filled in with them and the
+    same rules (one column per field; a date and an amount, or debit/credit). Continue previews again
+    under the chosen columns (nothing saved until Import these; "Remember" as on that screen); Cancel
+    returns to the review as it was, its per-line choices kept. OFX, QFX, QBO and QIF have no columns
+    and are unchanged.
 - Balance and Cleared: Balance = opening balance + every entry (any status, any date); Cleared =
   opening balance + entries marked C or R.
 - Figures for now count entries dated today or earlier: Cleared, Home's net worth (the same as
@@ -647,7 +654,7 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   (through a connection). It's decided by the card the money goes into, and the statement goes in
   that card's own environment, dated its closing day.
 - Coming up (the person's design): every occurrence in the chosen days is listed; only an item's earliest
-  can be entered or skipped. Account cards are ordered by how many items they show (then by name) and
+  can be entered or skipped (skipping is in the record dialog, below). Account cards are ordered by how many items they show (then by name) and
   fill at most two columns, each half the content width up to 832px. A column's minimum is what its
   cards need without scrolling sideways (measured), and never under 520px; when the even split starves
   one, it keeps its minimum and the other takes the rest; when no split fits both, one column (832px
@@ -683,3 +690,33 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   person's order, then by name. Until someone changes theirs, the account's own Favorite counts.
 - Bank connectivity (OFX/online services) is left out on purpose. Files can be imported instead:
   CSV and QIF.
+- Due lists (RULES ADDED, finding 61, Duet Package 5): Bills → Coming up, Home's due card (its own
+  items and its Shared accounts block), a shared account's page and Quick add's Due today draw each
+  occurrence with one row: the date (with Overdue or Today), the payee (clicking it opens the item's
+  editor), the kind and Automatic tags, a line of what it is (with its account where the list mixes
+  accounts, "shared" for a shared account's), how often (Bills only), the amount and Enter (or "view
+  only" where the person can't change it; Bills adds the link out). Narrower than 518px (the list's own
+  width, measured by the list, not the screen) the row's text wraps instead of widening the page. Rows
+  carry no Skip: the record dialog Enter opens (bill, deposit, transfer, paycheck, loan payment) has
+  "Skip this occurrence" beside Record and Cancel, for an item's earliest occurrence only, and it moves
+  the item to its next date as Skip did. Home shows 7 of its own and 5 shared; Quick add, what's due
+  today or overdue.
+- Account names (RULES ADDED, finding 75, Mike's rulings, Duet Package 5): two accounts in one
+  environment never share a name, compared with spaces trimmed at the ends and capitals ignored.
+  Creating, renaming, or reopening a closed account onto a name another account holds is refused,
+  suggesting the name with " - 1234" (its last 4 digits) added. A closed account keeps its name (the
+  refusal says the holder is closed); a deleted one holds nothing. A loan or card with a new asset
+  needs two names. Duplicates from before this rule are never renamed or merged: each can be saved
+  under its unchanged name; reopening one while the other holds the name is refused. Other
+  environments are other files: the same name there is fine. Deleting an account can't be undone, so
+  there is no undo path to check. Moving an account in from another environment keeps its own rule
+  (a name already taken gets " (2)"), now compared the same way.
+- Not in the budget (RULES ADDED, finding 81, Duet Package 5): under the budget's totals, spending this
+  month in expense categories with no budget line (and not loans or paystubs, which the budget counts
+  its own way) shows as "Not in the budget: $X", with what was spent in all. It opens to each such
+  category with the accounts the money left and their amounts; an account opens its register filtered
+  to that month (in its own environment when the budget covers several). Nothing is put into the
+  budget by it. A month with none shows no line (not $0). Uncategorized spending isn't in it.
+- Starting as root (RULE REVISED, finding 64, Duet Package 5): MoneyThistle gives up root (to PUID/PGID,
+  99:100 by default, handing its data folders over first) only in a container or when PUID is set.
+  Started as root anywhere else it keeps running as root and leaves the data folders' owners alone.

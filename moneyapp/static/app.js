@@ -1638,9 +1638,11 @@ function homeForecast(f, H) {
       <p class="small muted" style="margin-bottom:0">Same accounts as Reports → Looking ahead; tick others there.</p>`
       : `<div class="empty">No accounts chosen for the chart</div>`;
   } else {
-    inner = `<table><tr><th>Account</th><th class="num">Now</th><th class="num">Lowest</th><th class="num">In ${f.days} days</th></tr>
+    // (three amount columns: with balances in the millions on a phone, the table scrolls inside its
+    // card rather than push the whole page sideways)
+    inner = `<div class="scrollx"><table><tr><th>Account</th><th class="num">Now</th><th class="num">Lowest</th><th class="num">In ${f.days} days</th></tr>
     ${rows.map(a => `<tr><td>${esc(a.name)}</td><td class="num">${fmt(a.now)}</td>
-      <td class="num">${fmt(a.low)}<div class="small muted">${niceDate(a.low_date)}</div></td><td class="num">${fmt(a.end)}</td></tr>`).join("")}</table>
+      <td class="num">${fmt(a.low)}<div class="small muted">${niceDate(a.low_date)}</div></td><td class="num">${fmt(a.end)}</td></tr>`).join("")}</table></div>
     <p class="small muted" style="margin-bottom:0">From your scheduled bills, deposits and transfers; bills whose amount varies count at their average.</p>`;
   }
   return `<div class="card" data-card="forecast"><div class="head"><h2>Looking ahead: next ${f.days} days</h2><span style="display:flex;gap:10px;align-items:center">${toggle}<a href="#/reports" class="small" id="fcLink">Forecast</a></span></div>${inner}</div>`;
@@ -1667,6 +1669,15 @@ async function renderHome() {
     return;
   }
   const b = d.budget;
+  // The due card's items, tagged as Bills & Deposits tags them so Enter and the payee act the same way:
+  // one kept in another environment is recorded there; a shared account's through its share.
+  const elsewhere = u => u.env_id && u.env_id !== S.env ? { id: u.env_id, name: u.env_name } : null;
+  const dueOwn = d.upcoming.filter(u => u.first).slice(0, 7).map(u => ({ ...u, _env: elsewhere(u) }));
+  const dueShared = (d.shared_upcoming || []).filter(u => u.first).slice(0, 5).map(u => {
+    const a = (d.shared_accounts || []).find(x => x.share_id === u.share_id) || {};
+    return { ...u, _env: elsewhere(u), share_editable: u.can_edit,
+      _sh: { share_id: u.share_id, env_id: u.share_env_id, can_edit: a.can_edit !== undefined ? a.can_edit : u.can_edit, shared_by: a.shared_by || "" } };
+  });
   const cardHtml = {
     accounts: () => {
       // All environments together: each environment under its own heading (no tag on every row).
@@ -1688,17 +1699,10 @@ async function renderHome() {
     },
     due: () => `<div class="card" data-card="due">
         <div class="head"><h2>Bills &amp; deposits due in ${dueDays} days</h2><a href="#/bills" class="small">See all</a></div>
-        ${d.upcoming.filter(u => u.first).length ? `<table>${d.upcoming.filter(u => u.first).slice(0, 7).map(u => `
-          <tr class="${u.overdue ? "overdue " : ""}k-${kindOf(u)}"><td class="small">${u.overdue ? '<span class="pill red">Overdue</span>' : niceDate(u.date)}</td>
-          <td>${kindSym(u)} ${esc(u.payee || (u.kind === "transfer" ? "Transfer" : ""))}${envTag(u)}${u.auto ? ' <span class="small" title="Happens automatically" aria-label="automatic">⟳</span>' : ""}<div class="small muted">${esc(u.account_name)}${u.kind === "transfer" || u.kind === "loan" ? " → " + esc(u.to_account_name) : ""}</div></td>
-          <td class="num">${billAmount(u)}</td>
-          <td class="num"><button class="small" data-enter="${u.id}" data-enterenv="${u.env_id || ""}">Enter</button></td></tr>`).join("")}</table>`
+        ${dueOwn.length ? dueList(dueOwn.map((u, i) => dueRow(u, "o:" + i, { account: true })).join(""))
           : `<div class="empty">Nothing due in the next ${dueDays} days</div>`}
-        ${(d.shared_upcoming || []).filter(u => u.first).length ? `<div class="gname small muted" style="margin:10px 0 2px;text-transform:uppercase;letter-spacing:.6px">Shared accounts</div>
-          <table>${d.shared_upcoming.filter(u => u.first).slice(0, 5).map(u => `<tr class="${u.overdue ? "overdue " : ""}k-${kindOf(u)}">
-            <td class="small">${u.overdue ? '<span class="pill red">Overdue</span>' : niceDate(u.date)}</td>
-            <td>${kindSym(u)} ${esc(u.payee)}<div class="small muted">${esc(u.account_name)} · shared</div></td>
-            <td class="num">${billAmount(u)}</td><td class="num"><a class="btn small" href="#/bills">${u.can_edit ? "Enter…" : "View"}</a></td></tr>`).join("")}</table>` : ""}
+        ${dueShared.length ? `<div class="gname small muted" style="margin:10px 0 2px;text-transform:uppercase;letter-spacing:.6px">Shared accounts</div>
+          ${dueList(dueShared.map((u, i) => dueRow(u, "s:" + i, { account: true })).join(""))}` : ""}
       </div>`,
     recent: () => `<div class="card" data-card="recent">
         <div class="head"><h2>Recent transactions</h2></div>
@@ -1743,12 +1747,7 @@ async function renderHome() {
   ${statementsDueNote(d.statements_due)}
   ${cols.length ? `<div class="grid home" style="--home-cols:${template}">${cols.map(c => `<div class="grid" style="align-content:start">${c.html}</div>`).join("")}</div>`
     : `<div class="card empty">Every card is hidden. <a href="#" id="homeCustom2">Customize</a> to show some again.</div>`}`;
-  qa("[data-enter]").forEach(b => b.onclick = async () => {
-    const env = +b.dataset.enterenv || S.env;
-    const u = d.upcoming.find(x => x.id == b.dataset.enter && x.first && (x.env_id || S.env) === env);
-    await goEnv(env);
-    enterBill(+b.dataset.enter, u);
-  });
+  wireDueRows(view(), ref => (ref[0] === "s" ? dueShared : dueOwn)[+ref.slice(2)]);
   qa("[data-goenv]").forEach(a => a.onclick = async e => { e.preventDefault(); await goEnv(+a.dataset.goenv); location.hash = "#/accounts/" + a.dataset.goacct; });
   if (q("#fcLink")) q("#fcLink").onclick = () => { reportState.kind = "forecast"; };
   qa("tr[data-acct]").forEach(r => r.onclick = async () => { await goEnv(+r.dataset.acctenv); location.hash = "#/accounts/" + r.dataset.acct; });
@@ -1836,7 +1835,7 @@ async function editAccount(acc, newType, opts) {
     .map(e => GET(`/api/envs/${e.id}/accounts`).then(list => ({ e, list: list.filter(x => !isLiab(x.type)) })).catch(() => ({ e, list: [] }))))
     .then(r => r.filter(x => x.list.length)) : [];
   const body = `<div class="form">
-    <div class="wide"><label class="req">Account name</label><input name="name" value="${esc(a.name)}" required></div>
+    <div class="wide"><label class="req">Account name</label><input name="name" value="${esc(a.name)}" required${acc ? "" : ` placeholder="${esc(tr("State Bank Checking - 1234"))}"`}></div>
     <div><label>Type</label><select name="type">${S.meta.account_types.map(t => `<option ${t === a.type ? "selected" : ""}>${t}</option>`).join("")}</select></div>
     <div class="d-assetkind"><label>What kind of asset?</label><select name="d_asset_kind">${ASSET_KINDS.map(([k, l]) =>
       `<option value="${k}" ${((a.details || {}).asset_kind || "property") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
@@ -2512,7 +2511,7 @@ async function payLoan(loanId, occ) {
   <div class="form" style="margin-top:10px"><div class="wide" style="grid-column:1/-1"><label>Memo</label><input name="memo"></div></div>
   <p class="small muted">Owed before this payment: ${fmt(L.owed, true)}. Interest is the balance × ${esc(L.apr)}% ÷ ${L.payments_per_year}; change any amount to match your statement.</p>
   ${heldFilesHtml("lp")}`;
-  const p = dialog("Loan payment: " + L.account.name, body, [{ label: "Cancel" }, { label: "Record payment", cls: "primary", action: async root => {
+  const p = dialog("Loan payment: " + L.account.name, body, [{ label: "Cancel" }, ...skipButton(occ), { label: "Record payment", cls: "primary", action: async root => {
     const f = formData(root);
     const r = occ && occ.id ? await api("POST", `/api/bills/${occ.id}/enter`, f) : await api("POST", `/api/loans/${loanId}/pay`, f);
     const n = await held.send(r && (r.id || (r.ids && r.ids[0])));
@@ -3987,30 +3986,6 @@ async function withShare(sh, fn) {
   S.shareCtx = { share_id: sh.share_id, env_id: sh.env_id, forBills: true };
   try { await loadBasics(); return await fn(); }
   finally { S.shareCtx = null; await loadBasics().catch(() => { }); }
-}
-
-async function sharedBillsSection(days) {
-  const shared = (await GET("/api/shares/incoming").catch(() => [])).filter(a => a.include_bills);
-  if (!shared.length) return { html: "", wire: () => { } };
-  const parts = await Promise.all(shared.map(sh => api("GET", "/api/bills?days=" + days, undefined, sh).then(d => ({ sh, d }))));
-  const html = parts.map(({ sh, d }) => `<div class="card flush" style="margin-top:16px"><div style="padding:12px 14px 4px;display:flex;align-items:center;gap:10px">
-      <h2 style="margin:0">${esc(sh.name)} <span class="small muted">· shared by ${esc(sh.shared_by)}</span></h2><span class="grow" style="flex:1"></span>
-      ${sh.can_edit ? `<button class="small" data-snew="${sh.share_id}:bill">New bill</button> <button class="small" data-snew="${sh.share_id}:deposit">New deposit</button>` : '<span class="pill">view only</span>'}</div>
-    <table><tr><th>Due</th><th>Payee</th><th>How often</th><th class="num">Amount</th><th></th></tr>
-    ${d.upcoming.map(u => `<tr class="${u.overdue ? "overdue " : ""}k-${kindOf(u)}"><td class="small">${niceDate(u.date)} ${u.overdue ? '<span class="pill red">Overdue</span>' : ""}</td>
-      <td>${esc(u.payee)}<div class="tagrow">${kindPill(u)}${autoPill(u)}</div><div class="small muted">${esc(u.category_label)}</div></td><td class="small">${esc(freqLabel(u))}</td><td class="num">${billAmount(u)}</td>
-      <td class="num">${u.first && sh.can_edit ? `<button class="small primary" data-senter="${sh.share_id}:${u.id}">Enter</button> <button class="small" data-sskip="${sh.share_id}:${u.id}">Skip</button> <button class="small" data-sedit="${sh.share_id}:${u.id}">Change</button>` : (u.first ? "" : "")}</td></tr>`).join("")}
-    </table>${d.upcoming.length ? "" : `<div class="empty">Nothing due in the next ${days} days${d.bills.length ? "" : " (no bills or deposits scheduled for this account)"}</div>`}</div>`).join("");
-  const find = v => { const [sid, id] = v.split(":"); const p = parts.find(x => x.sh.share_id == sid); return { sh: p.sh, b: p.d.bills.find(b => b.id == id), occ: p.d.upcoming.find(u => u.id == id && u.first) }; };
-  const wire = () => {
-    qa("[data-snew]").forEach(b => b.onclick = () => { const [sid, kind] = b.dataset.snew.split(":"); const sh = shared.find(s => s.share_id == sid);
-      withShare(sh, () => editBill(null, kind)); });
-    qa("[data-sedit]").forEach(b => b.onclick = () => { const f = find(b.dataset.sedit); withShare(f.sh, () => editBill(f.b)); });
-    qa("[data-senter]").forEach(b => b.onclick = () => { const f = find(b.dataset.senter); withShare(f.sh, () => enterBill(f.occ.id, f.occ)); });
-    qa("[data-sskip]").forEach(b => b.onclick = async () => { const f = find(b.dataset.sskip);
-      try { await api("POST", `/api/bills/${f.occ.id}/skip`, {}, f.sh); toast("Skipped to the next date"); render(); } catch (e) { toast(e.message, true); } });
-  };
-  return { html, wire };
 }
 
 async function renderSharedKeep(sid) { S.shareCtx = null; await loadBasics(); await renderShared(sid); }
@@ -5743,7 +5718,10 @@ async function importFile(acc) {
 // Which column is which (finding 69, Mike's design): when a CSV's headings don't say, every import field
 // with the column matched to it, each changeable; one column can't serve two fields (flagged, and the
 // import waits). The mapping can be remembered for files with exactly these headings.
-function importMapping(acc, filename, text, pv) {
+// Also opened from the review of any CSV (the addendum to finding 69, Mike's ruling: the columns are
+// always viewable), with the columns in effect filled in; there `back` reopens the review as it was
+// when the screen is left without Continue.
+function importMapping(acc, filename, text, pv, back) {
   const cols = pv.headers.map((h, i) => [i, h || `${tr("Column")} ${i + 1}`]);
   const body = `<p>${esc(tr("Which column holds what? Choose a column for each field: a date, and an amount (or a debit and a credit), at least."))}</p>
     <table class="imp-map">${pv.fields.map(f => `<tr><td><label for="map_${f.key}">${esc(tr(f.label))}</label></td>
@@ -5764,16 +5742,18 @@ function importMapping(acc, filename, text, pv) {
     const mapping = read(root), remember = q("#mapRemember", root).checked;
     const next = await api("POST", "/api/import", { account_id: acc.id, text, filename, preview: true, mapping });
     setTimeout(() => importReview(acc, filename, text, next, { mapping, remember }), 0);
+    return "continued";
   } }]);
   const root = q("#dlgBody");
   qa("[data-map]", root).forEach(s => s.addEventListener("change", () => check(root)));
   check(root);
+  if (back) p.then(r => { if (r !== "continued") setTimeout(back, 0); });
   return p;
 }
 
 // Review an import before anything is saved: each row's planned action, which the
 // person can change (a match or correction can become a new entry; anything can be skipped).
-function importReview(acc, filename, text, pv, extra) {
+function importReview(acc, filename, text, pv, extra, kept) {
   const plan = pv.plan || [];
   const desc = it => it.action === "match" ? `Match to your entry: ${niceDate(it.target.date)} ${esc(it.target.payee)} ${fmt(it.target.amount, true)}`
     : it.action === "correct" ? `Update your automatic entry ${niceDate(it.target.date)} ${esc(it.target.payee)} from ${fmt(it.target.amount, true)} to ${fmt(it.amount, true)}`
@@ -5784,6 +5764,8 @@ function importReview(acc, filename, text, pv, extra) {
     : [[it.action, it.action === "add" ? "Add" : (it.action === "match" ? "Match" : "Update")], ...(it.action !== "add" ? [["add", "Add as new"]] : []), ["skip", "Skip"]];
   const count = a => plan.filter(p => p.action === a).length;
   const body = `<p class="small">${count("add")} new · ${count("match")} matched · ${count("correct")} automatic entr${count("correct") === 1 ? "y" : "ies"} to update · ${count("skip")} already there</p>
+    ${pv.csv ? `<p class="small imp-cols"><button type="button" class="small" id="impCols">${esc(tr("Check the columns…"))}</button>
+      <span class="muted">${esc(tr(pv.csv.remembered ? "Columns remembered for these headings" : (extra && extra.mapping ? "Columns as you chose them" : "Columns matched from the headings")))}</span></p>` : ""}
     ${pv.file_account && acc.details && acc.details.account_number && !String(acc.details.account_number).endsWith(pv.file_account)
       ? `<p class="small"><span class="pill red">Check</span> This file is for an account ending ${esc(pv.file_account)}, but this account's number ends ${esc(lastFour(acc.details.account_number).slice(-4))}.</p>` : ""}
     <div style="max-height:52vh;overflow:auto"><table class="imp-review"><tr><th>Date</th><th>From the bank</th><th class="num">Amount</th><th>What happens</th></tr>
@@ -5793,7 +5775,7 @@ function importReview(acc, filename, text, pv, extra) {
           ? `<div class="small"><span class="pill amber" title="${esc(tr("Another line of this file has the same date, amount and payee. Both are added: check it isn't a mistake."))}">${esc(tr("Same as another line in this file"))}</span></div>` : ""}</td><td class="num">${fmt(it.amount, true)}</td>
       <td class="small">${desc(it)}${opts(it) ? `<div><select data-imp="${it.i}" aria-label="What to do with ${esc(it.payee)}">${opts(it).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>` : ""}</td></tr>`).join("")}
     </table></div>`;
-  return dialog("Review import: " + filename, body, [{ label: "Cancel" }, {
+  const p = dialog("Review import: " + filename, body, [{ label: "Cancel" }, {
     label: "Import these", cls: "primary", action: async root => {
       const choices = {};
       qa("[data-imp]", root).forEach(s => { choices[s.dataset.imp] = s.value; });
@@ -5814,6 +5796,21 @@ function importReview(acc, filename, text, pv, extra) {
       setTimeout(() => dialog("Import finished", msg, [{ label: "OK", cls: "primary" }]).then(() => render()), 0);
     }
   }]);
+  const root = q("#dlgBody");
+  // (back from the columns screen without changing them: each row's choice as it was left)
+  if (kept) qa("[data-imp]", root).forEach(s => { if (kept[s.dataset.imp]) s.value = kept[s.dataset.imp]; });
+  if (q("#impCols", root)) q("#impCols", root).onclick = () => {
+    const now = {};
+    qa("[data-imp]", root).forEach(s => { now[s.dataset.imp] = s.value; });
+    // The same screen as when the headings can't say, with the columns in effect; Continue previews
+    // again under the chosen columns, leaving it reopens this review unchanged.
+    const cols = { ...pv.csv, mapping: { ...pv.csv.mapping } };
+    const d = q("#dlg");
+    d.addEventListener("close", () => setTimeout(() => importMapping(acc, filename, text, cols,
+      () => importReview(acc, filename, text, pv, extra, now)), 0), { once: true });
+    d.close();
+  };
+  return p;
 }
 
 // ---------- BILLS ----------
@@ -6091,17 +6088,12 @@ function kindPill(b, labelOverride) {
   const k = KIND_LOOK[kindOf(b)];
   return `<span class="pill ${k.cls}" title="${k.tip}"><span class="ksym" aria-hidden="true">${k.sym}</span> ${esc(label)}</span>`;
 }
-// Just the symbol, for short lists (Home): same colors and meaning.
-function kindSym(b) {
-  const k = KIND_LOOK[kindOf(b)];
-  return `<span class="pill ${k.cls} ksym-only" title="${k.tip}" aria-label="${k.tip}">${k.sym}</span>`;
-}
 
 // "≈" marks amounts that are an average of past payments, not a fixed amount.
 function billAmount(b, signed) {
   if (b.splits && b.splits.length) {
     // (one account per line, each kept on its line)
-    const part = (name, amt, avg) => `<div style="white-space:nowrap"><span translate="no">${esc(name)}</span> ${avg ? "≈ " : ""}${fmt(amt, true)}</div>`;
+    const part = (name, amt, avg) => `<div class="splitpart" style="white-space:nowrap"><span translate="no">${esc(name)}</span> ${avg ? "≈ " : ""}${fmt(amt, true)}</div>`;
     return `${fmt(b.split_total)}<div class="small muted">${part(b.account_name, b.amount, b.amount_mode === "average")}${
       b.splits.map(x => part(x.account_name, x.amount, x.amount_mode === "average")).join("")}</div>`;
   }
@@ -6160,7 +6152,7 @@ async function enterBill(id, occ) {
     ${occ.amount_mode === "average" ? `<p class="small muted">This amount varies. ${(occ.history || []).length
       ? `Filled in with the average of the last ${occ.history.length} (${occ.history.map(h => fmt(h.amount, true)).join(", ")}).`
       : (occ.amount ? "Filled in with your starting estimate." : "")} Type what you actually paid; it goes into the average for next time.</p>` : ""}
-    ${heldFilesHtml("ba")}`, [{ label: "Cancel" }, {
+    ${heldFilesHtml("ba")}`, [{ label: "Cancel" }, ...skipButton(occ), {
     label: "Record", cls: "primary", action: async root => {
       const f = formData(root);
       if (twoCur && !(parseAmount(f.received) > 0)) { const e = new Error(tr("Enter the amount received")); e.field = "received"; throw e; }
@@ -6243,7 +6235,7 @@ function enterPaycheck(id, occ, acc) {
     <p class="small muted">Only have what reached your bank? Record the take-home pay now; you can add the paystub details (gross pay, taxes and
       deductions) to the entry in the register any time.</p>
     ${heldFilesHtml("pc")}`,
-    [{ label: "Cancel" },
+    [{ label: "Cancel" }, ...skipButton(occ),
      { label: "Fill in the paystub…", action: async root => {
        const f = formData(root);
        const cents = Math.round((parseAmount(f.amount) || 0) * 100);
@@ -6314,8 +6306,8 @@ async function loadBillData(days) {
 // May this item be recorded or changed from here? (Shared ones only when every account
 // it touches is shared with entering allowed.)
 function billEditable(b) {
-  if (b._env) return ["owner", "editor"].includes((S.me.envs.find(e => e.id === b._env.id) || {}).role);
-  return canEdit() && (!b._sh || b.share_editable !== false && b._sh.can_edit);
+  const roleOk = b._env ? ["owner", "editor"].includes((S.me.envs.find(e => e.id === b._env.id) || {}).role) : canEdit();
+  return roleOk && (!b._sh || b.share_editable !== false && b._sh.can_edit);
 }
 
 // Open, record or skip an item, whether it's this environment's or a shared account's.
@@ -6335,11 +6327,21 @@ async function billOpen(b) {
 }
 async function billEnter(u) {
   if (u._env) { await goEnv(u._env.id); u = { ...u, _env: null }; }
+  u = { ...u, _skip: !!u.first };   // (opened from a due row: its dialog may skip it)
   return u._sh ? withShare(u._sh, () => enterBill(u.id, u)) : enterBill(u.id, u);
 }
-async function billSkip(u) {
-  try { await api("POST", `/api/bills/${u.id}/skip`, {}, u._sh || (u._env ? { env_id: u._env.id } : undefined)); toast("Skipped to the next date"); render(); }
-  catch (e) { toast(e.message, true); }
+// Skip is no longer a button on the rows (Mike's ruling, Finding 61: one tap skipped a bill, worst on
+// a phone). The record dialog a due row's Enter opens (a bill or deposit, a paycheck, a loan payment)
+// offers "Skip this occurrence" beside Record and Cancel instead: the same request the row's Skip
+// made, so the item moves to its next date, with the same message. Only for an occurrence opened from
+// a due row the person may change (billEnter marks it); the dialog runs in the item's own environment
+// or shared account already, so the request goes there.
+function skipButton(occ) {
+  if (!occ || !occ._skip) return [];
+  return [{ label: "Skip this occurrence", action: async () => {
+    await api("POST", `/api/bills/${occ.id}/skip`, {});
+    toast("Skipped to the next date"); render();
+  } }];
 }
 // A link out to the bank: money going out links to where the bill is paid (its own website,
 // a card's or a loan's); money coming in or moving between accounts links to the account's site.
@@ -6350,15 +6352,41 @@ function billLink(u) {
   if (!out && web(u.account_url)) return `<a class="btn small" href="${esc(u.account_url)}" target="_blank" rel="noopener noreferrer">View account ↗</a> `;
   return "";
 }
-// A Coming up row's actions, the same arrangement on every row: with a link, the link on its own
-// line and Enter and Skip together on the next; without one, Enter and Skip on one line.
-function billActions(u, i) {
+// ---------- One row for what's due (Finding 61) ----------
+// Every list of upcoming bills and deposits draws its rows here: Bills & Deposits' Coming up, the
+// Home due card (its own items and its Shared accounts block) and Quick add's Due today. The row is
+// the same everywhere: the date (with Overdue or Today beside it), the payee with its tags, what it
+// is, the amount, and Enter, which opens the record dialog (where Skip now is). Clicking the payee
+// opens the item's editor. What a list adds is its own: `account` puts the account on the detail line
+// (lists not grouped by account), `freq` the frequency line, `link` the bank link beside Enter.
+// `ref` is how the list finds the item again (wireDueRows). The row fits the width its list is
+// GIVEN, not the window's (Mike's ruling): .duelist is a size container and style.css narrows the
+// row inside a skinny one (a phone, or a narrow column on a wide screen) the same way everywhere.
+function dueRow(u, ref, o = {}) {
+  const what = billWhat(u);
+  const detail = o.account ? [(u.account_name || "") + (u._sh ? " · " + tr("shared") : ""), what].filter(Boolean).join(" · ") : what;
+  return `<tr class="duerow ${u.overdue ? "overdue " : ""}k-${kindOf(u)}">
+    <td class="small"><span class="bdate">${esc(niceDate(u.date)).replace(/ (?=.* )/g, "&nbsp;")}</span> ${u.overdue ? '<span class="pill red">Overdue</span>' : (u.date === todayISO() ? '<span class="pill amber">Today</span>' : "")}</td>
+    <td class="click duewhat" data-open="${esc(ref)}">${esc(u.payee || "Transfer")}${o.account ? envTag(u) : ""}<div class="tagrow">${kindPill(u)}${autoPill(u)}</div>
+      ${detail ? `<div class="small muted">${esc(detail)}</div>` : ""}${o.freq && u.frequency ? `<div class="small muted billfreq">${esc(freqLabel(u))}</div>` : ""}</td>
+    <td class="num">${billAmount(u)}</td>
+    <td class="num">${dueActions(u, ref, o.link)}</td></tr>`;
+}
+// A due row's actions: Enter (with a bank link, the link on its own line above it); for a shared
+// item that can't be recorded from here, "view only".
+function dueActions(u, ref, link) {
   if (!u.first) return "";
-  const btns = billEditable(u)
-    ? `<span class="billbtns"><button class="small primary" data-enter="${esc(u._key)}:${i}">Enter</button> <button class="small" data-skip="${esc(u._key)}:${i}">Skip</button></span>`
+  const btn = billEditable(u) ? `<span class="billbtns"><button class="small primary" data-enter="${esc(ref)}">Enter</button></span>`
     : (u._sh ? '<span class="small muted" title="Recorded in its own environment">view only</span>' : "");
-  const link = billLink(u).trim();
-  return link ? `<div class="billacts"><div>${link}</div>${btns ? `<div>${btns}</div>` : ""}</div>` : btns;
+  const l = link ? billLink(u).trim() : "";
+  return l ? `<div class="billacts"><div>${l}</div>${btn ? `<div>${btn}</div>` : ""}</div>` : btn;
+}
+// The rows in their list: the size container the row's narrow form keys off.
+function dueList(rows) { return `<div class="duelist scrollx"><table>${rows}</table></div>`; }
+// Enter opens the record dialog, the payee the item's editor; `pick` turns a row's ref back into its item.
+function wireDueRows(root, pick, after) {
+  qa(".duerow [data-enter]", root).forEach(b => b.onclick = async () => { await billEnter(pick(b.dataset.enter)); if (after) after(); });
+  qa(".duerow [data-open]", root).forEach(c => c.onclick = () => billOpen(pick(c.dataset.open)));
 }
 function billWhat(b) {
   if (b.card_account_id || b.x_card) return "Card payment to " + (b.to_account_name || "") + (b.pay_full ? " (full balance)" : "");
@@ -6420,13 +6448,7 @@ function drawUpcoming(data) {
       <div style="padding:12px 14px 4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <h2 style="margin:0">${esc(g.name)}</h2>${g.sh ? `<span class="pill plain">shared</span>${g.sh.can_edit ? "" : '<span class="pill">view only</span>'}` : ""}
         <span style="flex:1"></span><span class="small muted">net ${fmt(total(g))}</span></div>
-      <div class="scrollx"><table>${g.items.map((u, i) => `<tr class="${u.overdue ? "overdue " : ""}k-${kindOf(u)}">
-        <td class="small"><span class="bdate">${esc(niceDate(u.date)).replace(/ (?=.* )/g, "&nbsp;")}</span> ${u.overdue ? '<span class="pill red">Overdue</span>' : (u.date === todayISO() ? '<span class="pill amber">Today</span>' : "")}</td>
-        <td class="click" data-open="${g.items === null ? "" : i}" data-g="${esc(u._key)}">${esc(u.payee || "Transfer")}<div class="tagrow">${kindPill(u)}${autoPill(u)}</div>
-          ${billWhat(u) ? `<div class="small muted">${esc(billWhat(u))}</div>` : ""}${u.frequency ? `<div class="small muted billfreq">${esc(freqLabel(u))}</div>` : ""}</td>
-        <td class="num">${billAmount(u)}</td>
-        <td class="num">${billActions(u, i)}</td></tr>`).join("")}
-      </table></div></div>`).join("") || `<div class="card"><div class="empty">${!showAuto && autoCount ? `Nothing that needs you in the next ${days} days.` : `Nothing due in the next ${days} days.`}
+      ${dueList(g.items.map((u, i) => dueRow(u, u._key + ":" + i, { freq: true, link: true })).join(""))}</div>`).join("") ||`<div class="card"><div class="empty">${!showAuto && autoCount ? `Nothing that needs you in the next ${days} days.` : `Nothing due in the next ${days} days.`}
         ${data.bills.length ? `<a href="#/bills/all">See all scheduled items</a>` : "Schedule a bill or deposit with the New button above."}</div></div>`}</div>`;
   const pick = v => { const [key, i] = v.split(":"); return groups.get(key).items[+i]; };
   qa("[data-days]").forEach(b => b.onclick = () => { billView.days = +b.dataset.days; localStorage.setItem("hl-bill-days", billView.days); render(); });
@@ -6435,9 +6457,7 @@ function drawUpcoming(data) {
     api("PUT", "/api/settings", { bills_show_auto: e.target.checked }).catch(() => { });
     drawUpcoming(data);
   };
-  qa("[data-enter]").forEach(b => b.onclick = () => billEnter(pick(b.dataset.enter)));
-  qa("[data-skip]").forEach(b => b.onclick = () => billSkip(pick(b.dataset.skip)));
-  qa("[data-open]").forEach(c => c.onclick = () => billOpen(groups.get(c.dataset.g).items[+c.dataset.open]));
+  wireDueRows(q("#billBody"), pick);
   layoutBillGroups();
 }
 
@@ -6464,12 +6484,15 @@ function layoutBillGroups() {
   };
   box.classList.add("cols");
   box.classList.remove("narrow");
-  // What each card needs: its table at its narrowest, plus the card's own frame.
+  // What each card needs: its table at its narrowest, plus the card's own frame (measured in the
+  // row's wide form: "measuring" switches its narrow form off, which is only for a phone-narrow list).
   place([1], n);
+  box.classList.add("measuring");
   const need = cards.map(c => {
     const s = c.querySelector(".scrollx");
     return s ? Math.ceil(s.scrollWidth + c.offsetWidth - s.clientWidth) : 0;
   });
+  box.classList.remove("measuring");
   const heights = new Map();
   const tall = (i, w) => {
     const k = i + ":" + w;
@@ -6575,6 +6598,7 @@ async function renderBudget() {
     <div class="card"><div class="muted small">Planned spending</div><div class="big">${fmt(b.expense_budget)}</div><div class="small muted">spent ${fmt(b.expense_actual, true)}</div></div>
     <div class="card"><div class="muted small">Left over (plan)</div><div class="big">${fmt(b.income_budget - b.expense_budget)}</div><div class="small muted">so far ${fmt(b.income_actual - b.expense_actual, true)}</div></div>
   </div>
+  ${notInBudgetHtml(b)}
   <p class="small muted" style="margin-top:-6px">A line left empty expects what your Bills &amp; Deposits schedule holds for the month, entered or still to come; type an amount to set your own.${b.includes_shared ? " Includes accounts shared with you, counted under your categories of the same name." : ""}</p>
   ${aheadNote(b)}
   <div class="grid">${section("expense", "Spending")}${section("income", "Income")}
@@ -6602,7 +6626,34 @@ async function renderBudget() {
   };
   if (q("#addcat")) q("#addcat").onchange = e => { if (+e.target.value) addToBudget(+e.target.value); };
   qa("[data-addb]").forEach(x => x.onclick = () => addToBudget(+x.dataset.addb));
+  wireNotInBudget(b);
   qa("[data-rm]").forEach(x => x.onclick = async () => { await api("PUT", "/api/budget", { items: [{ category_id: +x.dataset.rm, amount: "0", in_budget: false }] }); renderBudget(); });
+}
+
+// Spending outside the budget (Finding 81, Mike's design): the month's spending in categories with no
+// budget line, which the figures above leave out, as one line under them ("Not in the budget: $30");
+// it opens to each such category and the accounts it was spent from, each account a link to its
+// register showing that month. No line when there's none (as the page leaves out its other empty
+// parts). Nothing is added to the budget from here; Add a category to the budget does that.
+function notInBudgetHtml(b) {
+  const n = b.not_in_budget;
+  if (!n || !n.amount) return "";
+  return `<details class="nib" id="notInBudget"><summary><b>Not in the budget: ${fmt(n.amount, true)}</b>
+      <span class="small muted">spent this month in categories with no budget line; ${fmt(b.expense_actual + n.amount, true)} spent in all</span></summary>
+    <table class="nibtable">${n.categories.map(g => `<tr class="nibcat"><td>${esc(g.name)}</td><td class="num">${fmt(g.amount, true)}</td></tr>
+      ${g.accounts.map(a => `<tr class="nibacct"><td><a href="#/accounts/${a.account_id}" data-nib="${a.account_id}" data-nibenv="${a.env_id || ""}" translate="no">${esc(a.name)}${a.env_name ? ` · ${esc(a.env_name)}` : ""}</a></td>
+        <td class="num">${fmt(a.amount, true)}</td></tr>`).join("")}`).join("")}</table>
+    <p class="small muted" style="margin:6px 0 0">To count one of these, add its category to the budget.</p></details>`;
+}
+function wireNotInBudget(b) {
+  qa("[data-nib]").forEach(a => a.onclick = async e => {
+    e.preventDefault();
+    const id = +a.dataset.nib, env = +a.dataset.nibenv;
+    if (env && env !== S.env) await goEnv(env);
+    // (its register, showing the budget's month)
+    REG_FILTERS[id] = { date: { month: String(+b.month.slice(5, 7)), year: b.month.slice(0, 4) } };
+    location.hash = "#/accounts/" + id;
+  });
 }
 
 // Two ways to budget, chosen by each person: by categories (every purchase sorted),
@@ -8274,7 +8325,8 @@ async function renderQuick() {
   const shares = (await GET("/api/shares/incoming").catch(() => [])).filter(a => a.can_edit && !a.closed);
   const due = await GET("/api/bills?days=0").catch(() => ({ upcoming: [] }));
   const today = todayISO();
-  const dueNow = (due.upcoming || []).filter(u => u.first && u.date <= today);
+  const dueNow = (due.upcoming || []).filter(u => u.first && u.date <= today)
+    .map(u => ({ ...u, _env: u.env_id && u.env_id !== S.env ? { id: u.env_id, name: u.env_name } : null }));
   const own = S.accounts.filter(a => !a.closed);
   const saved = localStorage.getItem("hl-quick-acct-" + S.env);
   const acctVal = saved && (own.some(a => String(a.id) === saved) || shares.some(s => "sh:" + s.share_id === saved))
@@ -8302,8 +8354,7 @@ async function renderQuick() {
     <button class="primary qsave" id="qSave" type="button">Save</button>
     <div id="qLast">${quick.last.length ? `<div class="small muted" style="margin-top:10px">Saved just now:</div>` + quick.last.map((l, i) => `<div class="qlast"><span>${esc(l.text)}</span><button class="small" data-qundo="${i}">Undo</button></div>`).join("") : ""}</div>
     ${dueNow.length ? `<h2 style="margin-top:22px">Due today</h2>
-      ${dueNow.map(u => `<div class="qdue k-${kindOf(u)}"><div><b>${esc(u.payee || "Transfer")}</b> ${u.overdue ? '<span class="pill red">overdue</span>' : ""}<div class="small muted">${esc(u.account_name)} · ${billAmount(u)}</div></div>
-        <button class="small primary" data-qenter="${u.id}">Record</button></div>`).join("")}` : ""}
+      ${dueList(dueNow.map((u, i) => dueRow(u, String(i), { account: true })).join(""))}` : ""}
   </div>`;
   // Categories: this environment's, or the shared account's own when one is chosen.
   let catsFor = S.cats;
@@ -8365,7 +8416,7 @@ async function renderQuick() {
     try { await api("DELETE", "/api/transactions/" + l.id, undefined, l.sh || undefined); quick.last.splice(+b.dataset.qundo, 1); toast("Removed"); renderQuick(); }
     catch (e) { toast(e.message, true); }
   });
-  qa("[data-qenter]").forEach(b => b.onclick = () => enterBill(+b.dataset.qenter, dueNow.find(u => u.id == b.dataset.qenter)).then(() => renderQuick()));
+  wireDueRows(view(), ref => dueNow[+ref], () => { if (location.hash.startsWith("#/quick")) renderQuick(); });
 }
 
 async function render() {

@@ -49,6 +49,7 @@ const HELP = {
       running balance. Type a new one into the line at the bottom: choose <b>Withdrawal</b> or
       <b>Deposit</b>, then fill in the payee; MoneyThistle remembers each payee's usual category and amount.</p>
       <ul>
+        <li><b>Names:</b> two accounts in one environment can't share a name (capitals and spaces aside), closed ones included; a deleted account's name is free again. For two cards or accounts at the same bank, add the last 4 digits: <i>State Bank Checking - 1234</i>.</li>
         <li><b>Change an entry:</b> click it in the register. It shows in the line at the bottom, locked; choose
           <b>Edit transaction</b>, change it, then <b>Save changes</b> (or <b>Cancel</b>). The trash can deletes it.</li>
         <li><b>Paystubs and split payments</b> show as one line; <i>▸ parts</i> on it shows each part (taxes,
@@ -213,7 +214,7 @@ const HELP = {
       keeps its own account, which is what Looking ahead uses.</p>
       <ul>
         <li><b>Enter</b> records the next one in the register (you can change the amount and date first);
-          <b>Skip</b> moves past one that didn't happen. A receipt, statement or paystub can go with it:
+          to pass over one that didn't happen, choose <b>Skip this occurrence</b> in that same window (offered for the next one due). A receipt, statement or paystub can go with it:
           choose <b>Add a receipt or file</b> (or <b>Take a photo</b> on a phone) before recording.</li>
         <li><b>Split by category</b> (bills and deposits): when one payment covers several kinds of spending this time
           (a store run that's groceries and household), open <i>Split by category</i> on the Enter card. The item's own
@@ -248,6 +249,7 @@ const HELP = {
           the schedule is a line: what's expected this month and what's been entered.</li>
               <li><b>The bars:</b> the line in each bar is today's place in the month. A bar ahead of it says <i>ahead of pace</i>
           (spending faster than the month is going); over budget, the bar is striped and Remaining turns negative.</li>
+        <li><b>Not in the budget:</b> spending this month in categories that have no budget line shows as one amount under the totals. Open it to see those categories and the accounts the money left; an account opens its register for that month. Nothing is added to the budget for you.</li>
       </ul>
       <p>Loan payments count whole (principal, interest and escrow together). Paystubs count at their take-home
       pay. Something entered early with next month's date counts in next month; the budget points it out.</p>` },
@@ -345,7 +347,8 @@ const HELP = {
       same file twice adds nothing.</p>
       <p>CSV headings in English, French, Spanish and Portuguese are recognized. When they don't say which column is which, you
       choose the columns yourself (one column per field), and MoneyThistle can remember your choice for files with the same
-      headings. A QIF entry split between categories comes in as one split entry.</p>` },
+      headings. A QIF entry split between categories comes in as one split entry.</p>
+      <p>For any CSV, the review has <b>Check the columns…</b>: the same column screen, filled in with the columns in use (matched from the headings or remembered). Change a column and <b>Continue</b> to see the review again with it; <b>Cancel</b> goes back to the review as it was.</p>` },
     { id: "move-in", title: "Moving in from another program", tab: "settings", body: `
       <p>Settings → <b>Bring in everything from another program…</b> brings in every account and its history at once.</p>
       <ul>
