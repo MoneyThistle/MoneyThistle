@@ -5596,12 +5596,14 @@ function entryForm(acc, tx, done) {
       }
     };
     if (q("#e_save", el)) q("#e_save", el).onclick = async () => {
-      const raw = parseAmount(q("#e_amt", el).value);
-      if (!raw && !isVal) { toast("Enter an amount", true); return; }
+      // What was typed goes as typed, under its kind (findings 66 and 76): the server reads it strictly and
+      // refuses a sign that contradicts the kind (-45.67 as a withdrawal is fine; as a deposit it isn't).
+      const typed = q("#e_amt", el).value.trim(), raw = parseAmount(typed);
+      if (!typed && !isVal) { toast("Enter an amount", true); return; }
       const signed = Math.abs(raw || 0) * (kind === "deposit" ? 1 : -1);
       const body = { account_id: acc.id, date: q("#e_date", el).value, number: q("#e_num", el).value, payee: q("#e_payee", el).value,
-        memo: q("#e_memo", el).value, amount: signed.toFixed(2), status: q("#e_st", el).value };
-      if (isVal) { delete body.amount; body.value = Math.abs(raw || 0).toFixed(2); }
+        memo: q("#e_memo", el).value, [kind === "deposit" ? "deposit" : "payment"]: typed, status: q("#e_st", el).value };
+      if (isVal) { delete body.deposit; delete body.payment; body.value = typed; }
       const v = q("#e_cat", el).value;
       if (v.startsWith("l:")) body.xlink_id = +v.slice(2);
       else if (v.startsWith("x:")) {

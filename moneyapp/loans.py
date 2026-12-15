@@ -14,7 +14,7 @@ cent; the fixed payment uses the standard amortization formula.
 
 import datetime as dt
 
-from .store import ApiError, guess_frequency, next_occurrence, parse_date, to_cents
+from .store import ApiError, guess_frequency, next_occurrence, parse_date, to_cents, typed_amount
 
 FREQ_BY_PPY = {1: "Yearly", 2: "Twice a year", 4: "Every three months", 6: "Every other month",
                12: "Monthly", 24: "Twice a month", 26: "Every other week", 52: "Weekly"}
@@ -111,15 +111,15 @@ def calculate(data):
     mode "amount": the payment you can afford; gives what you can borrow, and with the down
     payment, the price you can afford."""
     apr, ppy, n = _apr_ppy_n(data)
-    down = abs(to_cents(data.get("down") or 0, "down payment"))
+    down = typed_amount(data.get("down") or 0, "down payment", "+", "A down payment can't be negative.")
     if (data.get("mode") or "payment") == "amount":
-        payment = abs(to_cents(data.get("payment"), "payment"))
+        payment = typed_amount(data.get("payment"), "payment", "+", "A payment can't be negative.")
         if not payment:
             raise ApiError("Enter the payment you can afford")
         amount = principal_for(payment, apr, ppy, n)
         price = amount + down
     else:
-        price = abs(to_cents(data.get("price"), "price"))
+        price = typed_amount(data.get("price"), "price", "+", "A price can't be negative.")
         if not price:
             raise ApiError("Enter the price or loan amount")
         amount = max(0, price - down)
@@ -151,10 +151,10 @@ def what_if(store, aid, data):
         raise ApiError("Payments per year must be a number")
     if new_ppy not in FREQ_BY_PPY:
         raise ApiError("Payments per year must be 1, 2, 4, 6, 12, 24, 26 or 52")
-    new_pay = abs(to_cents(data["payment"], "payment")) if data.get("payment") not in (None, "") \
+    new_pay = typed_amount(data["payment"], "payment", "+", "A payment can't be negative.") if data.get("payment") not in (None, "") \
         else (pay if new_ppy == ppy else converted_payment(pay, ppy, new_ppy))
-    extra_each = abs(to_cents(data.get("extra_each") or 0, "extra with every payment"))
-    extra_once = abs(to_cents(data.get("extra_once") or 0, "one-time extra payment"))
+    extra_each = typed_amount(data.get("extra_each") or 0, "extra with every payment", "+", "An extra payment can't be negative.")
+    extra_once = typed_amount(data.get("extra_once") or 0, "one-time extra payment", "+", "An extra payment can't be negative.")
     once_date = parse_date(data["extra_once_date"], "date of the extra payment") if data.get("extra_once_date") else None
     now = schedule(owed, apr, ppy, pay, start, anchor)
     then = schedule(owed, apr, new_ppy, new_pay, start, anchor, extra_each=extra_each,
@@ -177,7 +177,7 @@ def payment_dates_until(first, ppy, until):
 
 
 def _terms(store, data):
-    original = abs(to_cents(data.get("original_amount"), "loan amount"))
+    original = typed_amount(data.get("original_amount"), "loan amount", "+", "A loan amount can't be negative.")
     if not original:
         raise ApiError("Enter the loan amount")
     try:
@@ -194,7 +194,7 @@ def _terms(store, data):
         raise ApiError("Number of payments must be between 1 and 1200")
     first = parse_date(data.get("first_payment") or dt.date.today().isoformat(), "first payment date")
     mode = data.get("payment_mode") or "calc"
-    payment = calc_payment(original, apr, ppy, n) if mode == "calc" else abs(to_cents(data.get("payment"), "payment"))
+    payment = calc_payment(original, apr, ppy, n) if mode == "calc" else typed_amount(data.get("payment"), "payment", "+", "A payment can't be negative.")
     if not payment:
         raise ApiError("Enter the payment amount")
     def opt_int(k):
@@ -202,7 +202,7 @@ def _terms(store, data):
         return int(v) if v not in (None, "", 0, "0") else None
     return {"original_amount": original, "apr": apr, "payments_per_year": ppy, "num_payments": n,
             "first_payment": first.isoformat(), "payment_mode": mode, "payment": payment,
-            "escrow": abs(to_cents(data.get("escrow") or 0, "escrow")),
+            "escrow": typed_amount(data.get("escrow") or 0, "escrow", "+", "Escrow can't be negative."),
             "escrow_category_id": opt_int("escrow_category_id"), "escrow_account_id": opt_int("escrow_account_id"),
             "interest_category_id": opt_int("interest_category_id"),
             "pay_from_account_id": opt_int("pay_from_account_id"),
@@ -252,7 +252,7 @@ def save(store, data, aid=None):
     start = parse_date(data["start_date"], "start date") if data.get("start_date") not in (None, "") else None
     with store.lock:
         typed = data.get("balance_now") not in (None, "")
-        owed_now = abs(to_cents(data["balance_now"], "balance owed")) if typed else p["balance_now"]
+        owed_now = typed_amount(data["balance_now"], "balance owed", "+", "The balance owed can't be negative.") if typed else p["balance_now"]
         first = dt.date.fromisoformat(t["first_payment"])
         nxt = dt.date.fromisoformat(p["next_payment_date"])
         acct = {"name": name, "type": data.get("type") or "Loan", "notes": data.get("notes") or "",
@@ -399,7 +399,7 @@ def pay(store, aid, data=None):
         raise ApiError("Choose the account the payment comes from")
     def amount(key, default):
         v = data.get(key)
-        return abs(to_cents(v, key)) if v not in (None, "") else default
+        return typed_amount(v, key, "+", "Payment amounts can't be negative.") if v not in (None, "") else default
     principal = amount("principal", info["next"]["principal"])
     interest = amount("interest", info["next"]["interest"])
     escrow = amount("escrow", info["next"]["escrow"])

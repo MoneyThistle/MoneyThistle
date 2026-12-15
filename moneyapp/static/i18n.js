@@ -337,19 +337,40 @@ async function setLang(choice) {
   return changed;
 }
 
-// An amount as typed in any common style: "1,234.56", "1.234,56", "1 234,56", "R$ 80". The
-// last of "," and "." is the decimal mark when both appear; one alone is the decimal mark
-// unless exactly three digits follow it (then it groups thousands). NaN when there's no number.
+// An amount as typed, read strictly (finding 66), exactly as the server's strict_number reads it:
+// digits, "," and "." (decimal mark or thousands), one leading sign or parentheses around it (a
+// negative), and spaces ("1 234,56"). Letters and currency symbols, a sign inside the number ("12-3")
+// and separators that don't make a well-formed reading ("1.2.3", "1,2.3.4") give NaN, as does an empty
+// box or one over a trillion (finding 84). "0.125" is always a decimal; "3.459" groups thousands
+// (3459); "1,234.56" and "1.234,56" are 1234.56.
 function parseAmount(v) {
-  let s = String(v == null ? "" : v).replace(/[^\d,.\-]/g, "");
-  if (!/\d/.test(s)) return NaN;
-  if (s.includes(",") && s.includes(".")) {
-    const dec = s.lastIndexOf(",") > s.lastIndexOf(".") ? "," : ".";
-    s = s.split(dec === "," ? "." : ",").join("").replace(dec, ".");
-  } else if (s.includes(",") || s.includes(".")) {
-    const mark = s.includes(",") ? "," : ".";
-    const parts = s.split(mark);
-    s = parts.length > 2 || parts[parts.length - 1].length === 3 ? parts.join("") : parts.join(".");
-  }
-  return parseFloat(s);
+  const AMOUNT_MAX = 1e12;   // (one trillion: the same ceiling as the server's)
+  const s = String(v == null ? "" : v).replace(/[  ]/g, " ").trim();
+  if (!s || !/^[\d,.\-+() ]+$/.test(s)) return NaN;
+  const t = s.replace(/ /g, "");
+  const m = t.match(/^([+-]?)([\d.,]+)$|^\(([\d.,]+)\)$/);
+  if (!m || !/\d/.test(t)) return NaN;
+  const neg = m[1] === "-" || m[3] !== undefined;
+  const body = m[2] !== undefined ? m[2] : m[3];
+  const digits = x => /^\d+$/.test(x);
+  const groupsOk = g => g.length > 0 && g[0].length >= 1 && g[0].length <= 3 && digits(g[0]) && g.slice(1).every(x => x.length === 3 && digits(x));
+  const commas = (body.match(/,/g) || []).length, dots = (body.match(/\./g) || []).length;
+  let num;
+  if (commas && dots) {
+    const dec = body.lastIndexOf(",") > body.lastIndexOf(".") ? "," : ".", th = dec === "," ? "." : ",";
+    if (body.split(dec).length !== 2) return NaN;
+    const [whole, frac] = body.split(dec);
+    if (!digits(frac) || !whole.includes(th) || !groupsOk(whole.split(th))) return NaN;
+    num = whole.split(th).join("") + "." + frac;
+  } else if (commas || dots) {
+    const parts = body.split(commas ? "," : ".");
+    if (parts.length === 2) {
+      const [whole, frac] = parts;
+      if (!(whole === "" || digits(whole)) || !(frac === "" || digits(frac)) || (whole === "" && frac === "")) return NaN;
+      num = whole !== "" && whole !== "0" && frac.length === 3 ? whole + frac : (whole || "0") + "." + (frac || "0");
+    } else if (groupsOk(parts)) num = parts.join("");
+    else return NaN;
+  } else num = body;
+  const n = parseFloat(num) * (neg ? -1 : 1);
+  return Math.abs(Math.round(n * 100)) > AMOUNT_MAX * 100 ? NaN : n;
 }

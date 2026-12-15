@@ -74,9 +74,9 @@ def parse_csv(text):
         def col(i):
             return r[i].strip() if i is not None and i < len(r) else ""
         if ai is not None and col(ai):
-            amount = to_cents(col(ai))
+            amount = to_cents(col(ai), strict=False)
         else:
-            amount = to_cents(col(credit) or 0) - abs(to_cents(col(debit) or 0))
+            amount = to_cents(col(credit) or 0, strict=False) - abs(to_cents(col(debit) or 0, strict=False))
         out.append({"date": parse_any_date(col(di)).isoformat(), "payee": col(pi), "amount": amount,
                     "memo": col(mi), "category": col(ci), "number": col(ni)})
     return out
@@ -97,7 +97,7 @@ def parse_qif(text):
         elif code == "D":
             cur["date"] = parse_any_date(val).isoformat()
         elif code in ("T", "U"):
-            cur["amount"] = to_cents(val)
+            cur["amount"] = to_cents(val, strict=False)
         elif code == "P":
             cur["payee"] = val
         elif code == "M":
@@ -143,7 +143,7 @@ def parse_ofx(text):
             continue
         name = unescape(field(block, "NAME") or field(block, "PAYEEID"))
         memo = unescape(field(block, "MEMO"))
-        out.append({"date": ofx_date(posted), "amount": to_cents(amt.replace(",", ".") if amt.count(",") == 1 and "." not in amt else amt),
+        out.append({"date": ofx_date(posted), "amount": to_cents(amt.replace(",", ".") if amt.count(",") == 1 and "." not in amt else amt, strict=False),
                     "payee": name or memo, "memo": memo if name else "",
                     "number": field(block, "CHECKNUM"), "fitid": field(block, "FITID"),
                     "status": "C"})
@@ -155,7 +155,7 @@ def parse_ofx(text):
         b = field(bal.group(1), "BALAMT")
         d = field(bal.group(1), "DTASOF")
         if b:
-            info = {"balance": to_cents(b), "balance_date": ofx_date(d) if d else None}
+            info = {"balance": to_cents(b, strict=False), "balance_date": ofx_date(d) if d else None}
     acct = field(text, "ACCTID")
     if acct:
         info["account_last4"] = acct[-4:]

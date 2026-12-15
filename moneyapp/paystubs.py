@@ -21,7 +21,7 @@ line, which is where the money went.
 
 import json
 
-from .store import ApiError, about, parse_date, to_cents
+from .store import ApiError, about, parse_date, to_cents, typed_amount
 
 # earn: gross pay, overtime...; deduct: a tax or deduction (or the remainder, "Other
 # deductions": gross pay + additions - take-home pay - the itemized deductions); add: money
@@ -29,6 +29,12 @@ from .store import ApiError, about, parse_date, to_cents
 # the take-home pay deposited into another account (direct deposit split between accounts),
 # the rest going into the paystub's own account.
 SIDES = ("earn", "deduct", "add", "split")
+# A line's amount is a magnitude; its side gives its direction (finding 76): an earning or an addition
+# is pay in (a typed minus contradicts it), a deduction is taken off (a minus agrees, a "+" contradicts).
+# A part split to another account reads either way, as before.
+LINE_SIGN = {"earn": ("+", "Earnings can't be negative: enter what was taken off as a deduction."),
+             "add": ("+", "An addition to the pay can't be negative: enter what was taken off as a deduction."),
+             "deduct": ("-", "A deduction can't be positive: leave out the plus sign.")}
 SPLIT_LABEL = "Direct deposit"
 OTHER_LABEL = "Other deductions"
 OTHER_CATEGORY = "Paycheck Deductions"
@@ -82,7 +88,7 @@ def _clean(store, data):
             raise ApiError("Each line is an earning or a deduction")
         label = (ln.get("label") or "").strip()[:80]
         with about(f"line_{i}_amount"):
-            amount = abs(to_cents(ln.get("amount"), f"Amount of {label or 'a line'}"))
+            amount = typed_amount(ln.get("amount"), f"Amount of {label or 'a line'}", *LINE_SIGN.get(side, (None, None)))
         if not amount:
             continue   # empty lines (a blank row, a tax that was 0 this time) are left out
         cid = int(ln.get("category_id") or 0) or None
@@ -314,7 +320,7 @@ def save_net(store, data):
     with about("date"):
         date = parse_date(data.get("date"), "Pay date").isoformat()
     with about("net"):
-        net = abs(to_cents(data.get("net"), "Take-home pay"))
+        net = typed_amount(data.get("net"), "Take-home pay", "+", "Take-home pay can't be negative.")
     if not net:
         raise ApiError("Enter the take-home pay: what reached your account", field="net")
     # Deposited into other accounts too (direct deposit split between accounts): each is a
@@ -323,7 +329,7 @@ def save_net(store, data):
     for n, sp in enumerate(data.get("splits") or []):
         field = f"line_{sp.get('line', n)}"
         with about(f"{field}_amount"):
-            amount = abs(to_cents(sp.get("amount"), "Amount"))
+            amount = typed_amount(sp.get("amount"), "Amount", "+", "The part deposited into another account can't be negative.")
         if not amount:
             continue
         to = int(sp.get("account_id") or 0)

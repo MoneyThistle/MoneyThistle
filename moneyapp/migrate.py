@@ -116,7 +116,7 @@ def _invst_row(acc, r):
     money = r.get("T") or r.get("U") or ((r.get("$") or [""])[0] if isinstance(r.get("$"), list) else r.get("$"))
     if not money:
         return None
-    amount = abs(to_cents(money))
+    amount = abs(to_cents(money, strict=False))
     if not amount:
         return False
     date = parse_any_date(r["D"]).isoformat()
@@ -140,7 +140,7 @@ def _invst_row(acc, r):
     if action in INVST_EXPENSE:
         return _row(acc["name"], date, -amount, payee, memo, "", cat, None, _status(r.get("C")))
     if action == "cash":
-        signed = to_cents(money)
+        signed = to_cents(money, strict=False)
         return _row(acc["name"], date, signed, payee, memo, "", None if transfer is not None else cat,
                     transfer, _status(r.get("C")))
     return None
@@ -190,7 +190,7 @@ def parse_qif_all(text, fallback_name="Imported account"):
             if "D" not in r or ("T" not in r and "U" not in r):
                 return
             date = parse_any_date(r["D"]).isoformat()
-            amount = to_cents(r.get("T") or r.get("U"))
+            amount = to_cents(r.get("T") or r.get("U"), strict=False)
             cat = (r.get("L") or "").strip()
             transfer = cat[1:-1].strip() if cat.startswith("[") and "]" in cat else None
             if transfer is not None and "/" in cat:   # "[Account]/Class"
@@ -216,7 +216,7 @@ def parse_qif_all(text, fallback_name="Imported account"):
                 for i, sc in enumerate(r["S"]):
                     sc = sc.strip()
                     st = sc[1:-1].strip() if sc.startswith("[") and sc.endswith("]") else None
-                    amt = to_cents(r["$"][i]) if i < len(r.get("$", [])) else 0
+                    amt = to_cents(r["$"][i], strict=False) if i < len(r.get("$", [])) else 0
                     if amt:
                         splits.append({"category": None if st is not None else (sc.split("/")[0] or None),
                                        "transfer_to": st, "memo": r["E"][i] if i < len(r.get("E", [])) else "",
@@ -326,7 +326,7 @@ def _money(v):
     if not v:
         return 0
     v = re.sub(r"[^\d,.\-()]", "", v)   # currency symbols and letters out
-    return to_cents(v)
+    return to_cents(v, strict=False)
 
 
 def _transfer_from_payee(p):

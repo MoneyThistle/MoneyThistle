@@ -1616,9 +1616,15 @@ DATA:OFXSGML
     def test_currencies(self):
         from moneyapp.store import to_cents
         # Amounts typed in the styles of the Americas and Europe.
-        for typed, cents in (("1,234.56", 123456), ("R$ 1.234,56", 123456), ("1 234,56", 123456), ("1234,5", 123450),
-                             ("1,080", 108000), ("12.50", 1250), ("(12.00)", -1200), ("-5", -500), ("$80", 8000)):
+        for typed, cents in (("1,234.56", 123456), ("1.234,56", 123456), ("1 234,56", 123456), ("1234,5", 123450),
+                             ("1,080", 108000), ("12.50", 1250), ("(12.00)", -1200), ("-5", -500), ("80", 8000)):
             self.assertEqual(to_cents(typed), cents, typed)
+        # (since finding 66, 2026-12-14: a currency symbol typed in a field is refused, the account says
+        # its currency; a bank file's amounts are still read as they come)
+        for typed, cents in (("R$ 1.234,56", 123456), ("$80", 8000)):
+            with self.assertRaises(ApiError):
+                to_cents(typed)
+            self.assertEqual(to_cents(typed, strict=False), cents, typed)
         app, base = self._serve()
         c = Client(base)
         c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
@@ -5780,7 +5786,9 @@ class PackageITests(unittest.TestCase):
             st.save_transaction({"account_id": acc, "date": self.day(-2), "amount": "-5", "category_id": st._value_category()})
         # Editing a value entry changes the value it states (a value, never a sign).
         vid = st.q1("SELECT id FROM transactions WHERE account_id=? AND date=? AND value_cents IS NOT NULL", (acc, self.day(-10)))["id"]
-        st.save_transaction({"account_id": acc, "value": "-1800"}, vid)
+        with self.assertRaises(ApiError):   # (since finding 76: a value is never negative; refused, not flipped)
+            st.save_transaction({"account_id": acc, "value": "-1800"}, vid)
+        st.save_transaction({"account_id": acc, "value": "1800"}, vid)
         self.assertEqual(st.balance_on(acc, self.day(-5)), 180000)
 
     def test_two_values_on_the_newest_date_take_the_one_recorded_last(self):
@@ -5868,7 +5876,8 @@ class PackageITests(unittest.TestCase):
         st.save_transaction({"account_id": card, "date": self.day(-20), "payee": "Shop", "amount": "-450"})
         st.enter_statement(card, self.day(-10), "450")             # owed: typed as a value
         self.assertEqual(st.balance_on(card, self.day(-10)), -45000)
-        st.enter_statement(card, self.day(-10), "-450")            # a typed minus doesn't flip it
+        with self.assertRaises(ApiError):                          # a typed minus doesn't flip it: refused (finding 76)
+            st.enter_statement(card, self.day(-10), "-450")
         self.assertEqual(st.balance_on(card, self.day(-10)), -45000)
         # Mike's laptop: bought and paid off, then $250 of purchases, then the $1,000 laptop returned.
         lap = st.save_account({"name": "Amex", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-90)})
@@ -5890,11 +5899,14 @@ class PackageITests(unittest.TestCase):
         chk = self.acct("Checking")
         tid = self.req("POST", "/api/transactions", {"account_id": chk, "date": self.day(-1), "payee": "Odd", "payment": "-50"})[0]["id"]
         self.assertEqual(self.st.q1("SELECT amount FROM transactions WHERE id=?", (tid,))["amount"], -5000)   # money out, not in
-        tid = self.req("POST", "/api/transactions", {"account_id": chk, "date": self.day(-1), "payee": "Odd", "deposit": "-50"})[0]["id"]
+        # (since finding 76, 2026-12-14: a sign that contradicts the field is refused, not dropped)
+        self.assertEqual(self.c.status("POST", "/api/transactions", {"account_id": chk, "date": self.day(-1), "payee": "Odd", "deposit": "-50"}), 400)
+        tid = self.req("POST", "/api/transactions", {"account_id": chk, "date": self.day(-1), "payee": "Odd", "deposit": "50"})[0]["id"]
         self.assertEqual(self.st.q1("SELECT amount FROM transactions WHERE id=?", (tid,))["amount"], 5000)
         card = self.st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60)})
         self.st.save_transaction({"account_id": card, "date": self.day(-20), "payee": "Shop", "amount": "-450"})
-        self.req("POST", f"/api/accounts/{card}/statement", {"date": self.day(-10), "balance": "-50"})
+        self.assertEqual(self.c.status("POST", f"/api/accounts/{card}/statement", {"date": self.day(-10), "balance": "-50"}), 400)
+        self.req("POST", f"/api/accounts/{card}/statement", {"date": self.day(-10), "balance": "50"})
         self.assertEqual(self.st.balance_on(card, self.day(-10)), -5000)       # owes 50, never +50
         self.req("POST", f"/api/accounts/{card}/statement", {"date": self.day(-10), "balance": "50", "in_favor": True})
         self.assertEqual(self.st.balance_on(card, self.day(-10)), 5000)
@@ -6068,7 +6080,9 @@ class PromoTrackerTests(unittest.TestCase):
         st.db.commit()
         st.save_promo({"name": "Sofa and chair", "end_date": self.day(300)}, pid)
         self.assertEqual(st.q1("SELECT balance_date FROM promos WHERE id=?", (pid,))["balance_date"], self.day(-40))
-        st.save_promo({"balance": "-900"}, pid)   # (a value: never a sign)
+        with self.assertRaises(ApiError):   # (a value, never a sign: a minus is refused since finding 76)
+            st.save_promo({"balance": "-900"}, pid)
+        st.save_promo({"balance": "900"}, pid)
         p = self.sec("Store card")["promos"][0]
         self.assertEqual((p["name"], p["balance"], p["balance_date"], p["months"], p["payment"]),
                          ("Sofa and chair", 90000, self.day(0), 10, 9000))
@@ -8041,6 +8055,124 @@ class DuetPackageOneTests(unittest.TestCase):
         # A server bound to a port the system picked reports that one, never 8080.
         RegisterActionTests.serve(self)
         self.assertEqual(self.c.call("GET", "/api/meta")["port"], int(self.c.base.rstrip("/").rsplit(":", 1)[1]))
+
+
+class DuetPackageTwoTests(unittest.TestCase):
+    """Duet Package 2 (2026-12-14), the shared amount reading: a one-trillion ceiling (finding 84), typed
+    amounts read strictly while bank files stay lenient (finding 66), and signs that contradict a field
+    refused (finding 76)."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    serve, req = RegisterActionTests.serve, RegisterActionTests.req
+
+    def post(self, body):
+        """A typed entry over the API: (status, its amount or the message)."""
+        try:
+            with self.c.opener.open(self.c._req("POST", "/api/transactions", dict({"account_id": self.chk, "date": self.day(-1),
+                                                                                  "payee": "Typed"}, **body), 1)) as r:
+                tid = json.loads(r.read())["id"]
+            return 200, self.system.store(1).q1("SELECT amount FROM transactions WHERE id=?", (tid,))["amount"]
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read()).get("error")
+
+    def ready(self):
+        self.serve()
+        self.chk = self.system.store(1).save_account({"name": "Checking", "type": "Checking", "opening_balance": "0",
+                                                      "opening_date": self.day(-60)})
+
+    # ----- Item 1: finding 84 -----
+    def test_the_ceiling(self):
+        from moneyapp import fileio
+        from moneyapp.store import to_cents
+        self.ready()
+        self.assertEqual(self.post({"deposit": "1,000,000,000,000.00"}), (200, 10 ** 14))        # (exactly a trillion)
+        self.assertEqual(self.post({"deposit": "1,000,000,000,000.01"}), (400, "Amount is too large."))
+        csv_ok = "Date,Payee,Amount\n2026-12-01,Big,1000000000000.00\n"
+        self.assertEqual([r["amount"] for r in fileio.parse_csv(csv_ok)], [10 ** 14])
+        with self.assertRaises(ApiError) as e:
+            fileio.parse_csv("Date,Payee,Amount\n2026-12-01,Big,1000000000000.01\n")
+        self.assertEqual(str(e.exception), "Amount is too large.")
+        self.assertEqual((to_cents("1234.56"), to_cents("-0.01"), to_cents("999999999999.99")), (123456, -1, 99999999999999))
+
+    # ----- Item 2: finding 66 -----
+    def test_typed_amounts_are_read_strictly(self):
+        from moneyapp.store import to_cents
+        self.ready()
+        for typed in ("12abc", "$45.00", "€100", "1e3", "12-3", "1.2.3", "1,2.3.4"):
+            code, msg = self.post({"deposit": typed})
+            self.assertEqual(code, 400, typed)
+            self.assertIn("could not be read as an amount", msg, typed)
+        for typed, cents in (("0.125", 12), ("0,125", 12), ("3.459", 345900), ("1 234,56", 123456), ("1,234.56", 123456),
+                             ("1.234,56", 123456)):
+            self.assertEqual(to_cents(typed), cents, typed)
+        self.assertEqual(self.post({"deposit": "1 234,56"}), (200, 123456))
+
+    def test_bank_files_stay_lenient(self):
+        from moneyapp import fileio
+        self.ready()
+        rows = fileio.parse_csv('Date,Payee,Amount\n2026-12-01,Shop,"$1,234.56"\n2026-12-02,Odd,12abc\n2026-12-03,Fee,-45.00\n')
+        self.assertEqual([r["amount"] for r in rows], [123456, 1200, -4500])   # (as today)
+        st = self.system.store(1)
+        fileio.import_rows(st, self.chk, rows, skip_duplicates=False)
+        got = sorted((t["payee"], t["amount"]) for t in st.transactions(account_id=self.chk))
+        self.assertEqual(got, [("Fee", -4500), ("Odd", 1200), ("Shop", 123456)])   # (a file's sign sets the kind)
+
+    def test_the_screens_read_the_same(self):
+        # The JavaScript and Python readings agree, case for case.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        from moneyapp.store import strict_number
+        static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
+        src = open(os.path.join(static, "i18n.js"), encoding="utf-8").read()
+        fn = src[src.index("function parseAmount("):]
+        fn = fn[:fn.index("\n}\n") + 3]
+        cases = ["12abc", "$45.00", "€100", "1e3", "12-3", "0.125", "0,125", "3.459", "1 234,56", "1,234.56", "1.234,56", "1.2.3",
+                 "1,2.3.4", "(45.67)", "-45.67", "+12", "1,080", "12.", ".5", "1.234.567", "1,234,567.89", "12,34.5", "( 12 )",
+                 "1000000000000.00", "1000000000000.01", "-", "()", "4 500,25", "0", "007", "1,5"]
+        out = subprocess.run([node, "-e", fn + f"\nconsole.log(JSON.stringify({json.dumps(cases)}.map(c => {{ const n = parseAmount(c); return Number.isNaN(n) ? null : n; }})));"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        js = json.loads(out.stdout)
+        for c, j in zip(cases, js):
+            try:
+                s = strict_number(c)
+                py = float(s) if s else None
+                if py is not None and abs(round(py * 100)) > 10 ** 14:
+                    py = None
+            except ApiError:
+                py = None
+            self.assertEqual(py, j, c)
+
+    # ----- Item 3: finding 76 -----
+    def test_signs_that_contradict_the_field(self):
+        from moneyapp import loans
+        from moneyapp.store import DEPOSIT_NEGATIVE
+        self.ready()
+        st = self.system.store(1)
+        self.assertEqual(self.post({"payment": "-45.67"}), (200, -4567))          # (agrees: a 45.67 withdrawal)
+        self.assertEqual(self.post({"payment": "(45.67)"}), (200, -4567))
+        self.assertEqual(self.post({"deposit": "-45.67"}), (400, DEPOSIT_NEGATIVE))
+        self.assertEqual(self.post({"deposit": "(45.67)"}), (400, DEPOSIT_NEGATIVE))
+        self.assertEqual(self.post({"deposit": "45.67"}), (200, 4567))
+        with self.assertRaises(ApiError) as e:
+            st.save_promo({"name": "TV", "balance": "-100", "end_date": self.day(100), "section_name": "Store"})
+        self.assertIn("can't be negative", str(e.exception))
+        base = {"apr": "6", "years": "5", "payments_per_year": "12"}
+        with self.assertRaises(ApiError) as e:
+            loans.calculate(dict(base, price="20000", down="-5000"))
+        self.assertEqual(str(e.exception), "A down payment can't be negative.")   # (no longer quietly +5000)
+        with self.assertRaises(ApiError) as e:
+            loans.calculate(dict(base, price="-20000"))
+        self.assertEqual(str(e.exception), "A price can't be negative.")
+        self.assertEqual(self.c.status("GET", "/api/loans/calculate?price=20000&down=-5000&apr=6&years=5&payments_per_year=12", env=1), 400)
+        groc = st.q1("SELECT id FROM categories WHERE name='Groceries'")["id"]
+        with self.assertRaises(ApiError) as e:
+            st.set_budget([{"category_id": groc, "amount": "-50", "in_budget": True}])
+        self.assertEqual(str(e.exception), "A budget amount can't be negative.")
+        card = st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "-500", "opening_date": self.day(-30)})
+        self.assertEqual(st.account(card)["balance"], -50000)                    # (an opening balance: either sign, as ever)
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn('[kind === "deposit" ? "deposit" : "payment"]: typed', js)   # (the register sends what was typed)
 
 
 class DialogEnterTests(unittest.TestCase):

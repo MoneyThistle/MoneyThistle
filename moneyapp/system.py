@@ -28,7 +28,7 @@ import threading
 import time
 import zipfile
 
-from .store import ApiError, Store, db_bytes, to_cents
+from .store import KIND_SIGN, ApiError, Store, db_bytes, to_cents, typed_amount
 
 ROLES = {"viewer": 1, "editor": 2, "owner": 3}
 
@@ -1318,7 +1318,8 @@ class System:
         if not bill or not bill.get("x_link_id"):
             return st.enter_bill(bid, data)
         with st.lock:
-            amount = abs(to_cents(data["amount"])) if data.get("amount") not in (None, "") else st.expected_amount(bill)
+            amount = typed_amount(data["amount"], "amount", *({"in": KIND_SIGN["deposit"], "out": KIND_SIGN["bill"]}.get(bill.get("x_dir"), (None, None)))) \
+                if data.get("amount") not in (None, "") else st.expected_amount(bill)
             if not amount:
                 raise ApiError("Enter the amount for this time")
             date = data.get("date") or bill["next_date"]

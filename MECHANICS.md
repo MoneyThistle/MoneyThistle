@@ -155,6 +155,18 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   keeps reading the bank's own signs and parentheses. Two figures stated as the bank shows them keep
   their sign: an account's opening balance and a statement's ending balance when balancing. Display is
   unchanged (the signed Amount column).
+  RULE REVISED (finding 76, Mike's ruling: contradiction only, Duet Package 2): where a sign does reach
+  the reading (pasted, or sent to the API), a sign that AGREES with the field's direction is accepted
+  (-45.67 pasted into a withdrawal is a 45.67 withdrawal), and one that CONTRADICTS it is refused with
+  a message naming the conflict, never silently dropped (a deposit, a promotion's balance, a loan's
+  price, down payment, amount, payment, extra payments, escrow or balance owed, a budget amount, a
+  value, a credit limit, an HSA limit, take-home pay, earnings and additions on a paystub, a deposit's
+  part into another account, a statement balance not marked In my favor: negative refused; a
+  withdrawal, a bill's amount, a paystub deduction: a "+" refused). Parentheses count as a minus.
+  Fields with no implied direction keep their reading: an opening balance and a statement's ending
+  balance when balancing (either sign), Update value, the register filters, an amount received in
+  another currency, a transfer's amount, a card's scheduled payment, and the parts of an entry split by
+  category (they follow their entry). Imports are exempt: a file's sign sets the entry's kind.
 - Times are stored in UTC and shown in the local timezone (rule 127, implemented in Package I). Every
   time stored with a record (an entry's creation, the change history, the backup log, a receipt added,
   a connection or share) is UTC. Each person has a Timezone setting (Settings, Language, money and
@@ -352,6 +364,15 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   average of its own history), on the main one's dates, entered and skipped with it, listed with it.
 - Typed amounts: the last of "," and "." is the decimal mark when both appear; one alone is the decimal
   mark unless exactly three digits follow (then it groups thousands).
+  RULES ADDED (Duet Package 2): a typed amount (any field, read identically by the screens' parseAmount
+  and the server's strict_number) may hold only digits, "," and ".", one leading sign or parentheses
+  around it, and spaces ("1 234,56"); letters and currency symbols ("12abc", "$45.00", "€100", "1e3")
+  are refused as unreadable (finding 66), as are a sign inside the number ("12-3") and separators that
+  don't make a well-formed reading ("1.2.3", "1,2.3.4", "12,34.5"). "0.xxx" and "0,xxx" are always
+  decimals (0.125 is 12 cents); well-formed thousands readings are unchanged ("3.459" is 3459). Bank
+  files (CSV, QIF, OFX) are read leniently as before (symbols and stray letters stripped). One amount
+  may be at most one trillion currency units (10^14 cents; finding 84), typed or imported: over that is
+  refused with "Amount is too large." Rounding to whole cents is unchanged.
 - Balance and Cleared: Balance = opening balance + every entry (any status, any date); Cleared =
   opening balance + entries marked C or R.
 - Figures for now count entries dated today or earlier: Cleared, Home's net worth (the same as
