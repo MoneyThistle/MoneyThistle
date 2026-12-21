@@ -230,7 +230,7 @@ I18N.helpText({
       cuenta, la que usa Lo que viene.</p>
       <ul>
         <li><b>Registrar</b> anota el siguiente en el registro (puedes cambiar antes el monto y la fecha); para saltar uno que no pasó,
-          elige <b>Omitir esta vez</b> en esa misma ventana (se ofrece para el siguiente que vence). Puede ir con un recibo, estado de cuenta o recibo de nómina: elige <b>Agregar un recibo o archivo</b>
+          elige <b>Omitir esta vez</b> en esa misma ventana (se ofrece para el siguiente que vence, a la izquierda de todo en sus botones, lejos de Registrar). Puede ir con un recibo, estado de cuenta o recibo de nómina: elige <b>Agregar un recibo o archivo</b>
           (o <b>Tomar una foto</b> en un teléfono) antes de registrar.</li>
         <li><b>Dividir por categoría</b> (facturas y depósitos): cuando un pago cubre varios tipos de gasto esta vez (una
           compra que es supermercado y hogar), abre <i>Dividir por categoría</i> en la ficha de registro. La categoría del
@@ -250,7 +250,8 @@ I18N.helpText({
           Debajo de cada elemento: qué es, y luego cada cuánto ocurre.</li>
         <li><b>Mostrar automáticos</b> (marcado) incluye también lo automático; desmárcalo para ver solo lo que necesita tu atención. Tu elección se recuerda en todos tus dispositivos.</li>
         <li><b>Pagar esta factura ↗</b> abre el sitio donde se paga: escríbelo en <i>Más opciones</i> (<i>Sitio para pagarla</i>). Los pagos de tarjeta y de préstamo usan el sitio de los detalles de la tarjeta o del préstamo.
-          Los depósitos y transferencias tienen <b>Ver cuenta ↗</b>, al sitio de la cuenta.</li>
+          Los depósitos y transferencias tienen <b>Ver cuenta ↗</b>, al sitio de la cuenta. Los dos están en la ventana que abre <b>Registrar</b> (en Inicio, Facturas y depósitos y Agregar rápido; las filas solo tienen Registrar):
+          el sitio se abre en una pestaña nueva y la ventana sigue abierta tal como estaba, para pagar, volver y elegir <b>Registrar</b>.</li>
         <li><b>Un promedio:</b> haz clic en el monto promedio de un elemento programado para ver los montos de los que sale, con sus fechas.</li>
               <li><b>Los pagos de tarjeta</b> son transferencias y facturas a la vez: llevan las dos etiquetas, en el color de las facturas, y <b>Pagar esta factura ↗</b> abre el sitio de la tarjeta, sin importar cómo se programó el pago (por los detalles de la tarjeta o como transferencia, también desde otro entorno).</li>
               <li><b>Una transferencia con otro entorno</b> también se puede programar desde el registro: abre el movimiento y elige <b>Programar…</b>.</li>
@@ -278,8 +279,8 @@ I18N.helpText({
         <li><b>Lo que viene:</b> el saldo de cada cuenta día a día desde el de hoy, con los movimientos ya registrados para fechas futuras y tu calendario, cada uno en su fecha. Marca cuentas para dibujarlas;
           haz clic en un elemento programado para marcar su día.</li>
         <li><b>Impuestos:</b> ver <a href="#/help/taxes">el informe fiscal de fin de año</a>.</li>
-              <li><b>Distinguir líneas y porciones sin color:</b> cada línea de la proyección tiene su propio trazo y el nombre de su
-          cuenta al final; las porciones de un gráfico circular llevan los números de la lista de al lado.</li>
+              <li><b>Distinguir líneas y porciones sin color:</b> cada línea de la proyección tiene su propio trazo y un
+          número al final, que la lista bajo el gráfico nombra (Total al final); las porciones de un gráfico circular llevan los números de la lista de al lado.</li>
       </ul>
       <p>Se incluyen las cuentas compartidas con este entorno.</p>` },
     taxes: { title: "El informe fiscal de fin de año", body: `

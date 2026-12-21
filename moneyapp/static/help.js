@@ -227,7 +227,7 @@ const HELP = {
       keeps its own account, which is what Looking ahead uses.</p>
       <ul>
         <li><b>Enter</b> records the next one in the register (you can change the amount and date first);
-          to pass over one that didn't happen, choose <b>Skip this occurrence</b> in that same window (offered for the next one due). A receipt, statement or paystub can go with it:
+          to pass over one that didn't happen, choose <b>Skip this occurrence</b> in that same window (offered for the next one due, at the far left of its buttons, away from Record). A receipt, statement or paystub can go with it:
           choose <b>Add a receipt or file</b> (or <b>Take a photo</b> on a phone) before recording.</li>
         <li><b>Split by category</b> (bills and deposits): when one payment covers several kinds of spending this time
           (a store run that's groceries and household), open <i>Split by category</i> on the Enter card. The item's own
@@ -246,7 +246,8 @@ const HELP = {
           Under each item: what it is, then how often it happens.</li>
         <li><b>Show automatic</b> (ticked) lists automatic items too; untick it to see only what needs you. Your choice is remembered on every device.</li>
         <li><b>Pay this bill ↗</b> opens the website a bill is paid on: type it under <i>More options</i> (<i>Website to pay it</i>). Card and loan payments use the website in the card's or loan's details.
-          Deposits and transfers get <b>View account ↗</b>, to the account's website.</li>
+          Deposits and transfers get <b>View account ↗</b>, to the account's website. Both are in the window <b>Enter</b> opens (on Home, Bills &amp; Deposits and Quick add alike; the rows show Enter only):
+          the website opens in a new tab and the window stays open as it was, so you can pay, come back and choose <b>Record</b>.</li>
         <li><b>An average:</b> click the averaged amount in a scheduled item to see the amounts it comes from, with their dates.</li>
               <li><b>Card payments</b> are transfers and bills at once: they show both tags, in the bill's color, and <b>Pay this bill ↗</b> opens the card's website, however the payment was scheduled (by the card's details or as a transfer, from another environment too).</li>
               <li><b>A transfer with another environment</b> can be scheduled from the register too: open the entry and choose <b>Schedule…</b>.</li>
@@ -274,8 +275,8 @@ const HELP = {
         <li><b>Looking ahead:</b> each account's balance day by day from today's, with entries already in the register for later dates and your schedule, each on its date. Tick
           accounts to draw them; click a scheduled item to mark its day.</li>
         <li><b>Taxes:</b> see <a href="#/help/taxes">the year-end tax report</a>.</li>
-              <li><b>Telling lines and slices apart without color:</b> each forecast line has its own dash pattern and its
-          account's name at its end; the slices of a round chart carry the numbers of the list beside it.</li>
+              <li><b>Telling lines and slices apart without color:</b> each forecast line has its own dash pattern and a
+          number at its end, which the list under the chart names (Total last); the slices of a round chart carry the numbers of the list beside it.</li>
       </ul>
       <p>Accounts shared into this environment are included.</p>` },
     { id: "taxes", title: "The year-end tax report", tab: "reports", body: `

@@ -229,7 +229,7 @@ I18N.helpText({
       conta, a que a Previsão usa.</p>
       <ul>
         <li><b>Lançar</b> registra o próximo no extrato (você pode mudar o valor e a data antes); para passar um que não
-          aconteceu, escolha <b>Pular esta ocorrência</b> nessa mesma janela (oferecido para o próximo a vencer). Um recibo, fatura ou holerite pode ir junto: escolha <b>Adicionar um recibo ou arquivo</b> (ou
+          aconteceu, escolha <b>Pular esta ocorrência</b> nessa mesma janela (oferecido para o próximo a vencer, bem à esquerda dos seus botões, longe de Registrar). Um recibo, fatura ou holerite pode ir junto: escolha <b>Adicionar um recibo ou arquivo</b> (ou
           <b>Tirar foto</b> no celular) antes de registrar.</li>
         <li><b>Dividir por categoria</b> (contas e depósitos): quando um pagamento cobre vários tipos de gasto desta vez
           (uma compra que é mercado e casa), abra <i>Dividir por categoria</i> no cartão de lançar. A categoria do item começa
@@ -248,7 +248,8 @@ I18N.helpText({
           Abaixo de cada item: o que é, e depois com que frequência acontece.</li>
         <li><b>Mostrar automáticos</b> (marcado) inclui também os itens automáticos; desmarque para ver só o que precisa de você. Sua escolha é lembrada em todos os seus aparelhos.</li>
         <li><b>Pagar esta conta ↗</b> abre o site onde a conta é paga: digite-o em <i>Mais opções</i> (<i>Site para pagá-la</i>). Pagamentos de cartão e de empréstimo usam o site dos detalhes do cartão ou do empréstimo.
-          Depósitos e transferências têm <b>Ver conta ↗</b>, para o site da conta.</li>
+          Depósitos e transferências têm <b>Ver conta ↗</b>, para o site da conta. Os dois ficam na janela que <b>Lançar</b> abre (no Início, em Contas e depósitos e no Lançamento rápido; as linhas só têm Lançar):
+          o site abre em uma nova aba e a janela continua aberta como estava, para pagar, voltar e escolher <b>Registrar</b>.</li>
         <li><b>Uma média:</b> clique no valor médio de um item agendado para ver os valores de onde ela vem, com as datas.</li>
               <li><b>Pagamentos de cartão</b> são transferências e contas ao mesmo tempo: levam as duas etiquetas, na cor das contas, e <b>Pagar esta conta ↗</b> abre o site do cartão, não importa como o pagamento foi agendado (pelos detalhes do cartão ou como transferência, também de outro ambiente).</li>
               <li><b>Uma transferência com outro ambiente</b> também pode ser agendada pelo extrato: abra o lançamento e escolha <b>Agendar…</b>.</li>
@@ -276,7 +277,7 @@ I18N.helpText({
         <li><b>Previsão:</b> o saldo de cada conta dia a dia a partir do de hoje, com os lançamentos já feitos para datas futuras e a sua agenda, cada um na sua data. Marque contas para
           desenhá-las; clique num item agendado para marcar o dia dele.</li>
         <li><b>Impostos:</b> veja <a href="#/help/taxes">o relatório fiscal de fim de ano</a>.</li>
-              <li><b>Diferenciar linhas e fatias sem cor:</b> cada linha da previsão tem seu próprio tracejado e o nome da conta no fim;
+              <li><b>Diferenciar linhas e fatias sem cor:</b> cada linha da previsão tem seu próprio tracejado e um número no fim, que a lista sob o gráfico nomeia (Total por último);
           as fatias de um gráfico de pizza levam os números da lista ao lado.</li>
       </ul>
       <p>As contas compartilhadas com este ambiente estão incluídas.</p>` },

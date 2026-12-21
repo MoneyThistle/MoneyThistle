@@ -551,8 +551,10 @@ dialog.avgcard { max-width: 340px; max-height: 70vh; overflow: auto; }
 dialog.avgcard .dbody { padding: 6px 12px 12px; }
 a.avglink { font-weight: 600; text-decoration: underline dotted; cursor: pointer; }
 dialog .dbody { padding: 16px; }
-dialog .dfoot { padding: 10px 16px; display: flex; gap: 8px; justify-content: flex-end; border-top: 1px solid var(--line); background: var(--surface2);
+dialog .dfoot { padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; border-top: 1px solid var(--line); background: var(--surface2);
   position: sticky; bottom: 0; z-index: 3; }
+/* A button apart from the others (Skip this occurrence in the record dialog): at the far left. */
+dialog .dfoot .dleft { margin-right: auto; }
 
 #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #1d2733; color: #fff; padding: 9px 16px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 50; }
 #toast.show { opacity: .95; }
@@ -571,6 +573,25 @@ svg.chart text.slice-num { fill: #fff; stroke: rgba(0, 0, 0, .6); stroke-width: 
 svg.chart text.endlabel { paint-order: stroke; stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; font-weight: 600; }
 .legend .lnum { font-size: 11px; font-weight: 700; color: var(--muted); min-width: 14px; text-align: right; flex: none; }
 .fc-key { vertical-align: middle; margin: 0 5px 1px 2px; }
+/* Looking ahead's legend: the line's number on the chart, then its key (an account not charted has none). */
+.fc-k { white-space: nowrap; }
+.fc-k .lnum { display: inline-block; font-size: 11px; font-weight: 700; color: var(--muted); min-width: 12px; text-align: right; }
+.fc-k .lnum:empty { visibility: hidden; }
+svg.chart text.endnum { font-weight: 700; }
+/* Looking ahead's Balances on Home (fitBalances in app.js): the table where the card has room; where
+   it doesn't, each account stacks, its figures as labelled lines, each whole. Nothing scrolls sideways. */
+.fcbal .fcb-l { display: none; }
+.fcbal.stacked table, .fcbal.stacked tbody, .fcbal.stacked tr, .fcbal.stacked td { display: block; width: auto; }
+.fcbal.stacked tr.fcb-head { display: none; }
+.fcbal.stacked tr { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.fcbal.stacked td { border: 0; padding: 2px 0; }
+.fcbal.stacked td.fcb-name { font-weight: 600; overflow-wrap: anywhere; }
+.fcbal.stacked td.num { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; text-align: right; }
+.fcbal.stacked .fcb-l { display: inline; color: var(--muted); text-align: left; }
+.fcbal.stacked .fcb-v { white-space: nowrap; }
+/* Home's "Where the money went": where the legend has to go under the donut, the donut is centered
+   above it; side by side (the legend takes all the room beside it) nothing moves (Mike, 2026-12-21). */
+[data-card="spending"] .chartwrap { justify-content: center; }
 svg .accent-line { stroke: var(--accent); }
 svg .accent-fill { fill: var(--accent); }
 svg .accent-area { fill: var(--accent); fill-opacity: .12; }
@@ -673,9 +694,8 @@ td.click:hover { text-decoration: underline; }
    skinny column on a wide screen), never by the window's width (Mike's ruling, Finding 61). */
 .duelist { container: duelist / inline-size; }
 .bill-groups.measuring .duelist { container-type: normal; }   /* (layoutBillGroups measuring) */
-/* A row's actions: Enter (a bank link on its own line above it). */
-.billbtns, .billacts > div { white-space: nowrap; }
-.billacts > div + div { margin-top: 4px; }
+/* A row's action: Enter alone (the bank link and Skip are in the record dialog), so every row is one height. */
+.billbtns { white-space: nowrap; }
 /* A row's date stays on one line, and its frequency is a line of its own kept whole, wherever the
    list has room. */
 .bdate { white-space: nowrap; }

@@ -1223,9 +1223,20 @@ function dialog(title, body, buttons) {
     }
     err.hidden = true; err.textContent = "";
     const foot = q("#dlgFoot"); foot.innerHTML = "";
-    for (const b of buttons) {
+    // (a button marked `left` sits on its own at the far left of the row; one with `href` is a link
+    // that opens its page in a new tab and leaves the dialog open and unchanged)
+    for (const b of [...buttons.filter(b => b.left), ...buttons.filter(b => !b.left)]) {
+      if (b.href) {
+        const a = document.createElement("a");
+        a.className = "btn" + (b.left ? " dleft" : ""); a.href = b.href; a.target = "_blank"; a.rel = "noopener noreferrer";
+        a.textContent = b.label; if (b.key) a.dataset.dlgbtn = b.key;
+        foot.appendChild(a);
+        continue;
+      }
       const el = document.createElement("button");
-      el.type = "button"; el.textContent = b.label; if (b.cls) el.className = b.cls;
+      if (b.left) el.classList.add("dleft");
+      if (b.key) el.dataset.dlgbtn = b.key;
+      el.type = "button"; el.textContent = b.label; if (b.cls) el.classList.add(...b.cls.split(/\s+/).filter(Boolean));
       el.onclick = async () => {
         if (b.action) {
           err.hidden = true;
@@ -1473,46 +1484,60 @@ function fcColor(f, id) { return FC_COLORS[fcIndex(f, id) % FC_COLORS.length]; }
 // The pattern goes by the line's place among the accounts charted (f._charted, set when the
 // chart is drawn), so charted lines never share one whichever accounts are left out; accounts
 // not charted follow them (for the keys in the list).
-function fcCharted(f, ids) { f._charted = f.accounts.map(a => String(a.id)).filter(id => ids.map(String).includes(id)); }
+function fcCharted(f, ids, total) {
+  f._charted = f.accounts.map(a => String(a.id)).filter(id => ids.map(String).includes(id));
+  f._total = total !== false && f._charted.length > 1;
+}
+// Each charted line's number (Mike, 2026-12-21, as the "Where the money went" donut numbers its
+// slices): the accounts in their order, then Total. The number labels the line at its end and the
+// legend maps it to the account's name, so the names no longer take a strip of the chart.
+function fcNum(f, id) {
+  if (!f || !f._charted) return "";
+  if (id === "total") return f._total ? f._charted.length + 1 : "";
+  const i = f._charted.indexOf(String(id));
+  return i < 0 ? "" : i + 1;
+}
 function fcDash(f, id) {
   const ch = f._charted || [];
   let i = ch.indexOf(String(id));
   if (i < 0) i = ch.length + f.accounts.map(a => String(a.id)).filter(x => !ch.includes(x)).indexOf(String(id));
   return FC_DASHES[Math.max(0, i) % FC_DASHES.length];
 }
-// The key in a legend: a short stretch of the line itself (color and dash).
+// The key in a legend: the line's number on the chart, then a short stretch of the line itself
+// (color and dash). An account not charted has no number.
 function fcLineKey(f, id) {
-  return `<svg class="fc-key" width="26" height="10" aria-hidden="true" data-fkey="${esc(String(id))}"><line x1="1" x2="25" y1="5" y2="5" style="stroke:${id === "total" ? "var(--text)" : fcColor(f, id)};stroke-width:2.4;stroke-dasharray:${id === "total" ? "6 4" : fcDash(f, id) || "none"};${id === "total" ? "stroke-opacity:.6" : ""}"/></svg>`;
+  return `<span class="fc-k" data-fkey="${esc(String(id))}"><span class="lnum" aria-hidden="true">${fcNum(f, id)}</span><svg class="fc-key" width="26" height="10" aria-hidden="true"><line x1="1" x2="25" y1="5" y2="5" style="stroke:${id === "total" ? "var(--text)" : fcColor(f, id)};stroke-width:2.4;stroke-dasharray:${id === "total" ? "6 4" : fcDash(f, id) || "none"};${id === "total" ? "stroke-opacity:.6" : ""}"/></svg></span>`;
 }
 
 // Looking ahead: one line per chosen account (its own color) and, optionally, their
-// total as a dashed line. An account that dips below zero gets a red marker at its
-// lowest point; hovering any line shows its name.
+// total as a dashed line, each numbered at its end (the legend under it names them). An account that
+// dips below zero gets a red marker at its lowest point; hovering any line shows its number and name.
+// The same code draws it on Home and in Reports.
 function forecastChart(f, ids, opts) {
   opts = opts || {};
-  fcCharted(f, ids);
+  fcCharted(f, ids, opts.total);
   const w = opts.w || 760, h = opts.h || 260;
   const labels = opts.labels !== false;
-  // The names at the lines' ends get a gutter of their own at the right, as wide as the longest
-  // name needs (at most 40% of the chart, so the plot keeps room).
-  const named = f.accounts.filter(a => ids.includes(String(a.id)));
-  const longest = labels ? Math.max(tr("Total").length, ...named.map(a => a.name.length)) : 0;
-  const gutter = labels ? Math.min(Math.round(w * 0.4), 16 + Math.ceil(longest * 6.8)) : 0;
-  const pad = { l: 74, r: labels ? gutter : 14, t: 12, b: 28 };
   const accs = f.accounts.filter(a => ids.includes(String(a.id)));
   const n = f.days + 1;
   const total = Array.from({ length: n }, (_, i) => accs.reduce((s, a) => s + a.series[i], 0));
-  const showTotal = opts.total !== false && accs.length > 1;
+  const showTotal = f._total;
   const all = accs.flatMap(a => a.series).concat(showTotal ? total : []);
   let min = Math.min(0, ...all), max = Math.max(1, ...all);
   if (max === min) max = min + 1;
   const span = max - min; max += span * 0.04; min -= min < 0 ? span * 0.04 : 0;
+  // The amounts up the left side take the room they need; the numbers at the lines' ends a narrow
+  // strip at the right; the plot has the rest of the card's width.
+  const ticks = Array.from({ length: 5 }, (_, i) => min + (max - min) * i / 4);
+  const tickText = v => fmt(Math.round(v / 100) * 100, true).replace(/\.00$/, "");
+  const axis = Math.min(96, Math.max(40, 12 + Math.ceil(Math.max(...ticks.map(v => tickText(v).length)) * 5.9)));
+  const pad = { l: axis, r: labels ? 24 : 14, t: 12, b: 28 };
   const x = i => pad.l + (w - pad.l - pad.r) * i / (n - 1);
   const y = v => pad.t + (h - pad.t - pad.b) * (1 - (v - min) / (max - min));
   let g = "";
-  for (let i = 0; i <= 4; i++) {
-    const v = min + (max - min) * i / 4, yy = y(v);
-    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${yy}" y2="${yy}" class="grid"/><text x="${pad.l - 6}" y="${yy + 4}" font-size="10" text-anchor="end">${fmt(Math.round(v / 100) * 100, true).replace(/\.00$/, "")}</text>`;
+  for (const v of ticks) {
+    const yy = y(v);
+    g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${yy}" y2="${yy}" class="grid"/><text x="${pad.l - 6}" y="${yy + 4}" font-size="10" text-anchor="end">${tickText(v)}</text>`;
   }
   g += `<line x1="${pad.l}" x2="${w - pad.r}" y1="${y(0)}" y2="${y(0)}" style="stroke:${min < 0 ? "var(--red)" : "var(--muted)"};stroke-dasharray:4 3;stroke-opacity:.8"/>`;
   const start = new Date(f.start + "T00:00:00");
@@ -1524,27 +1549,26 @@ function forecastChart(f, ids, opts) {
   // Steps: a balance changes on the day something is paid or received.
   const stepPath = s => { let p = `M${x(0)},${y(s[0])}`; for (let i = 1; i < n; i++) p += ` H${x(i)} V${y(s[i])}`; return p; };
   if (showTotal) {
-    g += `<path d="${stepPath(total)}" fill="none" style="stroke:var(--text);stroke-opacity:.55" stroke-width="2" stroke-dasharray="6 4"><title>Total of the selected accounts</title></path>`;
+    g += `<path d="${stepPath(total)}" fill="none" style="stroke:var(--text);stroke-opacity:.55" stroke-width="2" stroke-dasharray="6 4"><title>${fcNum(f, "total")}. ${esc(tr("Total of the selected accounts"))}</title></path>`;
   }
   for (const a of accs) {
     const c = fcColor(f, a.id);
-    g += `<path d="${stepPath(a.series)}" fill="none" style="stroke:${c};stroke-dasharray:${fcDash(f, a.id) || "none"}" stroke-width="2.4" stroke-linejoin="round"><title>${esc(a.name)}</title></path>`;
+    g += `<path d="${stepPath(a.series)}" fill="none" style="stroke:${c};stroke-dasharray:${fcDash(f, a.id) || "none"}" stroke-width="2.4" stroke-linejoin="round"><title>${fcNum(f, a.id)}. ${esc(a.name)}</title></path>`;
     const lo = a.series.indexOf(Math.min(...a.series));
     if (a.series[lo] < 0) {
       g += `<circle cx="${x(lo)}" cy="${y(a.series[lo])}" r="5" style="fill:var(--red);stroke:var(--card);stroke-width:1.5"><title>${esc(a.name)} goes below zero: lowest ${fmt(a.series[lo], true)}</title></circle>`;
     }
   }
-  // Each line's name at its end (moved apart where they'd overlap).
+  // Each line's number at its end (moved apart where they'd overlap).
   if (labels) {
-    const max = Math.floor((pad.r - 16) / 6.8), cut = t => t.length > max ? t.slice(0, max - 1) + "…" : t;   // (only past 40%)
-    const ends = accs.map(a => ({ y: y(a.series[n - 1]), t: cut(a.name), c: fcColor(f, a.id) }));
-    if (showTotal) ends.push({ y: y(total[n - 1]), t: tr("Total"), c: "var(--text)" });
+    const ends = accs.map(a => ({ y: y(a.series[n - 1]), t: String(fcNum(f, a.id)), c: fcColor(f, a.id) }));
+    if (showTotal) ends.push({ y: y(total[n - 1]), t: String(fcNum(f, "total")), c: "var(--text)" });
     ends.sort((p1, p2) => p1.y - p2.y);
     for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 13) ends[i].y = ends[i - 1].y + 13;
     // (pushed below the plot: move the whole stack up, keeping the spacing)
     const over = ends.length ? ends[ends.length - 1].y - (h - pad.b - 2) : 0;
     if (over > 0) for (const e of ends) e.y = Math.max(pad.t + 8, e.y - over);
-    for (const e of ends) g += `<text x="${w - pad.r + 5}" y="${e.y + 4}" font-size="11" class="endlabel" style="fill:${e.c}">${esc(e.t)}</text>`;
+    for (const e of ends) g += `<text x="${w - pad.r + 5}" y="${e.y + 4}" font-size="11" class="endlabel endnum" aria-hidden="true" style="fill:${e.c}">${esc(e.t)}</text>`;
   }
   // A scheduled item picked in the list: a line on its day, a dot where it moves each
   // ticked account it touches, and its name and amount beside the line.
@@ -1559,7 +1583,9 @@ function forecastChart(f, ids, opts) {
     g += `<text x="${right ? xx + 7 : xx - 7}" y="${pad.t + 12}" font-size="12" text-anchor="${right ? "start" : "end"}" style="fill:var(--text);paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">${esc(m.label)}</text>`;
     if (m.note) g += `<text x="${right ? xx + 7 : xx - 7}" y="${pad.t + 27}" font-size="11" text-anchor="${right ? "start" : "end"}" style="paint-order:stroke;stroke:var(--card);stroke-width:4px">${esc(m.note)}</text>`;
   }
-  return `<svg viewBox="0 0 ${w} ${h}" width="100%" style="max-width:${w}px" class="chart">${g}</svg>`;
+  // (what a screen reader hears: the chart and its numbered lines by name)
+  const said = accs.map(a => `${fcNum(f, a.id)} ${a.name}`).concat(showTotal ? [`${fcNum(f, "total")} ${tr("Total")}`] : []);
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" style="max-width:${w}px" class="chart fcchart" role="img" aria-label="${esc(tr("Looking ahead") + ": " + said.join(", "))}">${g}</svg>`;
 }
 const SPENDING_TYPES = ["Checking", "Savings", "Cash", "Credit Card", "Line of Credit"];
 
@@ -1631,21 +1657,41 @@ function homeForecast(f, H) {
   if (chart) {
     const { chosen, allIds } = forecastChoice(f);
     const ids = chosen.length ? chosen : allIds;
-    fcCharted(f, ids);
+    fcCharted(f, ids, fcTotal());
     const accs = f.accounts.filter(a => ids.includes(String(a.id)));
     inner = accs.length ? `<div id="homeFcChart" data-ids="${esc(JSON.stringify(ids))}"></div>
-      <div class="small fc-legend" style="margin-top:4px">${accs.map(a => `<span style="display:inline-block;margin-right:10px">${fcLineKey(f, a.id)}${esc(a.name)}${a.low < 0 ? ' <span class="pill red">below 0</span>' : ""}</span>`).join("")}${accs.length > 1 && fcTotal() ? `<span style="display:inline-block">${fcLineKey(null, "total")}Total</span>` : ""}</div>
+      <div class="small fc-legend" style="margin-top:4px">${accs.map(a => `<span style="display:inline-block;margin-right:10px">${fcLineKey(f, a.id)}${esc(a.name)}${a.low < 0 ? ' <span class="pill red">below 0</span>' : ""}</span>`).join("")}${f._total ? `<span style="display:inline-block">${fcLineKey(f, "total")}Total</span>` : ""}</div>
       <p class="small muted" style="margin-bottom:0">Same accounts as Reports → Looking ahead; tick others there.</p>`
       : `<div class="empty">No accounts chosen for the chart</div>`;
   } else {
-    // (three amount columns: with balances in the millions on a phone, the table scrolls inside its
-    // card rather than push the whole page sideways)
-    inner = `<div class="scrollx"><table><tr><th>Account</th><th class="num">Now</th><th class="num">Lowest</th><th class="num">In ${f.days} days</th></tr>
-    ${rows.map(a => `<tr><td>${esc(a.name)}</td><td class="num">${fmt(a.now)}</td>
-      <td class="num">${fmt(a.low)}<div class="small muted">${niceDate(a.low_date)}</div></td><td class="num">${fmt(a.end)}</td></tr>`).join("")}</table></div>
+    // (the four columns where the card has room; where it doesn't, each account stacks: see
+    // fitBalances. Each figure carries its column's label for that form.)
+    const fig = (label, v) => `<td class="num"><span class="fcb-l">${label}</span><span class="fcb-v">${v}</span></td>`;
+    inner = `<div class="fcbal" id="homeFcBal"><table><tr class="fcb-head"><th>Account</th><th class="num">Now</th><th class="num">Lowest</th><th class="num">In ${f.days} days</th></tr>
+    ${rows.map(a => `<tr><td class="fcb-name">${esc(a.name)}</td>${fig("Now", fmt(a.now))}
+      ${fig("Lowest", `${fmt(a.low)}<div class="small muted">${niceDate(a.low_date)}</div>`)}${fig(`In ${f.days} days`, fmt(a.end))}</tr>`).join("")}</table></div>
     <p class="small muted" style="margin-bottom:0">From your scheduled bills, deposits and transfers; bills whose amount varies count at their average.</p>`;
   }
   return `<div class="card" data-card="forecast"><div class="head"><h2>Looking ahead: next ${f.days} days</h2><span style="display:flex;gap:10px;align-items:center">${toggle}<a href="#/reports" class="small" id="fcLink">Forecast</a></span></div>${inner}</div>`;
+}
+
+// Looking ahead's Balances on Home: the four-column table where the card gives it room; where it
+// doesn't (a phone, or a skinny column on a wide screen), each account stacks: its name on a line of
+// its own, then Now, Lowest (with its date) and In N days as labelled figures, each in full. It keys
+// off the width the card is GIVEN, never the window's (as the due row does, Finding 61): stacked
+// under 400px, or wherever the table would be wider than the card. Nothing scrolls sideways.
+function fitBalances(box) {
+  if (!box) return;
+  const fit = () => {
+    box.classList.remove("stacked");
+    const t = box.querySelector("table");
+    if (box.clientWidth < 400 || (t && t.getBoundingClientRect().width > box.clientWidth + 1)) box.classList.add("stacked");
+  };
+  fit();
+  if (window.ResizeObserver) {
+    let w = box.clientWidth;
+    new ResizeObserver(() => { if (box.isConnected && box.clientWidth !== w) { w = box.clientWidth; fit(); } }).observe(box);
+  }
 }
 
 async function renderHome() {
@@ -1760,6 +1806,7 @@ async function renderHome() {
     try { await saveHome(Object.assign({}, H, { forecast_view: btn.dataset.fview })); renderHome(); }
     catch (e) { toast(e.message, true); }
   });
+  fitBalances(q("#homeFcBal"));
   const fcBox = q("#homeFcChart");
   if (fcBox && fc) {
     const ids = JSON.parse(fcBox.dataset.ids);
@@ -2513,7 +2560,7 @@ async function payLoan(loanId, occ) {
   <div class="form" style="margin-top:10px"><div class="wide" style="grid-column:1/-1"><label>Memo</label><input name="memo"></div></div>
   <p class="small muted">Owed before this payment: ${fmt(L.owed, true)}. Interest is the balance × ${esc(L.apr)}% ÷ ${L.payments_per_year}; change any amount to match your statement.</p>
   ${heldFilesHtml("lp")}`;
-  const p = dialog("Loan payment: " + L.account.name, body, [{ label: "Cancel" }, ...skipButton(occ), { label: "Record payment", cls: "primary", action: async root => {
+  const p = dialog("Loan payment: " + L.account.name, body, [...bankButton(occ), { label: "Cancel" }, ...skipButton(occ), { label: "Record payment", cls: "primary", action: async root => {
     const f = formData(root);
     const r = occ && occ.id ? await api("POST", `/api/bills/${occ.id}/enter`, f) : await api("POST", `/api/loans/${loanId}/pay`, f);
     const n = await held.send(r && (r.id || (r.ids && r.ids[0])));
@@ -6238,7 +6285,7 @@ async function enterBill(id, occ) {
     ${occ.amount_mode === "average" ? `<p class="small muted">This amount varies. ${(occ.history || []).length
       ? `Filled in with the average of the last ${occ.history.length} (${occ.history.map(h => fmt(h.amount, true)).join(", ")}).`
       : (occ.amount ? "Filled in with your starting estimate." : "")} Type what you actually paid; it goes into the average for next time.</p>` : ""}
-    ${heldFilesHtml("ba")}`, [{ label: "Cancel" }, ...skipButton(occ), {
+    ${heldFilesHtml("ba")}`, [...bankButton(occ), { label: "Cancel" }, ...skipButton(occ), {
     label: "Record", cls: "primary", action: async root => {
       const f = formData(root);
       if (twoCur && !(parseAmount(f.received) > 0)) { const e = new Error(tr("Enter the amount received")); e.field = "received"; throw e; }
@@ -6321,7 +6368,7 @@ function enterPaycheck(id, occ, acc) {
     <p class="small muted">Only have what reached your bank? Record the take-home pay now; you can add the paystub details (gross pay, taxes and
       deductions) to the entry in the register any time.</p>
     ${heldFilesHtml("pc")}`,
-    [{ label: "Cancel" }, ...skipButton(occ),
+    [...bankButton(occ), { label: "Cancel" }, ...skipButton(occ),
      { label: "Fill in the paystub…", action: async root => {
        const f = formData(root);
        const cents = Math.round((parseAmount(f.amount) || 0) * 100);
@@ -6418,33 +6465,42 @@ async function billEnter(u) {
 }
 // Skip is no longer a button on the rows (Mike's ruling, Finding 61: one tap skipped a bill, worst on
 // a phone). The record dialog a due row's Enter opens (a bill or deposit, a paycheck, a loan payment)
-// offers "Skip this occurrence" beside Record and Cancel instead: the same request the row's Skip
-// made, so the item moves to its next date, with the same message. Only for an occurrence opened from
-// a due row the person may change (billEnter marks it); the dialog runs in the item's own environment
-// or shared account already, so the request goes there.
+// offers "Skip this occurrence" instead: the same request the row's Skip made, so the item moves to
+// its next date, with the same message. Only for an occurrence opened from a due row the person may
+// change (billEnter marks it); the dialog runs in the item's own environment or shared account
+// already, so the request goes there. It sits on its own at the far left of the button row, away from
+// Record (Mike, 2026-12-21: a tap aimed at Record landed on Skip).
 function skipButton(occ) {
   if (!occ || !occ._skip) return [];
-  return [{ label: "Skip this occurrence", action: async () => {
+  return [{ label: "Skip this occurrence", left: true, key: "skip", action: async () => {
     await api("POST", `/api/bills/${occ.id}/skip`, {});
     toast("Skipped to the next date"); render();
   } }];
 }
 // A link out to the bank: money going out links to where the bill is paid (its own website,
 // a card's or a loan's); money coming in or moving between accounts links to the account's site.
+// It is a button of the record dialog (Mike's ruling, 2026-12-15: due rows show Enter only), so it
+// is there wherever Enter opens it: Home, Bills & Deposits and Quick add. It opens the bank in a new
+// tab and the dialog stays open, so Record follows once the payment is made.
 function billLink(u) {
   const web = s => /^https?:\/\//i.test(s || "");
   const out = u.kind === "bill" || u.kind === "loan" || isCardPay(u);
-  if (out && web(u.pay_url)) return `<a class="btn small" href="${esc(u.pay_url)}" target="_blank" rel="noopener noreferrer">Pay this bill ↗</a> `;
-  if (!out && web(u.account_url)) return `<a class="btn small" href="${esc(u.account_url)}" target="_blank" rel="noopener noreferrer">View account ↗</a> `;
-  return "";
+  if (out && web(u.pay_url)) return { label: "Pay this bill ↗", href: u.pay_url, key: "pay" };
+  if (!out && web(u.account_url)) return { label: "View account ↗", href: u.account_url, key: "view" };
+  return null;
+}
+function bankButton(occ) {
+  const l = occ ? billLink(occ) : null;
+  return l ? [l] : [];
 }
 // ---------- One row for what's due (Finding 61) ----------
 // Every list of upcoming bills and deposits draws its rows here: Bills & Deposits' Coming up, the
 // Home due card (its own items and its Shared accounts block) and Quick add's Due today. The row is
 // the same everywhere: the date (with Overdue or Today beside it), the payee with its tags, what it
-// is, the amount, and Enter, which opens the record dialog (where Skip now is). Clicking the payee
-// opens the item's editor. What a list adds is its own: `account` puts the account on the detail line
-// (lists not grouped by account), `freq` the frequency line, `link` the bank link beside Enter.
+// is, the amount, and Enter alone, which opens the record dialog (where Skip, Pay this bill and View
+// account now are, so every row is the same height). Clicking the payee opens the item's editor. What
+// a list adds is its own: `account` puts the account on the detail line (lists not grouped by
+// account), `freq` the frequency line.
 // `ref` is how the list finds the item again (wireDueRows). The row fits the width its list is
 // GIVEN, not the window's (Mike's ruling): .duelist is a size container and style.css narrows the
 // row inside a skinny one (a phone, or a narrow column on a wide screen) the same way everywhere.
@@ -6456,16 +6512,13 @@ function dueRow(u, ref, o = {}) {
     <td class="click duewhat" data-open="${esc(ref)}">${esc(u.payee || "Transfer")}${o.account ? envTag(u) : ""}<div class="tagrow">${kindPill(u)}${autoPill(u)}</div>
       ${detail ? `<div class="small muted">${esc(detail)}</div>` : ""}${o.freq && u.frequency ? `<div class="small muted billfreq">${esc(freqLabel(u))}</div>` : ""}</td>
     <td class="num">${billAmount(u)}</td>
-    <td class="num">${dueActions(u, ref, o.link)}</td></tr>`;
+    <td class="num">${dueActions(u, ref)}</td></tr>`;
 }
-// A due row's actions: Enter (with a bank link, the link on its own line above it); for a shared
-// item that can't be recorded from here, "view only".
-function dueActions(u, ref, link) {
+// A due row's action: Enter alone; for a shared item that can't be recorded from here, "view only".
+function dueActions(u, ref) {
   if (!u.first) return "";
-  const btn = billEditable(u) ? `<span class="billbtns"><button class="small primary" data-enter="${esc(ref)}">Enter</button></span>`
+  return billEditable(u) ? `<span class="billbtns"><button class="small primary" data-enter="${esc(ref)}">Enter</button></span>`
     : (u._sh ? '<span class="small muted" title="Recorded in its own environment">view only</span>' : "");
-  const l = link ? billLink(u).trim() : "";
-  return l ? `<div class="billacts"><div>${l}</div>${btn ? `<div>${btn}</div>` : ""}</div>` : btn;
 }
 // The rows in their list: the size container the row's narrow form keys off.
 function dueList(rows) { return `<div class="duelist scrollx"><table>${rows}</table></div>`; }
@@ -6534,7 +6587,7 @@ function drawUpcoming(data) {
       <div style="padding:12px 14px 4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <h2 style="margin:0">${esc(g.name)}</h2>${g.sh ? `<span class="pill plain">shared</span>${g.sh.can_edit ? "" : '<span class="pill">view only</span>'}` : ""}
         <span style="flex:1"></span><span class="small muted">net ${fmt(total(g))}</span></div>
-      ${dueList(g.items.map((u, i) => dueRow(u, u._key + ":" + i, { freq: true, link: true })).join(""))}</div>`).join("") ||`<div class="card"><div class="empty">${!showAuto && autoCount ? `Nothing that needs you in the next ${days} days.` : `Nothing due in the next ${days} days.`}
+      ${dueList(g.items.map((u, i) => dueRow(u, u._key + ":" + i, { freq: true })).join(""))}</div>`).join("") ||`<div class="card"><div class="empty">${!showAuto && autoCount ? `Nothing that needs you in the next ${days} days.` : `Nothing due in the next ${days} days.`}
         ${data.bills.length ? `<a href="#/bills/all">See all scheduled items</a>` : "Schedule a bill or deposit with the New button above."}</div></div>`}</div>`;
   const pick = v => { const [key, i] = v.split(":"); return groups.get(key).items[+i]; };
   qa("[data-days]").forEach(b => b.onclick = () => { billView.days = +b.dataset.days; localStorage.setItem("hl-bill-days", billView.days); render(); });
@@ -6945,7 +6998,7 @@ async function renderReports() {
             <td><label for="fa-${a.id}">${fcLineKey(f, a.id)}${esc(a.name)}</label>${a.low < 0 ? ' <span class="pill red" title="Goes below zero in this period">below 0</span>' : ""}</td>
             <td class="num">${fmt(a.now)}</td><td class="num">${fmt(a.low)}<div class="small muted">${niceDate(a.low_date)}</div></td><td class="num">${fmt(a.end)}</td></tr>`).join("")}
           <tr class="fc-total"><td class="fc-tick"><input type="checkbox" id="fTotal" title="Show the total as a dashed line"></td>
-            <td><label for="fTotal">${fcLineKey(null, "total")}Total of the ticked accounts</label></td>
+            <td><label for="fTotal">${fcLineKey(f, "total")}Total of the ticked accounts</label></td>
             <td class="num" id="fTotNow"></td><td class="num" id="fTotLow"></td><td class="num" id="fTotEnd"></td></tr></table></div>
         <div class="card flush"><div class="fc-events"><table><tr><th>Date</th><th>What</th><th>Account</th><th class="num">Amount</th></tr>
           ${f.events.map((e, i) => `<tr class="click" data-ev="${i}" title="Click to mark this day on the chart"><td class="small">${niceDate(e.date)}${e.overdue ? ' <span class="pill red">overdue</span>' : ""}</td><td>${esc(e.payee)}${e.entered ? ' <span class="pill plain" title="Already entered in the register for this date">in register</span>' : ""}</td>
@@ -6971,8 +7024,8 @@ async function renderReports() {
       q("#fcChart").innerHTML = chosen.length
         ? forecastChart(f, chosen, { total: showTotal, mark, w: Math.max(560, Math.min(1500, q("#fcCard").clientWidth - 32)) })
         : `<div class="empty">Tick an account in the list below to see its forecast.</div>`;
-      fcCharted(f, chosen);
-      qa(".fc-accts [data-fkey]").forEach(k => { if (k.dataset.fkey !== "total") k.outerHTML = fcLineKey(f, k.dataset.fkey); });
+      fcCharted(f, chosen, showTotal);
+      qa(".fc-accts [data-fkey]").forEach(k => { k.outerHTML = fcLineKey(f, k.dataset.fkey); });
       const accs = f.accounts.filter(a => chosen.includes(String(a.id)));
       const tot = Array.from({ length: f.days + 1 }, (_, i) => accs.reduce((s, a) => s + a.series[i], 0));
       const nowTot = accs.reduce((s, a) => s + a.now, 0);

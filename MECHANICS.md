@@ -724,13 +724,31 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   items and its Shared accounts block), a shared account's page and Quick add's Due today draw each
   occurrence with one row: the date (with Overdue or Today), the payee (clicking it opens the item's
   editor), the kind and Automatic tags, a line of what it is (with its account where the list mixes
-  accounts, "shared" for a shared account's), how often (Bills only), the amount and Enter (or "view
-  only" where the person can't change it; Bills adds the link out). Narrower than 518px (the list's own
-  width, measured by the list, not the screen) the row's text wraps instead of widening the page. Rows
-  carry no Skip: the record dialog Enter opens (bill, deposit, transfer, paycheck, loan payment) has
-  "Skip this occurrence" beside Record and Cancel, for an item's earliest occurrence only, and it moves
-  the item to its next date as Skip did. Home shows 7 of its own and 5 shared; Quick add, what's due
-  today or overdue.
+  accounts, "shared" for a shared account's), how often (Bills only), the amount and Enter alone (or
+  "view only" where the person can't change it), so every row is one height. Narrower than 518px (the
+  list's own width, measured by the list, not the screen) the row's text wraps instead of widening the
+  page. Rows carry no Skip and no link out (Mike's ruling 2026-12-15, combined package 2026-12-21): the
+  record dialog Enter opens (bill, deposit, transfer, paycheck, loan payment), from any of these lists,
+  has "Skip this occurrence" at the far left of its buttons, on its own (for an item's earliest
+  occurrence only; it moves the item to its next date as Skip did), and at the right, with Cancel and
+  Record, "Pay this bill" (money going out with a website to pay it: the item's own, a card's or a
+  loan's) or "View account" (money in or between accounts whose account has a website), on the same
+  conditions the rows used. Either opens the website in a new tab; the dialog stays open and unchanged,
+  so Record follows the payment. Home shows 7 of its own and 5 shared; Quick add, what's due today or
+  overdue.
+- Home's Looking ahead, Balances view (RULES ADDED, combined package 2026-12-21): the four-column table
+  (Account, Now, Lowest with its date, In N days) where the card has room; where the card is narrower
+  than 400px, or the table would be wider than the card (it keys off the width the card is given, never
+  the window's), each account stacks: its name, then Now, Lowest (with its date) and In N days as
+  labelled lines, each figure whole. Nothing scrolls sideways, in the page or in the card. Same figures,
+  same order. Reports' Looking ahead list is its own table (tick boxes and a total row) and keeps its form.
+- Looking ahead's chart (Home and Reports, one drawing): each line is numbered at its end, the
+  accounts in their order and then Total; the legend under it (Home) or the list of accounts (Reports)
+  pairs each number with the line's key and the account's name. The numbers take a 24px strip at the
+  right; the amounts at the left take the room their longest label needs; the plot has the rest. The
+  chart's description for screen readers names every numbered line.
+- Home's "Where the money went": side by side (donut left, numbered legend right) where the card has
+  room for both, unchanged; where the legend has to go under the donut, the donut is centered above it.
 - Account names (RULES ADDED, finding 75, Mike's rulings, Duet Package 5): two accounts in one
   environment never share a name, compared with spaces trimmed at the ends and capitals ignored.
   Creating, renaming, or reopening a closed account onto a name another account holds is refused,

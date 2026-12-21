@@ -235,7 +235,7 @@ I18N.helpText({
       propre compte, celui qu'utilisent les prévisions.</p>
       <ul>
         <li><b>Inscrire</b> inscrit le prochain dans le registre (vous pouvez d'abord changer le montant et la date);
-          pour passer un élément qui n'a pas eu lieu, choisissez <b>Sauter cette échéance</b> dans cette même fenêtre (offert pour la prochaine due). Un reçu, relevé ou talon de paie peut l'accompagner : choisissez
+          pour passer un élément qui n'a pas eu lieu, choisissez <b>Sauter cette échéance</b> dans cette même fenêtre (offert pour la prochaine due, tout à gauche de ses boutons, loin d'Inscrire). Un reçu, relevé ou talon de paie peut l'accompagner : choisissez
           <b>Ajouter un reçu ou un fichier</b> (ou <b>Prendre une photo</b> sur un téléphone) avant d'inscrire.</li>
         <li><b>Répartir par catégorie</b> (factures et dépôts) : quand un paiement couvre plusieurs genres de dépenses cette
           fois (des courses qui sont épicerie et maison), ouvrez <i>Répartir par catégorie</i> sur la fiche d'inscription. La
@@ -255,7 +255,8 @@ I18N.helpText({
           Sous chaque élément : ce que c'est, puis à quelle fréquence.</li>
         <li><b>Afficher les automatiques</b> (coché) montre aussi les éléments automatiques; décochez pour ne voir que ce qui demande votre attention. Votre choix est retenu sur tous vos appareils.</li>
         <li><b>Payer cette facture ↗</b> ouvre le site où la facture se paie : tapez-le sous <i>Plus d'options</i> (<i>Site pour la payer</i>). Les paiements de carte et de prêt utilisent le site des détails de la carte ou du prêt.
-          Les dépôts et virements ont <b>Voir le compte ↗</b>, vers le site du compte.</li>
+          Les dépôts et virements ont <b>Voir le compte ↗</b>, vers le site du compte. Les deux sont dans la fenêtre qu'ouvre <b>Inscrire</b> (sur l'Accueil, Factures et dépôts et Ajout rapide; les lignes n'ont que Inscrire) :
+          le site s'ouvre dans un nouvel onglet et la fenêtre reste ouverte telle quelle, pour payer, revenir et choisir <b>Inscrire</b>.</li>
         <li><b>Une moyenne :</b> cliquez sur le montant moyen d'un élément prévu pour voir les montants d'où elle vient, avec leurs dates.</li>
               <li><b>Les paiements de carte</b> sont à la fois des virements et des factures : ils portent les deux étiquettes, dans la couleur des factures, et <b>Payer cette facture ↗</b> ouvre le site de la carte, peu importe comment le paiement a été prévu (par les détails de la carte ou comme virement, aussi depuis un autre environnement).</li>
               <li><b>Un virement avec un autre environnement</b> se prévoit aussi depuis le registre : ouvrez l'opération et choisissez <b>Planifier…</b>.</li>
@@ -283,8 +284,8 @@ I18N.helpText({
         <li><b>Prévisions :</b> le solde de chaque compte jour par jour à partir de celui d'aujourd'hui, avec les écritures déjà inscrites pour des dates à venir et votre calendrier, chacune à sa date. Cochez des
           comptes pour les tracer; cliquez un élément prévu pour marquer son jour.</li>
         <li><b>Impôts :</b> voir <a href="#/help/taxes">le rapport fiscal de fin d'année</a>.</li>
-              <li><b>Distinguer lignes et parts sans couleur :</b> chaque ligne des prévisions a son propre pointillé et le nom de son
-          compte au bout; les parts d'un graphique circulaire portent les numéros de la liste à côté.</li>
+              <li><b>Distinguer lignes et parts sans couleur :</b> chaque ligne des prévisions a son propre pointillé et un
+          numéro au bout, que la liste sous le graphique nomme (Total en dernier); les parts d'un graphique circulaire portent les numéros de la liste à côté.</li>
       </ul>
       <p>Les comptes partagés avec cet environnement sont inclus.</p>` },
     taxes: { title: "Le rapport fiscal de fin d'année", body: `

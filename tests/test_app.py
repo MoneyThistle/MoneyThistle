@@ -1105,8 +1105,8 @@ DATA:OFXSGML
         self.assertRegex(js, r'id="e_stub"[^>]*>Paycheck…</button>')
         self.assertIn("const BILL_COL = { gap: 16, max: 832, floor: 520 };", js)
         self.assertNotIn("scopeNote(", js)   # (the per-page picker and its note retired with the environment bar, 2026-12-10)
-        # A row with a bank link: the link on its own line, Enter under it (Skip is in the record dialog, finding 61).
-        self.assertIn('<div class="billacts"><div>${l}</div>', js)
+        # A due row shows Enter alone: the bank link and Skip are in the record dialog (2026-12-21).
+        self.assertNotIn('class="billacts"', js)
         self.assertIn('<span class="billbtns">', js)
         # A grouped entry (paystub, split) shows the balance after the whole entry in either order.
         self.assertIn("const last = regOldestFirst ? g[g.length - 1] : g[0];", js)
@@ -8496,6 +8496,16 @@ class DuetPackageFiveTests(unittest.TestCase):
                                                   "amount": "-1234567.89"}, env=1)
         self.c.call("POST", "/api/transactions", {"account_id": self.chk, "checkpoint": True, "date": self.day(-1),
                                                   "balance": "-1234567.89", "memo": "From the bank's website, checked twice"}, env=1)
+        # (the combined package: a bill paid online and a transfer from an account with a website, both
+        # due today; their links point at this test server, never out to the internet)
+        self.pay_url = self.c.base + "/pay-lakeside"
+        self.c.call("POST", "/api/bills", {"kind": "bill", "payee": "Lakeside Electric", "account_id": self.chk, "amount": "61.25",
+                                           "frequency": "Monthly", "next_date": self.day(0), "pay_url": self.pay_url}, env=1)
+        self.view_url = self.c.base + "/brookside-online"
+        brook = self.c.call("POST", "/api/accounts", {"name": "Brookside Savings", "type": "Savings", "opening_balance": "2500",
+                                                      "opening_date": self.day(-60), "details": {"website": self.view_url}}, env=1)["id"]
+        self.c.call("POST", "/api/bills", {"kind": "transfer", "payee": "Brookside sweep", "account_id": brook, "to_account_id": self.chk,
+                                           "amount": "150", "frequency": "Monthly", "next_date": self.day(0)}, env=1)
         sysm.create_user("ana", "ana-pass-123", display_name="Ana")
         ana_id = sysm.q1("SELECT id FROM users WHERE username='ana'")["id"]
         anas = sysm.create_env(ana_id, "Ana's home")
@@ -8564,6 +8574,7 @@ class DuetPackageFiveTests(unittest.TestCase):
         self.assertTrue(all(d["fits"] for d in r["desktop"]["due"]))
         self.assertTrue(r["skinny"]["ok"] and all(d["fits"] and d["enters"] for d in r["skinny"]["due"]), r["skinny"])
         self.assertEqual(r["skipOnRows"], 0)
+        CombinedLookingAheadDialogTests.check_sweep(self, r, self.pay_url, self.view_url)
 
     # ----- Item 2: finding 75 -----
     def new(self, name, env=1, status=False, **k):
@@ -9390,6 +9401,158 @@ class BalanceCheckpointTests(unittest.TestCase):
         self.assertNotEqual(mv["before"], mv["after"])
         self.assertEqual(sorted(mv["before"]), sorted(mv["after"]))
         self.assertEqual(self.st.transaction(int(mv["id"]))["date"], self.day(0))
+
+
+class CombinedLookingAheadDialogTests(unittest.TestCase):
+    """The combined package (2026-12-21): Home's Looking ahead on phones (the Balances table stacks by
+    the width the card is given; the chart's lines are numbered), Pay this bill and View account moved
+    from the due rows into the record dialog with Skip at its far left, and the "Where the money went"
+    donut centered when its legend goes under it. The browser half runs in the phone sweep
+    (DuetPackageFiveTests.test_the_phone_width_sweep), which calls check_sweep."""
+
+    def js(self):
+        return RegisterFilterTests.app_js(self)
+
+    def css(self):
+        return open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "moneyapp", "static", "style.css"), encoding="utf-8").read()
+
+    def test_due_rows_show_enter_only(self):
+        js = self.js()
+        # One row for every list (Home, its Shared accounts block, Coming up, Quick add): Enter alone.
+        self.assertIn("function dueActions(u, ref) {", js)
+        self.assertNotIn("link: true", js)
+        self.assertNotIn("billLink(u).trim()", js)
+        self.assertNotIn(".billacts", self.css())
+
+    def test_pay_and_view_are_in_the_record_dialog(self):
+        js = self.js()
+        # The three dialogs a row's Enter opens (an item, a paycheck, a loan payment) carry the link,
+        # on the same conditions as the rows had it.
+        self.assertEqual(js.count("[...bankButton(occ), { label: \"Cancel\" }, ...skipButton(occ)"), 3)
+        self.assertIn('return { label: "Pay this bill ↗", href: u.pay_url, key: "pay" };', js)
+        self.assertIn('return { label: "View account ↗", href: u.account_url, key: "view" };', js)
+        # A link in the dialog opens a new tab; the dialog is left open and unchanged.
+        self.assertIn('a.target = "_blank"; a.rel = "noopener noreferrer";', js)
+        # Reused labels: translated already.
+        for lang in ("fr", "es", "pt"):
+            text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "moneyapp", "static", "lang", lang + ".js"), encoding="utf-8").read()
+            self.assertIn('"Pay this bill ↗":', text)
+            self.assertIn('"View account ↗":', text)
+
+    def test_skip_sits_at_the_far_left(self):
+        js = self.js()
+        self.assertIn('label: "Skip this occurrence", left: true, key: "skip"', js)
+        self.assertIn("[...buttons.filter(b => b.left), ...buttons.filter(b => !b.left)]", js)
+        css = self.css()
+        self.assertIn("dialog .dfoot .dleft { margin-right: auto; }", css)
+        self.assertIn("flex-wrap: wrap; gap: 8px; justify-content: flex-end;", css)
+
+    def test_looking_ahead_balances_stack_by_the_cards_width(self):
+        js = self.js()
+        home = js[js.index("function homeForecast("):js.index("async function renderHome()")]
+        self.assertNotIn("scrollx", home)   # (the stopgap is gone)
+        self.assertIn('<div class="fcbal" id="homeFcBal">', home)
+        self.assertIn("box.clientWidth < 400 ||", home)
+        self.assertIn("new ResizeObserver(", home)
+        self.assertNotIn("innerWidth", home)   # (the card's width, never the window's)
+        self.assertIn("fitBalances(q(\"#homeFcBal\"));", js)
+        css = self.css()
+        self.assertIn(".fcbal.stacked tr.fcb-head { display: none; }", css)
+        self.assertIn(".fcbal .fcb-l { display: none; }", css)
+
+    def test_chart_lines_are_numbered(self):
+        js = self.js()
+        chart = js[js.index("function forecastChart("):js.index("const SPENDING_TYPES")]
+        self.assertNotIn("a.name.length", chart)   # (no gutter sized for names)
+        self.assertIn("r: labels ? 24 : 14", chart)
+        self.assertIn('class="endlabel endnum" aria-hidden="true"', chart)
+        self.assertIn('role="img" aria-label=', chart)
+        # Home's legend and Reports' list carry the same numbers (one helper).
+        self.assertIn('<span class="lnum" aria-hidden="true">${fcNum(f, id)}</span>', js)
+        self.assertIn("fcLineKey(f, \"total\")}Total of the ticked accounts", js)
+
+    def test_the_donut_centers_only_when_its_legend_goes_under_it(self):
+        self.assertIn('[data-card="spending"] .chartwrap { justify-content: center; }', self.css())
+
+    @staticmethod
+    def check_sweep(t, r, pay_url, view_url):
+        """The phone sweep's observations for this package."""
+        for w in ("390", "360"):
+            home = r["sweep"][w]["Home"]
+            # Looking ahead, Balances: stacked, three labelled figures each, all whole, nothing sideways.
+            for k in ("looking", "back"):
+                la = home[k]
+                t.assertTrue(la["stacked"] and not la["scrollx"] and la["cardFits"] and la["figures"] and la["names"], (w, k, la))
+                t.assertTrue(la["millions"], la)
+                t.assertEqual(la["labels"], [["Now", "Lowest", "In 30 days"]] * la["rows"])
+                t.assertFalse(la["head"])
+            t.assertTrue(home["ok"], home)
+        for key in ("desktop", "skinny", "wide"):
+            v = r[key]
+            t.assertTrue(v["ok"], (key, v["culprits"]))
+            for k in ("looking", "back"):   # (room for the table: the four columns as before)
+                la = v[k]
+                t.assertTrue(not la["stacked"] and la["head"] and la["columns"] == 4 and la["rowDisplay"] == "table-row"
+                             and not la["scrollx"] and la["cardFits"] and la["figures"], (key, k, la))
+                t.assertEqual(la["labels"], [[]] * la["rows"])
+        # A wide window with the card given a skinny column: it stacks (the card's width decides).
+        sq = r["desktop"]["squeezed"]
+        t.assertTrue(sq["stacked"] and sq["cardFits"] and sq["figures"] and sq["millions"] and r["desktop"]["squeezedPage"]["ok"], sq)
+        t.assertFalse(r["desktop"]["unsqueezed"]["stacked"])
+        # The chart: numbered lines matching the legend (Total last), no names on the plot, the plot
+        # nearly the card's width (a 24px strip for the numbers at the right).
+        for where in [r["sweep"]["390"]["Home"], r["sweep"]["360"]["Home"], r["desktop"], r["skinny"], r["wide"]]:
+            ch = where["chart"]
+            t.assertEqual(sorted(ch["nums"], key=int), [x["n"] for x in ch["legend"]])
+            t.assertEqual([x["n"] for x in ch["legend"]], [str(i + 1) for i in range(len(ch["legend"]))])
+            t.assertEqual(ch["legend"][-1]["name"], "Total")
+            t.assertTrue(all(x["key"] and x["name"] for x in ch["legend"]))
+            t.assertTrue(all(n.isdigit() for n in ch["nums"]), ch["nums"])
+            t.assertEqual(ch["right"], 24)
+            t.assertGreaterEqual(ch["plot"], 0.66, ch)
+            t.assertGreaterEqual(ch["svgWidth"], ch["cardWidth"] - 34)
+            t.assertTrue(ch["pageOk"] and ch["cardFits"])
+            for x in ch["legend"]:
+                t.assertIn(f'{x["n"]} {x["name"]}', ch["label"])
+        rep = r["reports"]   # (Reports draws the same chart: its list is the legend)
+        t.assertTrue(rep and rep["ok"] and rep["right"] == 24, rep)
+        t.assertEqual(sorted(rep["nums"], key=int), [x["n"] for x in rep["list"] if x["ticked"]])
+        t.assertEqual([x["n"] for x in rep["list"] if not x["ticked"]], [""])
+        # The donut: centered over its legend on a phone, side by side (unchanged) on a wide screen.
+        for w in ("390", "360"):
+            dn = r["sweep"][w]["Home"]["donut"]
+            t.assertTrue(dn["stacked"] and abs(dn["offset"]) <= 1, dn)
+        for key in ("desktop", "skinny", "wide"):
+            dn = r[key]["donut"]
+            t.assertTrue(dn["sideBySide"] and not dn["stacked"] and dn["donutLeft"] == 0, (key, dn))
+        # Rows: Enter alone (or nothing, for a later occurrence), on every surface.
+        for w in ("390", "360"):
+            for page in ("Home", "Bills: Coming up", "Quick Add"):
+                p = r["sweep"][w][page]
+                t.assertTrue(p["rows"] and all(x["acts"] in (["Enter"], []) for x in p["rows"]), (w, page))
+                d = p["dialogs"]
+                pay, view, neither = d["Lakeside Electric"], d["Brookside"], d["Northern Regional"]
+                t.assertEqual(pay["pay"], [{"tag": "A", "target": "_blank", "href": pay_url, "text": "Pay this bill ↗"}], (w, page))
+                t.assertEqual(pay["view"], [])
+                t.assertEqual(view["view"], [{"tag": "A", "target": "_blank", "href": view_url, "text": "View account ↗"}], (w, page))
+                t.assertEqual(view["pay"], [])
+                t.assertEqual(neither["labels"], ["Skip this occurrence", "Cancel", "Record"])
+                for dl in (pay, view, neither):
+                    t.assertTrue(dl["open"] and dl["skipFirst"] and dl["apart"] and dl["inside"] and dl["fits"], (w, page, dl))
+                    t.assertEqual(dl["skipLeft"], 16)
+                    t.assertEqual(dl["restRight"], 16)
+                t.assertEqual(pay["labels"], ["Skip this occurrence", "Pay this bill ↗", "Cancel", "Record"])
+                t.assertEqual(view["labels"], ["Skip this occurrence", "View account ↗", "Cancel", "Record"])
+        t.assertTrue(all(x["acts"] in (["Enter"], []) for x in r["desktop"]["rows"]))
+        # Using it: Pay this bill opens a tab, the dialog stays open with what was typed, Record records;
+        # View account the same, then Skip skips.
+        u = r["use"]
+        t.assertTrue(u["payClicked"] and u["tabsAfterPay"] == u["tabsBefore"] + 1, u)
+        t.assertEqual(u["afterPay"], {"open": True, "amount": "61.25", "number": "conf-77", "hash": u["hash"], "title": "Record Lakeside Electric"})
+        t.assertEqual(u["afterRecord"], {"open": False, "toast": "Recorded"})
+        t.assertTrue(u["viewClicked"] and u["tabsAfterView"] == u["tabsAfterPay"] + 1, u)
+        t.assertEqual(u["afterView"], {"open": True, "hash": "#/bills"})
+        t.assertEqual(u["afterSkip"], {"open": False, "toast": "Skipped to the next date"})
 
 
 if __name__ == "__main__":
