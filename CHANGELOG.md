@@ -3,6 +3,21 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.33 (2026-12-21)
+
+- **Balance checkpoints:** in a checking, savings or cash account, **Balance checkpoint** (beside
+  Deposit, Withdrawal and Transfer) records the balance your bank shows on a day. From there on,
+  the account's balance, its Cleared balance, the register's running balance, forecasts and
+  Reconcile all count from that figure. It isn't money in or out: it has no amount or category and
+  never shows in reports or budgets. It's always cleared, never locked, sits last on its day (it
+  can be moved within that day), can't be dated after today or before the account opened, and is
+  drawn with purple bars. Entries added before it later don't change it. Deleting one first shows
+  what the balance would be without it. MoneyThistle's own export and move-in keep checkpoints;
+  other programs don't know them, so a file opened there loses them. Help explains it all,
+  including an entry the bank counts after the checkpoint's day.
+- The picture the program takes with `--screenshot` now tries each installed Chrome or Edge in turn,
+  so a browser that's halfway through an update no longer stops it.
+
 ## 1.0.32 (2026-12-15)
 
 - **Stronger passwords:** a new password (a new sign-in, a change or a reset) needs at least 12
