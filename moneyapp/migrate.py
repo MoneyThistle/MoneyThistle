@@ -357,6 +357,7 @@ def parse_csv_all(text):
     out_i, in_i = _col(head, "outflow", "debit", "withdrawal"), _col(head, "inflow", "credit", "deposit")
     ai = _col(head, "amount")
     tti = _col(head, "transaction type")
+    cpi = _col(head, "balance checkpoint")   # (MoneyThistle's own export: a balance checkpoint's balance)
     if di is None or (ai is None and out_i is None and in_i is None):
         raise ApiError("The CSV needs Date and Amount columns (or Inflow/Outflow, Debit/Credit)")
     fmt = "YNAB" if "category group/category" in head else ("Mint" if "original description" in head else
@@ -364,6 +365,11 @@ def parse_csv_all(text):
     for r in data:
         name = g(r, acct)
         if not name or not g(r, di):
+            continue
+        if cpi is not None and g(r, cpi):
+            row = _row(name, parse_any_date(g(r, di)).isoformat(), 0, memo=g(r, mi), status="C")
+            row["checkpoint"] = _money(g(r, cpi))
+            _new_account(accounts, name)["rows"].append(row)
             continue
         if ai is not None and g(r, ai):
             amt = _money(g(r, ai))
@@ -558,6 +564,16 @@ def _apply_aliases(p, aliases):
                     part["transfer_to"] = amap[t.lower()]
 
 
+def _file_balance(a):
+    """An account's balance in a file: its opening balance and its entries in date order (file
+    order within a day); a balance checkpoint (MoneyThistle's own export) starts it again from the
+    balance it states, as the register does."""
+    bal = a["opening"] or 0
+    for r in sorted(a["rows"], key=lambda r: r["date"]):
+        bal = r["checkpoint"] if r.get("checkpoint") is not None else bal + r["amount"]
+    return bal
+
+
 def preview(store, files, aliases=None):
     p = read(files)
     _apply_aliases(p, aliases)
@@ -568,7 +584,7 @@ def preview(store, files, aliases=None):
         accounts.append({"key": key, "name": a["name"], "type": a["type"], "count": len(a["rows"]),
                          "first": min(dates) if dates else a["opening_date"], "last": max(dates) if dates else a["opening_date"],
                          "opening": a["opening"] or 0,
-                         "balance": (a["opening"] or 0) + sum(r["amount"] for r in a["rows"]),
+                         "balance": _file_balance(a),
                          "transfers": sum(1 for r in a["rows"] if r["transfer_to"]),
                          "splits": sum(1 for r in a["rows"] if r["splits"]),
                          "same_name_id": (mine.get(a["name"].lower()) or {}).get("id")})
@@ -686,6 +702,20 @@ def bring_in(store, files, choices, aliases=None):
                     (not r["splits"] and other_acct and (r["date"], r["amount"], other_acct[0]) in seen_x) or \
                     (not r["splits"] and not r["transfer_to"] and (r["date"], r["amount"], r["payee"].lower()) in seen):
                 counts["duplicates"] += 1
+                continue
+            if r.get("checkpoint") is not None:
+                # A balance checkpoint from MoneyThistle's own export: built again in its place (the
+                # file is in register order, so it lands after that day's entries before it).
+                if not fresh and store.q1("SELECT 1 FROM transactions WHERE account_id=? AND checkpoint=1 AND date=? "
+                                          "AND value_cents=?", (aid, r["date"], r["checkpoint"])):
+                    counts["duplicates"] += 1
+                    continue
+                try:
+                    store.save_transaction({"account_id": aid, "checkpoint": True, "date": r["date"],
+                                            "balance_cents": r["checkpoint"], "memo": r["memo"]})
+                    counts["checkpoints"] = counts.get("checkpoints", 0) + 1
+                except ApiError:
+                    counts["checkpoints_left_out"] = counts.get("checkpoints_left_out", 0) + 1
                 continue
             base = {"account_id": aid, "date": r["date"], "payee": r["payee"], "number": r["number"],
                     "status": r["status"]}

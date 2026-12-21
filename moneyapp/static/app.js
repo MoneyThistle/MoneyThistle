@@ -1987,6 +1987,8 @@ const BANK_TYPES = ["Checking", "Savings", "Money Market", "CD"];
 // Accounts whose value moves with what they hold: "Update value" (investments are reminded monthly).
 const VALUE_TYPES = ["Investment", "Retirement", "Asset"];
 const VALUE_REMIND_TYPES = ["Investment", "Retirement"];
+// Balance checkpoints (the balance the bank shows, at its place in the register): these accounts only.
+const CHECKPOINT_TYPES = ["Checking", "Savings", "Cash"];
 function accountDetailsForm(a, xsrc) {
   const d = a.details || {};
   const has = Object.keys(d).some(k => d[k] !== "" && d[k] !== false && d[k] != null);
@@ -3213,6 +3215,7 @@ function selRange(keys, anchor, target) {
 // entry at a time), Filter to this Payee or Category (meaningless across several).
 function regMenu(e, sel) {
   if (sel && sel.on && !sel.picked) return null;
+  if (e.checkpoint) return sel && sel.on ? null : [["edit"], ["delete"]];   // (a balance checkpoint)
   if (sel && sel.on && sel.picked && sel.count >= 2)
     return [["editSelected"], ["markC"], ["markR"], ["selectAll"], ["clearSelection"]];
   const locked = e.status === "C" || e.status === "R";
@@ -3284,6 +3287,16 @@ function registerRows(rows) {
   // A row's layers: its band, the future overlay, and its bar.
   const look = (i, cents, date) => `${i % 2 ? " band" : ""}${date > today ? " future" : ""} acc-${regAccent(cents, date, today)}`;
   return out.map((r, i) => {
+    if (r.one && r.one.checkpoint) {
+      // A balance checkpoint: the balance the bank showed at this place; purple bars, no amount, always
+      // cleared (no status to click), never selected for a mass edit. It can move within its day.
+      const t = r.one;
+      return `<tr class="click checkpoint${i % 2 ? " band" : ""} acc-checkpoint" data-id="${t.id}" data-key="${selKey(t)}" data-cp="1"><td class="gripcol">${regSel ? "" : regUnlocked ? moveBtns(t) : ""}</td><td class="status C cpst" title="${esc(tr("A balance checkpoint is always cleared"))}">C</td>
+        <td class="small rdate">${niceDate(t.date)}</td><td class="small"></td><td><b>${esc(tr("Balance checkpoint"))}</b></td>
+        <td class="small"></td><td class="small muted">${esc(t.memo)}</td>
+        <td class="num amt"></td>
+        <td class="num">${t.running_balance == null ? "" : fmt(t.running_balance, false, t)}</td></tr>`;
+    }
     if (r.one) {
       const t = r.one;
       return `<tr class="click${look(i, t.amount, t.date)}${selPicked(t)}"${t.date > today ? ' title="Dated after today"' : ""} data-id="${t.id}" data-key="${selKey(t)}"><td class="gripcol">${regSel ? selBox(t) : regUnlocked ? moveBtns(t) : ""}</td><td class="status ${t.status}" data-st="${t.id}" title="Click: blank → cleared → reconciled">${t.status || "·"}</td>
@@ -4252,14 +4265,14 @@ async function bulkApply(acc, ids, changes, rerender) {
 }
 // The register's actions: long press, clicks in selection mode, and the right-click menus.
 function wireRegisterActions(acc, rows, sig, rerender, filt) {
-  const keys = qa("#reg tr[data-key]").map(r => r.dataset.key);
+  const keys = qa("#reg tr[data-key]:not([data-cp])").map(r => r.dataset.key);
   const lines = k => rows.filter(r => selKey(r) === k);
   const startSel = k => { SEL = { acct: acc.id, sig, keys: new Set([k]), anchor: k }; rerender(); };
   let press = null, lastPointer = "mouse";
   qa("#reg tr[data-key]").forEach(r => {
     r.addEventListener("pointerdown", e => {
       lastPointer = e.pointerType || "mouse";
-      if (e.button !== 0 || regUnlocked || e.target.closest("button, a, select, .grip, .grp-tog")) return;
+      if (e.button !== 0 || regUnlocked || r.dataset.cp || e.target.closest("button, a, select, .grip, .grp-tog")) return;
       clearTimeout(press && press.t);
       press = { x: e.clientX, y: e.clientY, t: setTimeout(() => {
         press = null;
@@ -4279,7 +4292,7 @@ function wireRegisterActions(acc, rows, sig, rerender, filt) {
       if (lastPointer === "touch" || regUnlocked) return;
       const k = r.dataset.key, g = lines(k), t = g[0];
       if (!t) return;
-      const items = regMenu({ status: t.status, payee: t.payee, category: t.category_label, group: !!t.group_id,
+      const items = regMenu({ checkpoint: !!t.checkpoint, status: t.status, payee: t.payee, category: t.category_label, group: !!t.group_id,
         transfer: g.some(x => x.transfer_id || x.xlink_id), xlink: !!t.xlink_id, other: t.transfer_account_id,
         sched: g.some(x => x.sched_bill_id) }, { on: !!SEL, picked: !!(SEL && SEL.keys.has(k)), count: SEL ? SEL.keys.size : 0 });
       if (!items) return;   // (selection mode, an unselected row: nothing happens)
@@ -4298,7 +4311,8 @@ function wireRegisterActions(acc, rows, sig, rerender, filt) {
 function selectionClick(e, row, rows, acc) {
   if (regSuppressClick) { regSuppressClick = false; return true; }
   if (!SEL) return false;
-  const k = row.dataset.key, keys = qa("#reg tr[data-key]").map(r => r.dataset.key);
+  if (row.dataset.cp) return true;   // (a balance checkpoint is never selected)
+  const k = row.dataset.key, keys = qa("#reg tr[data-key]:not([data-cp])").map(r => r.dataset.key);
   if (e.shiftKey && SEL.anchor) selRange(keys, SEL.anchor, k).forEach(x => SEL.keys.add(x));
   else if (SEL.keys.has(k)) SEL.keys.delete(k);
   else SEL.keys.add(k);
@@ -4360,6 +4374,7 @@ async function regMenuAction(id, acc, t, g, row, rows, rerender, filt, startSel,
       const n = q(`#reg tr[data-id="${r.id}"]`); if (n) n.click();
     } else if (id === "recurring") await makeRecurring(acc, t);
     else if (id === "move") await moveEntryDialog(acc, t, g, rerender);
+    else if (id === "delete" && t.checkpoint) await deleteCheckpoint(acc, t, rerender);
     else if (id === "delete") {
       if (!(await confirmBox(t.group_id ? "Delete this whole payment (all its parts)?" : "Delete this transaction?"))) return;
       await api("DELETE", t.group_id ? "/api/transactions/group/" + t.group_id : "/api/transactions/" + t.id);
@@ -5474,9 +5489,67 @@ function splitEntryView(acc, g, openIt, back, close) {
   el.scrollIntoView({ block: "nearest" });
 }
 
+// A balance checkpoint in the entry line: its date (today or earlier), the balance the bank shows
+// (a minus sign when overdrawn) and an optional memo. Nothing else: no amount, payee, number,
+// category or status (it's always cleared). A new one goes last on its day.
+function checkpointForm(acc, tx, done, keep) {
+  const el = q("#entry");
+  let editing = !tx;
+  const toEntry = k => {
+    el.classList.remove("checkpointing"); entryForm(acc, null, done);
+    const d = k === "deposit" && q('[data-k="deposit"]', el); if (d) d.click();
+  };
+  const draw = () => {
+    el.classList.add("checkpointing"); el.classList.remove("compact"); el.classList.toggle("viewing", !editing);
+    el.innerHTML = `<div class="kind">${!tx ? `<button type="button" class="small" data-back="payment">Withdrawal</button><button type="button" class="small" data-back="deposit">Deposit</button>` : ""}<button type="button" class="small on" aria-pressed="true">Balance checkpoint</button>
+      <span class="small ${tx && editing ? "" : "muted"}" style="margin-left:8px;align-self:center">${!tx ? "The balance your bank shows. From here on, the balance starts from it."
+        : editing ? "<b>Editing</b> this balance checkpoint" : "Viewing a balance checkpoint: choose <b>Edit checkpoint</b> to change it"}</span></div>
+      <div class="row">
+        <div><label for="cp_date">Date</label><input type="date" id="cp_date" max="${todayISO()}" value="${tx ? tx.date : ((keep && keep.date) || todayISO())}"></div>
+        <div><label for="cp_bal">Balance the bank shows</label><input id="cp_bal" class="num" data-signed value="${tx ? dollars(tx.value) : ""}" placeholder="0.00" autocomplete="off"></div>
+        <div class="cpmemo"><label for="cp_memo">Memo</label><input id="cp_memo" value="${esc(tx ? tx.memo : ((keep && keep.memo) || ""))}"></div>
+        <div style="display:flex;gap:6px">${!tx ? `<button class="primary" id="cp_save">Enter</button>` : ""}</div>
+      </div>${tx ? `<div class="entry-actions">${!editing
+        ? `<button id="cp_hist" title="Who entered and changed it, and when">History</button><button class="primary" id="cp_edit">✎ Edit checkpoint</button><button id="cp_close" title="Close it and start a new transaction">Close</button>`
+        : `<button class="primary" id="cp_save">Save changes</button><button id="cp_cancel" title="Leave it as it was (Esc)">Cancel</button><button class="danger trash" id="cp_del" title="Delete this balance checkpoint" aria-label="Delete this balance checkpoint">${TRASH_ICON} Delete</button>`}</div>` : ""}`;
+    if (!editing) qa(".row input", el).forEach(x => { x.disabled = true; });
+    qa("[data-back]", el).forEach(b => b.onclick = () => toEntry(b.dataset.back));
+    if (q("#cp_edit", el)) q("#cp_edit", el).onclick = () => { editing = true; draw(); q("#cp_bal", el).focus(); };
+    if (q("#cp_cancel", el)) q("#cp_cancel", el).onclick = () => { editing = false; draw(); };
+    if (q("#cp_close", el)) q("#cp_close", el).onclick = () => { qa("tr.sel").forEach(x => x.classList.remove("sel")); toEntry(); };
+    if (q("#cp_hist", el)) q("#cp_hist", el).onclick = () => entryHistoryDialog("transaction", tx.id, done);
+    if (q("#cp_save", el)) q("#cp_save", el).onclick = async () => {
+      const body = { account_id: acc.id, checkpoint: true, date: q("#cp_date", el).value, balance: q("#cp_bal", el).value.trim(),
+        memo: q("#cp_memo", el).value };
+      try {
+        if (tx) await api("PUT", "/api/transactions/" + tx.id, body); else await api("POST", "/api/transactions", body);
+        toast(tx ? "Saved" : "Entered"); el.classList.remove("checkpointing"); done();
+      } catch (e) { toast(e.message, true); }
+    };
+    if (q("#cp_del", el)) q("#cp_del", el).onclick = () => deleteCheckpoint(acc, tx, () => { el.classList.remove("checkpointing"); done(); });
+    el.onkeydown = e => {
+      if (e.key === "Enter" && e.target.tagName === "INPUT" && q("#cp_save", el)) { e.preventDefault(); q("#cp_save", el).click(); }
+      if (e.key === "Escape" && q("#cp_cancel", el)) { e.preventDefault(); q("#cp_cancel", el).click(); }
+    };
+  };
+  draw();
+  if (!tx) q("#cp_bal", el).focus();
+}
+// Deleting a balance checkpoint: confirmed, with what the account's balance would be without it
+// (worked out before anything is deleted).
+async function deleteCheckpoint(acc, tx, done) {
+  try {
+    const w = await GET(`/api/transactions/${tx.id}/without`);
+    if (!(await confirmBox(tr(`Delete this balance checkpoint? Without it, the balance of ${acc.name} would be ${fmt(w.balance, true, acc)}.`)))) return;
+    await api("DELETE", "/api/transactions/" + tx.id);
+    toast(tr("Deleted")); done();
+  } catch (e) { toast(e.message, true); }
+}
+
 // The entry line under a register. A transaction picked in the register is shown
 // first, unchangeable, until "Edit transaction" is chosen: changes are on purpose.
 function entryForm(acc, tx, done) {
+  if (tx && tx.checkpoint) return checkpointForm(acc, tx, done);
   const el = q("#entry");
   let editing = !tx;
   let kind = tx ? (tx.amount > 0 ? "deposit" : "payment") : "payment";
@@ -5493,6 +5566,7 @@ function entryForm(acc, tx, done) {
     const locked = !!(tx && (tx.status === "C" || tx.status === "R"));
     el.innerHTML = `<div class="kind">${isVal ? `<span class="small" style="align-self:center"><b>${esc(tr("Value entry"))}</b></span>` : [["payment", "Withdrawal"], ["deposit", "Deposit"]].map(([k, l]) =>
       `<button type="button" data-k="${k}" class="small ${kind === k ? "on" : ""}">${l}</button>`).join("")}
+      ${!tx && CHECKPOINT_TYPES.includes(acc.type) && !acc._shared && !S.shareCtx ? `<button type="button" class="small" id="e_cp" title="The balance your bank shows: from here on the balance starts from it">Balance checkpoint</button>` : ""}
       ${!tx && !acc.liability && !acc._shared ? `<button type="button" class="small" id="e_stub" title="A paycheck in full: gross pay, each tax and deduction, and the take-home pay that reached this account">Paycheck…</button>` : ""}
       <span class="small ${tx && editing ? "" : "muted"}" style="margin-left:8px;align-self:center">${!tx ? "New transaction"
         : editing && locked ? `<b>Locked</b>: ${tx.status === "R" ? "this entry is reconciled" : "this entry is cleared"}, so only its status can change. Mark it Uncleared to change anything else.`
@@ -5561,6 +5635,7 @@ function entryForm(acc, tx, done) {
     };
     cat.onchange = () => { catVal = cat.value; hint(); };
     hint();
+    if (q("#e_cp", el)) q("#e_cp", el).onclick = () => checkpointForm(acc, null, done, { date: q("#e_date", el).value, memo: q("#e_memo", el).value });
     if (q("#e_stub", el)) q("#e_stub", el).onclick = () => paystubDialog(acc, null, done, { employer: payee.value.trim(), date: q("#e_date", el).value });
     qa("[data-k]", el).forEach(b => b.onclick = () => {
       const keep = { payee: payee.value, amt: amtEl.value, memo: q("#e_memo", el).value, num: q("#e_num", el).value, date: q("#e_date", el).value };
@@ -5661,20 +5736,25 @@ function entryForm(acc, tx, done) {
 }
 
 async function reconcile(acc) {
-  const all = await GET(`/api/transactions?account=${acc.id}`);
-  const rows = all.filter(t => t.status !== "R").reverse();
-  // Starting point: the opening balance plus everything already reconciled.
-  const start = acc.opening_balance + all.filter(t => t.status === "R").reduce((s, t) => s + t.amount, 0);
-  const body = `<p class="small muted">Tick each transaction that appears on your statement. When the difference is zero, the account is balanced.</p>
-    <div class="form"><div><label>Statement date</label><input type="date" name="statement_date" value="${todayISO()}"></div>
-    <div><label>Statement ending balance</label><input name="statement_balance" class="num" data-signed value="${dollars(acc.cleared_balance)}"></div>
-    <div><label>Starting balance</label><div style="padding:6px 0">${fmt(start)}</div></div>
-    <div><label>Difference</label><div id="rdiff" class="big" style="font-size:18px">–</div></div></div>
-    <div style="max-height:340px;overflow:auto;margin-top:10px"><table>
+  // What the statement covers comes from the server (the balance walk): the opening balance plus
+  // what's reconciled, or, with a balance checkpoint on or before the statement date, the latest one
+  // plus what's reconciled after it (entries at or before it aren't part of this statement).
+  let scope = await GET(`/api/accounts/${acc.id}/reconcile?date=${todayISO()}`);
+  const items = () => {
+    const rows = scope.items.slice().reverse();
+    return `<table>
     <tr><th></th><th>Date</th><th>Payee</th><th class="num">Amount</th></tr>
     ${rows.map(t => `<tr><td><input type="checkbox" data-r="${t.id}" data-a="${t.amount}" ${t.status === "C" ? "checked" : ""}></td>
       <td class="small">${niceDate(t.date)}</td><td>${esc(t.payee)}<div class="small muted">${esc(t.category_label)}</div></td><td class="num">${fmt(t.amount, false, t)}</td></tr>`).join("")}
-    </table>${rows.length ? "" : `<div class="empty">Everything here is already balanced.</div>`}</div>`;
+    </table>${rows.length ? "" : `<div class="empty">Everything here is already balanced.</div>`}`;
+  };
+  const startNote = () => scope.checkpoint ? `<div class="small muted">${esc(tr(`From the balance checkpoint of ${niceDate(scope.checkpoint.date)}`))}</div>` : "";
+  const body = `<p class="small muted">Tick each transaction that appears on your statement. When the difference is zero, the account is balanced.</p>
+    <div class="form"><div><label>Statement date</label><input type="date" name="statement_date" value="${todayISO()}"></div>
+    <div><label>Statement ending balance</label><input name="statement_balance" class="num" data-signed value="${dollars(acc.cleared_balance)}"></div>
+    <div><label>Starting balance</label><div style="padding:6px 0" id="rstart">${fmt(scope.start)}${startNote()}</div></div>
+    <div><label>Difference</label><div id="rdiff" class="big" style="font-size:18px">–</div></div></div>
+    <div style="max-height:340px;overflow:auto;margin-top:10px" id="ritems">${items()}</div>`;
   const p = dialog("Balance " + acc.name, body, [{ label: "Cancel" }, {
     label: "Finish", cls: "primary", action: async root => {
       const f = formData(root);
@@ -5686,13 +5766,19 @@ async function reconcile(acc) {
   const recalc = () => {
     const root = q("#dlgBody");
     const target = Math.round(parseAmount(q("[name=statement_balance]", root).value || "0") * 100) || 0;
-    const reconciledSum = start; // reconciled transactions are part of the starting balance
+    const reconciledSum = scope.start; // reconciled transactions are part of the starting balance
     const chosen = qa("[data-r]", root).filter(c => c.checked).reduce((s, c) => s + (+c.dataset.a), 0);
     const diff = target - (reconciledSum + chosen);
     q("#rdiff").innerHTML = fmt(diff); q("#rdiff").style.color = diff === 0 ? "var(--green)" : "";
   };
-  qa("#dlgBody input").forEach(i => i.oninput = recalc);
-  // The server works from the opening balance plus reconciled transactions.
+  const wire = () => qa("#dlgBody input").forEach(i => i.oninput = recalc);
+  wire();
+  // Another statement date: what it starts from and what's in it, again from the server.
+  q("#dlgBody [name=statement_date]").onchange = async e => {
+    if (!e.target.value) return;
+    try { scope = await GET(`/api/accounts/${acc.id}/reconcile?date=${e.target.value}`); } catch (err) { toast(err.message, true); return; }
+    q("#rstart").innerHTML = fmt(scope.start) + startNote(); q("#ritems").innerHTML = items(); wire(); recalc();
+  };
   recalc();
   return p;
 }

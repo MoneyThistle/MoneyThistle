@@ -70,6 +70,9 @@ const DUE = `(() => [...document.querySelectorAll(".duelist")].map(d => ({
       for (const [name, hash] of PAGES) {
         await ev(`location.hash = ${JSON.stringify(hash)}; 1`); await sleep(500); await settle();
         page[name] = await ev(MEASURE);
+        if (name === "Register")   // (a balance checkpoint row among the entries: no wider than the other rows)
+          page[name].checkpoint = await ev(`[...document.querySelectorAll("#reg tr.checkpoint")].map(r => ({ fits: r.getBoundingClientRect().width <= Math.max(...[...document.querySelectorAll("#reg tr.click:not(.checkpoint)")].map(o => o.getBoundingClientRect().width)) + 1,
+            bars: getComputedStyle(r.firstElementChild).boxShadow.includes("inset"), label: r.textContent.includes("Balance checkpoint") }))`);
         const due = await ev(DUE);
         if (due.length) page[name].due = due;
       }

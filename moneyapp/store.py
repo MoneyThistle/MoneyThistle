@@ -812,6 +812,12 @@ class Store:
             self.db.execute("ALTER TABLE transactions ADD COLUMN value_cents INTEGER")
             self._values_to_snapshots()
             self.db.commit()
+        # Balance checkpoints (checking, savings and cash): an entry stating the balance the bank
+        # shows at its place in the register. It has no amount (0) and anchors the balance like a
+        # value snapshot (value_cents); `checkpoint` tells it apart.
+        if "checkpoint" not in cols("transactions"):
+            self.db.execute("ALTER TABLE transactions ADD COLUMN checkpoint INTEGER NOT NULL DEFAULT 0")
+            self.db.commit()
         # The Promotional Balances Tracker (Tools, Package F part 1): its own typed notebook, kept
         # with this environment's data (and its backups). A section is a typed name or a card here
         # (account_id; its name is kept too, for when the card is gone). Nothing in it is derived
@@ -1059,10 +1065,10 @@ class Store:
                 r["details"] = json.loads(r.get("details") or "{}")
             except ValueError:
                 r["details"] = {}
-            if r["id"] in snap:   # (a value account: read from its snapshots, worked out now)
-                r["balance"] = self.value_balance(r["id"], None, opening=r)
-                r["cleared_balance"] = self.value_balance(r["id"], t, cleared=True, opening=r)
-                r["balance_today"] = self.value_balance(r["id"], t, opening=r)
+            if r["id"] in snap:   # (snapshots or balance checkpoints: the balance walk, worked out now)
+                r["balance"] = self.balance_walk(r["id"], None, opening=r)
+                r["cleared_balance"] = self.balance_walk(r["id"], t, cleared=True, opening=r)
+                r["balance_today"] = self.balance_walk(r["id"], t, opening=r)
             if r["type"] in self.VALUE_TYPES:
                 r["value_date"] = self._value_as_of(r["id"], r["details"], t)
         # Linked assets: each loan or line of credit's asset, and beside each asset what's owed on it
@@ -1107,6 +1113,8 @@ class Store:
     VALUE_TYPES = ("Investment", "Retirement", "Asset")
     VALUE_REMIND_TYPES = ("Investment", "Retirement")
     VALUE_CATEGORY = "Change in Value"
+    # Balance checkpoints: only checking, savings and cash accounts take them.
+    CHECKPOINT_TYPES = ("Checking", "Savings", "Cash")
     # Linked assets (Package G): a loan or line of credit may point at one asset (details.asset_id,
     # in the same environment); one asset may have several (a mortgage and a HELOC, a refinance).
     # Informational only: the equity shown beside the asset; no total changes.
@@ -1299,26 +1307,42 @@ class Store:
         """The accounts holding value snapshots (their balances read from them)."""
         return {r["account_id"] for r in self.q("SELECT DISTINCT account_id FROM transactions WHERE value_cents IS NOT NULL")}
 
-    def value_balance(self, aid, date=None, cleared=False, opening=None):
-        """A value account's balance at the end of `date` (None: every entry, any date), read from
-        its snapshots (Package I): the value of the latest snapshot dated then or earlier (two on
-        that date: the one recorded last), plus what came in or went out after it in the register
-        (a transfer in, a withdrawal). No snapshot yet: the opening balance and the entries, as for
-        any account. Nothing here is stored: it's worked out each time it's shown. `cleared`: only
-        cleared entries after the snapshot count (the cleared balance)."""
+    def _anchor(self, aid, date=None, exclude=None):
+        """The entry a balance walk starts from at the end of `date` (None: any date): the latest
+        value snapshot or balance checkpoint dated then or earlier, by its place in the register
+        (date, then its order within the day). None: there is none."""
+        ex = " AND id<>?" if exclude else ""
+        return self.q1("SELECT id, date, seq, value_cents, checkpoint FROM transactions WHERE account_id=? AND "
+                       "value_cents IS NOT NULL AND date<=?" + ex + " ORDER BY date DESC, seq DESC, id DESC LIMIT 1",
+                       (aid, date or "9999-12-31") + ((exclude,) if exclude else ()))
+
+    def balance_walk(self, aid, date=None, cleared=False, opening=None, exclude=None, reconciled=False):
+        """The one balance walk (every screen that shows a balance of an account holding value
+        snapshots or balance checkpoints reads it here: Home, Accounts, the register's Balance and
+        Cleared, Reports, Looking ahead, balancing an account). An account's balance at the end of
+        `date` (None: every entry, any date): the figure of the latest anchor dated then or earlier
+        (a value snapshot, Package I, or a balance checkpoint; two on one day: the later in the
+        day's order), plus what came in or went out after it in the register. Entries before the
+        anchor still show and count in reports; they just don't reach the balance past it. No
+        anchor yet: the opening balance and the entries, as for any account. Nothing here is
+        stored: it's worked out each time it's shown. `cleared`: only cleared entries after the
+        anchor count (the cleared balance); `reconciled`: only reconciled ones; `exclude`: as if
+        that entry weren't there (what deleting it would leave)."""
         a = opening or self.q1("SELECT opening_balance, opening_date FROM accounts WHERE id=?", (aid,))
         d = date or "9999-12-31"
-        st = " AND status!=''" if cleared else ""
-        s = self.q1("SELECT id, date, seq, value_cents FROM transactions WHERE account_id=? AND value_cents IS NOT NULL "
-                    "AND date<=? ORDER BY date DESC, id DESC LIMIT 1", (aid, d))
+        st = " AND status='R'" if reconciled else (" AND status!=''" if cleared else "")
+        ex, exa = (" AND id<>?", (exclude,)) if exclude else ("", ())
+        s = self._anchor(aid, d, exclude)
         if s:
             return s["value_cents"] + self.q1(
                 "SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? AND value_cents IS NULL AND date<=? "
-                "AND (date>? OR (date=? AND (seq>? OR (seq=? AND id>?))))" + st,
-                (aid, d, s["date"], s["date"], s["seq"], s["seq"], s["id"]))["s"]
+                "AND (date>? OR (date=? AND (seq>? OR (seq=? AND id>?))))" + st + ex,
+                (aid, d, s["date"], s["date"], s["seq"], s["seq"], s["id"]) + exa)["s"]
         start = a["opening_balance"] if (date is None or a["opening_date"] <= d) else 0
         return start + self.q1("SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? "
-                               "AND value_cents IS NULL AND date<=?" + st, (aid, d))["s"]
+                               "AND value_cents IS NULL AND date<=?" + st + ex, (aid, d) + exa)["s"]
+
+    value_balance = balance_walk   # (its name from Package I)
 
     def balance_on(self, aid, date):
         """An account's balance at the end of a day."""
@@ -1326,7 +1350,7 @@ class Store:
         if not a:
             raise ApiError("No such account", 404)
         if self.q1("SELECT 1 FROM transactions WHERE account_id=? AND value_cents IS NOT NULL LIMIT 1", (aid,)):
-            return self.value_balance(aid, date, opening=a)
+            return self.balance_walk(aid, date, opening=a)
         start = a["opening_balance"] if a["opening_date"] <= date else 0
         return start + self.q1("SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? AND date<=?",
                                (aid, date))["s"]
@@ -1735,7 +1759,10 @@ class Store:
         return out
 
     def _decorate(self, rows):
-        vals = [r for r in rows if r.get("value_cents") is not None]
+        for r in rows:
+            if r.get("checkpoint"):   # (a balance checkpoint: the balance it states, never an amount)
+                r["value"], r["amount"] = r["value_cents"], 0
+        vals = [r for r in rows if r.get("value_cents") is not None and not r.get("checkpoint")]
         if vals:   # a value entry shows the value it states, and (worked out) how much that changed things
             ch = self._value_changes({r["account_id"] for r in vals})
             for r in vals:
@@ -1834,9 +1861,13 @@ class Store:
         if not aid or not self.q1("SELECT id FROM accounts WHERE id=?", (aid,)):
             raise ApiError("Choose an account")
         if tid:
-            was = self.q1("SELECT value_cents FROM transactions WHERE id=?", (tid,))
+            was = self.q1("SELECT value_cents, checkpoint FROM transactions WHERE id=?", (tid,))
+            if was and was["checkpoint"]:
+                return self._save_checkpoint(tid, data)
             if was and was["value_cents"] is not None:
                 return self._save_value_entry(tid, data)
+        elif data.get("checkpoint"):
+            return self.add_checkpoint(aid, data)
         date = parse_date(data.get("date") or today().isoformat()).isoformat()
         if data.get("amount_cents") is not None:
             amount = int(data["amount_cents"])
@@ -1935,6 +1966,91 @@ class Store:
                               self._snap("transactions", pid) if pid else None)
         return tid
 
+    # ----- balance checkpoints ---------------------------------------------------------------
+    # A balance checkpoint (checking, savings and cash) states the balance the bank shows at its
+    # place in the register: from there on the balance starts again from that figure. It has no
+    # amount, no category, payee or number, and is never money in or out (no report, budget or
+    # scheduled-item average counts it). It's always cleared, yet never locked: its date, balance
+    # and memo can change, and it can move within its day. Dated today or earlier, never before
+    # the account opened. No difference is ever worked out or kept from it.
+    CHECKPOINT_NAME = "Balance checkpoint"
+
+    def _checkpoint_fields(self, acc, data, old=None):
+        if acc["type"] not in self.CHECKPOINT_TYPES:
+            raise ApiError("Balance checkpoints are for checking, savings and cash accounts")
+        with about("date"):
+            d = parse_date(data.get("date") or (old["date"] if old else today().isoformat()), "Date").isoformat()
+        if d > today().isoformat():
+            raise ApiError("A balance checkpoint can only be dated today or earlier", field="date")
+        if acc.get("opening_date") and d < acc["opening_date"]:
+            raise ApiError(f"A balance checkpoint can't be dated before the account opened ({acc['opening_date']}). "
+                           "To change the balance the account started with, edit its opening balance instead.",
+                           field="date")
+        if data.get("balance_cents") is not None:
+            v = int(data["balance_cents"])
+        elif data.get("balance") not in (None, ""):
+            with about("balance"):
+                v = to_cents(data["balance"], "Balance")
+        elif old:
+            v = old["value_cents"]
+        else:
+            raise ApiError("Enter the balance your bank shows", field="balance")
+        memo = data.get("memo")
+        memo = (old["memo"] if memo is None and old else (memo or "")).strip()
+        return d, v, memo
+
+    def _last_seq(self, aid, date, exclude=None):
+        """Where a new entry goes on a day: after every entry already there."""
+        r = self.q1("SELECT COALESCE(MAX(seq),0) m, COUNT(*) n FROM transactions WHERE account_id=? AND date=?"
+                    + (" AND id<>?" if exclude else ""), (aid, date) + ((exclude,) if exclude else ()))
+        return r["m"] + 10 if r["n"] else 0
+
+    def add_checkpoint(self, aid, data):
+        """A new balance checkpoint: last among its day's entries (entries added to that day later
+        come after it)."""
+        acc = self.account(aid)
+        d, v, memo = self._checkpoint_fields(acc, data)
+        with self.lock:
+            tid = self.db.execute(
+                "INSERT INTO transactions(account_id,date,number,payee,category_id,memo,amount,status,created,seq,"
+                "value_cents,checkpoint) VALUES(?,?,'','',NULL,?,0,'C',?,?,?,1)",
+                (aid, d, memo, utc_stamp(), self._last_seq(aid, d), v)).lastrowid
+            self.db.commit()
+            self.changed()
+            self._log_row("transaction", tid, None, self._snap("transactions", tid))
+        return tid
+
+    def _save_checkpoint(self, tid, data):
+        """A balance checkpoint changed: its date (to another day: it goes last on that day),
+        balance and memo. Never its account, status or anything else."""
+        old = self.q1("SELECT * FROM transactions WHERE id=?", (tid,))
+        if data.get("account_id") and int(data["account_id"]) != old["account_id"]:
+            raise ApiError("A balance checkpoint stays in its own account")
+        d, v, memo = self._checkpoint_fields(self.account(old["account_id"]), data, old)
+        with self.lock:
+            seq = old["seq"] if d == old["date"] else self._last_seq(old["account_id"], d, tid)
+            self.db.execute("UPDATE transactions SET date=?, value_cents=?, memo=?, seq=?, amount=0, status='C', "
+                            "category_id=NULL, payee='', number='' WHERE id=?", (d, v, memo, seq, tid))
+            self.db.commit()
+            self.changed()
+            self._log_row("transaction", tid, old, self._snap("transactions", tid))
+        return tid
+
+    def checkpoint_without(self, tid):
+        """What the account's balance would be without this balance checkpoint (shown before it's
+        deleted): the balance walk as if it weren't there."""
+        r = self.q1("SELECT id, account_id, checkpoint FROM transactions WHERE id=?", (int(tid),))
+        if not r:
+            raise ApiError("No such transaction", 404)
+        if not r["checkpoint"]:
+            raise ApiError("Only for a balance checkpoint")
+        return {"balance": self.balance_walk(r["account_id"], None, exclude=r["id"])}
+
+    @staticmethod
+    def _not_checkpoint(r, why):
+        if r and r.get("checkpoint"):
+            raise ApiError(why)
+
     def _save_value_entry(self, tid, data):
         """A value entry changed in the register: its date, memo, status and the value it states
         (`value`, or the amount typed in its box: a value, never a sign). It stays a snapshot in its
@@ -2013,6 +2129,8 @@ class Store:
         acct = lambda i: (self.q1("SELECT name FROM accounts WHERE id=?", (i,)) or {}).get("name", "") if i else ""
         money = lambda c: f"{'-' if c < 0 else ''}{abs(c) / 100:,.2f}"
         if kind == "transaction":
+            if r.get("checkpoint"):
+                return f"Balance checkpoint {money(r['value_cents'])} · {r['date']} · {acct(r['account_id'])}"
             if r.get("value_cents") is not None:
                 return f"Value {money(r['value_cents'])} · {r['date']} · {acct(r['account_id'])}"
             return f"{r.get('payee') or '(no payee)'} · {money(r['amount'])} · {r['date']} · {acct(r['account_id'])}"
@@ -2251,7 +2369,8 @@ class Store:
         if not ids:
             return
         marks = ",".join("?" * len(ids))
-        r = self.q1(f"SELECT t.status FROM transactions t WHERE t.status IN ('C','R') AND (t.id IN ({marks}) "
+        # (a balance checkpoint is always cleared, yet never locked)
+        r = self.q1(f"SELECT t.status FROM transactions t WHERE t.status IN ('C','R') AND t.checkpoint=0 AND (t.id IN ({marks}) "
                     f"OR t.transfer_id IN ({marks})) ORDER BY t.status DESC LIMIT 1", ids + ids)
         if r:
             raise self._locked_error(r["status"], what)
@@ -2374,6 +2493,8 @@ class Store:
             before = self._snap("transactions", tid)
             if not before:
                 raise ApiError("No such transaction", 404)
+            if before.get("checkpoint"):
+                raise ApiError("A balance checkpoint is always cleared", 409, field="status")
             if status == "" and before["status"] in self.LOCKED and not confirm:
                 word = "reconciled" if before["status"] == "R" else "cleared"
                 raise ApiError(f"This item has already been {word}. Confirm to mark it as Uncleared.", 409, field="status")
@@ -2393,7 +2514,8 @@ class Store:
     # categories to money out, income categories to money in).
     BULK_FIELDS = ("category_id", "memo", "number")
     BULK_REASONS = {"locked": "cleared or reconciled (locked)", "transfer": "transfers",
-                    "split": "split payments", "paycheck": "paychecks", "kind": "the other kind (money in or out)"}
+                    "split": "split payments", "paycheck": "paychecks", "kind": "the other kind (money in or out)",
+                    "checkpoint": "balance checkpoints"}
 
     def _units(self, ids):
         """Register entries as units: one line, or every line of a split payment."""
@@ -2445,6 +2567,9 @@ class Store:
         for lines in units:
             top, net = lines[0], sum(x["amount"] for x in lines)
             ids_ = [x["id"] for x in lines]
+            if top.get("checkpoint"):   # (never changed in bulk, never given a category or status)
+                skipped["checkpoint"] = skipped.get("checkpoint", 0) + 1
+                continue
             locked = any(x["status"] in self.LOCKED for x in lines)
             transfer = any(x["transfer_id"] or x.get("xlink_id") for x in lines)
             partner_locked = any(x["transfer_id"] and (self.q1("SELECT status FROM transactions WHERE id=?",
@@ -2514,6 +2639,7 @@ class Store:
         lines = self.q("SELECT * FROM transactions WHERE group_id=?", (r["group_id"],)) if r["group_id"] else [r]
         if any(x["transfer_id"] or x.get("xlink_id") for x in lines):
             raise ApiError("A transfer isn't moved this way: edit it instead (both sides change together)")
+        self._not_checkpoint(r, "A balance checkpoint belongs to its own account")
         if r.get("value_cents") is not None:
             raise ApiError("A value belongs to its own account: record it there with Update value")
         ids = [x["id"] for x in lines]
@@ -2548,6 +2674,7 @@ class Store:
         r = self.q1("SELECT * FROM transactions WHERE id=?", (int(tid),))
         if not r:
             raise ApiError("No such transaction", 404)
+        self._not_checkpoint(r, "A balance checkpoint isn't duplicated: add a new one for its date")
         if r["group_id"]:
             raise ApiError("A split payment or paystub is copied from its own form")
         if r.get("value_cents") is not None:
@@ -2568,6 +2695,7 @@ class Store:
         r = self.q1("SELECT * FROM transactions WHERE id=?", (int(tid),))
         if not r:
             raise ApiError("No such transaction", 404)
+        self._not_checkpoint(r, "A balance checkpoint can't be split or given a category")
         return self.q("SELECT * FROM transactions WHERE group_id=? ORDER BY id", (r["group_id"],)) if r["group_id"] else [r]
 
     def _statement_of(self, line):
@@ -2818,6 +2946,7 @@ class Store:
         r = self.q1("SELECT * FROM transactions WHERE id=?", (int(tid),))
         if not r:
             raise ApiError("No such transaction", 404)
+        self._not_checkpoint(r, "A balance checkpoint isn't duplicated: add a new one for its date")
         if not r["group_id"]:
             raise ApiError("Only a split payment or paystub is copied through its form")
         if self.q1("SELECT 1 FROM paystubs WHERE group_id=?", (r["group_id"],)):
@@ -2867,6 +2996,7 @@ class Store:
         r = self.q1("SELECT * FROM transactions WHERE id=?", (int(tid),))
         if not r:
             raise ApiError("No such transaction", 404)
+        self._not_checkpoint(r, "A balance checkpoint isn't scheduled")
         lines = self.q("SELECT * FROM transactions WHERE group_id=?", (r["group_id"],)) if r["group_id"] else [r]
         net = sum(x["amount"] for x in lines)
         biggest = max(lines, key=lambda x: abs(x["amount"]))
@@ -2902,24 +3032,40 @@ class Store:
         return self.q("SELECT p.*, c.name AS category_name FROM payees p "
                       "LEFT JOIN categories c ON c.id=p.category_id ORDER BY used DESC, name LIMIT 500")
 
+    def reconcile_scope(self, aid, statement_date=None):
+        """What balancing an account against a statement starts from, and what's in it: only
+        what's dated on or before the statement's date belongs to it (an entry already reconciled
+        for a later statement plays no part). With a balance checkpoint on or before that date,
+        the latest one is where it starts (its balance plus what's reconciled after it); entries at
+        or before it are out of scope, and a checkpoint is never one to tick. Without one: the
+        opening balance plus what's reconciled. {start, checkpoint: {id, date} or None, items}."""
+        acc = self.account(aid)
+        sdate = parse_date(statement_date or today().isoformat()).isoformat()
+        cp = self.q1("SELECT id, date, seq FROM transactions WHERE account_id=? AND checkpoint=1 AND date<=? "
+                     "ORDER BY date DESC, seq DESC, id DESC LIMIT 1", (aid, sdate))
+        start = self.balance_walk(aid, sdate, reconciled=True, opening=acc) if cp else acc["opening_balance"] + self.q1(
+            "SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? AND status='R' AND date<=?",
+            (aid, sdate))["s"]
+        after = " AND (t.date>? OR (t.date=? AND (t.seq>? OR (t.seq=? AND t.id>?))))" if cp else ""
+        items = self._decorate(self.q(self.TX_SELECT + "WHERE t.account_id=? AND t.status!='R' AND t.value_cents IS NULL "
+                                      "AND t.date<=?" + after + " ORDER BY t.date, t.seq, t.id",
+                                      (aid, sdate) + ((cp["date"], cp["date"], cp["seq"], cp["seq"], cp["id"]) if cp else ())))
+        return {"start": start, "statement_date": sdate, "items": items,
+                "checkpoint": {"id": cp["id"], "date": cp["date"]} if cp else None}
+
     def reconcile(self, aid, statement_balance, statement_date, ids):
         """Balance an account against a statement: the chosen transactions become
         reconciled when the totals agree."""
-        acc = self.account(aid)
         target = to_cents(statement_balance, "statement balance")
         ids = [int(i) for i in ids or []]
         sdate = parse_date(statement_date or today().isoformat()).isoformat()
         with self.lock:
-            # Only what's dated on or before the statement's date belongs to it (an entry already
-            # reconciled for a later statement plays no part).
-            base = acc["opening_balance"] + (self.q1(
-                "SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? AND status='R' AND date<=?",
-                (aid, sdate))["s"])
-            chosen = 0
-            if ids:
-                marks = ",".join("?" * len(ids))
-                chosen = self.q1(f"SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? "
-                                 f"AND status!='R' AND date<=? AND id IN ({marks})", [aid, sdate] + ids)["s"]
+            scope = self.reconcile_scope(aid, sdate)
+            base = scope["start"]
+            ok = {t["id"]: t["amount"] for t in scope["items"]}
+            ids = [i for i in ids if i in ok]   # (out of scope: before its checkpoint, after its date, a checkpoint)
+            chosen = sum(ok[i] for i in ids)
+            marks = ",".join("?" * len(ids))
             diff = target - (base + chosen)
             if diff != 0:
                 raise ApiError(f"The statement is off by {diff / 100:.2f}. Check the marked transactions.")
@@ -2943,6 +3089,7 @@ class Store:
         t = self.q1("SELECT * FROM transactions WHERE id=?", (tid,))
         if not t:
             raise ApiError("No such transaction", 404)
+        self._not_checkpoint(t, "A balance checkpoint isn't scheduled")
         today = today or dt.date.today()
         acc, payee = t["account_id"], (t["payee"] or "").strip()
         amount, cat, memo, other = t["amount"], t["category_id"], t["memo"] or "", None
@@ -4214,7 +4361,7 @@ class Store:
                              [mend.isoformat()] + ids_t + sorted(snap))["s"]
             for a in accs:
                 if a["id"] in snap:
-                    total += self.to_home(self.value_balance(a["id"], mend.isoformat(), opening=a), a["currency"]) or 0
+                    total += self.to_home(self.balance_walk(a["id"], mend.isoformat(), opening=a), a["currency"]) or 0
             out.append({"month": mstart.strftime("%Y-%m"), "net_worth": total})
         return out
 
@@ -4266,6 +4413,8 @@ class Store:
         rows = self.transactions(limit=max(40, n * 8))
         out, groups, seen_tx = [], {}, set()
         for t in rows:
+            if t.get("checkpoint"):   # (a balance checkpoint isn't a transaction)
+                continue
             g = t.get("group_id")
             if g:
                 if g in groups:

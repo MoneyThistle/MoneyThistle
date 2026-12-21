@@ -307,6 +307,15 @@ tr.sel td { background: var(--sel); }
 #reg tr.acc-in { --acc: var(--in-line); }
 #reg tr.acc-out { --acc: var(--out-line); }
 #reg tr.acc-future { --acc: var(--amber); }
+/* A balance checkpoint (the balance the bank shows): purple bars on both edges, in each theme's own
+   purple; it's never dated ahead, so it never has the future overlay. */
+:root { --checkpoint: #7b3fc4; }
+:root[data-theme="dark"] { --checkpoint: #b38cf2; }
+:root[data-theme="contrast"] { --checkpoint: #5a1a9e; }
+:root[data-theme="cb-light"] { --checkpoint: #aa3377; }
+:root[data-theme="cb-dark"] { --checkpoint: #cc79a7; }
+#reg tr.acc-checkpoint { --acc: var(--checkpoint); }
+#reg tr.checkpoint td.cpst { cursor: default; }
 #reg tr[class*="acc-"] > td:first-child, #reg.noreorder tr[class*="acc-"] > td:nth-child(2) { box-shadow: inset 4px 0 0 var(--acc); }
 #reg tr[class*="acc-"] > td:last-child { box-shadow: inset -4px 0 0 var(--acc); }
 /* The one Amount column: the sign bold in the direction hue, the digits plain. */

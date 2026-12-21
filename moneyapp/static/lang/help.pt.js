@@ -130,6 +130,19 @@ I18N.helpText({
         <li><b>Por que diferem:</b> cheques ainda não descontados, compras no cartão pendentes e depósitos ainda não lançados contam no saldo atual, mas não no compensado; os lançamentos com data depois de hoje contam só no saldo do extrato.</li>
         <li><b>Quando olhar com atenção:</b> uma diferença que vai e volta é normal. Uma que só cresce, ou lançamentos de semanas atrás ainda não compensados, costuma indicar algo que nunca chegou ao banco ou foi lançado duas vezes.
           <b>Conciliar a conta</b> percorre um extrato e marca o que confere. Uma conta nunca conciliada mostra uma diferença grande só porque nada foi marcado ainda.</li>
+      </ul>
+      <p><b>Pontos de controle do saldo</b> (contas correntes, de poupança e de dinheiro): um ponto de controle do saldo
+      registra o saldo que seu banco mostra. Escolha <b>Ponto de controle do saldo</b> na linha abaixo do extrato e digite a
+      data (hoje ou antes, nunca antes da abertura da conta) e o saldo, com sinal de menos quando a conta estiver no
+      negativo. A nota é opcional e pode ser mudada a qualquer momento.</p>
+      <ul>
+        <li><b>Dali em diante, o saldo parte dele.</b> Cada saldo (o do extrato, o compensado, o atual, o Início, Contas, Relatórios, a Previsão) soma só o que vem depois dele. Os lançamentos anteriores continuam no extrato e continuam contando nos relatórios; só não chegam ao saldo depois dele. Adicionar, mudar ou excluir um lançamento anterior muda o saldo logo antes dele, nunca o valor dele nem nada depois.</li>
+        <li><b>Não é dinheiro entrando nem saindo.</b> Ele não tem valor nem categoria: nenhum relatório, orçamento ou média de item agendado o conta, e nenhuma diferença é calculada a partir dele nem mostrada.</li>
+        <li><b>O lugar dele:</b> com data de hoje, fica depois dos lançamentos do dia até agora, e os adicionados mais tarde nesse dia vêm depois dele; com data anterior, fica por último no dia. Ele só sobe ou desce dentro do próprio dia (abra o 🔒 acima do extrato), nunca para outra data.</li>
+        <li><b>Sempre compensado, nunca bloqueado:</b> conta igual no saldo compensado e no atual, não marca nenhum outro lançamento como compensado, e a data, o saldo e a nota dele continuam podendo ser mudados. Ao excluí-lo, primeiro aparece qual seria o saldo sem ele.</li>
+        <li><b>Um lançamento que o banco conta depois:</b> um cheque emitido antes de um ponto de controle mas descontado depois não é problema. O saldo do banco naquele dia não o incluía, e ele continua antes do ponto de controle, então o saldo depois do ponto de controle não o conta até que um ponto de controle posterior (registrado quando o banco já o tiver) o faça. Nada avisa nem o marca como compensado.</li>
+        <li><b>Conciliar a conta</b> parte do último ponto de controle com data do extrato bancário ou anterior: os lançamentos até ele não fazem parte desse extrato bancário, e um ponto de controle nunca é marcado.</li>
+        <li><b>Exportar:</b> a exportação CSV do MoneyThistle marca cada ponto de controle (a data, o lugar no dia, o saldo e a nota), e trazer esse arquivo para o MoneyThistle os cria de novo. Outros programas não têm pontos de controle do saldo: um arquivo aberto em outro programa os perde.</li>
       </ul>` },
     cards: { title: "Cartões de crédito", body: `
       <p>Cada cartão é controlado de um de dois jeitos (Detalhes da conta → <i>Como você controla este cartão?</i>):</p>

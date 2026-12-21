@@ -360,6 +360,8 @@ def plan_import(store, account_id, rows, skip_duplicates=True):
     if skip_duplicates:
         file_ids = any(r.get("fitid") for r in rows)
         for t in store.transactions(account_id=account_id, limit=100000):
+            if t.get("checkpoint"):   # (a balance checkpoint is no bank line: nothing matches it)
+                continue
             if not (t.get("fitid") and file_ids):   # (one with a bank id is known by its id)
                 pool.setdefault((t["date"], t["amount"], (t["payee"] or "").lower()), []).append(t)
             if t.get("fitid"):
@@ -489,10 +491,15 @@ def import_rows(store, account_id, rows, skip_duplicates=True, choices=None):
 def export_csv(store, account_id=None):
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Date", "Account", "Number", "Payee", "Category", "Memo", "Amount", "Status"])
+    # A balance checkpoint is marked in its own column (the balance it states; its Amount is left
+    # blank), so moving this file into MoneyThistle builds it again, in its place within its day
+    # (the rows are in register order). Other programs have no such entry and lose it.
+    w.writerow(["Date", "Account", "Number", "Payee", "Category", "Memo", "Amount", "Status", "Balance checkpoint"])
     rows = store.transactions(account_id=account_id, limit=10 ** 9)
     rows.reverse()
     for t in rows:
+        cp = bool(t.get("checkpoint"))
         w.writerow([t["date"], t["account_name"], t["number"], t["payee"], t["category_label"],
-                    t["memo"], f"{t['amount'] / 100:.2f}", t["status"]])
+                    t["memo"], "" if cp else f"{t['amount'] / 100:.2f}", t["status"],
+                    f"{t['value'] / 100:.2f}" if cp else ""])
     return buf.getvalue()

@@ -130,6 +130,19 @@ const HELP = {
         <li><b>Why they differ:</b> checks not cashed yet, card charges still pending and deposits not posted yet count in the Current Balance but not in Cleared; entries dated after today count only in the Register Balance.</li>
         <li><b>When to look closer:</b> a gap that comes and goes is normal. A gap that keeps growing, or entries weeks old still not cleared, usually means something that never reached the bank or was entered twice.
           <b>Balance account</b> walks through a statement and marks what matches. An account that has never been balanced shows a big gap simply because nothing is marked yet.</li>
+      </ul>
+      <p><b>Balance checkpoints</b> (checking, savings and cash accounts): a balance checkpoint records the balance your
+      bank shows. Choose <b>Balance checkpoint</b> in the line under the register and enter the date (today or earlier,
+      never before the account opened) and the balance, with a minus sign when the account is overdrawn. A memo is optional
+      and can be changed at any time.</p>
+      <ul>
+        <li><b>From there on, the balance starts from it.</b> Every balance (the register's, Cleared, the Current Balance, Home, Accounts, Reports, Looking ahead) adds only what comes after it. Entries before it still show in the register and still count in reports; they just don't reach the balance past it. Adding, changing or deleting an entry before it changes the balance just before it, never its figure or anything after it.</li>
+        <li><b>It isn't money in or out.</b> It has no amount and no category: no report, budget or scheduled-item average counts it, and no difference is ever worked out from it or shown.</li>
+        <li><b>Its place:</b> one dated today goes after that day's entries so far, and entries added to the day later come after it; one dated earlier goes last on its day. It moves up or down only within its own day (open the 🔒 above the register), never to another date.</li>
+        <li><b>Always cleared, never locked:</b> it counts the same in Cleared and in the Current Balance, marks no other entry cleared, and its date, balance and memo can still be changed. Deleting it first shows what the balance would be without it.</li>
+        <li><b>An entry the bank counts later:</b> a check written before a checkpoint but cashed after it is fine. The bank's balance on the checkpoint didn't include it, and it stays before the checkpoint, so the balance after the checkpoint doesn't count it until a later checkpoint (recorded once the bank has it) does. Nothing warns you about it or marks it cleared.</li>
+        <li><b>Balance account</b> starts from the latest checkpoint on or before the statement date: entries at or before it aren't part of that statement, and a checkpoint is never one to tick.</li>
+        <li><b>Exporting:</b> MoneyThistle's own CSV export marks each checkpoint (its date, place in its day, balance and memo), and moving that file into MoneyThistle builds them again. Other programs have no balance checkpoints: a file opened in another program loses them.</li>
       </ul>` },
     { id: "cards", title: "Credit cards", tab: "accounts", body: `
       <p>Each card is kept one of two ways (Account details → <i>How do you keep this card?</i>):</p>

@@ -125,6 +125,14 @@
     {"name": "common-password list", "group": "people", "value": "NCSC top 100,000 (Have I Been Pwned) via SecLists, commit 1a7bb9127eca, normalised: 97,746 entries; checked trimmed, any case, on this computer only", "source": "finding 87 (Duet Package 6)"},
     {"name": "password composition rules", "group": "people", "value": "none", "source": "finding 87, Mike's ruling (Duet Package 6)"},
     {"name": "password policy applies", "group": "people", "value": "when a password is set (create, change, admin set, reset, command line); never at sign-in", "source": "finding 87, Mike's ruling (Duet Package 6)"},
-    {"name": "release list check", "group": "release", "value": "stops on any difference from the source's newest list unless refreshed or overridden with a recorded reason; monthly refresh opens a pull request", "source": "finding 87, Mike's ruling (Duet Package 6)"}
+    {"name": "release list check", "group": "release", "value": "stops on any difference from the source's newest list unless refreshed or overridden with a recorded reason; monthly refresh opens a pull request", "source": "finding 87, Mike's ruling (Duet Package 6)"},
+    {"name": "balance checkpoint accounts", "group": "accounts", "value": "Checking, Savings, Cash only", "source": "Mike's design (balance checkpoint, 2026-12-21)"},
+    {"name": "balance checkpoint dates", "group": "accounts", "value": "today or earlier; never before the account's opening date", "source": "Mike's design (balance checkpoint, 2026-12-21)"},
+    {"name": "balance checkpoint placement", "group": "accounts", "value": "last of its day when added or redated; reordered within its own day only", "source": "Mike's design (balance checkpoint, 2026-12-21)"},
+    {"name": "balance checkpoint math", "group": "accounts", "value": "every balance starts from the latest anchor (checkpoint or value snapshot) on or before the point, by date then day order, plus later entries; one walk (balance_walk) for every surface", "source": "Mike's design (balance checkpoint, 2026-12-21)"},
+    {"name": "balance checkpoint status", "group": "accounts", "value": "permanently Cleared; no status change; exempt from the cleared-entry lock; marks nothing else cleared", "source": "Mike's design (balance checkpoint, 2026-12-21)"},
+    {"name": "balance checkpoint money", "group": "accounts", "value": "amount blank (0); no category, split, report, budget or scheduled-item average; no difference computed or shown anywhere", "source": "Mike's design (balance checkpoint, 2026-12-21)"},
+    {"name": "balance checkpoint reconcile", "group": "accounts", "value": "starts from the latest checkpoint on or before the statement date; entries at or before it out of scope; never a reconciling item", "source": "Mike's design (balance checkpoint, 2026-12-21)"},
+    {"name": "balance checkpoint export", "group": "accounts", "value": "own CSV marks it (Balance checkpoint column, Amount blank, register order); moving the file in rebuilds date, day position, balance and memo; other programs lose it", "source": "Mike's design (balance checkpoint, 2026-12-21)"}
   ]
 }

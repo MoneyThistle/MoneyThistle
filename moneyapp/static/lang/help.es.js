@@ -130,6 +130,19 @@ I18N.helpText({
         <li><b>Por qué difieren:</b> cheques aún no cobrados, cargos de tarjeta pendientes y depósitos aún no acreditados cuentan en el saldo actual, pero no en el compensado; los movimientos fechados después de hoy cuentan solo en el saldo del registro.</li>
         <li><b>Cuándo revisar:</b> una diferencia que va y viene es normal. Una que no deja de crecer, o movimientos de hace semanas aún sin compensar, suele indicar algo que nunca llegó al banco o que se anotó dos veces.
           <b>Conciliar la cuenta</b> recorre un estado de cuenta y marca lo que coincide. Una cuenta nunca conciliada muestra una gran diferencia solo porque aún no hay nada marcado.</li>
+      </ul>
+      <p><b>Puntos de control del saldo</b> (cuentas corrientes, de ahorro y de efectivo): un punto de control del saldo anota
+      el saldo que muestra su banco. Elija <b>Punto de control del saldo</b> en la línea bajo el registro y escriba la fecha
+      (hoy o antes, nunca antes de la apertura de la cuenta) y el saldo, con signo menos si la cuenta está en descubierto.
+      La nota es opcional y se puede cambiar en cualquier momento.</p>
+      <ul>
+        <li><b>De ahí en adelante, el saldo parte de él.</b> Cada saldo (el del registro, el compensado, el actual, el Inicio, Cuentas, Informes, Lo que viene) suma solo lo que viene después de él. Los movimientos anteriores siguen en el registro y siguen contando en los informes; solo que no llegan al saldo posterior. Agregar, cambiar o eliminar un movimiento anterior cambia el saldo justo antes de él, nunca su cifra ni nada posterior.</li>
+        <li><b>No es dinero que entra ni que sale.</b> No tiene importe ni categoría: ningún informe, presupuesto ni promedio de un elemento programado lo cuenta, y nunca se calcula ni se muestra una diferencia a partir de él.</li>
+        <li><b>Su lugar:</b> con fecha de hoy va después de los movimientos de ese día hasta ahora, y los que se agreguen ese día más tarde van después de él; con fecha anterior va al final de su día. Solo se mueve hacia arriba o hacia abajo dentro de su propio día (abra el 🔒 sobre el registro), nunca a otra fecha.</li>
+        <li><b>Siempre compensado, nunca bloqueado:</b> cuenta igual en el saldo compensado y en el actual, no marca como compensado ningún otro movimiento, y su fecha, saldo y nota se pueden seguir cambiando. Al eliminarlo, primero se muestra cuál sería el saldo sin él.</li>
+        <li><b>Un movimiento que el banco cuenta después:</b> un cheque emitido antes de un punto de control pero cobrado después no es problema. El saldo del banco ese día no lo incluía, y sigue antes del punto de control, así que el saldo posterior no lo cuenta hasta que un punto de control posterior (anotado cuando el banco ya lo tiene) lo haga. Nada le avisa ni lo marca como compensado.</li>
+        <li><b>Conciliar la cuenta</b> parte del último punto de control con fecha del estado de cuenta o anterior: los movimientos hasta él no forman parte de ese estado de cuenta, y un punto de control nunca se marca.</li>
+        <li><b>Exportar:</b> la exportación CSV de MoneyThistle marca cada punto de control (su fecha, su lugar en el día, su saldo y su nota), y al traer ese archivo a MoneyThistle se vuelven a crear. Otros programas no tienen puntos de control del saldo: un archivo abierto en otro programa los pierde.</li>
       </ul>` },
     cards: { title: "Tarjetas de crédito", body: `
       <p>Cada tarjeta se lleva de una de dos formas (Detalles de la cuenta → <i>¿Cómo llevas esta tarjeta?</i>):</p>

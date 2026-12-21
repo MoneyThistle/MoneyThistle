@@ -8494,6 +8494,8 @@ class DuetPackageFiveTests(unittest.TestCase):
                                            "next_date": self.day(0)}, env=1)
         self.c.call("POST", "/api/transactions", {"account_id": self.chk, "date": self.day(-2), "payee": self.LONG,
                                                   "amount": "-1234567.89"}, env=1)
+        self.c.call("POST", "/api/transactions", {"account_id": self.chk, "checkpoint": True, "date": self.day(-1),
+                                                  "balance": "-1234567.89", "memo": "From the bank's website, checked twice"}, env=1)
         sysm.create_user("ana", "ana-pass-123", display_name="Ana")
         ana_id = sysm.q1("SELECT id FROM users WHERE username='ana'")["id"]
         anas = sysm.create_env(ana_id, "Ana's home")
@@ -8549,6 +8551,8 @@ class DuetPackageFiveTests(unittest.TestCase):
         self.assertEqual(sorted(r["sweep"]), ["360", "390"])
         self.assertEqual(len(r["sweep"]["390"]), 13)
         for w in ("390", "360"):
+            cps = r["sweep"][w]["Register"]["checkpoint"]   # (a balance checkpoint row on the register)
+            self.assertTrue(cps and all(c["fits"] and c["bars"] and c["label"] for c in cps), (w, cps))
             home = r["sweep"][w]["Home"]["due"]
             self.assertEqual(len(home), 2)   # (its own items and the Shared accounts block)
             self.assertTrue(all(d["fits"] and d["amounts"] and d["enters"] and d["rows"] for d in home), home)
@@ -9012,6 +9016,380 @@ class PasswordPolicyTests(unittest.TestCase):
         with self.assertRaises(ApiError) as e:
             self.system.login("alex", "correct-horse", addr="10.0.0.7")
         self.assertEqual(e.exception.status, 429)
+
+
+
+class BalanceCheckpointTests(unittest.TestCase):
+    """Balance checkpoints (Mike's design, 2026-12-21): a register entry stating the balance the bank
+    shows, on checking, savings and cash accounts; every balance walks from the latest one."""
+    setUp, tearDown, day, cat, acct = (OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day,
+                                       OvernightFixTests.cat, OvernightFixTests.acct)
+    serve, req = RegisterActionTests.serve, RegisterActionTests.req
+
+    def add(self, acc, payee, amount, n=-5, **k):
+        return self.st.save_transaction(dict({"account_id": acc, "date": self.day(n), "payee": payee, "amount": amount}, **k))
+
+    def cp(self, acc, balance, n=0, memo=""):
+        return self.st.save_transaction({"account_id": acc, "checkpoint": True, "date": self.day(n), "balance": balance,
+                                         "memo": memo})
+
+    def reg(self, acc):
+        """The register oldest first: (id, running balance)."""
+        return [(r["id"], r["running_balance"]) for r in reversed(self.st.transactions(account_id=acc))]
+
+    def bal_at(self, acc, tid):
+        return dict(self.reg(acc))[tid]
+
+    def world(self):
+        st = self.st
+        chk = self.acct("Checking")                      # opening 1000.00, 60 days ago
+        self.a = self.add(chk, "Grocer", "-100", n=-20, status="C")
+        self.b = self.add(chk, "Employer", "500", n=-15)
+        self.k = self.cp(chk, "2500", n=-10, memo="From the bank's site")
+        self.c1 = self.add(chk, "Power", "-50", n=-5, status="C")
+        self.c2 = self.add(chk, "Cafe", "-5", n=-2)
+        self.f = self.add(chk, "Rent ahead", "-700", n=5)  # (dated after today: Register balance only)
+        return chk
+
+    # ----- one walk, every surface -----
+    def test_every_surface_reads_the_same_balance(self):
+        self.serve()
+        st = self.st
+        chk = self.world()
+        acc = st.account(chk)
+        # From the checkpoint on: 2500 - 50 - 5 = 2445 today; cleared counts only Power; Register adds the rent.
+        self.assertEqual(acc["balance_today"], 244500)
+        self.assertEqual(acc["cleared_balance"], 245000)
+        self.assertEqual(acc["balance"], 174500)
+        self.assertEqual(st.balance_walk(chk, self.day(0)), 244500)
+        self.assertEqual(st.balance_on(chk, self.day(0)), 244500)
+        self.assertEqual(self.reg(chk)[-1][1], acc["balance"])                       # the register's last line
+        self.assertEqual(self.bal_at(chk, self.k), 250000)
+        self.assertEqual(self.bal_at(chk, self.c2), 244500)
+        home = self.c.call("GET", "/api/summary", env=1)
+        self.assertEqual(next(a for a in home["accounts"] if a["id"] == chk)["balance_today"], 244500)
+        self.assertEqual(home["net_worth"], 244500)
+        listed = next(a for a in self.c.call("GET", "/api/accounts", env=1) if a["id"] == chk)
+        self.assertEqual((listed["balance"], listed["cleared_balance"], listed["balance_today"]), (174500, 245000, 244500))
+        ahead = next(a for a in self.c.call("GET", "/api/forecast?days=30", env=1)["accounts"] if a["id"] == chk)
+        self.assertEqual(ahead["now"], 244500)
+        self.assertEqual(ahead["end"], 174500)
+        self.assertEqual(st.net_worth_history(2)[-1]["net_worth"], 244500)
+        # Before the checkpoint every surface still walks the old way (opening and entries).
+        self.assertEqual(st.balance_on(chk, self.day(-11)), 140000)
+        self.assertEqual(self.bal_at(chk, self.b), 140000)
+        # One walk: the anchoring rule lives in Store.balance_walk; the other names call it.
+        self.assertIs(Store.value_balance, Store.balance_walk)
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "moneyapp", "store.py"), encoding="utf-8").read()
+        self.assertEqual(src.count('"value_cents IS NOT NULL AND date<=?" + ex + " ORDER BY date DESC, seq DESC, id DESC LIMIT 1"'), 1)
+        self.assertEqual(src.count("self._anchor(aid, d, exclude)"), 1)   # (one anchor lookup, inside the walk)
+
+    def test_backfill_before_a_checkpoint_never_moves_it(self):
+        st = self.st
+        chk = self.world()
+        after = [x for x in self.reg(chk) if x[0] in (self.k, self.c1, self.c2, self.f)]
+        before_k = self.bal_at(chk, self.b)
+        # Add, change and delete entries before it: the balance just before it moves; it and after don't.
+        x = self.add(chk, "Forgotten", "-30", n=-12)
+        self.assertEqual(self.bal_at(chk, x), before_k - 3000)
+        self.assertEqual([y for y in self.reg(chk) if y[0] in (self.k, self.c1, self.c2, self.f)], after)
+        st.save_transaction({"account_id": chk, "date": self.day(-12), "payee": "Forgotten", "amount": "-80"}, x)
+        self.assertEqual(self.bal_at(chk, x), before_k - 8000)
+        st.delete_transaction(self.b)
+        self.assertEqual(self.bal_at(chk, x), before_k - 50000 - 8000)
+        self.assertEqual([y for y in self.reg(chk) if y[0] in (self.k, self.c1, self.c2, self.f)], after)
+        self.assertEqual(st.account(chk)["balance_today"], 244500)
+        # Entries before it still show and still count in category reports.
+        groc = self.cat("Groceries")
+        st.save_transaction({"account_id": chk, "date": self.day(-12), "payee": "Forgotten", "amount": "-80",
+                             "category_id": groc}, x)
+        self.assertIn(x, [i for i, _ in self.reg(chk)])
+        self.assertIn(8000, [r["total"] for r in st.spending_by_category(self.day(-30), self.day(0))])
+        self.assertEqual([y for y in self.reg(chk) if y[0] in (self.k, self.c1, self.c2, self.f)], after)
+
+    def test_placement_and_reordering_within_its_day(self):
+        st = self.st
+        chk = self.acct("Checking")
+        e1 = self.add(chk, "Morning", "-10", n=0)
+        e2 = self.add(chk, "Noon", "-20", n=0)
+        k = self.cp(chk, "900", n=0)
+        later = self.add(chk, "Evening", "-5", n=0)
+        today = [i for i, _ in self.reg(chk)]
+        self.assertEqual(today, [e1, e2, k, later])                       # after the day so far; later entries after it
+        self.assertEqual(self.bal_at(chk, later), 89500)
+        # A past date: last on that day.
+        p1 = self.add(chk, "Past one", "-1", n=-3)
+        p2 = self.add(chk, "Past two", "-2", n=-3)
+        kp = self.cp(chk, "700", n=-3)
+        self.assertEqual([i for i, _ in self.reg(chk)][:3], [p1, p2, kp])
+        # Moves within its day (exempt from the lock: it's cleared), never past the day's edge.
+        self.assertEqual(st.q1("SELECT status FROM transactions WHERE id=?", (k,))["status"], "C")
+        self.assertTrue(st.move_transaction(k, "earlier")["moved"])
+        self.assertEqual([i for i, _ in self.reg(chk)][3:], [e1, k, e2, later])
+        self.assertEqual(self.bal_at(chk, e2), 88000)                          # (now it anchors before Noon)
+        self.assertTrue(st.move_transaction(k, "earlier")["moved"])
+        self.assertFalse(st.move_transaction(k, "earlier")["moved"])            # first of its day: it stays
+        self.assertEqual(st.q1("SELECT date FROM transactions WHERE id=?", (k,))["date"], self.day(0))
+        self.assertFalse(st.move_transaction(kp, "later")["moved"])             # last of its day: it stays
+        self.assertEqual(st.q1("SELECT date FROM transactions WHERE id=?", (kp,))["date"], self.day(-3))
+        # A new date (an edit, not a reorder) puts it last on that day.
+        st.save_transaction({"account_id": chk, "date": self.day(-3), "balance": "650"}, k)
+        self.assertEqual([i for i, _ in self.reg(chk)][:4], [p1, p2, kp, k])
+        # The screen: arrows and dragging stay within the day.
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn("g.dataset.date !== from.dataset.date", js)
+
+    def test_dates_and_account_types_refused(self):
+        st = self.st
+        chk = self.acct("Checking")
+        with self.assertRaises(ApiError) as e:
+            self.cp(chk, "1", n=1)
+        self.assertIn("today or earlier", str(e.exception))
+        with self.assertRaises(ApiError) as e:
+            self.cp(chk, "1", n=-61)
+        self.assertIn("edit its opening balance instead", str(e.exception))
+        self.cp(chk, "1", n=-60)                                               # (its opening date is fine)
+        k = self.cp(chk, "2", n=-1)
+        with self.assertRaises(ApiError):
+            st.save_transaction({"account_id": chk, "date": self.day(2)}, k)   # (an edit can't date it ahead either)
+        for typ in ("Savings", "Cash"):
+            self.cp(self.acct(typ + " one", typ), "5")
+        for typ in ("Credit Card", "Line of Credit", "Loan", "Investment", "Retirement", "Asset"):
+            with self.assertRaises(ApiError) as e:
+                self.cp(self.acct(typ + " one", typ), "5")
+            self.assertIn("checking, savings and cash", str(e.exception))
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn('const CHECKPOINT_TYPES = ["Checking", "Savings", "Cash"];', js)
+        self.assertIn('!tx && CHECKPOINT_TYPES.includes(acc.type) && !acc._shared && !S.shareCtx ? `<button type="button" class="small" id="e_cp"', js)
+
+    def test_not_money_in_or_out(self):
+        self.serve()
+        st = self.st
+        chk = self.acct("Checking")
+        groc = self.cat("Groceries")
+        self.add(chk, "Grocer", "-40", n=-3, category_id=groc)
+        self.add(chk, "Employer", "900", n=-3)
+        st.set_budget([{"category_id": groc, "amount": "200"}]) if hasattr(st, "set_budget") else None
+        month = self.day(0)[:7]
+        reads = lambda: [self.c.call("GET", u, env=1) for u in (
+            f"/api/reports/spending?from={self.day(-30)}&to={self.day(0)}",
+            f"/api/reports/spending?from={self.day(-30)}&to={self.day(0)}&kind=income",
+            "/api/reports/monthly?months=3", f"/api/budget?month={month}")]
+        before = reads()
+        k = self.cp(chk, "5000", n=-1, memo="statement")
+        self.assertEqual(reads(), before)
+        row = st.transaction(k)
+        self.assertEqual((row["amount"], row["category_id"], row["payee"], row["number"]), (0, None, "", ""))
+        self.assertEqual(row["value"], 500000)
+        self.assertFalse(st.q1("SELECT 1 FROM bill_history WHERE transaction_id=?", (k,)))
+        self.assertFalse(st.q1("SELECT 1 FROM payees WHERE name=''"))
+        self.assertNotIn(k, [t["id"] for t in st.recent_entries(20)])
+        # A category or an amount sent with it changes nothing; splitting, scheduling and copying are refused.
+        st.save_transaction({"account_id": chk, "date": self.day(-1), "category_id": groc, "amount": "-75", "payee": "X"}, k)
+        row = st.transaction(k)
+        self.assertEqual((row["amount"], row["category_id"], row["payee"], row["value"]), (0, None, "", 500000))
+        for method, path in (("GET", f"/api/transactions/{k}/split"), ("GET", f"/api/transactions/{k}/recurring"),
+                             ("GET", f"/api/transactions/{k}/schedule-guess"), ("POST", f"/api/transactions/{k}/duplicate"),
+                             ("GET", f"/api/transactions/{k}/copy"), ("POST", f"/api/transactions/{k}/split"),
+                             ("POST", f"/api/transactions/{k}/account")):
+            self.assertEqual(self.c.status(method, path, {"lines": [], "account_id": chk}, env=1), 400, path)
+        plan = st.bulk_edit([k], {"category_id": groc, "memo": "m"})
+        self.assertEqual((plan["changed"], plan["skipped"]), (0, {"checkpoint": 1}))
+        self.assertEqual(plan["reasons"], {"checkpoint": "balance checkpoints"})
+
+    def test_permanently_cleared_yet_never_locked(self):
+        self.serve()
+        st = self.st
+        chk = self.acct("Checking")
+        u = self.add(chk, "Open check", "-30", n=-4)
+        k = self.cp(chk, "800", n=-2, memo="first")
+        self.assertEqual(st.transaction(k)["status"], "C")
+        self.assertEqual(st.transaction(u)["status"], "")                     # (marks nothing else cleared)
+        for to in ("", "R"):
+            self.assertEqual(self.c.status("POST", f"/api/transactions/{k}/status", {"status": to, "confirm": True}, env=1), 409)
+        self.assertEqual(st.transaction(k)["status"], "C")
+        self.assertEqual(st.bulk_edit([k], {"status": "R"}, apply=True)["changed"], 0)
+        # Editable (date, balance, memo) and deletable despite being cleared: the lock doesn't apply.
+        st.save_transaction({"account_id": chk, "date": self.day(-1), "balance": "-25.50", "memo": "second"}, k)
+        row = st.transaction(k)
+        self.assertEqual((row["date"], row["value"], row["memo"], row["status"]), (self.day(-1), -2550, "second", "C"))
+        self.assertEqual(st.account(chk)["balance_today"], -2550)              # (signed: overdrawn)
+        self.assertFalse([key for key in row if "cleared" in key])              # (no cleared date anywhere)
+        js = RegisterFilterTests.app_js(self)
+        cp_row = js[js.index("if (r.one && r.one.checkpoint) {"):js.index("if (r.one) {\n      const t = r.one;\n      return `<tr class=\"click${look(")]
+        self.assertNotIn("data-st=", cp_row)
+        self.assertNotIn("future", cp_row)
+        self.assertNotIn("selBox", cp_row)
+        self.assertEqual(self.c.status("DELETE", f"/api/transactions/{k}", env=1), 200)
+
+    def test_no_difference_is_worked_out_anywhere(self):
+        self.serve()
+        st = self.st
+        chk = self.acct("Checking")                      # opening 1000.00
+        self.add(chk, "Grocer", "-100", n=-5)
+        k = self.cp(chk, "1234.56", n=-3)
+        row = st.transaction(k)
+        self.assertEqual(row["amount"], 0)                                     # (not 33456, the gap from 900)
+        for r in st.transactions(account_id=chk):
+            self.assertNotIn(33456, [v for v in r.values() if isinstance(v, int)])
+        self.assertFalse(st.q1("SELECT 1 FROM transactions WHERE amount<>0 AND id=?", (k,)))
+        csv_text = self.c.raw(f"/api/export.csv?account={chk}&env=1").decode()
+        self.assertNotIn("334.56", csv_text)
+        line = next(l for l in csv_text.splitlines() if l.endswith("1234.56"))
+        self.assertEqual(line.split(",")[6], "")                               # (Amount blank)
+        hist = st._describe("transaction", st._snap("transactions", k))
+        self.assertEqual(hist, f"Balance checkpoint 1,234.56 · {self.day(-3)} · Checking")
+        js = RegisterFilterTests.app_js(self)
+        form = js[js.index("function checkpointForm("):js.index("// The entry line under a register.")]
+        self.assertNotIn("amount", form.lower().replace("amount)", ""))
+
+    def test_reconcile_starts_from_the_latest_checkpoint(self):
+        self.serve()
+        st = self.st
+        chk = self.acct("Checking")
+        old = self.add(chk, "Before", "-60", n=-20)
+        k = self.cp(chk, "2000", n=-10)
+        same_day = self.add(chk, "Same day after", "-10", n=-10)
+        a = self.add(chk, "After one", "-100", n=-5, status="C")
+        b = self.add(chk, "After two", "300", n=-3)
+        late = self.add(chk, "After the statement", "-7", n=-1)
+        sc = self.c.call("GET", f"/api/accounts/{chk}/reconcile?date={self.day(-2)}", env=1)
+        self.assertEqual(sc["start"], 200000)
+        self.assertEqual(sc["checkpoint"], {"id": k, "date": self.day(-10)})
+        self.assertEqual([t["id"] for t in sc["items"]], [same_day, a, b])     # (not before it, not it, not after the date)
+        # Ticking an entry before the checkpoint does nothing for this statement.
+        # (2000 - 10 - 100 + 300 = 2190: the entry before it, ticked too, isn't part of it and stays as it was)
+        st.reconcile(chk, "2190.00", self.day(-2), [old, k, same_day, a, b])
+        self.assertEqual({t: st.transaction(t)["status"] for t in (old, k, same_day, a, b, late)},
+                         {old: "", k: "C", same_day: "R", a: "R", b: "R", late: ""})
+        # The next statement starts from the checkpoint plus what's reconciled since.
+        self.assertEqual(st.reconcile_scope(chk, self.day(0))["start"], 219000)
+        # Before any checkpoint: the opening balance plus what's reconciled, as before.
+        self.assertIsNone(st.reconcile_scope(chk, self.day(-15))["checkpoint"])
+        self.assertEqual(st.reconcile_scope(chk, self.day(-15))["start"], 100000)
+        js = RegisterFilterTests.app_js(self)
+        self.assertIn("/api/accounts/${acc.id}/reconcile?date=", js)
+        self.assertNotIn('all.filter(t => t.status === "R").reduce', js)
+
+    def test_export_and_move_in_rebuild_checkpoints(self):
+        self.serve()
+        st = self.st
+        chk = st.save_account({"name": "House Checking", "type": "Checking", "opening_balance": "0", "opening_date": self.day(-30)})
+        self.add(chk, "Opening deposit", "1000", n=-30)
+        e1 = self.add(chk, "Before it", "-40", n=-7)
+        k = self.cp(chk, "1500.25", n=-7, memo="Bank app, morning")
+        e2 = self.add(chk, "After it", "-25", n=-7)
+        self.add(chk, "Later", "-5", n=-2)
+        k2 = self.cp(chk, "-3.10", n=-1)
+        text = self.c.raw(f"/api/export.csv?account={chk}&env=1").decode()
+        self.assertEqual(text.splitlines()[0].split(",")[-1], "Balance checkpoint")
+        text = base64.b64encode(text.encode()).decode()   # (as the move-in screen sends it)
+        # A fresh install brings the file in: the checkpoints come back in their places.
+        from moneyapp import migrate
+        d2 = tempfile.mkdtemp()
+        try:
+            st2 = System(d2).store(1)
+            pv = migrate.preview(st2, [{"filename": "moneythistle.csv", "content": text}])
+            self.assertEqual(pv["accounts"][0]["balance"], st.account(chk)["balance"])
+            out = migrate.bring_in(st2, [{"filename": "moneythistle.csv", "content": text}], {})
+            self.assertEqual(out.get("checkpoints"), 2)
+            new = st2.accounts()[0]
+            rows = list(reversed(st2.transactions(account_id=new["id"])))
+            day7 = [(r["payee"], r["checkpoint"], r.get("value"), r["memo"]) for r in rows if r["date"] == self.day(-7)]
+            self.assertEqual(day7, [("Before it", 0, None, ""), ("", 1, 150025, "Bank app, morning"), ("After it", 0, None, "")])
+            cps = [r for r in rows if r["checkpoint"]]
+            self.assertEqual([(r["date"], r["value"], r["status"], r["amount"]) for r in cps],
+                             [(self.day(-7), 150025, "C", 0), (self.day(-1), -310, "C", 0)])
+            self.assertEqual(new["balance"], st.account(chk)["balance"])
+            self.assertEqual([r["running_balance"] for r in rows][-4:], [x[1] for x in self.reg(chk)][-4:])
+            # Bringing it in again doesn't add them twice.
+            again = migrate.bring_in(st2, [{"filename": "moneythistle.csv", "content": text}], {"House Checking": {"to": new["id"]}})
+            self.assertEqual(st2.q1("SELECT COUNT(*) n FROM transactions WHERE checkpoint=1")["n"], 2)
+        finally:
+            shutil.rmtree(d2, ignore_errors=True)
+        # A file from another program (no such column) is read as before.
+        help_js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "moneyapp", "static", "help.js"), encoding="utf-8").read()
+        self.assertIn("Other programs have no balance checkpoints: a file opened in another program loses them.", help_js)
+
+    def test_delete_confirmation_shows_the_balance_without_it(self):
+        self.serve()
+        st = self.st
+        chk = self.acct("Checking")
+        self.add(chk, "Grocer", "-100", n=-5)
+        k = self.cp(chk, "50", n=-3)
+        self.add(chk, "Cafe", "-5", n=-1)
+        self.assertEqual(st.account(chk)["balance"], 4500)
+        shown = self.c.call("GET", f"/api/transactions/{k}/without", env=1)["balance"]
+        self.assertEqual(shown, 89500)
+        self.assertEqual(st.account(chk)["balance"], 4500)                     # (asking deletes nothing)
+        self.c.call("DELETE", f"/api/transactions/{k}", env=1)
+        self.assertEqual(st.account(chk)["balance"], shown)
+        plain = self.add(chk, "Plain", "-1", n=-1)
+        self.assertEqual(self.c.status("GET", f"/api/transactions/{plain}/without", env=1), 400)
+
+    def test_help_and_translations(self):
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "moneyapp", "static")
+        help_js = open(os.path.join(here, "help.js"), encoding="utf-8").read()
+        sect = help_js[help_js.index('{ id: "balances"'):help_js.index('{ id: "cards"')]
+        for words in ("Balance checkpoints", "today or earlier", "never before the account opened",
+                      "An entry the bank counts later", "Other programs have no balance checkpoints"):
+            self.assertIn(words, sect)
+        for code, words in (("fr", "Points de contrôle du solde"), ("es", "Puntos de control del saldo"),
+                            ("pt", "Pontos de controle do saldo")):
+            h = open(os.path.join(here, "lang", f"help.{code}.js"), encoding="utf-8").read()
+            self.assertIn(words, h[h.index("balances:"):h.index("cards:")])
+            lang = open(os.path.join(here, "lang", f"{code}.js"), encoding="utf-8").read()
+            for en in ("Balance checkpoint", "Delete this balance checkpoint? Without it, the balance of {} would be {}.",
+                       "A balance checkpoint can only be dated today or earlier"):
+                self.assertIn(json.dumps(en, ensure_ascii=False) + ":", lang)
+        app = open(os.path.join(here, "app.js"), encoding="utf-8").read()
+        for text in (sect, app[app.index("function checkpointForm("):app.index("// The entry line under a register.")],
+                     app[app.index("if (r.one && r.one.checkpoint) {"):app.index("if (r.one) {")]):
+            self.assertNotIn("\u2014", text)
+        self.assertNotIn("Correction", sect)
+
+    def test_the_register_in_a_browser(self):
+        _node_and_chrome(self)
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        chk = self.acct("Everyday Checking")
+        card = self.acct("Rewards Card", "Credit Card", "0")
+        self.add(chk, "Grocer", "-45.10", n=-20)
+        self.add(chk, "Power co", "-88.20", n=-6)
+        k1 = self.cp(chk, "1520", n=-6, memo="Online banking")
+        self.add(chk, "Cafe", "-4.50", n=0)
+        k2 = self.cp(chk, "-12.34", n=0)
+        self.add(chk, "Late deposit", "20", n=0)
+        r = _run_check(self, "checkpoint_check.js", "alex", "correct-horse", chk, card)
+        rows = {int(x["id"]): x for x in r["rows"]}
+        self.assertEqual(set(rows), {k1, k2})
+        for x in rows.values():
+            self.assertIn("acc-checkpoint", x["cls"])
+            self.assertNotIn("future", x["cls"])
+            self.assertEqual((x["status"], x["statusClick"], x["amount"], x["category"], x["payee"], x["selBox"]),
+                             ("C", False, "", "", "Balance checkpoint", False))
+        self.assertEqual(rows[k1]["memo"], "Online banking")
+        self.assertEqual(rows[k2]["balance"], "-$12.34")
+        for theme, t in r["themes"].items():
+            self.assertTrue(t["left"] and t["right"] and not t["overlay"] and t["variable"], (theme, t))
+        self.assertEqual(len({t["want"] for t in r["themes"].values()}), 5)       # (each theme its own purple)
+        self.assertTrue(r["offered"])
+        self.assertFalse(r["cardOffered"])
+        self.assertEqual(r["newForm"]["others"], [])
+        self.assertEqual(r["newForm"]["max"], self.day(0))
+        added = next(x for x in r["afterAdd"] if x["memo"] == "Checked online")
+        self.assertEqual(added["balance"], "$250.00")
+        self.assertEqual((r["viewing"]["bal"], r["viewing"]["disabled"], r["viewing"]["status"]), ("250.00", True, False))
+        self.assertIn("Edited memo", [x["memo"] for x in r["afterEdit"]])
+        self.assertEqual(r["without"]["balance"], 766)
+        self.assertEqual(r["confirm"], "Delete this balance checkpoint? Without it, the balance of Everyday Checking would be $7.66.")
+        self.assertEqual(r["afterCancel"], 3)
+        self.assertEqual(r["menu"], ["Edit", "Delete"])
+        self.assertTrue(all(a["arrows"] == 2 for a in r["arrows"]))
+        mv = r["moved"]
+        self.assertNotEqual(mv["before"], mv["after"])
+        self.assertEqual(sorted(mv["before"]), sorted(mv["after"]))
+        self.assertEqual(self.st.transaction(int(mv["id"]))["date"], self.day(0))
 
 
 if __name__ == "__main__":

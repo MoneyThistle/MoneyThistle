@@ -198,6 +198,8 @@ class App:
         r("POST", r"/api/accounts/(\d+)/value", lambda q, b, i: self.store.update_value(
             int(i), b.get("date"), b.get("value")), share="write")
         r("POST", r"/api/accounts/(\d+)/reconcile", self.reconcile, share="write")
+        r("GET", r"/api/accounts/(\d+)/reconcile", lambda q, b, i: self.store.reconcile_scope(
+            self._share_acct(int(i)), q.get("date")), share="read")
         # Change history: who changed what, and undo.
         r("GET", r"/api/history", self.history_list, "user")
         r("GET", r"/api/history/(transaction|bill)/(\d+)", lambda q, b, kind, i: history.for_object(
@@ -248,6 +250,8 @@ class App:
         r("POST", r"/api/transactions/(\d+)/account", lambda q, b, i: self.store.move_entry(int(i), b.get("account_id")))
         r("POST", r"/api/transactions/(\d+)/duplicate", lambda q, b, i: {"id": self.store.duplicate_entry(int(i))})
         r("GET", r"/api/transactions/(\d+)/copy", lambda q, b, i: self.store.copy_prefill(int(i)))
+        # A balance checkpoint: what the account's balance would be without it (shown before deleting it).
+        r("GET", r"/api/transactions/(\d+)/without", lambda q, b, i: self._tx_without(int(i)), share="read")
         # The split editor (Package H): what it opens with; saving a category split or removing it;
         # taking a paystub off its entry.
         r("GET", r"/api/transactions/(\d+)/split", lambda q, b, i: self.store.split_info(int(i)))
@@ -661,6 +665,13 @@ class App:
         if self.share and aid != self.share[1]:
             raise ApiError("Only the shared account", 403)
         return aid
+
+    def _tx_without(self, tid):
+        if self.share:
+            row = self.store.q1("SELECT account_id FROM transactions WHERE id=?", (tid,))
+            if not row or row["account_id"] != self.share[1]:
+                raise ApiError("That entry isn't in the shared account", 403)
+        return self.store.checkpoint_without(tid)
 
     def reconcile(self, q, b, i):
         if self.share and int(i) != self.share[1]:

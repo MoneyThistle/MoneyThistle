@@ -135,6 +135,19 @@ I18N.helpText({
         <li><b>Pourquoi ils diffèrent :</b> les chèques pas encore encaissés, les achats par carte en attente et les dépôts pas encore inscrits comptent dans le solde actuel mais pas dans le solde compensé; les opérations datées après aujourd'hui ne comptent que dans le solde du registre.</li>
         <li><b>Quand y regarder de plus près :</b> un écart qui va et vient est normal. Un écart qui grandit sans cesse, ou des opérations vieilles de plusieurs semaines toujours pas compensées, signale souvent quelque chose qui n'est jamais arrivé à la banque ou qui a été inscrit deux fois.
           <b>Concilier le compte</b> parcourt un relevé et marque ce qui concorde. Un compte jamais rapproché montre un grand écart simplement parce que rien n'est encore marqué.</li>
+      </ul>
+      <p><b>Points de contrôle du solde</b> (comptes chèques, d'épargne et d'espèces) : un point de contrôle du solde inscrit
+      le solde affiché par votre banque. Choisissez <b>Point de contrôle du solde</b> dans la ligne sous le registre et
+      saisissez la date (aujourd'hui ou avant, jamais avant l'ouverture du compte) et le solde, avec un signe moins si le
+      compte est à découvert. Une note est facultative et peut être changée à tout moment.</p>
+      <ul>
+        <li><b>À partir de là, le solde repart de lui.</b> Chaque solde (celui du registre, le solde compensé, le solde actuel, l'accueil, Comptes, Rapports, les prévisions) n'ajoute que ce qui vient après lui. Les opérations d'avant restent dans le registre et comptent toujours dans les rapports; elles n'atteignent simplement pas le solde au-delà. Ajouter, changer ou supprimer une opération d'avant change le solde juste avant lui, jamais son montant ni rien de ce qui suit.</li>
+        <li><b>Ce n'est ni une entrée ni une sortie d'argent.</b> Il n'a ni montant ni catégorie : aucun rapport, budget ou moyenne d'élément planifié ne le compte, et aucune différence n'est jamais calculée à partir de lui ni affichée.</li>
+        <li><b>Sa place :</b> daté d'aujourd'hui, il se place après les opérations déjà inscrites ce jour-là, et celles ajoutées plus tard ce jour-là viennent après lui; daté d'avant, il se place en dernier dans sa journée. Il ne se déplace vers le haut ou le bas qu'à l'intérieur de sa journée (ouvrez le 🔒 au-dessus du registre), jamais vers une autre date.</li>
+        <li><b>Toujours compensé, jamais verrouillé :</b> il compte de la même façon dans le solde compensé et dans le solde actuel, ne marque aucune autre opération comme compensée, et sa date, son solde et sa note peuvent toujours être changés. Le supprimer montre d'abord ce que serait le solde sans lui.</li>
+        <li><b>Une opération que la banque compte plus tard :</b> un chèque fait avant un point de contrôle mais encaissé après ne pose pas de problème. Le solde de la banque ce jour-là ne le comprenait pas, et il reste avant le point de contrôle : le solde après le point de contrôle ne le compte donc pas, jusqu'à ce qu'un point de contrôle plus tard (inscrit une fois que la banque l'a compté) le fasse. Rien ne vous avertit ni ne le marque comme compensé.</li>
+        <li><b>Concilier le compte</b> part du dernier point de contrôle daté du jour du relevé ou d'avant : les opérations jusqu'à lui ne font pas partie de ce relevé, et un point de contrôle n'est jamais à cocher.</li>
+        <li><b>Exporter :</b> l'export CSV de MoneyThistle marque chaque point de contrôle (sa date, sa place dans la journée, son solde et sa note), et emménager ce fichier dans MoneyThistle les recrée. Les autres programmes n'ont pas de points de contrôle du solde : un fichier ouvert dans un autre programme les perd.</li>
       </ul>` },
     cards: { title: "Cartes de crédit", body: `
       <p>Chaque carte est tenue de l'une de deux façons (Détails du compte → <i>Comment tenez-vous cette carte?</i>) :</p>

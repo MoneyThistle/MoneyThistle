@@ -50,6 +50,12 @@ def build(data_dir):
 
 
 def find_browser():
+    found = find_browsers()
+    return found[0] if found else None
+
+
+def find_browsers():
+    """Every Chrome or Edge on this computer, BROWSER first, each once."""
     cands = [os.environ.get("BROWSER", "")]
     for name in ("msedge", "chrome", "chromium", "chromium-browser", "google-chrome", "microsoft-edge"):
         cands.append(shutil.which(name) or "")
@@ -60,17 +66,20 @@ def find_browser():
                       os.path.join(base, "Google", "Chrome", "Application", "chrome.exe")]
     cands += ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
               "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
+    found, seen = [], set()
     for c in cands:
-        if c and os.path.isfile(c):
-            return c
-    return None
+        key = os.path.normcase(os.path.abspath(c)) if c else ""
+        if c and key not in seen and os.path.isfile(c):
+            seen.add(key)
+            found.append(c)
+    return found
 
 
 def screenshot(out_path, page="home", theme=None, accent=None, width=1280, height=860):
     """Start the app with sample data, let a hidden browser draw the home page,
     save the picture and exit. Nothing takes focus: the browser runs headless."""
-    browser = find_browser()
-    if not browser:
+    browsers = find_browsers()
+    if not browsers:
         print("No Chrome or Edge found for --screenshot (set BROWSER to one).", file=sys.stderr)
         return 2
     tmp = tempfile.mkdtemp(prefix="moneythistle-shot-")
@@ -93,17 +102,23 @@ def screenshot(out_path, page="home", theme=None, accent=None, width=1280, heigh
         os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
         if os.path.exists(out_path):
             os.remove(out_path)
-        cmd = [browser, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+        cmd = ["", "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
                "--no-default-browser-check", "--disable-extensions", "--mute-audio",
-               f"--user-data-dir={os.path.join(tmp, 'profile')}", f"--window-size={width},{height}",
+               "--user-data-dir=", f"--window-size={width},{height}",
                "--virtual-time-budget=8000", f"--screenshot={out_path}",
                f"http://127.0.0.1:{port}/#/{page}"]
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             cmd.insert(1, "--no-sandbox")
-        try:
-            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
-        except subprocess.TimeoutExpired:
-            pass
+        prof = cmd.index("--user-data-dir=")
+        for n, browser in enumerate(browsers):   # (one halfway through an update exits without drawing: try the next)
+            cmd[0] = browser
+            cmd[prof] = f"--user-data-dir={os.path.join(tmp, f'profile{n}')}"   # (each its own: one won't open another's)
+            try:
+                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+            except subprocess.TimeoutExpired:
+                pass
+            if os.path.isfile(out_path) and os.path.getsize(out_path):
+                break
         httpd.shutdown()
         system.close()
         if not os.path.isfile(out_path):

@@ -151,6 +151,36 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   Upgrade: each delta entry became the snapshot of the balance in effect at its place in the register
   (the running balance on its date), so balances and history read the same to the cent. Investment
   and retirement accounts are reminded when 30+ days old (opt out per account; assets opt in).
+- Balance checkpoints (NEW, Mike's design, 2026-12-21). A register entry type beside Deposit and
+  Withdrawal (and transfers), offered only on Checking, Savings and Cash accounts: "Balance checkpoint"
+  ("Checkpoint" only where space is tight; never called a correction). It states the balance the bank
+  shows (value_cents; signed, so an overdrawn account's is negative; its amount is 0 and shown blank)
+  with an optional memo, editable at any time (shown in the Memo column). It is never money in or out:
+  no category, payee or number, can't be split, categorized, scheduled, duplicated, moved to another
+  account or changed in bulk; no income, spending, category report, budget or scheduled-item average
+  counts it. Dated today or earlier (a later date is refused) and never before the account's opening
+  date (refused, saying to edit the opening balance instead). Placement: a new one (or one moved to
+  another date) goes last among its day's entries, so one dated today follows the day's entries so
+  far and entries added to that day later come after it; it moves up or down only within its own day
+  (drag or the arrows), never across a date. Balance math, one walk for every surface (Store.balance_walk:
+  Home, Accounts, the register's Balance and Cleared, Reports and net worth, Looking ahead, balancing an
+  account; the register's running column follows the same rule row by row): the balance at a point
+  starts from the latest anchor (a balance checkpoint or a value snapshot) on or before it, by date and
+  then order within the day, and adds only the entries after it. Entries before it still show and still
+  count in category reports; adding, changing or deleting one changes the running balance just before
+  the checkpoint, never its figure or anything after. It is permanently Cleared and anchors Cleared and
+  the Current and Register balances the same way; no status change is offered, it marks no other entry
+  cleared, no cleared date is shown, and the cleared-entry lock doesn't apply to it (it stays editable,
+  deletable and movable within its day). No difference, missing amount or adjustment is ever worked
+  out, stored or shown (register, entry line, Help, exports). An entry dated before a checkpoint that
+  the bank counts after it is accepted as it is (Help explains; no warning, block or automatic
+  clearing). Its register row has purple bars on both edges (--checkpoint, one per theme) and never the
+  future overlay. Balance account starts from the latest checkpoint on or before the statement date
+  (its balance plus what's reconciled after it); entries at or before it are out of scope and a
+  checkpoint is never a reconciling item. MoneyThistle's CSV export marks each one (a "Balance
+  checkpoint" column with its balance, Amount blank, rows in register order) and moving that file into
+  MoneyThistle builds it again (date, place in its day, balance, memo); other programs lose them.
+  Deleting one is confirmed with the account's balance without it, worked out before the delete.
 - Direction is chosen, never signed (NEW RULE, Package I, Mike's ruling on findings 47/49). Every amount
   box a person types into takes a value only: digits and the decimal mark (a point, or the comma that
   is one in French, Spanish and Portuguese). A typed sign or symbol doesn't register; pasted text is
