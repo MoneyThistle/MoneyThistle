@@ -3,6 +3,21 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.34 (2026-12-21)
+
+- **Looking ahead on phones:** on Home, the Balances view keeps its four columns where the card has
+  room; on a phone (or wherever the card is narrow) each account stacks: its name, then Now, Lowest
+  (with its date) and In N days on lines of their own, every amount in full. Nothing scrolls sideways.
+- **Looking ahead's chart** (Home and Reports) numbers each line at its end, Total last, and the
+  legend under it lists each number with its line and name, one per line. With no names on the plot
+  it fills the whole width of its card at any size, and draws itself again when a phone is turned
+  or a window resized.
+- **Recording a bill:** due rows now show only Enter. **Pay this bill** and **View account** are in
+  the window Enter opens (on Home, Bills & Deposits and Quick add); they open the website in a new
+  tab and the window stays open, so you can Record right after paying. **Skip this occurrence** sits
+  at the far left of that window's buttons, away from Record.
+- **Where the money went** on Home: the donut is centered when its list drops below it.
+
 ## 1.0.33 (2026-12-21)
 
 - **Balance checkpoints:** in a checking, savings or cash account, **Balance checkpoint** (beside
