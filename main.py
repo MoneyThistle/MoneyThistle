@@ -460,15 +460,67 @@ def restore_file(args):
     if crypt.is_encrypted(blob) and not password:
         import getpass
         password = getpass.getpass("Backup password: ")
-    system, _store, backups, _app = build(args.data)
+    name = os.path.basename(args.restore)
+    # (only the reason is kept from a failure: the error would keep the damaged files open)
+    broken = None
     try:
-        r = backups.restore_blob(blob, password, "file", os.path.basename(args.restore))
+        system, _store, backups, _app = build(args.data)
+    except Exception as e:
+        # The folder's own databases can't be opened (damaged): restore first, open after (card 16).
+        broken = str(e) or type(e).__name__
+    if broken is None:
+        try:
+            r = backups.restore_blob(blob, password, "file", name)
+        except ApiError as e:
+            print(f"Not restored: {e}", file=sys.stderr)
+            return 1
+        except Exception as e:   # (it opened, but a damaged file failed on the way: the same)
+            broken = str(e) or type(e).__name__
+        finally:
+            try:
+                system.close()
+            except Exception:
+                pass
+            system = backups = _store = _app = None
+    if broken is not None:
+        import gc
+        gc.collect()   # (closes whatever the failed open left behind, before files are moved)
+        return restore_damaged_folder(args, blob, password, name, broken)
+    return restored_message(args, name, r)
+
+
+def restore_damaged_folder(args, blob, password, name, why):
+    """--restore into a data folder MoneyThistle can't open: the backup is checked, the damaged
+    files moved aside (kept) and the backup's put in their place, and only then is it opened."""
+    from moneyapp.backup import restore_into_folder
+    from moneyapp.store import ApiError
+    print(f"This data folder can't be opened ({why}); restoring into it without opening it first.", file=sys.stderr)
+    os.makedirs(args.data, exist_ok=True)
+    try:
+        aside = restore_into_folder(args.data, blob, password)
     except ApiError as e:
         print(f"Not restored: {e}", file=sys.stderr)
         return 1
+    if aside:
+        print(f"The damaged files were moved to {aside} (kept, not deleted).")
+    system, _store, backups, _app = build(args.data)
+    try:
+        system.log_backup("restore", "file", name, True, "restored into a folder that couldn't be opened")
+        if password:
+            from moneyapp import crypt
+            if crypt.is_encrypted(blob):
+                cur = backups._load()
+                if not cur.get("backup_password"):
+                    cur.update(backup_password=password, encrypt=True)
+                    backups._save(cur)
+        r = {"restored": name, "people": [u["username"] for u in system.users()]}
     finally:
         system.close()
-    print(f"Restored {os.path.basename(args.restore)} into {os.path.abspath(args.data)}.")
+    return restored_message(args, name, r)
+
+
+def restored_message(args, name, r):
+    print(f"Restored {name} into {os.path.abspath(args.data)}.")
     print(f"Sign-ins in it: {', '.join(r['people']) or '(none)'}. Start MoneyThistle and sign in as before.")
     print("Then check Backups: set up Nextcloud/WebDAV again (its password isn't in backups).")
     return 0

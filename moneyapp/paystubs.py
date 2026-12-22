@@ -230,7 +230,7 @@ def save(store, data, gid=None):
             # The schedule's history (averages) now points at the paystub, once.
             store.db.execute("UPDATE bill_history SET transaction_id=?, amount=?, date=? WHERE transaction_id=?",
                              (ids[0], p["deposit"], p["date"], old_first))
-            store.db.commit()
+            store._commit()
             store.changed()
             return {"group_id": gid, "ids": ids, "gross": p["gross"], "net": p["net"], "deposit": p["deposit"]}
         if gid:
@@ -282,7 +282,7 @@ def save(store, data, gid=None):
             store.db.execute("INSERT INTO bill_history(bill_id,date,amount,transaction_id) VALUES(?,?,?,?)",
                              (bill_id, p["date"], p["deposit"], ids[0]))
             store._advance_bill(b)
-        store.db.commit()
+        store._commit()
         store.changed()
     return {"group_id": gid, "ids": ids, "gross": p["gross"], "net": p["net"], "deposit": p["deposit"]}
 
@@ -354,7 +354,7 @@ def save_net(store, data):
             store.db.execute("INSERT INTO bill_history(bill_id,date,amount,transaction_id) VALUES(?,?,?,?)",
                              (b["id"], date, net, tid))
             store._advance_bill(b)
-        store.db.commit()
+        store._commit()
         store.changed()
     return {"id": tid, "net": net + sum(a for _t, a in splits), "deposit": net}
 
@@ -369,7 +369,7 @@ def set_complete(store, kind, xid, complete=True):
                                  (2 if complete else 1, int(xid))).rowcount
         if not n:
             raise ApiError("No such paycheck", 404)
-        store.db.commit()
+        store._commit()
         store.changed()
     return {"complete": bool(complete)}
 
@@ -503,7 +503,7 @@ def delete(store, gid):
         for r in store.q("SELECT id FROM transactions WHERE group_id=?", (gid,)):
             store.delete_transaction(r["id"])
         store.db.execute("DELETE FROM paystubs WHERE group_id=?", (gid,))
-        store.db.commit()
+        store._commit()
         store.changed()
 
 

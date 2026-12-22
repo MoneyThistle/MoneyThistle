@@ -419,7 +419,8 @@ const HELP = {
     { id: "signin", title: "Signing in and forgotten passwords", tab: "settings/people", body: `
       <p>Everyone has their own sign-in. Change your name, email or password under <b>People → Your sign-in</b>.</p>
       <ul>
-        <li><b>Choosing a password:</b> at least 12 characters, and not one of the very common passwords MoneyThistle carries a list of (it checks on this computer; nothing is sent anywhere). No symbols or digits are required: a few unrelated words make a good one. A password set before this rule keeps working; the rule applies the next time it's changed.</li>
+        <li><b>Choosing a password:</b> at least 12 characters, and not one of the very common passwords MoneyThistle carries a list of (it checks on this computer; nothing is sent anywhere). No symbols or digits are required unless an administrator asks for them: a few unrelated words make a good one. A password set before these rules keeps working; they apply the next time it's changed.</li>
+        <li><b>What a password can't have:</b> 4 or more keys in a row on a keyboard (like qwer, asdf or 7890, either way round, on the usual keyboard layouts), the same character 3 or more times in a row (like aaa), or 4 or more letters or numbers in order (like abcd or 9876). These always apply. An administrator can also set the shortest length allowed (never below 8) and require a symbol, a number, a capital letter or a lowercase letter, under <b>Settings → People &amp; access → Password rules</b>; those are off to start with. When a password is refused, the message says which rule it broke.</li>
         <li><b>Keep me signed in on this device:</b> ticked when signing in, you stay signed in for 30 days, also after the computer
           restarts. Left off (best on shared devices), you're signed out when the browser closes, or after an hour without use.
           <b>Sign out</b> ends it at once.</li>
@@ -475,7 +476,7 @@ const HELP = {
           4 weeks and 12 months. A busy day of changes can't push out yesterday's backup, so a mistake found later can
           still be undone. <b>Back up now</b> copies are kept until you delete them. The list says why each one is kept.</li>
         <li><b>Restore</b> any backup from the Backups page. It puts back everything as it was then (a safety copy of
-          now is made first). For one entry or scheduled item changed by mistake, <b>Change history → Undo</b> is quicker
+          now is made first). Before anything is replaced, every file in the backup is opened and checked: a damaged backup is refused and changes nothing. For one entry or scheduled item changed by mistake, <b>Change history → Undo</b> is quicker
           and leaves everything else as it is.</li>
       </ul>` },
     { id: "startover", title: "Starting over from a backup (new computer or server)", tab: "settings/backups", body: `
@@ -497,7 +498,7 @@ const HELP = {
       </ol>
       <ul>
         <li><b>On a server without a browser at hand:</b> stop MoneyThistle, then run
-          <code>python main.py --restore money-….zip.enc</code> in its folder (it asks for the backup password), and start it again.</li>
+          <code>python main.py --restore money-….zip.enc</code> in its folder (it asks for the backup password), and start it again. This works even when MoneyThistle can't open its own files any more: they're moved into a folder named damaged-… beside them (kept, not deleted) and the backup is put in their place.</li>
         <li><b>Already running and set up?</b> An administrator uses <b>Backups → Restore from a file…</b> (or <b>Restore</b> next to a
           backup in the list). A safety copy of everything as it is now is saved first.</li>
         <li><b>Practise once:</b> restoring onto a spare computer or a test container is the only sure proof your backups work.

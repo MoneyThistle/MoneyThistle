@@ -776,7 +776,7 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   administrator, a person added, a password changed, set by an administrator, reset by link or from
   the command line, and APP_PASSWORD) goes through one check: at least 12 characters (was 8), then
   not on the bundled list of common passwords, compared trimmed and in any case ("That password is
-  too common; choose another."). No composition rules. A password already set is never checked
+  too common; choose another."), then the rules of audit card 18 below. A password already set is never checked
   again: sign-in is unchanged (10 wrong tries from one address in 10 minutes, then a wait). The list
   (moneyapp/common_passwords.txt) is the NCSC top 100,000 (from Have I Been Pwned) as kept in
   SecLists, pinned to a commit and normalised (trimmed, lower case, no duplicates or blanks, sorted:
@@ -788,4 +788,54 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   of the change, until the list is refreshed and checked again, or an override for exactly that
   difference is recorded with a reason (tools/blocklist_override.json; the reason goes into the
   release notes). Once a month a scheduled workflow refreshes the list and, when it changed, opens a
-  pull request with it.
+  pull request with it. The release's check signs its GitHub API request in with the workflow's own
+  built-in token (item 9, Mike 2026-12-22), so it doesn't share the low limit GitHub gives anonymous
+  requests from its build machines; only the request changed, not the check.
+- Password rules (RULES ADDED, audit card 18, Mike's ruling 2026-12-21; moneyapp/passwords.py, the one
+  check above). Always on, with no setting to turn them off, all ignoring case: no run of 4 or more
+  neighbouring keys in one row of a keyboard, either direction, anywhere in the password (the letter
+  rows and the number row of QWERTY, Dvorak, Colemak, AZERTY and QWERTZ together: qwer, trew, asdf,
+  aoeu, arst, azer, tzui, 90-=...); no character 3 or more times in a row (aaa, AaA, 777); no 4 or more
+  letters or digits stepping up or down by one (abcd, wxyz, dcba, 1234, 9876), with no wrapping round
+  (yzab and 8901 pass). An administrator's options (Settings, People & access, Password rules; kept in
+  system.db): a minimum length (12 to start with, never below 8, at most 128) and Require a symbol,
+  a number, a capital letter, a lowercase letter (all off to start with). The rules apply when a
+  password is set; passwords already set keep signing in. A refusal names the rule that was broken
+  and never repeats the password or the part of it that broke the rule. Checked in this order: length,
+  the common list, keyboard runs, repeats, sequences, then the options.
+- Signing in with a user name nobody has (audit card 17): the password is still checked, against a
+  hash of a random value made when MoneyThistle starts, and the answer thrown away, so a wrong name
+  takes as long as a wrong password and gets the same "Wrong user name or password". It always fails.
+- The first administrator (audit card 12): setting up checks that nobody can sign in yet and adds the
+  person in one step under the system's lock, so two setups at once make exactly one administrator;
+  the others get "MoneyThistle is already set up; sign in instead".
+- Restoring a backup (audit cards 15, 16 and 20, one path for the web, the Backups page, setting up
+  from a backup and main.py --restore). An upload is first checked for who sent it (an administrator
+  on the Backups page; before setup, only while nobody can sign in), before any of it is read; then
+  it streams into a temporary file in the data folder, a piece at a time under the 2 GB cap (an
+  upload declaring more, or sending more, is refused), and that file is removed whether the restore
+  works, is refused or fails. An encrypted backup's scrypt settings are checked before scrypt runs:
+  only N from 2^14 to 2^16 (a power of two), r from 1 to 8 and p 1 or 2 are tried (every version so
+  far wrote N 2^15, r 8, p 1); anything else, and anything scrypt refuses, is "Wrong backup password,
+  or the backup file was changed or damaged", never an error page or the library's own words. Then
+  every database in the backup is written to a temporary file of its own and opened there, and must
+  pass SQLite's integrity check, before any live file is closed or replaced; one that doesn't is
+  "That backup is damaged (... failed its check), so nothing was restored" and the install is left
+  exactly as it was. main.py --restore into a data folder whose own databases can't be opened
+  restores first and opens after: the backup gets the same checks, the folder's damaged databases
+  (and any journal beside them) are moved into damaged-<UTC time>/ beside them (kept, never deleted)
+  as the safety copy, and the backup's files are put in their place; only then is the folder opened.
+- Entries before an account opened (audit card 14): an account's opening balance covers everything up
+  to its opening date, so an entry dated before it is refused, by the money file itself, whichever
+  screen it comes from: a new entry, an entry's date moved back, and a transfer dated before either
+  account opened ("<account> opened on <date>: its opening balance already covers everything up to
+  that date, so an entry can't be dated before it."). Entries already there from before stay as they
+  are, and can still be changed without moving their date before the opening date. An import shows
+  such a row in its preview as Not imported, with that reason, and never adds it. Bringing everything
+  in from another program leaves such rows out too (a transfer when either account opened later) and
+  says how many: "{n} left out: dated before their account opened".
+- One change, all or nothing (audit card 13): entering a statement balance, recording a scheduled
+  bill or deposit, and saving a scheduled item each run as one transaction. Everything typed is
+  checked before anything is written; a refusal anywhere rolls the whole change back, including its
+  change-history rows, so nothing is left behind for a later save to carry in. A split payment's new
+  amount and split (Store.rebalance_split) work the same way. Single changes commit as before.

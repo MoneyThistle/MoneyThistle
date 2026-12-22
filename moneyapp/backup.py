@@ -22,6 +22,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+import zlib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -56,7 +57,8 @@ def check_backup(blob, password=None):
         try:
             z = zipfile.ZipFile(io.BytesIO(data))
             bad = z.testzip()
-        except zipfile.BadZipFile:
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, OSError, EOFError,
+                RuntimeError, NotImplementedError):
             raise ApiError("The backup's zip is damaged")
         if bad:
             raise ApiError(f"The backup's zip is damaged ({bad})")
@@ -66,6 +68,48 @@ def check_backup(blob, password=None):
     elif not data.startswith(b"SQLite format 3\x00"):
         raise ApiError("That file is not a backup from this app")
     return data
+
+
+def _gunzip(blob):
+    """Older .db.gz backups, unpacked; anything else as it is."""
+    if blob[:2] != b"\x1f\x8b":
+        return blob
+    try:
+        return gzip.decompress(blob)
+    except (OSError, EOFError, zlib.error):
+        raise ApiError("That backup could not be read")
+
+
+def restore_into_folder(data_dir, blob, password=None, config_path=None):
+    """main.py --restore when the data folder's own databases are too damaged for MoneyThistle to
+    open (card 16): restore first, open after. The backup is checked exactly as every restore
+    checks it (its password, every file in the zip, every database opened and integrity-checked
+    on its own), then the folder's damaged databases (and any journal beside them) are moved into
+    damaged-<UTC time>/ beside them, never deleted, and the backup's files put in their place,
+    without opening anything in the folder. Returns that folder (or None when there was nothing
+    to move)."""
+    from .system import backup_files, write_backup_files
+    saved = None
+    try:
+        with open(config_path or os.path.join(data_dir, "settings.json"), encoding="utf-8") as f:
+            saved = (json.load(f).get("backup") or {}).get("backup_password")
+    except (OSError, ValueError, AttributeError):
+        pass
+    data = check_backup(_gunzip(blob), password or saved)
+    kind, files, att = backup_files(data)
+    if kind != "zip":
+        raise ApiError("This backup holds only one money file, so it can't replace a data folder that can't be "
+                       "opened. Restore a full backup (a .zip or .zip.enc file).")
+    aside = os.path.join(data_dir, "damaged-" + utc_now().strftime("%Y%m%d-%H%M%S"))
+    moved = False
+    for n in sorted(os.listdir(data_dir)):
+        p = os.path.join(data_dir, n)
+        if os.path.isfile(p) and n.endswith((".db", ".db-journal", ".db-wal", ".db-shm")):
+            os.makedirs(aside, exist_ok=True)
+            os.replace(p, os.path.join(aside, n))
+            moved = True
+    write_backup_files(data_dir, files, att)
+    return aside if moved else None
 
 
 def _when(name):
@@ -568,7 +612,7 @@ class BackupManager:
             raise ApiError("That destination is turned off")
         data = target.get(name)
         if name.endswith(".gz"):
-            data = gzip.decompress(data)
+            data = _gunzip(data)
         # Encrypted: the password given, else the saved one; checked before anything changes.
         data = check_backup(data, password or self.settings().get("backup_password"))
         # Safety copy of everything as it is now, then put the backup back.
@@ -603,8 +647,7 @@ class BackupManager:
         """Put back a backup file brought in by hand: uploaded in the browser, given on the
         command line, or fetched from WebDAV while setting up. Checked first (password,
         every file in it); a safety copy is made when there's anything here to keep."""
-        if blob[:2] == b"\x1f\x8b":
-            blob = gzip.decompress(blob)   # older .db.gz backups
+        blob = _gunzip(blob)   # (older .db.gz backups)
         typed = password or None
         data = check_backup(blob, typed or self.settings().get("backup_password"))
         if self.store.has_users():

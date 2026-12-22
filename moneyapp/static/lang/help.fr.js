@@ -434,7 +434,8 @@ I18N.helpText({
     signin: { title: "Connexion et mots de passe oubliés", body: `
       <p>Chaque personne a sa propre connexion. Changez votre nom, courriel ou mot de passe sous <b>Personnes → Votre connexion</b>.</p>
       <ul>
-        <li><b>Choisir un mot de passe :</b> au moins 12 caractères, et pas un des mots de passe très courants dont MoneyThistle garde une liste (la vérification se fait sur cet ordinateur; rien n'est envoyé ailleurs). Aucun symbole ni chiffre n'est exigé : quelques mots sans lien entre eux font un bon mot de passe. Un mot de passe choisi avant cette règle continue de fonctionner; la règle s'applique la prochaine fois qu'il est changé.</li>
+        <li><b>Choisir un mot de passe :</b> au moins 12 caractères, et pas un des mots de passe très courants dont MoneyThistle garde une liste (la vérification se fait sur cet ordinateur; rien n'est envoyé ailleurs). Aucun symbole ni chiffre n'est exigé, sauf si un administrateur le demande : quelques mots sans lien entre eux font un bon mot de passe. Un mot de passe choisi avant ces règles continue de fonctionner; elles s'appliquent la prochaine fois qu'il est changé.</li>
+        <li><b>Ce qu'un mot de passe ne peut pas contenir :</b> 4 touches voisines ou plus d'une même rangée du clavier (comme qwer, asdf ou 7890, dans un sens ou dans l'autre, sur les dispositions de clavier courantes), le même caractère 3 fois de suite ou plus (comme aaa), ou 4 lettres ou chiffres qui se suivent ou plus (comme abcd ou 9876). Ces règles s'appliquent toujours. Un administrateur peut aussi fixer la longueur minimale (jamais moins de 8) et exiger un symbole, un chiffre, une majuscule ou une minuscule, dans <b>Paramètres → Personnes et accès → Règles des mots de passe</b>; ces options sont désactivées au départ. Quand un mot de passe est refusé, le message dit quelle règle il ne respecte pas.</li>
         <li><b>Rester connecté sur cet appareil :</b> coché à la connexion, vous restez connecté 30 jours, même après un redémarrage
           de l'ordinateur. Décoché (mieux sur les appareils partagés), vous êtes déconnecté quand le navigateur se ferme, ou après
           une heure sans utilisation. <b>Se déconnecter</b> y met fin tout de suite.</li>
@@ -493,7 +494,7 @@ I18N.helpText({
           d'hier, donc une erreur trouvée plus tard peut encore être annulée. Les copies <b>Sauvegarder maintenant</b> sont gardées
           jusqu'à ce que vous les supprimiez. La liste indique pourquoi chacune est gardée.</li>
         <li><b>Restaurez</b> n'importe quelle sauvegarde depuis la page Sauvegardes. Tout revient comme c'était à ce moment (une copie
-          de sécurité de maintenant est faite d'abord). Pour une écriture ou un élément prévu modifié par erreur,
+          de sécurité de maintenant est faite d'abord). Avant que quoi que ce soit soit remplacé, chaque fichier de la sauvegarde est ouvert et vérifié : une sauvegarde endommagée est refusée et ne change rien. Pour une écriture ou un élément prévu modifié par erreur,
           <b>Historique des changements → Annuler</b> est plus rapide et laisse tout le reste tel quel.</li>
       </ul>` },
     startover: { title: "Repartir d'une sauvegarde (nouvel ordinateur ou serveur)", body: `
@@ -519,7 +520,7 @@ I18N.helpText({
       <ul>
         <li><b>Sur un serveur sans navigateur sous la main :</b> arrêtez MoneyThistle, puis lancez
           <code>python main.py --restore money-….zip.enc</code> dans son dossier (il demande le mot de passe de sauvegarde), et
-          redémarrez-le.</li>
+          redémarrez-le. Cela fonctionne même quand MoneyThistle ne peut plus ouvrir ses propres fichiers : ils sont déplacés dans un dossier nommé damaged-… à côté d'eux (conservés, pas supprimés) et la sauvegarde est mise à leur place.</li>
         <li><b>Déjà en marche et configuré?</b> Un administrateur utilise <b>Sauvegardes → Restaurer à partir d'un fichier…</b> (ou
           <b>Restaurer</b> à côté d'une sauvegarde de la liste). Une copie de sécurité de tout tel quel maintenant est enregistrée d'abord.</li>
         <li><b>Pratiquez une fois :</b> restaurer sur un ordinateur de rechange ou un conteneur de test est la seule preuve sûre que

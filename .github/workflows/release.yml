@@ -39,8 +39,30 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      # The same check as `python tools/blocklist.py check` (same list, same comparison, same
+      # pass or fail), with its GitHub API request signed in with this workflow's own built-in
+      # token, so it doesn't share the low limit GitHub gives anonymous requests from its build
+      # machines (item 9: the first v1.0.34 run stopped here on "rate limit exceeded"). Only
+      # requests to api.github.com carry the token; nothing is stored.
       - name: Common-password list is current
-        run: python tools/blocklist.py check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os, sys, urllib.request
+          sys.path.insert(0, "tools")
+          import blocklist
+          token = os.environ["GITHUB_TOKEN"]
+          anonymous_get = blocklist._get
+          def signed_get(url):
+              if not url.startswith("https://api.github.com/"):
+                  return anonymous_get(url)
+              headers = dict(blocklist.AGENT, Authorization="Bearer " + token)
+              with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as r:
+                  return r.read()
+          blocklist._get = signed_get
+          sys.exit(blocklist.main(["check"]))
+          PY
       - name: Keep the override note
         if: ${{ hashFiles('blocklist-note.md') != '' }}
         uses: actions/upload-artifact@v7

@@ -497,8 +497,8 @@ DATA:OFXSGML
     def test_automatic_items(self):
         from moneyapp import loans
         st = self.store
-        chk = st.save_account({"name": "Checking", "type": "Checking", "opening_balance": "5000"})
-        sav = st.save_account({"name": "Savings", "type": "Savings"})
+        chk = st.save_account({"name": "Checking", "opening_date": "2019-01-01", "type": "Checking", "opening_balance": "5000"})
+        sav = st.save_account({"name": "Savings", "opening_date": "2019-01-01", "type": "Savings"})
         past = (dt.date.today() - dt.timedelta(days=15)).isoformat()
         # An automatic transfer to savings, recorded for the person: every week due so far.
         xfer = st.save_bill({"kind": "transfer", "payee": "Auto save", "account_id": chk, "to_account_id": sav,
@@ -563,7 +563,7 @@ DATA:OFXSGML
         self.assertGreater(len(occ), 3)
 
     def test_bills(self):
-        a = self.store.save_account({"name": "Chk", "type": "Checking", "opening_balance": "100"})
+        a = self.store.save_account({"name": "Chk", "opening_date": "2019-01-01", "type": "Checking", "opening_balance": "100"})
         bid = self.store.save_bill({"kind": "bill", "payee": "Power", "account_id": a, "amount": "20",
                                     "frequency": "Monthly", "next_date": "2026-03-10"})
         self.store.enter_bill(bid)
@@ -679,7 +679,7 @@ DATA:OFXSGML
         self.assertEqual(inv("2030-04")["budget"], 410)          # next month expects the average
 
     def test_import_csv_and_qif(self):
-        a = self.store.save_account({"name": "Chk", "type": "Checking"})
+        a = self.store.save_account({"name": "Chk", "opening_date": "2019-01-01", "type": "Checking"})
         rows = fileio.parse_csv("Date,Description,Amount,Category\n01/05/2026,Fresh Market,-42.10,Groceries\n"
                                 "01/06/2026,Payroll,1000.00,\n")
         r = fileio.import_rows(self.store, a, rows)
@@ -878,14 +878,14 @@ DATA:OFXSGML
         a = Client(base)
         a.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
         me = a.call("GET", "/api/me")["user"]["id"]
-        a.call("POST", "/api/users", {"username": "tati", "password": "tati-pass-1234", "display_name": "Tati"})
+        a.call("POST", "/api/users", {"username": "tati", "password": "tati-pass-1947", "display_name": "Tati"})
         home = self.system.create_env(me, "Household")
         self.system.set_member(home, "tati", "editor")
         h = self.system.store(home)
         chk = h.save_account({"name": "Joint Checking", "type": "Checking", "opening_balance": "1000"})
         sav = h.save_account({"name": "Joint Savings", "type": "Savings"})
         t = Client(base)
-        t.call("POST", "/api/login", {"username": "tati", "password": "tati-pass-1234"})
+        t.call("POST", "/api/login", {"username": "tati", "password": "tati-pass-1947"})
         tid = t.call("POST", "/api/transactions", {"account_id": chk, "amount": "-42.10", "payee": "Market"}, env=home)["id"]
         t.call("PUT", f"/api/transactions/{tid}", {"account_id": chk, "amount": "-45.10", "payee": "Market"}, env=home)
         t.call("DELETE", f"/api/transactions/{tid}", env=home)
@@ -1148,8 +1148,8 @@ DATA:OFXSGML
         self.assertEqual(guess_frequency(["2025-06-01"]), ("Monthly", False))
         # From an entry: the same payee's history in that account.
         st = self.store
-        chk = st.save_account({"name": "Checking", "type": "Checking", "opening_balance": "100"})
-        sav = st.save_account({"name": "Savings", "type": "Savings"})
+        chk = st.save_account({"name": "Checking", "opening_date": "2019-01-01", "type": "Checking", "opening_balance": "100"})
+        sav = st.save_account({"name": "Savings", "opening_date": "2019-01-01", "type": "Savings"})
         cats = {c["full_name"]: c["id"] for c in st.categories()}
         today = dt.date(2026, 6, 20)
         last = None
@@ -1186,7 +1186,7 @@ DATA:OFXSGML
         # the payments (principal as a transfer, interest beside it, as one split payment).
         from moneyapp import loans
         st = self.store
-        chk = st.save_account({"name": "Checking", "type": "Checking", "opening_balance": "20000"})
+        chk = st.save_account({"name": "Checking", "opening_date": "2019-01-01", "type": "Checking", "opening_balance": "20000"})
         cats = {c["full_name"]: c["id"] for c in st.categories()}
         home = st.save_account({"name": "House", "type": "Loan", "opening_balance": "-150000",
                                 "opening_date": "2025-12-20", "notes": "keep me", "favorite": True,
@@ -1221,9 +1221,9 @@ DATA:OFXSGML
         c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
         self.assertTrue(c.call("GET", "/api/settings")["coffee"])
         self.assertFalse(c.call("GET", "/api/me")["coffee_off"])
-        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-1234"})
+        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-1947"})
         v = Client(base)
-        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-1234"})
+        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-1947"})
         self.assertFalse(v.call("PUT", "/api/settings", {"coffee": False})["coffee"])
         self.assertTrue(c.call("GET", "/api/settings")["coffee"])          # just for vic
         self.assertEqual(v.status("PUT", "/api/admin/coffee", {"off": True}), 403)
@@ -1283,9 +1283,9 @@ DATA:OFXSGML
         self.assertIn("'SYSTEM'", script)
         self.assertIn(self.dir.replace("'", "''"), script)
         # Shutting down: administrators only.
-        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-1234"})
+        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-1947"})
         v = Client(base)
-        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-1234"})
+        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-1947"})
         self.assertEqual(v.status("POST", "/api/admin/shutdown"), 403)
         self.assertTrue(c.call("POST", "/api/admin/shutdown")["stopping"])
         time.sleep(0.8)
@@ -1417,7 +1417,7 @@ DATA:OFXSGML
         c = Client(base)
         c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
         st = self.system.store(1)
-        chk = st.save_account({"name": "Checking", "type": "Checking"})
+        chk = st.save_account({"name": "Checking", "opening_date": "2019-01-01", "type": "Checking"})
         cat = lambda full: next(x["id"] for x in st.categories() if x["full_name"] == full)
         gross_c, fed_c, med_c = cat("Wages & Salary : Gross Pay"), cat("Taxes : Federal Income Tax"), cat("Taxes : Medicare Tax")
 
@@ -1468,7 +1468,7 @@ DATA:OFXSGML
         c = Client(base)
         c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
         st = self.system.store(1)
-        chk = st.save_account({"name": "Checking", "type": "Checking"})
+        chk = st.save_account({"name": "Checking", "opening_date": "2019-01-01", "type": "Checking"})
         cat = lambda full: next(x["id"] for x in st.categories() if x["full_name"] == full)
         gross_c, fed_c = cat("Wages & Salary : Gross Pay"), cat("Taxes : Federal Income Tax")
 
@@ -1633,8 +1633,8 @@ DATA:OFXSGML
         c = Client(base)
         c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
         st = self.system.store(1)
-        us = c.call("POST", "/api/accounts", {"name": "US Checking", "type": "Checking", "opening_balance": "1000"}, env=1)["id"]
-        br = c.call("POST", "/api/accounts", {"name": "Brazil", "type": "Checking", "currency": "BRL", "opening_balance": "500"}, env=1)["id"]
+        us = c.call("POST", "/api/accounts", {"name": "US Checking", "opening_date": "2019-01-01", "type": "Checking", "opening_balance": "1000"}, env=1)["id"]
+        br = c.call("POST", "/api/accounts", {"name": "Brazil", "opening_date": "2019-01-01", "type": "Checking", "currency": "BRL", "opening_balance": "500"}, env=1)["id"]
         self.assertEqual(st.account(us)["currency"], "USD")
         self.assertEqual(st.account(br)["currency"], "BRL")
         self.assertEqual(c.status("POST", "/api/accounts", {"name": "X", "type": "Checking", "currency": "XYZ"}, env=1), 400)
@@ -1745,9 +1745,9 @@ DATA:OFXSGML
         self.assertEqual(os.listdir(folder), [second])
         self.assertEqual(self.system.backup_log(1)[0]["kind"], "delete")
         # Administrators only.
-        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-1234"})
+        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-1947"})
         v = Client(base)
-        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-1234"})
+        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-1947"})
         self.assertEqual(v.status("POST", "/api/backup/delete", {"destination": "folder", "name": second}), 403)
 
     def test_source_code_of_this_copy(self):
@@ -1942,10 +1942,10 @@ DATA:OFXSGML
         moved = c.call("GET", "/api/attachments?q=warranty", env=biz)["files"]
         self.assertEqual([(f["name"], f["account_name"], f["date"]) for f in moved], [("tv.pdf", "Costco Visa", "2026-03-14")])
         # A viewer can look but not add.
-        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-1234"})
+        c.call("POST", "/api/users", {"username": "vic", "password": "vic-pass-1947"})
         self.system.set_member(1, "vic", "viewer")
         v = Client(base)
-        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-1234"})
+        v.call("POST", "/api/login", {"username": "vic", "password": "vic-pass-1947"})
         self.assertEqual(len(v.call("GET", f"/api/transactions/{back}/attachments", env=1)), 1)
         self.assertEqual(v.status("POST", f"/api/transactions/{back}/attachments", {"name": "a.pdf", "data": base64.b64encode(b"%PDF-1").decode()}, env=1), 403)
 
@@ -2044,8 +2044,8 @@ DATA:OFXSGML
     def test_recent_is_one_line_per_transaction(self):
         # Home's recent entries: a paycheck with its paystub, a split, a transfer: one line each.
         st = self.store
-        chk = st.save_account({"name": "Chk", "type": "Checking", "opening_balance": "100"})
-        sav = st.save_account({"name": "Sav", "type": "Savings"})
+        chk = st.save_account({"name": "Chk", "opening_date": "2019-01-01", "type": "Checking", "opening_balance": "100"})
+        sav = st.save_account({"name": "Sav", "opening_date": "2019-01-01", "type": "Savings"})
         st.save_transaction({"account_id": chk, "date": "2026-01-03", "payee": "Move", "amount": "-40",
                              "transfer_account_id": sav})
         st.save_transaction({"account_id": chk, "date": "2026-01-02", "payee": "Coffee", "amount": "-4"})
@@ -2495,8 +2495,8 @@ DATA:OFXSGML
         self.assertEqual(c.status("POST", "/api/setup", {"username": "eve", "password": "12345678"}), 403)
 
     def test_import_transfers(self):
-        chk = self.store.save_account({"name": "Checking", "type": "Checking", "opening_balance": "500"})
-        sav = self.store.save_account({"name": "Savings", "type": "Savings"})
+        chk = self.store.save_account({"name": "Checking", "opening_date": "2019-01-01", "type": "Checking", "opening_balance": "500"})
+        sav = self.store.save_account({"name": "Savings", "opening_date": "2019-01-01", "type": "Savings"})
         q = fileio.parse_qif("!Type:Bank\nD3/1/26\nT-100\nPMove\nL[Savings]\n^\n")
         fileio.import_rows(self.store, chk, q)
         self.assertEqual(self.store.account(sav)["balance"], 10000)
@@ -2595,9 +2595,9 @@ DATA:OFXSGML
         # For people who don't sort every purchase: paychecks in; bills, loan and card
         # payments out; transfers to savings aside; card purchases not counted.
         st = self.store
-        chk = st.save_account({"name": "Checking", "type": "Checking", "opening_balance": "5000"})
-        sav = st.save_account({"name": "Savings", "type": "Savings"})
-        card = st.save_account({"name": "Visa", "type": "Credit Card"})
+        chk = st.save_account({"name": "Checking", "opening_date": "2019-01-01", "type": "Checking", "opening_balance": "5000"})
+        sav = st.save_account({"name": "Savings", "opening_date": "2019-01-01", "type": "Savings"})
+        card = st.save_account({"name": "Visa", "opening_date": "2019-01-01", "type": "Credit Card"})
         groc = next(c["id"] for c in st.categories() if c["full_name"] == "Groceries")
         pay = st.save_bill({"kind": "deposit", "payee": "Payroll", "account_id": chk, "amount": "2000",
                             "frequency": "Every other week", "next_date": "2030-03-06"})
@@ -2794,9 +2794,9 @@ DATA:OFXSGML
         calls = []
         app.request_restart = lambda: calls.append(1)
         admin, user = Client(base), Client(base)
-        admin.call("POST", "/api/setup", {"username": "boss", "password": "pw-boss-12345"})
-        admin.call("POST", "/api/users", {"username": "kim", "password": "pw-kim-123456"})
-        user.call("POST", "/api/login", {"username": "kim", "password": "pw-kim-123456"})
+        admin.call("POST", "/api/setup", {"username": "boss", "password": "pw-boss-19475"})
+        admin.call("POST", "/api/users", {"username": "kim", "password": "pw-kim-194752"})
+        user.call("POST", "/api/login", {"username": "kim", "password": "pw-kim-194752"})
         app.build_id = version.build_id()                 # up to date
         self.assertFalse(user.call("GET", "/api/version")["can_restart"])
         self.assertEqual(user.status("POST", "/api/admin/restart"), 403)
@@ -2816,9 +2816,9 @@ DATA:OFXSGML
     def test_shared_transfers_and_loans(self):
         app, base = self._serve()
         me, wife = Client(base), Client(base)
-        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-1234567"})
-        me.call("POST", "/api/users", {"username": "wife", "password": "pw-wife-12345"})
-        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-12345"})
+        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-1947528"})
+        me.call("POST", "/api/users", {"username": "wife", "password": "pw-wife-19475"})
+        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-19475"})
         hers = wife.call("POST", "/api/envs", {"name": "Personal"})["id"]
         chk = me.call("POST", "/api/accounts", {"name": "Checking", "type": "Checking", "opening_balance": "5000"}, env=1)["id"]
         sav = me.call("POST", "/api/accounts", {"name": "Savings", "type": "Savings"}, env=1)["id"]
@@ -2873,9 +2873,9 @@ DATA:OFXSGML
     def test_transfer_between_shared_and_own_account(self):
         app, base = self._serve()
         me, wife = Client(base), Client(base)
-        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-1234567", "display_name": "Me"})
-        me.call("POST", "/api/users", {"username": "wife", "password": "pw-wife-12345"})
-        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-12345"})
+        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-1947528", "display_name": "Me"})
+        me.call("POST", "/api/users", {"username": "wife", "password": "pw-wife-19475"})
+        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-19475"})
         hers = wife.call("POST", "/api/envs", {"name": "Personal"})["id"]
         joint = me.call("POST", "/api/accounts", {"name": "Joint Checking", "type": "Checking", "opening_balance": "3000"}, env=1)["id"]
         mine = wife.call("POST", "/api/accounts", {"name": "Her Checking", "type": "Checking"}, env=hers)["id"]
@@ -2921,11 +2921,11 @@ DATA:OFXSGML
     def test_shared_account(self):
         app, base = self._serve()
         me, wife, other = Client(base), Client(base), Client(base)
-        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-1234567"})
+        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-1947528"})
         for u in ("wife", "other"):
-            me.call("POST", "/api/users", {"username": u, "password": f"pw-{u}-12345"})
-        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-12345"})
-        other.call("POST", "/api/login", {"username": "other", "password": "pw-other-12345"})
+            me.call("POST", "/api/users", {"username": u, "password": f"pw-{u}-19475"})
+        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-19475"})
+        other.call("POST", "/api/login", {"username": "other", "password": "pw-other-19475"})
         chk = me.call("POST", "/api/accounts", {"name": "Personal Checking", "type": "Checking",
                                                 "opening_balance": "1000"}, env=1)["id"]
         sav = me.call("POST", "/api/accounts", {"name": "My Savings", "type": "Savings"}, env=1)["id"]
@@ -3044,11 +3044,11 @@ DATA:OFXSGML
     def test_environments_and_access(self):
         app, base = self._serve()
         me, wife, inlaw = Client(base), Client(base), Client(base)
-        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-1234567"})
+        me.call("POST", "/api/setup", {"username": "me", "password": "pw-me-1947528"})
         for u in ("wife", "inlaw"):
-            me.call("POST", "/api/users", {"username": u, "password": f"pw-{u}-12345"})
-        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-12345"})
-        inlaw.call("POST", "/api/login", {"username": "inlaw", "password": "pw-inlaw-12345"})
+            me.call("POST", "/api/users", {"username": u, "password": f"pw-{u}-19475"})
+        wife.call("POST", "/api/login", {"username": "wife", "password": "pw-wife-19475"})
+        inlaw.call("POST", "/api/login", {"username": "inlaw", "password": "pw-inlaw-19475"})
         self.assertEqual(wife.status("POST", "/api/login", {"username": "wife", "password": "nope-nope"}), 401)
         # Personal (env 1) shared with my wife as editor.
         me.call("PUT", "/api/envs/1/members", {"username": "wife", "role": "editor"})
@@ -3800,7 +3800,7 @@ class EntryIntegrityTests(unittest.TestCase):
         app, base = self._serve()
         c = Client(base)
         c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
-        chk = c.call("POST", "/api/accounts", {"name": "Checking", "type": "Checking", "opening_balance": "100"}, env=1)["id"]
+        chk = c.call("POST", "/api/accounts", {"name": "Checking", "opening_date": "2019-01-01", "type": "Checking", "opening_balance": "100"}, env=1)["id"]
         tid = c.call("POST", "/api/transactions", {"account_id": chk, "date": self.day(-1), "payee": "Shop",
                                                     "amount": "-10", "status": "C"}, env=1)["id"]
         body = {"account_id": chk, "date": self.day(-1), "payee": "Shop", "amount": "-12", "status": "C"}
@@ -3898,7 +3898,7 @@ class RegisterFilterTests(unittest.TestCase):
 
     def rows(self):
         st = self.st
-        chk = self.acct("Checking", opening="1000")
+        chk = st.save_account({"name": "Checking", "type": "Checking", "opening_balance": "1000", "opening_date": "2025-01-01"})
         self.chk = chk
         add = lambda d, payee, amt, **k: st.save_transaction(dict({"account_id": chk, "date": d, "payee": payee, "amount": amt}, **k))
         self.ids = {
@@ -3983,7 +3983,7 @@ class RegisterFilterTests(unittest.TestCase):
     def test_the_text_panels_values_last_90_days_and_everything(self):
         from moneyapp.store import register_values
         st = self.st
-        chk = self.acct("Checking")
+        chk = st.save_account({"name": "Checking", "type": "Checking", "opening_balance": "1000", "opening_date": "2025-01-01"})
         today = dt.date(2026, 6, 30)
         for d, payee, memo in (("2026-06-30", "Costco", "bulk"), ("2026-04-02", "truist", ""), ("2026-04-01", "Old Shop", "x"),
                                ("2025-01-05", "Ancient", ""), ("2026-05-01", "Costco", "")):
@@ -8917,7 +8917,7 @@ class PasswordPolicyTests(unittest.TestCase):
             self.system.set_password(kim, "password")
         self.assertEqual(str(e.exception), passwords.TOO_SHORT)
         js_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "moneyapp", "system.py"), encoding="utf-8").read()
-        self.assertEqual(js_src.count("check_new_password(password)"), 2)   # (creating and setting: one shared check)
+        self.assertEqual(js_src.count("check_new_password(password, self.password_rules())"), 2)   # (creating and setting: one shared check)
         self.assertNotIn("< 8", js_src)
 
     def test_a_password_from_before_the_rule_still_signs_in(self):
@@ -9632,6 +9632,586 @@ class CombinedLookingAheadDialogTests(unittest.TestCase):
         t.assertTrue(u["viewClicked"] and u["tabsAfterView"] == u["tabsAfterPay"] + 1, u)
         t.assertEqual(u["afterView"], {"open": True, "hash": "#/bills"})
         t.assertEqual(u["afterSkip"], {"open": False, "toast": "Skipped to the next date"})
+
+
+class SecurityCorePackageTests(unittest.TestCase):
+    """The security and money-core package (1.0.32 audit cards 12 to 18 and 20, and item 9), Mike's
+    decisions of 2026-12-21 and 2026-12-22."""
+    setUp, tearDown, day, cat, acct, bill, history = (
+        OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day, OvernightFixTests.cat,
+        OvernightFixTests.acct, OvernightFixTests.bill, OvernightFixTests.history)
+    serve, req = RegisterActionTests.serve, RegisterActionTests.req
+    GOOD = "lantern-orchard-47"
+
+    def count(self, table, where="1=1", args=()):
+        return self.st.q1(f"SELECT COUNT(*) n FROM {table} WHERE {where}", args)["n"]
+
+    # ----- card 13: one transaction each, nothing half-written --------------------------------------
+    def test_statement_reentry_with_a_bad_split_changes_nothing(self):
+        st = self.st
+        groc, fun = self.cat("Groceries"), self.cat("Dining Out")
+        card = st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60),
+                                "details": {"card_mode": "statement", "purpose_category_id": groc}})
+        d = self.day(-10)
+        tid = st.enter_statement(card, d, "500", split=[{"category_id": fun, "amount": "120"}])
+        before = (st.q("SELECT * FROM transactions ORDER BY id"), st.account(card)["balance"],
+                  st.account(card)["details"]["last_statement"])
+        # Entered again for that date with parts adding up to more than the entry: refused...
+        hist = self.system.q1("SELECT COUNT(*) n FROM changes")["n"]
+        with self.assertRaises(ApiError) as e:
+            st.enter_statement(card, d, "520", split=[{"category_id": fun, "amount": "900"}])
+        self.assertEqual(self.system.q1("SELECT COUNT(*) n FROM changes")["n"], hist)   # (no change-history row)
+        self.assertIn("add up to more", str(e.exception))
+        # ...and the first statement's entry, the balance and last_statement are exactly as before.
+        self.assertFalse(st.db.in_transaction)
+        after = lambda: (st.q("SELECT * FROM transactions ORDER BY id"), st.account(card)["balance"],
+                         st.account(card)["details"]["last_statement"])
+        self.assertEqual(after(), before)
+        self.assertEqual(before[2]["tid"], tid)
+        # No partial state for the next successful commit to flush.
+        st.save_account({"name": "Unrelated", "type": "Savings", "opening_balance": "1", "opening_date": self.day(-60)})
+        self.assertEqual(after(), before)
+
+    def test_bill_entry_with_a_bad_split_value_changes_nothing(self):
+        st = self.st
+        chk, sav = self.acct("Checking"), self.acct("Savings", "Savings")
+        nd = self.day(-1)
+        dep = st.save_bill({"kind": "deposit", "payee": "Acme pay", "account_id": chk, "amount": "1000", "frequency": "Monthly",
+                            "next_date": nd, "category_id": self.cat("Wages & Salary : Net Pay"),
+                            "splits": [{"account_id": sav, "amount": "100"}]})
+        child = st.split_bills(dep)[0]["id"]
+        hist = self.system.q1("SELECT COUNT(*) n FROM changes")["n"]
+        with self.assertRaises(ApiError):
+            st.enter_bill(dep, {"splits": {str(child): "1O0"}})     # (a typo: the letter O)
+        self.assertFalse(st.db.in_transaction)
+
+        def unchanged(extra=0):
+            self.assertEqual(self.count("transactions"), 0)
+            self.assertEqual(self.count("bill_history"), 0)
+            self.assertEqual(self.bill(dep)["next_date"], nd)
+            # (no change-history row either; extra: the unrelated account's own)
+            self.assertEqual(self.system.q1("SELECT COUNT(*) n FROM changes")["n"], hist + extra)
+        unchanged()
+        st.save_account({"name": "Unrelated", "type": "Savings", "opening_balance": "1", "opening_date": self.day(-60)})
+        unchanged(1)                                                      # (nothing flushed by a later commit)
+        # The typo fixed: exactly one deposit and one history row (and the other account's part).
+        tid = st.enter_bill(dep, {"splits": {str(child): "100"}})
+        self.assertEqual(self.count("transactions", "account_id=?", (chk,)), 1)
+        self.assertEqual(st.q1("SELECT amount FROM transactions WHERE id=?", (tid,))["amount"], 100000)
+        self.assertEqual(len(self.history(dep)), 1)
+        self.assertEqual(self.count("transactions", "account_id=?", (sav,)), 1)
+        self.assertNotEqual(self.bill(dep)["next_date"], nd)
+
+    def test_bill_edit_with_a_bad_split_changes_nothing(self):
+        st = self.st
+        chk, sav = self.acct("Checking"), self.acct("Savings", "Savings")
+        data = {"kind": "deposit", "payee": "Acme pay", "account_id": chk, "amount": "1000", "frequency": "Monthly",
+                "next_date": self.day(5), "category_id": self.cat("Wages & Salary : Net Pay")}
+        dep = st.save_bill(dict(data))
+        with self.assertRaises(ApiError):
+            st.save_bill(dict(data, amount="1250", splits=[{"account_id": sav, "amount": "-5"}]), dep)
+        self.assertFalse(st.db.in_transaction)
+        self.assertEqual(self.bill(dep)["amount"], 100000)
+        self.assertEqual(st.split_bills(dep), [])
+        st.save_account({"name": "Unrelated", "type": "Savings", "opening_balance": "1", "opening_date": self.day(-60)})
+        self.assertEqual(self.bill(dep)["amount"], 100000)            # (still, after a later unrelated commit)
+        st.save_bill(dict(data, amount="1250", splits=[{"account_id": sav, "amount": "50"}]), dep)
+        self.assertEqual((self.bill(dep)["amount"], len(st.split_bills(dep))), (125000, 1))
+
+    def test_one_operation_alone_still_commits_and_rebalance_shares_the_shape(self):
+        st = self.st
+        chk = self.acct("Checking")
+        st.save_transaction({"account_id": chk, "date": self.day(-1), "payee": "Shop", "amount": "-5"})
+        self.assertFalse(st.db.in_transaction)                         # (committed on its own)
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "moneyapp", "store.py"), encoding="utf-8").read()
+        for fn in ("def enter_statement", "def enter_bill", "def save_bill", "def rebalance_split"):
+            body = src.split(fn, 1)[1].split("\n    def ", 1)[0]
+            self.assertIn("with self.atomic():", body, fn)
+            self.assertNotIn("self.db.commit()", body, fn)
+
+    # ----- card 14: nothing dated before an account opened -------------------------------------------
+    def test_entries_before_the_opening_date_are_refused(self):
+        st = self.st
+        a = st.save_account({"name": "Checking", "type": "Checking", "opening_balance": "100", "opening_date": self.day(-30)})
+        b = st.save_account({"name": "Savings", "type": "Savings", "opening_balance": "50", "opening_date": self.day(-10)})
+        bal = lambda: (st.account(a)["balance"], st.account(b)["balance"])
+        start = bal()
+        with self.assertRaises(ApiError) as e:
+            st.save_transaction({"account_id": a, "date": self.day(-31), "payee": "Early", "amount": "-5"})
+        self.assertEqual(str(e.exception), f"Checking opened on {self.day(-30)}: its opening balance already covers "
+                                           "everything up to that date, so an entry can't be dated before it.")
+        self.assertEqual(e.exception.field, "date")
+        self.assertEqual((bal(), self.count("transactions")), (start, 0))
+        # Editing an entry's date back before the opening date: refused the same way.
+        tid = st.save_transaction({"account_id": a, "date": self.day(-5), "payee": "Shop", "amount": "-5"})
+        with self.assertRaises(ApiError) as e:
+            st.save_transaction({"account_id": a, "date": self.day(-40), "payee": "Shop", "amount": "-5"}, tid)
+        self.assertIn("opened on", str(e.exception))
+        self.assertEqual(st.q1("SELECT date FROM transactions WHERE id=?", (tid,))["date"], self.day(-5))
+        # A transfer dated before either account opened.
+        with self.assertRaises(ApiError) as e:
+            st.save_transaction({"account_id": a, "date": self.day(-20), "payee": "Move", "amount": "-10",
+                                 "transfer_account_id": b})
+        self.assertTrue(str(e.exception).startswith("Savings opened on"))
+        with self.assertRaises(ApiError):
+            st.save_transaction({"account_id": b, "date": self.day(-35), "payee": "Move", "amount": "10",
+                                 "transfer_account_id": a})
+        st.save_transaction({"account_id": a, "date": self.day(-2), "payee": "Move", "amount": "-10", "transfer_account_id": b})
+        # An entry already there from before (grandfathered) can still be changed without moving its date.
+        st.db.execute("INSERT INTO transactions(account_id,date,payee,amount,created) VALUES(?,?,?,?,?)",
+                      (a, self.day(-50), "Old", -100, "2026-01-01 00:00:00"))
+        st.db.commit()
+        old = st.q1("SELECT id FROM transactions WHERE payee='Old'")["id"]
+        st.save_transaction({"account_id": a, "date": self.day(-50), "payee": "Old one", "amount": "-1"}, old)
+        # A transfer to another environment's account, dated before that one opened: refused before
+        # either side is written (this side isn't saved alone).
+        uid = self.system.create_user("alex", self.GOOD, "", True)
+        biz = self.system.create_env(uid, "Business")
+        bst = self.system.store(biz)
+        late = bst.save_account({"name": "Business checking", "type": "Checking", "opening_balance": "0",
+                                 "opening_date": self.day(-5)})
+        lid = self.system.request_link(uid, 1, a, biz, late)
+        self.system.approve_link(uid, lid, late)
+        n = self.count("transactions")
+        with self.assertRaises(ApiError) as e:
+            self.system.cross_transfer(1, {"account_id": a, "date": self.day(-8), "payee": "To the business",
+                                           "amount": "-20", "xlink_id": lid})
+        self.assertTrue(str(e.exception).startswith("Business checking opened on"))
+        self.assertEqual((self.count("transactions"), bst.q1("SELECT COUNT(*) n FROM transactions")["n"]), (n, 0))
+        self.system.cross_transfer(1, {"account_id": a, "date": self.day(-1), "payee": "To the business",
+                                       "amount": "-20", "xlink_id": lid})
+        self.assertEqual(bst.q1("SELECT COUNT(*) n FROM transactions")["n"], 1)
+
+    def test_an_import_shows_rows_before_the_opening_date_as_errors(self):
+        st = self.st
+        a = st.save_account({"name": "Checking", "type": "Checking", "opening_balance": "100", "opening_date": self.day(-30)})
+        rows = [{"date": self.day(-40), "amount": -500, "payee": "Too early", "memo": "", "fitid": "E1"},
+                {"date": self.day(-3), "amount": -700, "payee": "In time", "memo": "", "fitid": "E2"}]
+        plan = fileio.plan_import(st, a, rows)
+        self.assertEqual([p["action"] for p in plan], ["error", "add"])
+        self.assertIn("opened on", plan[0]["why"])
+        r = fileio.apply_import(st, a, rows, plan, {0: "add"})          # (even when asked: never added)
+        self.assertEqual((r["added"], r["not_imported"]), (1, 1))
+        self.assertEqual([t["payee"] for t in st.transactions(account_id=a)], ["In time"])
+
+    def test_moving_in_leaves_out_rows_before_the_opening_date(self):
+        """Bringing everything in from another program into an account that opened later: the rows
+        dated before it opened are left out and counted (not a half-done move-in)."""
+        from moneyapp import migrate
+        st = self.st
+        a = st.save_account({"name": "Checking", "type": "Checking", "opening_balance": "100", "opening_date": "2026-03-01"})
+        text = ("!Account\nNChecking\nTBank\n^\n!Type:Bank\n"
+                "D02/10/2026\nT-40.00\nPToo early\n^\nD03/05/2026\nT-25.00\nPIn time\n^\n")
+        data = base64.b64encode(text.encode()).decode()
+        r = migrate.bring_in(st, [{"filename": "money.qif", "content": data}], {"Checking": {"to": str(a)}})
+        self.assertEqual((r["added"], r.get("before_opening")), (1, 1))
+        self.assertEqual([t["payee"] for t in st.transactions(account_id=a)], ["In time"])
+        self.assertEqual(st.account(a)["balance"], 7500)
+
+    # ----- card 16: every database checked before anything is touched --------------------------------
+    def damaged_zip(self):
+        import io as _io
+        import zipfile
+        buf = _io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:   # (correct CRCs: the zip itself is fine)
+            z.writestr("moneythistle-backup.json", json.dumps({"version": "1.0.0"}))
+            z.writestr("system.db", b"SQLite format 3\x00" + os.urandom(8000))
+            z.writestr("money.db", b"SQLite format 3\x00" + os.urandom(8000))
+        return buf.getvalue()
+
+    def test_a_damaged_backup_is_refused_and_the_install_still_opens(self):
+        from moneyapp.backup import check_backup
+        self.system.create_user("alex", self.GOOD, "", True)
+        self.acct("Checking")
+        bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
+        bm.settings()
+        blob = self.damaged_zip()
+        check_backup(blob)                                               # (passes the zip's own checks)
+        files = sorted(os.listdir(self.dir))
+        with self.assertRaises(ApiError) as e:
+            bm.restore_blob(blob)
+        self.assertIn("That backup is damaged", str(e.exception))
+        with self.assertRaises(ApiError):
+            self.system.restore_bytes(blob)
+        keep = lambda names: [x for x in names if x not in ("backups", "settings.json")]
+        self.assertEqual(keep(sorted(os.listdir(self.dir))), keep(files))
+        self.assertEqual([a["name"] for a in self.system.store(1).accounts()], ["Checking"])
+        again = System(self.dir)                                         # (still opens from scratch)
+        self.assertEqual([u["username"] for u in again.users()], ["alex"])
+        self.assertEqual([a["name"] for a in again.store(1).accounts()], ["Checking"])
+        again.close()
+
+    def test_a_good_backup_still_restores(self):
+        self.system.create_user("alex", self.GOOD, "", True)
+        self.acct("Checking")
+        snap = self.system.snapshot_bytes()
+        self.acct("Later")
+        self.system.restore_bytes(snap)
+        self.assertEqual([a["name"] for a in self.system.store(1).accounts()], ["Checking"])
+
+    def test_restore_on_the_command_line_into_a_damaged_folder(self):
+        src = System(os.path.join(self.dir, "src"))
+        src.create_user("alex", self.GOOD, "", True)
+        src.store(1).save_account({"name": "Savings", "type": "Savings", "opening_balance": "9"})
+        path = os.path.join(self.dir, "money-manual-20261222-120000.zip")
+        with open(path, "wb") as f:
+            f.write(src.snapshot_bytes())
+        src.close()
+        dest = os.path.join(self.dir, "dest")
+        System(dest).close()
+        for n in ("system.db", "money.db"):                              # (both live databases damaged)
+            with open(os.path.join(dest, n), "wb") as f:
+                f.write(b"SQLite format 3\x00" + os.urandom(6000))
+        import sqlite3
+        con = sqlite3.connect(os.path.join(dest, "system.db"))
+        try:
+            with self.assertRaises(sqlite3.DatabaseError):                # (MoneyThistle can't open it)
+                con.execute("PRAGMA integrity_check").fetchall()
+        finally:
+            con.close()
+        main = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py")
+        r = subprocess.run([sys.executable, main, "--restore", path, "--data", dest, "--port", "8196"],
+                           capture_output=True, text=True, timeout=120, env=dict(os.environ, NO_SHORTCUTS="1"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Sign-ins in it: alex", r.stdout)
+        aside = [n for n in os.listdir(dest) if n.startswith("damaged-")]
+        self.assertEqual(len(aside), 1)                                  # (the damaged files are kept, moved aside)
+        self.assertEqual(sorted(os.listdir(os.path.join(dest, aside[0]))), ["money.db", "system.db"])
+        back = System(dest)
+        self.assertEqual([a["name"] for a in back.store(1).accounts()], ["Savings"])
+        self.assertEqual(back.backup_log(1)[0]["kind"], "restore")
+        back.close()
+        # A damaged backup into a damaged folder: refused, and the folder is left as it was.
+        bad = os.path.join(self.dir, "money-manual-20261222-130000.zip")
+        with open(bad, "wb") as f:
+            f.write(self.damaged_zip())
+        for n in ("system.db", "money.db"):
+            with open(os.path.join(dest, n), "wb") as f:
+                f.write(b"SQLite format 3\x00" + b"x" * 5000)
+        r = subprocess.run([sys.executable, main, "--restore", bad, "--data", dest, "--port", "8196"],
+                           capture_output=True, text=True, timeout=120, env=dict(os.environ, NO_SHORTCUTS="1"))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("That backup is damaged", r.stderr)
+        self.assertEqual(len([n for n in os.listdir(dest) if n.startswith("damaged-")]), 1)
+        with open(os.path.join(dest, "money.db"), "rb") as f:
+            self.assertEqual(f.read(), b"SQLite format 3\x00" + b"x" * 5000)
+
+    # ----- card 12: one first administrator -----------------------------------------------------------
+    def test_parallel_setup_makes_one_administrator(self):
+        self.bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
+        _app, base = MoneyTests._serve(self)
+        n = 8
+        gate, out = threading.Barrier(n), []
+
+        def one(i):
+            c = Client(base)
+            gate.wait()
+            try:
+                c.call("POST", "/api/setup", {"username": f"admin{i}", "password": self.GOOD})
+                out.append((200, None))
+            except urllib.error.HTTPError as e:
+                out.append((e.code, json.loads(e.read())["error"]))
+        ts = [threading.Thread(target=one, args=(i,)) for i in range(n)]
+        [t.start() for t in ts]
+        [t.join(60) for t in ts]
+        self.assertEqual(sorted(c for c, _ in out), [200] + [403] * (n - 1))
+        self.assertEqual({m for c, m in out if c == 403}, {"MoneyThistle is already set up; sign in instead"})
+        users = self.system.users()
+        self.assertEqual((len(users), users[0]["is_admin"]), (1, 1))
+        # The same straight into the system, without the server's first check.
+        other = System(os.path.join(self.dir, "other"))
+        gate2, res = threading.Barrier(n), []
+
+        def direct(i):
+            gate2.wait()
+            try:
+                res.append(other.create_user(f"p{i}", self.GOOD, "", True, only_first=True))
+            except ApiError as e:
+                res.append(str(e))
+        ts = [threading.Thread(target=direct, args=(i,)) for i in range(n)]
+        [t.start() for t in ts]
+        [t.join(60) for t in ts]
+        self.assertEqual(sum(isinstance(r, int) for r in res), 1)
+        self.assertEqual(len(other.users()), 1)
+        other.close()
+
+    # ----- card 15: uploads checked before they're read, streamed under the cap ------------------------
+    def upload(self, base, path, data, pw=None, client=None):
+        h = {"X-HomeLedger": "1", "Content-Type": "application/octet-stream", "X-File-Name": "money-manual-x.zip"}
+        if pw:
+            h["X-Backup-Password"] = base64.b64encode(pw.encode()).decode()
+        req = urllib.request.Request(base + path, data=data, method="POST", headers=h)
+        try:
+            with (client.opener if client else urllib.request.build_opener()).open(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def leftovers(self):
+        return [n for n in os.listdir(self.dir) if n.startswith(".restore-upload-")]
+
+    def test_an_unsigned_upload_is_refused_before_its_body_is_read(self):
+        import socket
+        self.serve()
+        host, port = self.c.base.split("//")[1].split(":")
+        s = socket.create_connection((host, int(port)), timeout=10)
+        t0 = time.time()
+        s.sendall((f"POST /api/backup/restore-upload HTTP/1.1\r\nHost: {host}:{port}\r\nX-HomeLedger: 1\r\n"
+                   f"Content-Type: application/octet-stream\r\nContent-Length: {1900 * 1024 * 1024}\r\n\r\n").encode())
+        got = b""
+        while b"\r\n\r\n" not in got:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            got += chunk
+        s.close()
+        self.assertTrue(got.startswith(b"HTTP/1.0 401") or got.startswith(b"HTTP/1.1 401"), got[:40])
+        self.assertLess(time.time() - t0, 3)                          # (promptly: nothing was waited for)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_restore_uploads_stream_under_the_cap_and_leave_no_temp_file(self):
+        from unittest import mock
+        from moneyapp import server as srv
+        from moneyapp import crypt
+        self.serve()
+        self.acct("Checking")
+        blob = crypt.encrypt(self.system.snapshot_bytes(), "a long backup password")
+        self.acct("Later")
+        # Signed in as the administrator: works, streamed into a temporary file that's then removed.
+        code, r = self.upload(self.c.base, "/api/backup/restore-upload", blob, "a long backup password", self.c)
+        self.assertEqual(code, 200, r)
+        self.assertEqual([a["name"] for a in self.system.store(1).accounts()], ["Checking"])
+        self.assertEqual(self.leftovers(), [])
+        # Refused (a wrong password) and failed (something breaks part way): no temp file either.
+        self.assertEqual(self.upload(self.c.base, "/api/backup/restore-upload", blob, "not the password", self.c)[0], 400)
+        self.assertEqual(self.leftovers(), [])
+        with mock.patch.object(BackupManager, "restore_blob", side_effect=RuntimeError("broke")):
+            self.assertEqual(self.upload(self.c.base, "/api/backup/restore-upload", blob, "a long backup password", self.c)[0], 500)
+        self.assertEqual(self.leftovers(), [])
+        # Over the cap: refused (here as declared, before reading) ...
+        with mock.patch.object(srv, "UPLOAD_CAP", 1000):
+            code, r = self.upload(self.c.base, "/api/backup/restore-upload", blob, "a long backup password", self.c)
+        self.assertEqual((code, r["error"]), (413, "That file is larger than 2 GB"))
+        self.assertEqual(self.leftovers(), [])
+        # ... and while streaming, counting what arrives: no more than the cap is ever read.
+        import io as _io
+        src, dest = _io.BytesIO(b"x" * 50000), _io.BytesIO()
+        with self.assertRaises(ApiError) as e:
+            srv.stream_upload(src, 50000, dest, cap=10000)
+        self.assertEqual(e.exception.status, 413)
+        self.assertLessEqual(src.tell(), 10001)
+        self.assertLessEqual(len(dest.getvalue()), 10000)
+        with self.assertRaises(ApiError):                              # (an upload that stops short)
+            srv.stream_upload(_io.BytesIO(b"abc"), 10, _io.BytesIO())
+        # Not an administrator: refused before reading.
+        kim = self.system.create_user("kim", "tulip-vase-77")
+        k = Client(self.c.base)
+        k.call("POST", "/api/login", {"username": "kim", "password": "tulip-vase-77"})
+        self.assertEqual(self.upload(self.c.base, "/api/backup/restore-upload", blob, "a long backup password", k)[0], 403)
+        self.assertTrue(kim)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_the_setup_restore_upload_streams_too(self):
+        from moneyapp import crypt
+        src = System(os.path.join(self.dir, "old"))
+        src.create_user("alex", self.GOOD, "", True)
+        blob = crypt.encrypt(src.snapshot_bytes(), "a long backup password")
+        src.close()
+        self.bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
+        _app, base = MoneyTests._serve(self)
+        self.assertEqual(self.upload(base, "/api/setup/restore-upload", blob, "wrong")[0], 400)
+        self.assertEqual(self.leftovers(), [])
+        code, r = self.upload(base, "/api/setup/restore-upload", blob, "a long backup password")
+        self.assertEqual((code, r["people"]), (200, ["alex"]))
+        self.assertEqual(self.leftovers(), [])
+        # Set up now: the door is shut before anything is read.
+        self.assertEqual(self.upload(base, "/api/setup/restore-upload", blob, "a long backup password")[0], 403)
+        self.assertEqual(self.leftovers(), [])
+
+    # ----- card 20: a backup's scrypt settings ----------------------------------------------------------
+    def test_unreasonable_key_settings_get_the_clean_refusal(self):
+        import struct
+        from unittest import mock
+        from moneyapp import crypt
+        good = crypt.encrypt(b"PK hello", "a long backup password")
+        for n, r in ((2 ** 20, 32), (3, 8), (0, 8)):
+            blob = crypt.MAGIC + struct.pack(">III", n, r, 1) + good[len(crypt.MAGIC) + 12:]
+            with mock.patch("hashlib.scrypt", side_effect=AssertionError("scrypt must not run")):
+                with self.assertRaises(ApiError) as e:
+                    crypt.decrypt(blob, "a long backup password")
+            self.assertEqual((str(e.exception), e.exception.status), (crypt.DAMAGED, 400), (n, r))
+        # In the pre-setup window too: a clean 400, never a 500 or the library's own words.
+        self.bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
+        _app, base = MoneyTests._serve(self)
+        for n, r in ((2 ** 20, 32), (3, 8), (0, 8)):
+            blob = crypt.MAGIC + struct.pack(">III", n, r, 1) + good[len(crypt.MAGIC) + 12:]
+            self.assertEqual(self.upload(base, "/api/setup/restore-upload", blob, "a long backup password"),
+                             (400, {"error": crypt.DAMAGED}))
+        # The app's own settings, and other sane ones another version might write, still decrypt.
+        self.assertEqual(crypt.decrypt(good, "a long backup password"), b"PK hello")
+        for n, r, p in ((2 ** 14, 8, 1), (2 ** 16, 8, 1), (2 ** 15, 4, 2)):
+            with mock.patch.object(crypt, "N", n), mock.patch.object(crypt, "R", r), mock.patch.object(crypt, "P", p):
+                blob = crypt.encrypt(b"PK other", "a long backup password")
+            self.assertEqual(crypt.decrypt(blob, "a long backup password"), b"PK other")
+
+    # ----- card 17: a user name nobody has takes as long ------------------------------------------------
+    def test_a_missing_user_name_still_checks_a_password(self):
+        from unittest import mock
+        from moneyapp import system as sysmod
+        self.system.create_user("alex", self.GOOD, "", True)
+        seen = []
+        real = sysmod.check_password
+
+        def spy(pw, stored):
+            seen.append(stored)
+            return real(pw, stored)
+        msgs = []
+        with mock.patch.object(sysmod, "check_password", spy), mock.patch.object(sysmod.time, "sleep"):
+            for name in ("nobody", "alex"):
+                with self.assertRaises(ApiError) as e:
+                    self.system.login(name, "wrong password here")
+                msgs.append((str(e.exception), e.exception.status))
+        self.assertEqual(msgs[0], msgs[1])
+        self.assertEqual(msgs[0], ("Wrong user name or password", 401))
+        self.assertEqual(seen[0], sysmod.DUMMY_HASH)                    # (the nobody try: the dummy hash)
+        self.assertNotEqual(seen[1], sysmod.DUMMY_HASH)
+        # Even if the dummy check said yes, a name nobody has never signs in.
+        with mock.patch.object(sysmod, "check_password", lambda pw, stored: True), mock.patch.object(sysmod.time, "sleep"):
+            with self.assertRaises(ApiError) as e:
+                self.system.login("nobody", "anything")
+            self.assertEqual(str(e.exception), "Wrong user name or password")
+
+    # ----- card 18: the password rules ----------------------------------------------------------------
+    def refuse(self, pw, rules=None):
+        from moneyapp import passwords
+        with self.assertRaises(ApiError, msg=pw) as e:
+            passwords.check_new_password(pw, rules)
+        self.assertNotIn(pw.lower(), str(e.exception).lower())       # (never repeats the password)
+        return str(e.exception)
+
+    def test_keyboard_runs(self):
+        from moneyapp import passwords as p
+        self.assertTrue(p.has_keyboard_run("qwertyuiopas"))
+        for run in ("qwer", "trew", "asdf", "fdsa", "ZXCV", "uiop",       # QWERTY, both ways, any case
+                    "aoeu", "htns", "snth", "pyfg",                       # Dvorak
+                    "arst", "tsra", "neio", "wfpg",                       # Colemak
+                    "azer", "qsdf", "wxcv",                               # AZERTY
+                    "tzui", "yxcv", "iuzt",                               # QWERTZ
+                    "90-=", "=-09", "5678", "`123"):                      # the number row
+            self.assertTrue(p.has_keyboard_run(run), run)
+            self.assertEqual(self.refuse(f"lantern{run}orchard"), p.KEYBOARD, run)   # (inside a longer password)
+        for fine in ("qwe", "lantern-orchard-47", "quietmeadows", "tulip-vase-77", "qaws", "1357"):
+            self.assertFalse(p.has_keyboard_run(fine), fine)
+
+    def test_repeats(self):
+        from moneyapp import passwords as p
+        for bad in ("lanternooorchard", "lanternAaAorchard", "lantern-777-x"):
+            self.assertEqual(self.refuse(bad), p.REPEATS, bad)
+        for fine in ("lanternoorchard", "lantern-a-a-a-47", "balloon-tulip-7"):
+            self.assertFalse(p.has_repeat(fine), fine)
+        p.check_new_password("lanternoorchard")
+
+    def test_sequences(self):
+        from moneyapp import passwords as p
+        for run in ("abcd", "wxyz", "dcba", "ZYXW", "1234", "9876", "3456"):
+            self.assertTrue(p.has_sequence(run), run)
+        for bad in ("lanternabcdx", "lanternwxyzx", "lanterndcbax"):
+            self.assertEqual(self.refuse(bad), p.SEQUENCE, bad)
+        for wrap in ("yzab", "zabc", "8901", "9012", "abc9", "abce", "13579"):
+            self.assertFalse(p.has_sequence(wrap), wrap)                  # (no wraparound, no gaps)
+        p.check_new_password("lanternyzabx-7")
+
+    def test_the_options_and_the_minimum_length(self):
+        from moneyapp import passwords as p
+        # Off by default: no symbol, number or capital needed.
+        self.assertEqual(self.system.password_rules(), p.DEFAULT_RULES)
+        p.check_new_password("lanternorchardfig")
+        for k, missing, ok in (("symbol", "lanternorchard47", "lantern-orchard47"), ("number", "lantern-orchard", "lantern-orchard7"),
+                               ("upper", "lantern-orchard-47", "Lantern-orchard-47"), ("lower", "LANTERN-ORCHARD-47", "LANTERN-orchard-47")):
+            self.assertEqual(self.refuse(missing, {k: True}), p.NEEDS[k], k)
+            p.check_new_password(ok, {k: True})
+        # The minimum: what the administrator set, never below 8.
+        self.assertEqual(self.refuse("tulip-vase-77", {"min_length": 14}), "Passwords need at least 14 characters")
+        p.check_new_password("kiwi-47x", {"min_length": 8})
+        self.assertEqual(self.refuse("kiwi-4x", {"min_length": 5}), "Passwords need at least 8 characters")
+        for bad in (7, 0, "twelve", 129):
+            with self.assertRaises(ApiError):
+                self.system.set_password_rules({"min_length": bad})
+        self.assertEqual(self.system.set_password_rules({"min_length": "10", "number": True})["min_length"], 10)
+        with self.assertRaises(ApiError) as e:
+            self.system.create_user("kim", "lantern-orchard")             # (the installation's own options apply)
+        self.assertEqual(str(e.exception), p.NEEDS["number"])
+        self.system.create_user("kim", "fig-tree-47")                  # (10 is enough now)
+
+    def test_the_rules_through_the_screens(self):
+        from moneyapp import passwords as p
+        self.serve()
+        me = self.c.call("GET", "/api/me")
+        self.assertEqual(me["password_rules"], p.DEFAULT_RULES)
+        self.assertEqual(self.c.call("GET", "/api/meta")["password_min"], 12)
+        r = self.c.call("PUT", "/api/admin/password-rules", {"min_length": 9, "symbol": True}, env=1)
+        self.assertEqual(r, dict(p.DEFAULT_RULES, min_length=9, symbol=True))
+        self.assertEqual(self.c.call("GET", "/api/meta")["password_min"], 9)
+        self.assertEqual(self.c.status("PUT", "/api/admin/password-rules", {"min_length": 7}, env=1), 400)
+        kim = self.system.create_user("kim", "fig-tree!-47")
+        k = Client(self.c.base)
+        k.call("POST", "/api/login", {"username": "kim", "password": "fig-tree!-47"})
+        self.assertEqual(k.status("PUT", "/api/admin/password-rules", {"min_length": 8}, env=1), 403)
+        self.assertTrue(kim)
+        # Grandfathered: a password that breaks the rules still signs in; changing to another is refused.
+        from moneyapp.system import hash_password
+        self.system.exec("UPDATE users SET pw_hash=? WHERE id=?", (hash_password("qwerty-aaa"), kim))
+        k = Client(self.c.base)
+        k.call("POST", "/api/login", {"username": "kim", "password": "qwerty-aaa"})
+        try:
+            k.call("PUT", "/api/me", {"current_password": "qwerty-aaa", "password": "lantern-asdf!"}, env=1)
+            self.fail("accepted a keyboard run")
+        except urllib.error.HTTPError as e:
+            self.assertEqual((e.code, json.loads(e.read())["error"]), (400, p.KEYBOARD))
+        k.call("PUT", "/api/me", {"current_password": "qwerty-aaa", "password": "lantern-orchard-47!"}, env=1)
+
+    # ----- item 9: the release workflow's list check signs in --------------------------------------------
+    def test_the_release_list_check_sends_the_workflow_token(self):
+        import io as _io
+        import textwrap
+        from unittest import mock
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        lines = open(os.path.join(root, ".github", "workflows", "release.yml"), encoding="utf-8").read().split("\n")
+        i = next(n for n, l in enumerate(lines) if l.strip() == "- name: Common-password list is current")
+        step = lines[i:i + 30]
+        self.assertIn("GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}", [l.strip() for l in step])
+        start = next(n for n, l in enumerate(lines) if l.strip() == "python - <<'PY'")
+        end = next(n for n in range(start + 1, len(lines)) if lines[n].strip() == "PY")
+        script = textwrap.dedent("\n".join(lines[start + 1:end]))
+        seen = []
+
+        class Resp(_io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        _header, entries = _blocklist_tool().passwords.read_list()
+
+        def fake(req, timeout=None):
+            seen.append((req.full_url, dict(req.header_items())))
+            if req.full_url.startswith("https://api.github.com/"):
+                return Resp(json.dumps([{"sha": "0" * 40}]).encode())
+            return Resp("".join(e + "\n" for e in entries).encode())
+        here = os.getcwd()
+        os.chdir(root)
+        try:
+            with mock.patch.object(urllib.request, "urlopen", fake), mock.patch.dict(os.environ, {"GITHUB_TOKEN": "t0ken"}), \
+                    mock.patch.object(sys, "stdout", _io.StringIO()):
+                with self.assertRaises(SystemExit) as e:
+                    exec(compile(script, "release.yml", "exec"), {"__name__": "__main__"})
+        finally:
+            os.chdir(here)
+        self.assertEqual(e.exception.code, 0)                              # (the same check: identical lists pass)
+        api = [h for u, h in seen if u.startswith("https://api.github.com/")]
+        raw = [h for u, h in seen if not u.startswith("https://api.github.com/")]
+        self.assertEqual([h.get("Authorization") for h in api], ["Bearer t0ken"])
+        self.assertTrue(raw and all("Authorization" not in h for h in raw))   # (the token only goes to the API)
 
 
 if __name__ == "__main__":

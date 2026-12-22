@@ -21,6 +21,14 @@ from .store import ApiError
 
 MAGIC = b"HLEDGER-ENC1\n"
 N, R, P = 2 ** 15, 8, 1           # scrypt cost: ~32 MiB of memory, a fraction of a second
+# What a backup may ask for (audit card 20): a file carries its own scrypt settings, so only a sane
+# range around the app's own is tried (every version so far wrote N, R, P above). Anything else is
+# refused before scrypt runs, as a wrong password or damaged file is: no settings that burn the
+# processor or the memory, none scrypt itself would refuse. At most 4 times the app's own cost.
+N_RANGE = (2 ** 14, 2 ** 16)      # a power of two
+R_RANGE = (1, 8)
+P_RANGE = (1, 2)
+DAMAGED = "Wrong backup password, or the backup file was changed or damaged"
 _HEAD = len(MAGIC) + 12 + 16 + 12
 _MASK = 0xFFFFFFFF
 
@@ -53,10 +61,19 @@ def chacha20(key, nonce, data, counter=1):
     return (int.from_bytes(data, "little") ^ int.from_bytes(stream[:n], "little")).to_bytes(n, "little") if n else b""
 
 
+def sane_settings(n, r, p):
+    """Whether a backup's scrypt settings are ones this app will try (see N_RANGE)."""
+    return (N_RANGE[0] <= n <= N_RANGE[1] and n & (n - 1) == 0 and R_RANGE[0] <= r <= R_RANGE[1]
+            and P_RANGE[0] <= p <= P_RANGE[1])
+
+
 def _keys(password, salt, n, r, p):
     if not password:
         raise ApiError("A backup password is needed")
-    k = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, maxmem=128 * 1024 * 1024, dklen=64)
+    try:
+        k = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, maxmem=128 * 1024 * 1024, dklen=64)
+    except (ValueError, MemoryError, OverflowError):   # (never a raw library message, never a 500)
+        raise ApiError(DAMAGED)
     return k[:32], k[32:]
 
 
@@ -77,12 +94,12 @@ def decrypt(blob, password):
     if not is_encrypted(blob) or len(blob) < _HEAD + 32:
         raise ApiError("That isn't an encrypted MoneyThistle backup")
     n, r, p = struct.unpack(">III", blob[len(MAGIC):len(MAGIC) + 12])
-    if n > 2 ** 20 or r > 32 or p > 16:
-        raise ApiError("That backup asks for unreasonable key settings")
+    if not sane_settings(n, r, p):   # (checked before scrypt runs: audit card 20)
+        raise ApiError(DAMAGED)
     salt = blob[len(MAGIC) + 12:len(MAGIC) + 28]
     nonce = blob[len(MAGIC) + 28:_HEAD]
     head, body, tag = blob[:_HEAD], blob[_HEAD:-32], blob[-32:]
     enc_key, mac_key = _keys(password, salt, n, r, p)
     if not hmac.compare_digest(tag, hmac.new(mac_key, head + body, hashlib.sha256).digest()):
-        raise ApiError("Wrong backup password, or the backup file was changed or damaged")
+        raise ApiError(DAMAGED)
     return chacha20(enc_key, nonce, body)

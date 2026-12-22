@@ -721,6 +721,14 @@ def bring_in(store, files, choices, aliases=None):
                     "status": r["status"]}
             parts = r["splits"] or [{"category": r["category"], "transfer_to": r["transfer_to"], "memo": r["memo"],
                                      "amount": r["amount"]}]
+            # (an entry dated before its account, or the other account of a transfer in it, opened is
+            # left out and counted: the opening balance already covers it; audit card 14)
+            try:
+                store.refuse_before_opening([aid] + [by_name[(part.get("transfer_to") or "").lower()][0] for part in parts
+                                                     if (part.get("transfer_to") or "").lower() in by_name], r["date"])
+            except ApiError:
+                counts["before_opening"] = counts.get("before_opening", 0) + 1
+                continue
             ids = []
             for part in parts:
                 tx = dict(base, amount_cents=part["amount"], memo=part.get("memo") or (r["memo"] if r["splits"] else r["memo"]))

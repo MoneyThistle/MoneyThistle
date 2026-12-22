@@ -474,6 +474,10 @@ const COFFEE_LINES = [
   "Made by one person who also forgets to record receipts. Coffee welcome, never expected.",
 ];
 const CUP_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9z"/><path d="M16 10.5h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M8 3.5c-.6.8-.6 1.7 0 2.5M12 3.5c-.6.8-.6 1.7 0 2.5"/></svg>`;
+// The shortest new password here (card 18): an administrator's choice, else 12.
+function pwMin() {
+  return (S.me && S.me.password_rules && S.me.password_rules.min_length) || (S.meta && S.meta.password_min) || 12;
+}
 function showCoffee() { return !!(S.me && !S.me.coffee_off && !(S.ui && S.ui.coffee === false)); }
 function coffeeLine() {
   const d = new Date(), day = Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86400000);   // (a new one each local day)
@@ -1018,7 +1022,7 @@ function renderSignIn(setup) {
     <form id="signForm" class="form" style="grid-template-columns:1fr">
       ${setup ? `<div><label>Your name</label><input name="display_name" autocomplete="name"></div>` : ""}
       <div><label>User name</label><input name="username" autocomplete="username" required></div>
-      <div><label>Password${setup ? " (12 or more characters)" : ""}</label><input type="password" name="password" autocomplete="${setup ? "new-password" : "current-password"}" required></div>
+      <div><label>Password${setup ? ` (${pwMin()} or more characters)` : ""}</label><input type="password" name="password" autocomplete="${setup ? "new-password" : "current-password"}" required></div>
       ${setup ? `<div><label>Password again</label><input type="password" name="password2" autocomplete="new-password" required></div>` : ""}
       ${setup ? "" : `<div><label class="check" style="margin:0"><input type="checkbox" name="remember"> Keep me signed in on this device</label>
         <div class="small muted">For 30 days, also after the computer restarts. Leave it off on shared devices: you're then signed out when the browser closes, or after an hour without use.</div></div>`}
@@ -1091,7 +1095,7 @@ async function renderReset(token) {
   catch (e) { card(`<h2>Set a new password</h2><div class="notice err">${esc(e.message)}</div><p><a href="#/home">Go to sign in</a></p>`); return; }
   card(`<h2>Set a new password</h2><p class="small muted">For the sign-in <b>${esc(who.username)}</b>. Every device using it will be signed out.</p>
     <form id="resetForm" class="form" style="grid-template-columns:1fr">
-      <div><label>New password (12 or more characters)</label><input type="password" name="password" autocomplete="new-password" required></div>
+      <div><label>New password (${pwMin()} or more characters)</label><input type="password" name="password" autocomplete="new-password" required></div>
       <div><label>New password again</label><input type="password" name="password2" autocomplete="new-password" required></div>
       <div><button class="primary" type="submit">Set password</button></div>
       <div class="notice err" id="resetErr" style="display:none;margin:0"></div></form>`);
@@ -5909,13 +5913,14 @@ function importReview(acc, filename, text, pv, extra, kept) {
   const plan = pv.plan || [];
   const desc = it => it.action === "match" ? `Match to your entry: ${niceDate(it.target.date)} ${esc(it.target.payee)} ${fmt(it.target.amount, true)}`
     : it.action === "correct" ? `Update your automatic entry ${niceDate(it.target.date)} ${esc(it.target.payee)} from ${fmt(it.target.amount, true)} to ${fmt(it.amount, true)}`
-    : it.action === "add" ? "Add as a new entry" : `Skip: ${esc(it.why || "already there")}`;
+    : it.action === "add" ? "Add as a new entry"
+    : it.action === "error" ? `<span class="pill red">Not imported</span> ${esc(it.why)}` : `Skip: ${esc(it.why || "already there")}`;
   // (a row that only looks like one already in the register can still be added: it may be
   // another one, like a second coffee the same day)
-  const opts = it => it.action === "skip" ? (it.why === "already in the register" ? [["skip", "Skip"], ["add", "Add anyway"]] : null)
+  const opts = it => it.action === "error" ? null : it.action === "skip" ? (it.why === "already in the register" ? [["skip", "Skip"], ["add", "Add anyway"]] : null)
     : [[it.action, it.action === "add" ? "Add" : (it.action === "match" ? "Match" : "Update")], ...(it.action !== "add" ? [["add", "Add as new"]] : []), ["skip", "Skip"]];
   const count = a => plan.filter(p => p.action === a).length;
-  const body = `<p class="small">${count("add")} new · ${count("match")} matched · ${count("correct")} automatic entr${count("correct") === 1 ? "y" : "ies"} to update · ${count("skip")} already there</p>
+  const body = `<p class="small">${count("add")} new · ${count("match")} matched · ${count("correct")} automatic entr${count("correct") === 1 ? "y" : "ies"} to update · ${count("skip")} already there${count("error") ? ` · <b>${count("error")} not imported</b>` : ""}</p>
     ${pv.csv ? `<p class="small imp-cols"><button type="button" class="small" id="impCols">${esc(tr("Check the columns…"))}</button>
       <span class="muted">${esc(tr(pv.csv.remembered ? "Columns remembered for these headings" : (extra && extra.mapping ? "Columns as you chose them" : "Columns matched from the headings")))}</span></p>` : ""}
     ${pv.file_account && acc.details && acc.details.account_number && !String(acc.details.account_number).endsWith(pv.file_account)
@@ -5936,6 +5941,7 @@ function importReview(acc, filename, text, pv, extra, kept) {
       if (r.matched) parts.push(`${r.matched} matched to entries you had`);
       if (r.corrected) parts.push(`${r.corrected} automatic entr${r.corrected === 1 ? "y" : "ies"} updated to the bank's amount`);
       if (r.skipped) parts.push(`${r.skipped} already there`);
+      if (r.not_imported) parts.push(`${r.not_imported} not imported`);
       let msg = `<p>${parts.join(" · ")}.</p>`;
       if (r.bank_balance != null) {
         const same = r.bank_balance === r.register_balance;
@@ -7925,7 +7931,8 @@ async function migrateDialog() {
       await loadBasics();
       toast(`Brought in ${r.added} entries${r.accounts ? ` into ${r.accounts} new account${r.accounts === 1 ? "" : "s"}` : ""}` +
         `${r.transfers ? `, ${r.transfers} transfers` : ""}${r.categories ? `, ${r.categories} categories` : ""}` +
-        `${r.duplicates ? ` (${r.duplicates} already there)` : ""}`);
+        `${r.duplicates ? ` (${r.duplicates} already there)` : ""}` +
+        `${r.before_opening ? `. ${r.before_opening} left out: dated before their account opened` : ""}`);
       location.hash = "#/accounts"; render();
     } finally { btn.disabled = false; btn.textContent = "Bring it in"; }
   } }]);
@@ -7944,6 +7951,32 @@ async function migrateDialog() {
     } catch (err) { q("#migPrev").innerHTML = ""; dialogError(err); }
   };
   return p;
+}
+
+// ---------- what new passwords need (card 18; administrators) ----------
+function passwordRulesCard() {
+  const r = S.me.password_rules || {};
+  const box = (k, label) => `<label class="check" style="margin:6px 0 0"><input type="checkbox" name="${k}" ${r[k] ? "checked" : ""}> ${label}</label>`;
+  return `<div class="card" id="pwRulesCard"><h2>Password rules</h2>
+    <p class="small muted" style="margin-top:-4px">Every new or changed password here is checked. Always, with no way to turn it off: not a very common
+      password, no 4 or more keys in a row on a keyboard (like qwer or asdf), no character 3 or more times in a row, and no 4 or more letters
+      or numbers in order (like abcd or 1234). Passwords already set keep working; the rules apply the next time one is changed.</p>
+    <form id="pwRulesForm" class="form" style="grid-template-columns:1fr">
+      <div><label>Minimum length <span class="muted">(8 or more; 12 to start with)</span></label><input type="number" name="min_length" min="8" max="128" step="1" value="${esc(String(r.min_length || 12))}" style="width:90px"></div>
+      <div>${box("symbol", "Require a symbol")}${box("number", "Require a number")}${box("upper", "Require a capital letter")}${box("lower", "Require a lowercase letter")}
+        <div class="small muted" style="margin-top:4px">These four are off to start with: length matters more than a mix of characters.</div></div>
+      <div><button class="small primary" type="submit">Save</button></div></form></div>`;
+}
+function wirePasswordRulesCard(again) {
+  const f = q("#pwRulesForm");
+  if (!f) return;
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const body = { min_length: f.elements.min_length.value };
+    for (const k of ["symbol", "number", "upper", "lower"]) body[k] = f.elements[k].checked;
+    try { S.me.password_rules = await api("PUT", "/api/admin/password-rules", body); again("Password rules saved"); }
+    catch (err) { toast(err.message, true); }
+  };
 }
 
 // ---------- shutting down (copies on a computer) ----------
@@ -8281,7 +8314,7 @@ async function renderPeople(noEnv) {
           <div class="wide"><label>Your name</label><input name="display_name" value="${esc(me.display_name)}"></div>
           <div class="wide"><label>Email <span class="muted">(for "forgot password" links)</span></label><input type="email" name="email" autocomplete="email" value="${esc(me.email || "")}" placeholder="you@example.com"></div>
           <div><label>Current password</label><input type="password" name="current_password" autocomplete="current-password"></div>
-          <div><label>New password (12 or more characters)</label><input type="password" name="password" autocomplete="new-password"></div>
+          <div><label>New password (${pwMin()} or more characters)</label><input type="password" name="password" autocomplete="new-password"></div>
           <div><button class="small primary" type="submit">Save</button></div></form>
         <p class="small muted" style="margin-bottom:0">Signed in as <b>${esc(me.username)}</b>${me.is_admin ? " (administrator)" : ""}.</p></div>
       ${me.is_admin ? `<div class="card"><h2>People who can sign in</h2>
@@ -8303,6 +8336,7 @@ async function renderPeople(noEnv) {
           <div><button class="small primary" type="submit">Add person</button></div></form>
         <p class="small muted" style="margin-bottom:0">Administrators manage sign-ins, backups and restarts. Someone added sees no money until they're in an
           environment: choose one above, or an environment's owner adds them later.</p></div>` : ""}
+      ${me.is_admin ? passwordRulesCard() : ""}
     </div>
     <div class="grid" style="align-content:start">
       <div class="card"><div class="head"><h2>Connections between environments</h2>${owned.length ? '<button class="small primary" id="newLink">Connect an account</button>' : ""}</div>
@@ -8349,6 +8383,7 @@ async function renderPeople(noEnv) {
   qa("[data-unmember]").forEach(b => b.onclick = async () => { const [env, uid] = b.dataset.unmember.split(":");
     if (await confirmBox("Remove this person from the environment? They won't see it any more.")) run(() => api("DELETE", `/api/envs/${env}/members/${uid}`), "Removed"); });
   qa("[data-addm]").forEach(f => f.onsubmit = e => { e.preventDefault(); run(() => api("PUT", `/api/envs/${f.dataset.addm}/members`, formData(f)), "Added"); });
+  wirePasswordRulesCard(again);
   q("#meForm").onsubmit = e => { e.preventDefault(); const d = formData(e.target); if (!d.password) { delete d.password; delete d.current_password; }
     run(() => api("PUT", "/api/me", d), "Saved"); };
   if (q("#addUser")) q("#addUser").onsubmit = async e => {
@@ -8368,7 +8403,7 @@ async function renderPeople(noEnv) {
       toast(`Welcome sent to ${r.welcome_sent_to}` + (r.welcome_note ? ". " + r.welcome_note : ""), !!r.welcome_note);
     } catch (err) { toast(err.message, true); }
   });
-  qa("[data-reset]").forEach(b => b.onclick = () => dialog("Set a new password", `<label>New password (12 or more characters)</label><input type="password" name="password" autocomplete="new-password">
+  qa("[data-reset]").forEach(b => b.onclick = () => dialog("Set a new password", `<label>New password (${pwMin()} or more characters)</label><input type="password" name="password" autocomplete="new-password">
     <p class="small muted">They'll be signed out everywhere and use this password next time.</p>`,
     [{ label: "Cancel" }, { label: "Set password", cls: "primary", action: async root => { await api("PUT", "/api/users/" + b.dataset.reset, formData(root)); again("Password set"); } }]));
   qa("[data-uemail]").forEach(b => b.onclick = () => {

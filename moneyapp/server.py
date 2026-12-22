@@ -15,6 +15,7 @@ import mimetypes
 import os
 import re
 import socket
+import tempfile
 import threading
 import traceback
 import time
@@ -35,6 +36,33 @@ STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 mimetypes.add_type("application/manifest+json", ".webmanifest")   # the home-screen app description
 COOKIE = "hl_session"
 RAW_UPLOADS = ("/api/setup/restore-upload", "/api/backup/restore-upload")   # bodies that are files
+UPLOAD_CAP = 2 * 1024 * 1024 * 1024   # the largest backup file accepted (card 15)
+UPLOAD_CHUNK = 1024 * 1024
+TOO_BIG = "That file is larger than 2 GB"
+
+
+def stream_upload(src, n, dest, cap=None):
+    """Card 15: copy an upload of n bytes from src into the open file dest a piece at a time,
+    counting as it goes, so no more than the cap is ever read. Raises ApiError (413) past the cap
+    and (400) when the upload stops short."""
+    cap = UPLOAD_CAP if cap is None else cap
+    got = 0
+    while got < n:
+        chunk = src.read(min(UPLOAD_CHUNK, n - got, cap + 1 - got))
+        if not chunk:
+            raise ApiError("The upload stopped before the whole file arrived; try again")
+        got += len(chunk)
+        if got > cap:
+            raise ApiError(TOO_BIG, 413)
+        dest.write(chunk)
+    return got
+
+
+def _remove_quietly(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 # The page may run only MoneyThistle's own scripts, load only its own files (pictures may
 # also be in-page data, like a receipt being added), talk only to its own server, and can't
 # be shown inside another site. A backstop: if a bug ever let someone slip code into a page,
@@ -116,6 +144,7 @@ class App:
         r("PUT", r"/api/admin/startup", self.save_startup, "admin")
         r("POST", r"/api/admin/shutdown", self.shutdown, "admin")
         r("PUT", r"/api/admin/coffee", lambda q, b: self.save_coffee(b), "admin")
+        r("PUT", r"/api/admin/password-rules", lambda q, b: self.system.set_password_rules(b), "admin")
         r("PUT", r"/api/admin/timezone", lambda q, b: self.save_default_timezone(b), "admin")
         r("GET", r"/api/admin/network", lambda q, b: self.network_info(), "admin")
         r("PUT", r"/api/admin/network", lambda q, b: self.save_network(b), "admin")
@@ -712,6 +741,8 @@ class App:
                 "api_version": API_VERSION, "build": self.build_id, "ui_build": version.static_id(),
                 "version": version.VERSION,
                 "needs_setup": not self.system.has_users(),
+                # (the shortest new password here, for the setup and reset pages' labels; card 18)
+                "password_min": self.system.password_rules()["min_length"],
                 # (the sign-in page then shows without asking /api/me first, which would log a 401)
                 "signed_in": bool(getattr(self.ctx, "user", None)),
                 # A copy on a computer (not Docker) that an administrator can shut down.
@@ -824,9 +855,11 @@ class App:
 
     def setup(self, q, b):
         """The very first person: becomes an administrator and owner of everything."""
+        # (checked again, together with adding them, under the system's lock: two setups at once
+        # make one administrator, card 12)
         if self.system.has_users():
-            raise ApiError("MoneyThistle is already set up; sign in instead", 403)
-        self.system.create_user(b.get("username"), b.get("password"), b.get("display_name"), True)
+            raise ApiError(self.system.SET_UP_ALREADY, 403)
+        self.system.create_user(b.get("username"), b.get("password"), b.get("display_name"), True, only_first=True)
         if b.get("desktop_icon") and self.launch_args is not None and not self.in_docker:
             try:   # chosen while setting it up; never stops the setup
                 autostart.Autostart(self.system.data_dir, self.launch_args).set_desktop(True)
@@ -841,9 +874,13 @@ class App:
                            "Backups page.", 403)
 
     def _restore_upload(self, b):
-        blob = b.get("raw") or b""
-        if not blob:
+        """The uploaded file arrives in a temporary file (b["path"], streamed under the cap and
+        removed afterwards by the server, card 15)."""
+        path = b.get("path")
+        if not path or not os.path.getsize(path):
             raise ApiError("Choose a backup file")
+        with open(path, "rb") as f:
+            blob = f.read()
         return self.backups.restore_blob(blob, b.get("password"), "file", b.get("filename") or "uploaded backup")
 
     def setup_restore_upload(self, q, b):
@@ -1101,6 +1138,8 @@ class App:
                 "envs": envs,
                 # An administrator hid the coffee cup and donation line for everyone.
                 "coffee_off": self.system.app_setting("coffee_off") == "1",
+                # What a new password needs here (card 18): its minimum length and the options on.
+                "password_rules": self.system.password_rules(),
                 # Times (rule 127): stored in UTC, shown in each person's timezone (Settings), which
                 # starts as the one chosen for everyone here, else the install's. Dates (what counts
                 # as today) follow the install's clock: its offset from UTC now, for the screens.
@@ -2526,18 +2565,44 @@ def make_handler(app):
                 app.request_restart()
                 return
             body = {}
+            upload = None
             if method == "POST" and path in RAW_UPLOADS:
                 # A whole backup file, sent as it is (it may be large with many receipts). Its
                 # password, if any, comes base64-encoded in a header, never in the address.
-                n = int(self.headers.get("Content-Length") or 0)
-                if n > 2 * 1024 * 1024 * 1024:
-                    return self._json(413, {"error": "That file is larger than 2 GB"})
+                # Card 15: who may send one is settled before a byte of it is read (an
+                # administrator, or nobody set up yet), then it streams into a temporary file
+                # under the cap, and that file is removed whatever happens.
+                try:
+                    if path == "/api/backup/restore-upload":
+                        self._check("admin", method, None)
+                    else:
+                        app._only_before_setup()
+                    try:
+                        n = int(self.headers.get("Content-Length") or 0)
+                    except ValueError:
+                        raise ApiError("Bad upload")
+                    if n < 0:
+                        raise ApiError("Bad upload")
+                    if n > UPLOAD_CAP:
+                        raise ApiError(TOO_BIG, 413)
+                except ApiError as e:
+                    return self._refuse_upload(e)
                 pw = self.headers.get("X-Backup-Password") or ""
                 try:
                     pw = base64.b64decode(pw).decode("utf-8") if pw else ""
                 except Exception:
                     pw = ""
-                body = {"raw": self.rfile.read(n) if n else b"", "password": pw,
+                fd, upload = tempfile.mkstemp(prefix=".restore-upload-", dir=app.system.data_dir)
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        stream_upload(self.rfile, n, f)
+                except ApiError as e:
+                    _remove_quietly(upload)
+                    return self._refuse_upload(e)
+                except Exception:
+                    _remove_quietly(upload)
+                    raise
+                body = {"path": upload, "password": pw,
                         "filename": urllib.parse.unquote(self.headers.get("X-File-Name") or "")[:200]}
             elif method in ("POST", "PUT"):
                 n = int(self.headers.get("Content-Length") or 0)
@@ -2576,6 +2641,8 @@ def make_handler(app):
                                 op = history.current_undoable(app.system)
                         finally:
                             history.clear_actor()
+                            if upload:   # (gone before the answer is sent; card 15)
+                                _remove_quietly(upload)
                         if isinstance(res, Raw):
                             return self._send(200, res.data, res.ctype, res.headers)
                         return self._send(200, json.dumps({"ok": True} if res is None else res, default=str),
@@ -2586,6 +2653,28 @@ def make_handler(app):
             except Exception as e:
                 traceback.print_exc()
                 return self._json(500, {"error": f"Something went wrong: {e}"})
+            finally:
+                if upload:
+                    _remove_quietly(upload)
+
+        def _refuse_upload(self, e):
+            """Answer an upload that won't be read, then close the connection without reading the
+            rest: the answer is sent first, and what has already arrived is let through for a
+            moment so the browser sees it instead of a reset connection."""
+            self.close_connection = True
+            self._json(e.status, {"error": str(e)})
+            try:
+                self.wfile.flush()
+                self.connection.shutdown(socket.SHUT_WR)
+                self.connection.settimeout(1)
+                left = 4 * 1024 * 1024
+                while left > 0:
+                    chunk = self.connection.recv(min(65536, left))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+            except OSError:
+                pass
 
         def _check(self, scope, method, share_rule):
             ctx = app.ctx

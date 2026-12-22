@@ -426,7 +426,8 @@ I18N.helpText({
     signin: { title: "Inicio de sesión y contraseñas olvidadas", body: `
       <p>Cada persona tiene su propio acceso. Cambia tu nombre, correo o contraseña en <b>Personas → Tu acceso</b>.</p>
       <ul>
-        <li><b>Elegir una contraseña:</b> al menos 12 caracteres, y que no sea una de las contraseñas muy comunes de la lista que MoneyThistle lleva consigo (lo comprueba en esta computadora; no se envía nada a ninguna parte). No se exigen símbolos ni números: unas cuantas palabras sin relación entre sí hacen una buena contraseña. Una contraseña elegida antes de esta regla sigue funcionando; la regla se aplica la próxima vez que se cambie.</li>
+        <li><b>Elegir una contraseña:</b> al menos 12 caracteres, y que no sea una de las contraseñas muy comunes de la lista que MoneyThistle lleva consigo (lo comprueba en esta computadora; no se envía nada a ninguna parte). No se exigen símbolos ni números, salvo que un administrador los pida: unas cuantas palabras sin relación entre sí hacen una buena contraseña. Una contraseña elegida antes de estas reglas sigue funcionando; se aplican la próxima vez que se cambie.</li>
+        <li><b>Lo que una contraseña no puede tener:</b> 4 o más teclas seguidas de una fila del teclado (como qwer, asdf o 7890, en un sentido o en el otro, en las distribuciones de teclado habituales), el mismo carácter 3 o más veces seguidas (como aaa), o 4 o más letras o números en orden (como abcd o 9876). Esto se aplica siempre. Un administrador también puede fijar la longitud mínima (nunca menos de 8) y exigir un símbolo, un número, una letra mayúscula o una minúscula, en <b>Configuración → Personas y acceso → Reglas de las contraseñas</b>; están desactivadas al principio. Cuando se rechaza una contraseña, el mensaje dice qué regla no cumple.</li>
         <li><b>Mantener la sesión en este dispositivo:</b> si lo marcas al entrar, sigues dentro 30 días, también después de
           reiniciar la computadora. Sin marcar (mejor en dispositivos compartidos), la sesión se cierra al cerrar el navegador, o
           tras una hora sin uso. <b>Cerrar sesión</b> la termina de inmediato.</li>
@@ -481,7 +482,7 @@ I18N.helpText({
           después todavía se puede deshacer. Las copias de <b>Respaldar ahora</b> se conservan hasta que las elimines. La lista
           dice por qué se guarda cada una.</li>
         <li><b>Restaura</b> cualquier respaldo desde la página Respaldos. Todo vuelve a como estaba entonces (primero se hace una
-          copia de seguridad de lo actual). Para un movimiento o elemento programado cambiado por error,
+          copia de seguridad de lo actual). Antes de reemplazar nada, se abre y se comprueba cada archivo del respaldo: un respaldo dañado se rechaza y no cambia nada. Para un movimiento o elemento programado cambiado por error,
           <b>Historial de cambios → Deshacer</b> es más rápido y deja todo lo demás igual.</li>
       </ul>` },
     startover: { title: "Empezar desde un respaldo (computadora o servidor nuevo)", body: `
@@ -506,7 +507,7 @@ I18N.helpText({
       </ol>
       <ul>
         <li><b>En un servidor sin navegador a la mano:</b> detén MoneyThistle, luego ejecuta
-          <code>python main.py --restore money-….zip.enc</code> en su carpeta (pide la contraseña del respaldo) e inícialo de nuevo.</li>
+          <code>python main.py --restore money-….zip.enc</code> en su carpeta (pide la contraseña del respaldo) e inícialo de nuevo. Funciona incluso cuando MoneyThistle ya no puede abrir sus propios archivos: se mueven a una carpeta llamada damaged-… junto a ellos (se guardan, no se borran) y el respaldo se pone en su lugar.</li>
         <li><b>¿Ya está funcionando y configurado?</b> Un administrador usa <b>Respaldos → Restaurar desde un archivo…</b> (o
           <b>Restaurar</b> junto a un respaldo de la lista). Primero se guarda una copia de seguridad de todo como está ahora.</li>
         <li><b>Practica una vez:</b> restaurar en una computadora de repuesto o un contenedor de prueba es la única prueba segura de

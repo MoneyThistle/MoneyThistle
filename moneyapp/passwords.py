@@ -1,10 +1,21 @@
 """The password policy (finding 87, Mike's ruling): one check for every new password, whether a
 person is created or a password is changed or reset.
 
-  1. At least 12 characters.
+  1. At least 12 characters (an administrator may set another minimum, never below 8).
   2. Not a common password: the candidate (trimmed, any case) must not be in the bundled list,
      common_passwords.txt, beside this file.
-  3. No composition rules (no forced symbols, digits or case mixes).
+  3. Always on, and no setting turns them off (security package, card 18), all ignoring case:
+     - no run of 4 or more neighbouring keys in one row of a keyboard, either direction (the
+       letter rows and the number row of QWERTY, Dvorak, Colemak, AZERTY and QWERTZ), anywhere
+       in the password;
+     - no character 3 or more times in a row;
+     - no 4 or more letters or digits stepping up or down by one (abcd, wxyz, 1234, 9876; no
+       wrapping round from z to a or 9 to 0).
+  4. Composition rules (a symbol, a number, a capital letter, a lowercase letter) only when an
+     administrator turns them on; all are off at first.
+
+A refusal names the rule that was broken and never repeats the password or the part of it that
+broke the rule.
 
 The list ships with the app and is read from disk once, into memory; nothing here ever uses the
 network (MoneyThistle must work on offline and air-gapped installs). Passwords already set are
@@ -21,10 +32,89 @@ import threading
 
 from .store import ApiError
 
-MIN_LENGTH = 12
+MIN_LENGTH = 12        # the minimum until an administrator sets another
+MIN_FLOOR = 8          # the lowest minimum an administrator may set
+MIN_CEILING = 128      # (and the highest)
 LIST_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "common_passwords.txt")
 TOO_SHORT = "Passwords need at least 12 characters"
+TOO_SHORT_N = "Passwords need at least {} characters"
 TOO_COMMON = "That password is too common; choose another."
+KEYBOARD = "That password has 4 or more keys in a row on a keyboard (like qwer or asdf); choose another."
+REPEATS = "That password has the same character 3 or more times in a row; choose another."
+SEQUENCE = "That password has 4 or more letters or numbers in order (like abcd or 1234); choose another."
+NEEDS = {"symbol": "Passwords here need a symbol (like ! or #)",
+         "number": "Passwords here need a number",
+         "upper": "Passwords here need a capital letter",
+         "lower": "Passwords here need a lowercase letter"}
+# The options an administrator can change, and what they are until then.
+DEFAULT_RULES = {"min_length": MIN_LENGTH, "symbol": False, "number": False, "upper": False, "lower": False}
+
+# Each layout's number row and letter rows, without Shift, in lower case.
+KEYBOARD_ROWS = {
+    "qwerty": ("`1234567890-=", "qwertyuiop[]\\", "asdfghjkl;'", "zxcvbnm,./"),
+    "dvorak": ("`1234567890[]", "',.pyfgcrl/=\\", "aoeuidhtns-", ";qjkxbmwvz"),
+    "colemak": ("`1234567890-=", "qwfpgjluy;[]\\", "arstdhneio'", "zxcvbkm,./"),
+    "azerty": ("\u00b2&\u00e9\"'(-\u00e8_\u00e7\u00e0)=", "1234567890\u00b0+", "azertyuiop^$",
+               "qsdfghjklm\u00f9*", "<wxcvbn,;:!"),
+    "qwertz": ("^1234567890\u00df\u00b4", "qwertzuiop\u00fc+", "asdfghjkl\u00f6\u00e4#", "<yxcvbnm,.-"),
+}
+RUN = 4                # keys in a row, or letters or digits in order, that count as a run
+REPEAT = 3             # the same character this many times in a row
+
+
+def _runs():
+    """Every 4 neighbouring keys of every row of every layout, both ways round."""
+    out = set()
+    for rows in KEYBOARD_ROWS.values():
+        for row in rows:
+            for s in (row, row[::-1]):
+                out.update(s[i:i + RUN] for i in range(len(s) - RUN + 1))
+    return frozenset(out)
+
+
+KEY_RUNS = _runs()
+
+
+def has_keyboard_run(password):
+    p = password.lower()
+    return any(p[i:i + RUN] in KEY_RUNS for i in range(len(p) - RUN + 1))
+
+
+def has_repeat(password):
+    p = password.lower()
+    return any(len(set(p[i:i + REPEAT])) == 1 for i in range(len(p) - REPEAT + 1))
+
+
+def has_sequence(password):
+    """4 or more letters (a-z) or digits each one up, or each one down, from the last."""
+    p = password.lower()
+    for i in range(len(p) - RUN + 1):
+        s = p[i:i + RUN]
+        if not (all("a" <= c <= "z" for c in s) or all("0" <= c <= "9" for c in s)):
+            continue
+        steps = {ord(b) - ord(a) for a, b in zip(s, s[1:])}
+        if steps in ({1}, {-1}):
+            return True
+    return False
+
+
+def clean_rules(rules):
+    """An administrator's options, checked: the minimum a whole number from 8 to 128, the
+    composition rules on or off. Anything missing keeps its default."""
+    out = dict(DEFAULT_RULES)
+    rules = rules or {}
+    if "min_length" in rules:
+        try:
+            n = int(str(rules["min_length"]).strip())
+        except (TypeError, ValueError):
+            n = None
+        if n is None or not MIN_FLOOR <= n <= MIN_CEILING:
+            raise ApiError(f"The minimum length is a number from {MIN_FLOOR} to {MIN_CEILING}", field="min_length")
+        out["min_length"] = n
+    for k in NEEDS:
+        if k in rules:
+            out[k] = rules[k] in (True, 1, "1", "true", "on")
+    return out
 
 _lock = threading.Lock()
 _common = None
@@ -86,10 +176,23 @@ def is_common(password):
     return (password or "").strip().lower() in _load()
 
 
-def check_new_password(password):
+def check_new_password(password, rules=None):
     """The one check every new password goes through (creating a person, changing or resetting a
-    password). Raises ApiError with the reason; returns None when the password may be used."""
-    if not isinstance(password, str) or len(password) < MIN_LENGTH:
-        raise ApiError(TOO_SHORT, field="password")
+    password), with this installation's options (rules; the defaults when None). Raises ApiError
+    naming the rule that was broken; returns None when the password may be used."""
+    rules = dict(DEFAULT_RULES, **(rules or {}))
+    n = max(MIN_FLOOR, int(rules["min_length"]))
+    if not isinstance(password, str) or len(password) < n:
+        raise ApiError(TOO_SHORT if n == MIN_LENGTH else TOO_SHORT_N.format(n), field="password")
     if is_common(password):
         raise ApiError(TOO_COMMON, field="password")
+    if has_keyboard_run(password):
+        raise ApiError(KEYBOARD, field="password")
+    if has_repeat(password):
+        raise ApiError(REPEATS, field="password")
+    if has_sequence(password):
+        raise ApiError(SEQUENCE, field="password")
+    for k, ok in (("symbol", lambda c: not c.isalnum()), ("number", str.isdigit),
+                  ("upper", str.isupper), ("lower", str.islower)):
+        if rules.get(k) and not any(ok(c) for c in password):
+            raise ApiError(NEEDS[k], field="password")

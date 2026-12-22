@@ -388,6 +388,10 @@ def plan_import(store, account_id, rows, skip_duplicates=True):
             if same in open_rows:
                 open_rows.remove(same)
                 item["same"] = brief(same)
+        elif _before_opening(store, account_id, r):
+            # (audit card 14: dated before this account, or a transfer's other one, opened. Never
+            # added; the preview says why, with the same words as anywhere else)
+            item.update(action="error", why=_before_opening(store, account_id, r))
         else:
             if not fitid and in_file.get(key):
                 item["twin"] = True   # (the same as an earlier line of this file: added, worth a look)
@@ -407,13 +411,25 @@ def plan_import(store, account_id, rows, skip_duplicates=True):
     return plan
 
 
+def _before_opening(store, account_id, r):
+    """Why a file's row can't be added because of its date (store.refuse_before_opening's words),
+    or ""."""
+    others = [transfer_account(store, account_id, f"[{s['transfer_to']}]") for s in r.get("splits") or [] if s.get("transfer_to")]
+    others.append(transfer_account(store, account_id, r.get("category")))
+    try:
+        store.refuse_before_opening([account_id] + [a for a in others if a], r["date"])
+    except ApiError as e:
+        return str(e)
+    return ""
+
+
 def apply_import(store, account_id, rows, plan, choices=None):
     """Carry out a plan. `choices` ({row number: action}) can turn a match or a
     correction into "add" (it's a different entry), a row that looks like one already in the
     register into "add" (it really is another one), and anything into "skip"."""
     payees = {p["name"].lower(): p["category_id"] for p in store.payees()}
     choices = {int(k): v for k, v in (choices or {}).items()}
-    counts = {"added": 0, "skipped": 0, "matched": 0, "corrected": 0}
+    counts = {"added": 0, "skipped": 0, "matched": 0, "corrected": 0, "not_imported": 0}
     for item in plan:
         r = rows[item["i"]]
         action = item["action"]
@@ -422,6 +438,9 @@ def apply_import(store, account_id, rows, plan, choices=None):
         if want == "skip" or (want == "add" and (action in ("match", "correct") or lookalike)):
             action = want
         fitid = item.get("fitid") or None
+        if action == "error":   # (never added: see plan_import)
+            counts["not_imported"] += 1
+            continue
         if action == "skip":
             if item.get("same") and fitid:
                 with store.lock:

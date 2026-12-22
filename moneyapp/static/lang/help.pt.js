@@ -426,7 +426,8 @@ I18N.helpText({
     signin: { title: "Login e senhas esquecidas", body: `
       <p>Cada pessoa tem o próprio acesso. Mude seu nome, e-mail ou senha em <b>Pessoas → Seu acesso</b>.</p>
       <ul>
-        <li><b>Escolher uma senha:</b> pelo menos 12 caracteres, e não uma das senhas muito comuns da lista que o MoneyThistle traz consigo (a verificação é feita neste computador; nada é enviado a lugar nenhum). Não é preciso usar símbolos nem números: algumas palavras sem relação entre si fazem uma boa senha. Uma senha escolhida antes desta regra continua funcionando; a regra vale na próxima vez que ela for mudada.</li>
+        <li><b>Escolher uma senha:</b> pelo menos 12 caracteres, e não uma das senhas muito comuns da lista que o MoneyThistle traz consigo (a verificação é feita neste computador; nada é enviado a lugar nenhum). Não é preciso usar símbolos nem números, a não ser que um administrador peça: algumas palavras sem relação entre si fazem uma boa senha. Uma senha escolhida antes destas regras continua funcionando; elas valem na próxima vez que ela for mudada.</li>
+        <li><b>O que uma senha não pode ter:</b> 4 ou mais teclas seguidas de uma fileira do teclado (como qwer, asdf ou 7890, em qualquer sentido, nos layouts de teclado comuns), o mesmo caractere 3 ou mais vezes seguidas (como aaa), ou 4 ou mais letras ou números em sequência (como abcd ou 9876). Isso vale sempre. Um administrador também pode definir o comprimento mínimo (nunca menos de 8) e exigir um símbolo, um número, uma letra maiúscula ou uma minúscula, em <b>Configurações → Pessoas e acesso → Regras das senhas</b>; essas opções começam desligadas. Quando uma senha é recusada, a mensagem diz qual regra ela não cumpre.</li>
         <li><b>Manter conectado neste dispositivo:</b> marcado ao entrar, você fica conectado por 30 dias, inclusive depois de
           reiniciar o computador. Desmarcado (melhor em dispositivos compartilhados), você sai quando o navegador fecha, ou
           depois de uma hora sem uso. <b>Sair</b> encerra na hora.</li>
@@ -480,7 +481,7 @@ I18N.helpText({
           descoberto depois ainda pode ser desfeito. Cópias de <b>Fazer backup agora</b> ficam até você excluí-las. A lista diz
           por que cada uma é mantida.</li>
         <li><b>Restaure</b> qualquer backup pela página Backups. Tudo volta a como estava (antes é feita uma cópia de segurança
-          de agora). Para um lançamento ou item agendado alterado por engano, <b>Histórico de alterações → Desfazer</b> é mais
+          de agora). Antes de qualquer coisa ser substituída, cada arquivo do backup é aberto e verificado: um backup danificado é recusado e não muda nada. Para um lançamento ou item agendado alterado por engano, <b>Histórico de alterações → Desfazer</b> é mais
           rápido e deixa todo o resto como está.</li>
       </ul>` },
     startover: { title: "Recomeçar de um backup (computador ou servidor novo)", body: `
@@ -504,7 +505,7 @@ I18N.helpText({
       </ol>
       <ul>
         <li><b>Num servidor sem navegador à mão:</b> pare o MoneyThistle, depois rode
-          <code>python main.py --restore money-….zip.enc</code> na pasta dele (ele pede a senha do backup) e inicie de novo.</li>
+          <code>python main.py --restore money-….zip.enc</code> na pasta dele (ele pede a senha do backup) e inicie de novo. Isso funciona mesmo quando o MoneyThistle não consegue mais abrir os próprios arquivos: eles são movidos para uma pasta chamada damaged-… ao lado deles (guardados, não apagados) e o backup é colocado no lugar.</li>
         <li><b>Já está rodando e configurado?</b> Um administrador usa <b>Backups → Restaurar de um arquivo…</b> (ou
           <b>Restaurar</b> ao lado de um backup na lista). Antes é salva uma cópia de segurança de tudo como está agora.</li>
         <li><b>Pratique uma vez:</b> restaurar num computador reserva ou num contêiner de teste é a única prova certa de que seus

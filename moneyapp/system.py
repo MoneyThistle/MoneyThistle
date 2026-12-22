@@ -28,6 +28,7 @@ import threading
 import time
 import zipfile
 
+from . import passwords
 from .passwords import check_new_password
 from .store import KIND_SIGN, ApiError, Store, db_bytes, to_cents, typed_amount
 
@@ -109,6 +110,97 @@ def check_password(pw, stored):
         return hmac.compare_digest(got, base64.b64decode(dk))
     except Exception:
         return False
+
+
+# Signing in with a user name nobody has still checks the password, against this hash of a random
+# value nobody knows, so a wrong name takes as long as a wrong password (card 17). The answer is
+# thrown away: that sign-in always fails.
+DUMMY_HASH = hash_password(secrets.token_urlsafe(32))
+
+
+def check_databases(files):
+    """Card 16: every money file (and system.db) in a backup opens as a database and passes SQLite's
+    integrity check, before anything here is touched. files: {name: bytes}. Each is written to a
+    temporary file of its own (never one of the live ones) and opened there. Raises ApiError naming
+    no internals when one doesn't."""
+    for name, data in files.items():
+        if not data.startswith(b"SQLite format 3\x00") or ".." in name or name.startswith(("/", "\\")) \
+                or os.path.basename(name) != name:
+            raise ApiError("That backup could not be read")
+        fd, tmp = tempfile.mkstemp(prefix=".restore-check-", suffix=".db")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            con = None
+            try:
+                con = sqlite3.connect(tmp)
+                ok = con.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            except sqlite3.Error:
+                ok = False
+            finally:
+                if con is not None:
+                    con.close()
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        if not ok:
+            raise ApiError(f"That backup is damaged ({name} failed its check), so nothing was restored")
+
+
+def backup_files(data):
+    """The files a decrypted backup puts back, checked (card 16), without opening anything here:
+    (kind, files, attachments) where kind is "zip" (files: {name: bytes} of every database, and
+    attachments: [(sha, bytes)]) or "db" (an older backup of one money file: files {None: bytes}).
+    The same checks for every restore: the web, the backup page and main.py --restore."""
+    if data[:2] == b"PK":
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                names = z.namelist()
+                if "system.db" not in names:
+                    raise ApiError("That zip is not a MoneyThistle backup")
+                # A restore puts back the data, not the program: this version must be at least
+                # as new as the one that made the backup (newer ones read older data fine).
+                made_by = backup_version(z)
+                from .version import VERSION, newer
+                if made_by and newer(made_by, VERSION):
+                    raise ApiError(f"This backup was made by MoneyThistle {made_by}, newer than this one ({VERSION}). "
+                                   f"Update MoneyThistle to {made_by} or later first, then restore it.")
+                files = {n: z.read(n) for n in names if n.endswith(".db")}
+                from . import attachments
+                att = [(n.split("/", 1)[1], z.read(n)) for n in names if n.startswith("attachments/")
+                       and attachments.SHA_RE.match(n.split("/", 1)[1])]
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, EOFError, RuntimeError, NotImplementedError):
+            raise ApiError("That backup could not be read")
+        check_databases(files)
+        return "zip", files, att
+    if data.startswith(b"SQLite format 3\x00"):
+        check_databases({"money.db": data})
+        return "db", {None: data}, []
+    raise ApiError("That file is not a backup from this app")
+
+
+def write_backup_files(data_dir, files, att):
+    """Put a checked zip backup's files into a data folder (every one replaced atomically). Used by
+    System.restore_bytes once it has closed its own files, and by main.py --restore when the folder's
+    databases are too damaged for MoneyThistle to open at all."""
+    from . import attachments
+    for sha, b in att:
+        # (ones already here are the same file: each is named by its own SHA-256)
+        p = attachments.path_for(data_dir, sha)
+        if not os.path.exists(p):
+            _write_atomic(p, b)
+    for n, b in files.items():
+        _write_atomic(os.path.join(data_dir, n), b)
+
+
+def _write_atomic(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
 
 
 def _now():
@@ -295,53 +387,29 @@ class System:
     def restore_bytes(self, data):
         """Put a backup back: a zip of everything, or (older backups) one money file,
         which then replaces the Personal environment."""
+        # Every database in it opens and passes SQLite's integrity check before any file here is
+        # closed or replaced (card 16): a damaged backup leaves this install exactly as it was.
+        kind, files, att = backup_files(data)
         with self.lock:
-            if data[:2] == b"PK":
-                with zipfile.ZipFile(io.BytesIO(data)) as z:
-                    names = z.namelist()
-                    if "system.db" not in names:
-                        raise ApiError("That zip is not a MoneyThistle backup")
-                    # A restore puts back the data, not the program: this version must be at least
-                    # as new as the one that made the backup (newer ones read older data fine).
-                    made_by = backup_version(z)
-                    from .version import VERSION, newer
-                    if made_by and newer(made_by, VERSION):
-                        raise ApiError(f"This backup was made by MoneyThistle {made_by}, newer than this one ({VERSION}). "
-                                       f"Update MoneyThistle to {made_by} or later first, then restore it.")
-                    files = {n: z.read(n) for n in names if n.endswith(".db")}
-                    from . import attachments
-                    att = [n for n in names if n.startswith("attachments/")
-                           and attachments.SHA_RE.match(n.split("/", 1)[1])]
-                    for n, b in files.items():
-                        if not b.startswith(b"SQLite format 3\x00") or ".." in n or n.startswith(("/", "\\")):
-                            raise ApiError("That backup could not be read")
-                    # Attached files come back too (ones already here are the same file:
-                    # each is named by its own SHA-256).
-                    for n in att:
-                        p = attachments.path_for(self.data_dir, n.split("/", 1)[1])
-                        if not os.path.exists(p):
-                            self._write_atomic(p, z.read(n))
+            if kind == "zip":
                 self.close()
-                for n, b in files.items():
-                    self._write_atomic(os.path.join(self.data_dir, n), b)
-                self._open()
-            elif data.startswith(b"SQLite format 3\x00"):
+                try:
+                    write_backup_files(self.data_dir, files, att)
+                finally:
+                    self._open()
+            else:
                 first = self.q1("SELECT * FROM environments ORDER BY id LIMIT 1")
                 st = self.store(first["id"])
                 with st.lock:
                     st.close()
-                    self._write_atomic(st.path, data)
-                    st.reopen()
-            else:
-                raise ApiError("That file is not a backup from this app")
+                    try:
+                        _write_atomic(st.path, files[None])
+                    finally:
+                        st.reopen()
             self.dirty_since = None
 
     def _write_atomic(self, path, data):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp, path)
+        _write_atomic(path, data)
 
     def log_backup(self, kind, destination, name, ok, message=""):
         with self.lock:
@@ -365,19 +433,44 @@ class System:
     def _check_new_user(self, username, password):
         if not re.fullmatch(r"[A-Za-z0-9._@-]{2,40}", username or ""):
             raise ApiError("User names are 2-40 letters, numbers or . _ @ -")
-        check_new_password(password)   # (finding 87: 12 characters and not a common password)
+        check_new_password(password, self.password_rules())   # (finding 87 and card 18)
 
-    def create_user(self, username, password, display_name="", is_admin=False, detail="simple"):
+    def password_rules(self):
+        """This installation's password options (card 18): the minimum length and which
+        composition rules are on. The always-on rules have no setting."""
+        try:
+            saved = json.loads(self.app_setting("password_rules") or "{}")
+        except ValueError:
+            saved = {}
+        try:
+            return passwords.clean_rules(saved if isinstance(saved, dict) else {})
+        except ApiError:
+            return dict(passwords.DEFAULT_RULES)
+
+    def set_password_rules(self, data):
+        rules = passwords.clean_rules(dict(self.password_rules(), **(data or {})))
+        self.set_app_setting("password_rules", json.dumps(rules))
+        return rules
+
+    SET_UP_ALREADY = "MoneyThistle is already set up; sign in instead"
+
+    def create_user(self, username, password, display_name="", is_admin=False, detail="simple", only_first=False):
+        """only_first: setting up, so only when nobody can sign in yet. The check and the insert
+        happen together under the system's lock, so two setups at once make one administrator
+        and the other is told it's already set up (card 12)."""
         self._check_new_user(username, password)
-        if self.q1("SELECT 1 FROM users WHERE username=?", (username,)):
-            raise ApiError("That user name is taken")
+        pw_hash = hash_password(password)   # (slow: done before taking the lock)
         with self.lock:
+            if only_first and self.has_users():
+                raise ApiError(self.SET_UP_ALREADY, 403)
+            if self.q1("SELECT 1 FROM users WHERE username=?", (username,)):
+                raise ApiError("That user name is taken")
             first = not self.has_users()
             # New sign-ins start Simple (extras folded away); "full" shows everything.
             ui = json.dumps({"detail": "full" if detail == "full" else "simple"})
             uid = self.db.execute("INSERT INTO users(username,display_name,pw_hash,is_admin,created,ui_json) "
                                   "VALUES(?,?,?,?,?,?)",
-                                  (username, display_name or username, hash_password(password),
+                                  (username, display_name or username, pw_hash,
                                    int(is_admin or first), _now(), ui)).lastrowid
             if first:
                 # The first person owns every environment that has no owner yet (the
@@ -405,7 +498,7 @@ class System:
     def set_password(self, uid, password):
         """A new password: every sign-in of that person ends, and unused reset links stop working.
         The same check as a new person's (finding 87); a password already set is never checked again."""
-        check_new_password(password)
+        check_new_password(password, self.password_rules())
         with self.lock:
             self.db.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(password), uid))
             self.db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
@@ -508,6 +601,8 @@ class System:
         if n >= LOGIN_TRIES:
             raise ApiError("Too many tries. Wait a few minutes.", 429)
         u = self.q1("SELECT * FROM users WHERE username=?", (username or "",))
+        if not u:
+            check_password(password or "", DUMMY_HASH)   # (card 17: the same work; the answer is ignored)
         if not u or not check_password(password or "", u["pw_hash"]):
             with self.lock:
                 self.db.execute("INSERT INTO login_failures(addr,t) VALUES(?,?)", (addr, now))
@@ -1379,6 +1474,12 @@ class System:
             mine.pop(k, None)
         with self.lock, st.lock, other.lock:
             old = st.q1("SELECT * FROM transactions WHERE id=?", (tid,)) if tid else None
+            # The other side's opening date, checked before either side is written (audit card 14):
+            # this side would otherwise be saved alone when the mirror is refused.
+            from .store import parse_date, today
+            when = parse_date(mine.get("date") or today().isoformat()).isoformat()
+            if not old or old["date"] != when:
+                other.refuse_before_opening([other_acct], when)
             # (An old same-environment transfer partner is removed by save_transaction.)
             tid = st.save_transaction(mine, tid)
             row = st.q1("SELECT * FROM transactions WHERE id=?", (tid,))

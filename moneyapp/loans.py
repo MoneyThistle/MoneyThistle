@@ -294,7 +294,7 @@ def save(store, data, aid=None):
                          f"ON CONFLICT(account_id) DO UPDATE SET " + ",".join(f"{c}=excluded.{c}" for c in cols),
                          [aid] + [t[c] for c in cols])
         _sync_bill(store, aid, t, nxt)
-        store.db.commit()
+        store._commit()
         store.changed()
     return aid
 
@@ -446,7 +446,7 @@ def pay(store, aid, data=None):
                 line(escrow, "Escrow", category_id=loan["escrow_category_id"])
         marks = ",".join("?" * len(ids))
         store.db.execute(f"UPDATE transactions SET group_id=? WHERE id IN ({marks})", [gid] + ids)
-        store.db.commit()
+        store._commit()
         store.changed()
     return {"group_id": gid, "ids": ids, "principal": principal, "interest": interest, "escrow": escrow,
             "total": principal + interest + escrow}

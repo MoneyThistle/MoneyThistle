@@ -5,6 +5,7 @@ amount puts money into an account, a negative one takes it out.
 """
 
 import calendar
+import contextlib
 import datetime as dt
 import json
 import os
@@ -603,6 +604,8 @@ class Store:
         self.lock = threading.RLock()
         self.dirty_since = None      # time of the first change not yet backed up
         self.last_change = None
+        self._depth = 0              # how deep in atomic() (audit card 13)
+        self._held_log = []          # change-history rows waiting for atomic()'s commit
         self._open()
 
     # ----- connection -------------------------------------------------
@@ -615,7 +618,7 @@ class Store:
         self._migrate()
         if not self.db.execute("SELECT 1 FROM categories LIMIT 1").fetchone():
             self._seed_categories()
-        self.db.commit()
+        self._commit()
         self._sweep_history()
         self._add_new_categories()
         self._name_starting_categories()
@@ -811,13 +814,13 @@ class Store:
         if "value_cents" not in cols("transactions"):
             self.db.execute("ALTER TABLE transactions ADD COLUMN value_cents INTEGER")
             self._values_to_snapshots()
-            self.db.commit()
+            self._commit()
         # Balance checkpoints (checking, savings and cash): an entry stating the balance the bank
         # shows at its place in the register. It has no amount (0) and anchors the balance like a
         # value snapshot (value_cents); `checkpoint` tells it apart.
         if "checkpoint" not in cols("transactions"):
             self.db.execute("ALTER TABLE transactions ADD COLUMN checkpoint INTEGER NOT NULL DEFAULT 0")
-            self.db.commit()
+            self._commit()
         # The Promotional Balances Tracker (Tools, Package F part 1): its own typed notebook, kept
         # with this environment's data (and its backups). A section is a typed name or a card here
         # (account_id; its name is kept too, for when the card is gone). Nothing in it is derived
@@ -868,6 +871,40 @@ class Store:
                 self.db.commit()
             return db_bytes(self.db)
 
+    # ----- one change made of several steps (audit card 13) ------------------------------------
+    # A change made of several steps (re-entering a statement, entering a scheduled item, saving one,
+    # changing a split entry's amount) is one transaction: everything is written, or nothing is. Inside
+    # atomic(), the steps it's made of (save_transaction, delete_transaction...) don't commit on their
+    # own; a refusal anywhere rolls the whole change back, so nothing is left for a later commit to
+    # carry in. Their change-history rows wait for the commit, and go with a rollback. Outside it,
+    # each step commits as it always has.
+    @contextlib.contextmanager
+    def atomic(self):
+        with self.lock:
+            outer = self._depth == 0
+            if outer and self.db.in_transaction:
+                self.db.commit()   # (something finished before this began is kept: only this change is undone)
+            self._depth += 1
+            try:
+                yield
+            except BaseException:
+                self._depth -= 1
+                if outer:
+                    self.db.rollback()
+                    self._held_log = []
+                raise
+            self._depth -= 1
+            if outer:
+                self.db.commit()
+                held, self._held_log = self._held_log, []
+                for args in held:
+                    self._log_row(*args)
+
+    def _commit(self):
+        """Commit, unless inside atomic() (which commits, or rolls back, the whole change)."""
+        if not self._depth:
+            self.db.commit()
+
     def changed(self):
         now = time.time()
         if self.dirty_since is None:
@@ -895,7 +932,7 @@ class Store:
             self.db.execute("INSERT INTO settings(key,value) VALUES(?,?) "
                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                             (key, json.dumps(value)))
-            self.db.commit()
+            self._commit()
 
     def backup_settings(self):
         s = dict(DEFAULT_BACKUP)
@@ -969,7 +1006,7 @@ class Store:
                         self._set_category_names(cid, NAMES.get(f"{parent} : {name}") or {})
             self.db.execute("INSERT INTO settings(key,value) VALUES(?,'true') "
                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (version,))
-        self.db.commit()
+        self._commit()
 
     def _name_starting_categories(self):
         """Give the starting categories (still named as they started) their French, Spanish and
@@ -988,7 +1025,7 @@ class Store:
                                     (c["id"], lang, name))
         self.db.execute("INSERT INTO settings(key,value) VALUES('category_names_v1','true') "
                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-        self.db.commit()
+        self._commit()
 
     def categories(self):
         rows = self.q("SELECT c.*, p.name AS parent_name FROM categories c "
@@ -1033,14 +1070,14 @@ class Store:
                                       "VALUES(?,?,?,?,?)", vals).lastrowid
             if isinstance(data.get("names"), dict):
                 self._set_category_names(cid, data["names"])
-            self.db.commit()
+            self._commit()
             self.changed()
         return cid
 
     def delete_category(self, cid):
         with self.lock:
             self.db.execute("DELETE FROM categories WHERE id=?", (cid,))
-            self.db.commit()
+            self._commit()
             self.changed()
 
     # ----- accounts -----------------------------------------------------
@@ -1361,6 +1398,16 @@ class Store:
         a = self.q1("SELECT opening_date FROM accounts WHERE id=?", (aid,))
         return bool(a and a["opening_date"] and date < a["opening_date"])
 
+    def refuse_before_opening(self, aids, date):
+        """No entry dated before its account's opening date (audit card 14): the opening balance
+        already covers everything up to then, so it would count twice. Every entry is saved through
+        here (a transfer checks both accounts; imports show it in their preview)."""
+        for aid in aids:
+            a = self.q1("SELECT name, opening_date FROM accounts WHERE id=?", (aid,))
+            if a and a["opening_date"] and date < a["opening_date"]:
+                raise ApiError(f"{a['name']} opened on {a['opening_date']}: its opening balance already covers "
+                               "everything up to that date, so an entry can't be dated before it.", field="date")
+
     def _statement_entry(self, aid, last, d):
         """The lines of the statement entry already entered for date d (a split one: all its
         lines), or []."""
@@ -1430,15 +1477,22 @@ class Store:
         split = [x for x in (split or []) if isinstance(x, dict) and x.get("amount") not in (None, "")]
         if split and self.card_statement_fields(dict(acc, balance=0))["card_mode"] != "statement":
             raise ApiError("A statement is split by category only for a card kept by statement balance", field="split")
-        with self.lock:
+        with self.atomic():
             last = det.get("last_statement") or {}
             old = self._statement_entry(aid, last, d)
             if old:
                 st = next((r["status"] for r in old if r["status"] in self.LOCKED), "")
                 if st:   # (a validated statement entry isn't silently replaced)
                     raise self._locked_error(st, f"The statement entry already entered for {d}")
-                for r in old:
-                    self.delete_transaction(r["id"])
+            # Checked before anything is written (audit card 13): the entry it will be, without the
+            # one it replaces (as the preview works it out), and its split.
+            was = sum(r["amount"] for r in self.q(f"SELECT amount FROM transactions WHERE id IN "
+                                                    f"({','.join('?' * len(old))})", [r["id"] for r in old])) if old else 0
+            ahead = 0 if self.before_opening(aid, d) else -owed - (self.balance_on(aid, d) - was)
+            if split and ahead < 0:
+                self.carve(-ahead, int(category_id) if category_id else None, split)
+            for r in old:
+                self.delete_transaction(r["id"])
             change = 0 if self.before_opening(aid, d) else -owed - self.balance_on(aid, d)
             tid = None
             kept = []
@@ -1454,7 +1508,6 @@ class Store:
             det["last_statement"] = {"date": d, "balance": owed, "tid": tid, "split": kept,
                                      "category_id": int(category_id) if category_id else None}
             self.db.execute("UPDATE accounts SET details=? WHERE id=?", (json.dumps(det), aid))
-            self.db.commit()
             self.changed()
         return tid
 
@@ -1516,12 +1569,12 @@ class Store:
                     "value_cents) VALUES(?,?,'','',?,'',0,'',?,?,?)",
                     (aid, d, self._value_category(), utc_stamp(),
                      seq + 10 if seq else 0, v)).lastrowid
-                self.db.commit()
+                self._commit()
                 self._log_row("transaction", tid, None, self._snap("transactions", tid))
             det["last_value"] = {"date": d, "value": v, "tid": tid}
             det["values"] = sorted([x for x in vals if x["date"] != d] + [det["last_value"]], key=lambda x: x["date"])[-120:]
             self.db.execute("UPDATE accounts SET details=? WHERE id=?", (json.dumps(det), aid))
-            self.db.commit()
+            self._commit()
             self.changed()
         return {"id": tid, "change": change, "value": v}
 
@@ -1619,7 +1672,7 @@ class Store:
             for k in remove:
                 det.pop(k, None)
             self.db.execute("UPDATE accounts SET details=? WHERE id=?", (json.dumps(det), aid))
-            self.db.commit()
+            self._commit()
             self.changed()
 
     def account(self, aid):
@@ -1707,7 +1760,7 @@ class Store:
             self._fx = None
             if typ in self.CARD_TYPES or self.q1("SELECT 1 FROM bills WHERE card_account_id=?", (aid,)):
                 self._sync_card_bill(aid, name, det if typ in self.CARD_TYPES else {})
-            self.db.commit()
+            self._commit()
             self.changed()
         return aid
 
@@ -1722,7 +1775,7 @@ class Store:
             self._drop_promo_pointers([aid])   # (the tracker keeps its promotions, under the card's name)
             self.db.execute("DELETE FROM accounts WHERE id=?", (aid,))
             self._drop_asset_links([aid])   # (a link to it goes with it; the other side stays as it is)
-            self.db.commit()
+            self._commit()
             self.changed()
 
     # ----- transactions -------------------------------------------------
@@ -1837,7 +1890,7 @@ class Store:
                 for n, unit in enumerate(units):
                     for rid in unit:
                         self.db.execute("UPDATE transactions SET seq=? WHERE id=?", ((n + 1) * 10, rid))
-                self.db.commit()
+                self._commit()
                 self.changed()
         return {"moved": 0 <= j < len(units)}
 
@@ -1918,6 +1971,12 @@ class Store:
             old = self.q1("SELECT * FROM transactions WHERE id=?", (tid,)) if tid else None
             if tid and not old:
                 raise ApiError("No such transaction", 404)
+            # (an entry kept from before this rule, left where it is, can still be changed otherwise)
+            old_xfer = self.q1("SELECT account_id FROM transactions WHERE id=?", (old["transfer_id"],)) \
+                if old and old["transfer_id"] else None
+            if not old or old["date"] != date or old["account_id"] != aid or \
+                    (xfer or None) != ((old_xfer or {}).get("account_id")):
+                self.refuse_before_opening([aid] + ([xfer] if xfer else []), date)
             old_partner = self._snap("transactions", old["transfer_id"]) if old and old["transfer_id"] else None
             # What arrives on the other side (checked before anything is written).
             other = self._received(aid, xfer, amount, data.get("received"), old["transfer_id"] if old else None) \
@@ -1956,7 +2015,7 @@ class Store:
                 self._remember_payee(payee, cat, amount)
             if old:   # (an entered occurrence follows its entry: amount, date, account)
                 self._sync_history([tid, partner, old["transfer_id"]])
-            self.db.commit()
+            self._commit()
             self.changed()
             # The change history: this entry, and the other side of a transfer.
             self._log_row("transaction", tid, old, self._snap("transactions", tid))
@@ -2015,7 +2074,7 @@ class Store:
                 "INSERT INTO transactions(account_id,date,number,payee,category_id,memo,amount,status,created,seq,"
                 "value_cents,checkpoint) VALUES(?,?,'','',NULL,?,0,'C',?,?,?,1)",
                 (aid, d, memo, utc_stamp(), self._last_seq(aid, d), v)).lastrowid
-            self.db.commit()
+            self._commit()
             self.changed()
             self._log_row("transaction", tid, None, self._snap("transactions", tid))
         return tid
@@ -2031,7 +2090,7 @@ class Store:
             seq = old["seq"] if d == old["date"] else self._last_seq(old["account_id"], d, tid)
             self.db.execute("UPDATE transactions SET date=?, value_cents=?, memo=?, seq=?, amount=0, status='C', "
                             "category_id=NULL, payee='', number='' WHERE id=?", (d, v, memo, seq, tid))
-            self.db.commit()
+            self._commit()
             self.changed()
             self._log_row("transaction", tid, old, self._snap("transactions", tid))
         return tid
@@ -2080,7 +2139,7 @@ class Store:
                 self.delete_transaction(r["id"])
             self.db.execute("UPDATE transactions SET date=?, value_cents=?, memo=?, payee=?, status=?, amount=0 WHERE id=?",
                             (d, v, memo, payee, status, tid))
-            self.db.commit()
+            self._commit()
             self.changed()
             self._log_row("transaction", tid, old, self._snap("transactions", tid))
         return tid
@@ -2146,6 +2205,9 @@ class Store:
         """Record one row's change if it really changed (in what a person sees)."""
         if not self.audit or not oid or (before is None and after is None):
             return
+        if self._depth:   # (inside atomic(): recorded once the whole change is committed)
+            self._held_log.append((kind, oid, before, after, note))
+            return
         fields = self.LOG_FIELDS.get(kind, ())
         if before and after and all(before.get(f) == after.get(f) for f in fields):
             return
@@ -2193,7 +2255,7 @@ class Store:
             self.db.execute("UPDATE paystubs SET date=? WHERE group_id=?", (new.isoformat(), gid))
             self.db.execute(f"UPDATE bill_history SET date=? WHERE transaction_id IN ({','.join('?' * len(ids))})",
                             [new.isoformat()] + ids)   # (the schedule's record moves with it)
-            self.db.commit()
+            self._commit()
             self.changed()
         return {"date": new.isoformat(), "next_date": moved_next}
 
@@ -2204,7 +2266,7 @@ class Store:
             for r in self.q("SELECT id FROM transactions WHERE group_id=?", (gid,)):
                 self.delete_transaction(r["id"])
             self.db.execute("DELETE FROM paystubs WHERE group_id=?", (gid,))   # a paystub's record goes too
-            self.db.commit()
+            self._commit()
 
     # ----- what scheduled items remember of their entries ------------------------------
     # bill_history is what Bills & Deposits, the budget and the averages read as "entered":
@@ -2261,7 +2323,7 @@ class Store:
                 if twins:
                     self._unrecord(twins)
                 if rows or twins:
-                    self.db.commit()
+                    self._commit()
         except Exception:   # (an odd old file: left as it was, never a refusal to open)
             try:
                 self.db.rollback()
@@ -2424,7 +2486,7 @@ class Store:
                 r["_side"] = side_r
             if p and side_p:
                 p["_side"] = side_p
-            self.db.commit()
+            self._commit()
             self.changed()
         self._log_row("transaction", tid, r, None)
         if p:
@@ -2499,7 +2561,7 @@ class Store:
                 word = "reconciled" if before["status"] == "R" else "cleared"
                 raise ApiError(f"This item has already been {word}. Confirm to mark it as Uncleared.", 409, field="status")
             self.db.execute("UPDATE transactions SET status=? WHERE id=?", (status, tid))
-            self.db.commit()
+            self._commit()
             self.changed()
         self._log_row("transaction", tid, before, self._snap("transactions", tid))
 
@@ -2661,7 +2723,7 @@ class Store:
             if r["group_id"]:
                 self.db.execute("UPDATE paystubs SET account_id=? WHERE group_id=?", (dest["id"], r["group_id"]))
             self._sync_history(ids)   # (still entered, now in that account)
-            self.db.commit()
+            self._commit()
             self.changed()
         for b in before:
             self._log_row("transaction", b["id"], b, self._snap("transactions", b["id"]))
@@ -2833,7 +2895,7 @@ class Store:
                                      if not (c == rem and (c, a) == new[0] and info["remainder"])]
                     det = dict(card["details"], last_statement=last)
                     self.db.execute("UPDATE accounts SET details=? WHERE id=?", (json.dumps(det), card["id"]))
-            self.db.commit()
+            self._commit()
             self.changed()
         return {"lines": len(new), "group_id": gid}
 
@@ -2879,32 +2941,27 @@ class Store:
         top = old[0]
         ids = [x["id"] for x in old]
         made = []
-        with self.lock:
-            try:
-                gid = top["group_id"] if len(new) > 1 else None
-                for i, (cat, amt) in enumerate(new):
-                    if i < len(ids):
-                        self.db.execute("UPDATE transactions SET category_id=?, amount=?, group_id=? WHERE id=?",
-                                        (cat, sign * amt, gid, ids[i]))
-                    else:
-                        made.append(self.db.execute(
-                            "INSERT INTO transactions(account_id,date,number,payee,category_id,memo,amount,status,created,seq,"
-                            "group_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                            (top["account_id"], top["date"], top["number"], top["payee"], cat, top["memo"], sign * amt,
-                             top["status"], utc_stamp(), top["seq"], gid)).lastrowid)
-                gone = ids[len(new):]
-                for extra in gone:
-                    self.db.execute("DELETE FROM transactions WHERE id=?", (extra,))
-                # (checked once more inside the transaction: the entry is exactly its parts)
-                kept = ids[:len(new)] + made
-                got = self.db.execute(f"SELECT COALESCE(SUM(amount),0) FROM transactions WHERE id IN "
-                                      f"({','.join('?' * len(kept))})", kept).fetchone()[0]
-                if got != sign * new_total:
-                    raise ApiError("The parts must add up to the new amount", field="split")
-                self.db.commit()
-            except Exception:
-                self.db.rollback()
-                raise
+        with self.atomic():
+            gid = top["group_id"] if len(new) > 1 else None
+            for i, (cat, amt) in enumerate(new):
+                if i < len(ids):
+                    self.db.execute("UPDATE transactions SET category_id=?, amount=?, group_id=? WHERE id=?",
+                                    (cat, sign * amt, gid, ids[i]))
+                else:
+                    made.append(self.db.execute(
+                        "INSERT INTO transactions(account_id,date,number,payee,category_id,memo,amount,status,created,seq,"
+                        "group_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        (top["account_id"], top["date"], top["number"], top["payee"], cat, top["memo"], sign * amt,
+                         top["status"], utc_stamp(), top["seq"], gid)).lastrowid)
+            gone = ids[len(new):]
+            for extra in gone:
+                self.db.execute("DELETE FROM transactions WHERE id=?", (extra,))
+            # (checked once more inside the transaction: the entry is exactly its parts)
+            kept = ids[:len(new)] + made
+            got = self.db.execute(f"SELECT COALESCE(SUM(amount),0) FROM transactions WHERE id IN "
+                                  f"({','.join('?' * len(kept))})", kept).fetchone()[0]
+            if got != sign * new_total:
+                raise ApiError("The parts must add up to the new amount", field="split")
             self.changed()
         for i in ids[:len(new)]:
             self._log_row("transaction", i, before[i], self._snap("transactions", i))
@@ -2934,7 +2991,7 @@ class Store:
                 self.delete_transaction(x["id"], keep_history=True)
             self._rewrite_line(keep, amount=net, category_id=(ps or {}).get("net_category_id"), group_id=None, paycheck=None)
             self.db.execute("DELETE FROM paystubs WHERE group_id=?", (gid,))
-            self.db.commit()
+            self._commit()
             self.changed()
         return {"id": keep}
 
@@ -2982,7 +3039,7 @@ class Store:
                                                   "transfer_account_id": ln.get("transfer_account_id") or None, "status": ""}))
             marks = ",".join("?" * len(ids))
             self.db.execute(f"UPDATE transactions SET group_id=? WHERE id IN ({marks})", [gid] + ids)
-            self.db.commit()
+            self._commit()
             self.changed()
         return {"group_id": gid, "ids": ids}
 
@@ -3074,7 +3131,7 @@ class Store:
                                 [aid] + ids)
             self.db.execute("UPDATE accounts SET reconciled_balance=?, reconciled_date=? WHERE id=?",
                             (target, sdate, aid))
-            self.db.commit()
+            self._commit()
             self.changed()
         return {"reconciled": len(ids)}
 
@@ -3300,7 +3357,9 @@ class Store:
         vals = (kind, (data.get("payee") or "").strip(), aid, to_aid if kind == "transfer" else None,
                 (data.get("category_id") or None) if kind != "transfer" else None,
                 amount, freq, nd.isoformat(), anchor, (data.get("memo") or "").strip())
-        with self.lock:
+        # (its other accounts, checked before anything is written: audit card 13)
+        wanted = self._wanted_splits(bid, kind, aid, data)
+        with self.atomic():
             if bid:
                 self.db.execute("UPDATE bills SET kind=?,payee=?,account_id=?,to_account_id=?,category_id=?,"
                                 "amount=?,frequency=?,next_date=?,anchor_day=?,memo=?,amount_mode=?,average_count=? "
@@ -3327,25 +3386,17 @@ class Store:
             if "received" in data or kind != "transfer":
                 # A transfer between two currencies: what usually arrives (optional).
                 self.db.execute("UPDATE bills SET received=? WHERE id=?", (received, bid))
-            self._save_splits(bid, kind, aid, data)
-            self.db.commit()
+            self._save_splits(bid, kind, wanted)
             self.changed()
         return bid
 
-    def _save_splits(self, bid, kind, aid, data):
-        """The other accounts a deposit goes into (data["splits"]: account_id, amount,
-        amount_mode, and id for one already there). Each is a scheduled deposit of its own, on
-        the main one's dates; those not listed any more are removed. Without "splits", the ones
-        there keep their amounts and follow the main one's schedule."""
-        main = self.q1("SELECT * FROM bills WHERE id=?", (bid,))
-        if main.get("split_of"):
-            return   # (one of the others itself: changed on its own)
-        have = {r["id"]: r for r in self.q("SELECT * FROM bills WHERE split_of=?", (bid,))}
-        if kind != "deposit":
-            self.db.execute("DELETE FROM bills WHERE split_of=?", (bid,))
-            return
+    def _wanted_splits(self, bid, kind, aid, data):
+        """The other accounts a deposit goes into, as asked (data["splits"]: account_id, amount,
+        amount_mode, and id for one already there), checked: [(id or None, account, amount, mode)],
+        or None when "splits" isn't given. Writes nothing."""
+        have = {r["id"] for r in self.q("SELECT id FROM bills WHERE split_of=?", (bid,))} if bid else set()
         wanted = None
-        if isinstance(data.get("splits"), list):
+        if kind == "deposit" and isinstance(data.get("splits"), list):
             wanted, seen = [], set()
             for n, sp in enumerate(data["splits"]):
                 to = int(sp.get("account_id") or 0)
@@ -3363,6 +3414,20 @@ class Store:
                     raise ApiError("Enter the amount for each account (or choose Average)", field=f"split_{n}_amount")
                 sid = int(sp.get("id") or 0)
                 wanted.append((sid if sid in have else None, to, amount, mode))
+        return wanted
+
+    def _save_splits(self, bid, kind, wanted):
+        """The other accounts a deposit goes into (wanted: from _wanted_splits). Each is a scheduled
+        deposit of its own, on the main one's dates; those not listed any more are removed. Without
+        "splits", the ones there keep their amounts and follow the main one's schedule."""
+        main = self.q1("SELECT * FROM bills WHERE id=?", (bid,))
+        if main.get("split_of"):
+            return   # (one of the others itself: changed on its own)
+        have = {r["id"]: r for r in self.q("SELECT * FROM bills WHERE split_of=?", (bid,))}
+        if kind != "deposit":
+            self.db.execute("DELETE FROM bills WHERE split_of=?", (bid,))
+            return
+        if wanted is not None:
             keep = {w[0] for w in wanted if w[0]}
             for old in have:
                 if old not in keep:
@@ -3392,7 +3457,7 @@ class Store:
                 raise ApiError("No such scheduled item", 404)
             self.db.execute("UPDATE bills SET auto=?, auto_enter=? WHERE id=?",
                             (int(auto), int(auto and bool(auto_enter)), bid))
-            self.db.commit()
+            self._commit()
             self.changed()
         return {"auto": auto, "auto_enter": auto and bool(auto_enter)}
 
@@ -3410,13 +3475,13 @@ class Store:
             else:
                 ids = [r["id"]] + ([r["transfer_id"]] if r["transfer_id"] else [])
             self.db.execute(f"UPDATE transactions SET auto=1 WHERE id IN ({','.join('?' * len(ids))})", ids)
-            self.db.commit()
+            self._commit()
 
     def delete_bill(self, bid):
         with self.lock:
             self.db.execute("DELETE FROM bills WHERE split_of=?", (bid,))
             self.db.execute("DELETE FROM bills WHERE id=?", (bid,))
-            self.db.commit()
+            self._commit()
             self.changed()
 
     def _advance_bill(self, b):
@@ -3490,7 +3555,7 @@ class Store:
         category, see carve); the item itself stays one category, and remembers the split's
         categories for next time."""
         data = data or {}
-        with self.lock:
+        with self.atomic():
             b = self.q1("SELECT * FROM bills WHERE id=?", (bid,))
             if not b:
                 raise ApiError("No such bill", 404)
@@ -3507,7 +3572,6 @@ class Store:
                 res = loans.pay(self, b["loan_account_id"], pay)
                 self._link_loan_payment(b, res)
                 self._advance_bill(b)
-                self.db.commit()
                 self.changed()
                 return res["ids"][0]
             if b.get("x_link_id"):
@@ -3540,8 +3604,19 @@ class Store:
                 # Between two currencies: what arrived this time, or what usually arrives.
                 tx["received"] = data.get("received") if data.get("received") not in (None, "") else \
                     (f"{b['received'] / 100:.2f}" if b.get("received") else None)
+            # Everything typed is checked before anything is written (audit card 13): the split, and
+            # each other account's part of a deposit.
+            lines = self.carve(amount, b["category_id"], split) if split else None
+            parts = []
+            if b["kind"] == "deposit":
+                given = data.get("splits") if isinstance(data.get("splits"), dict) else {}
+                for c in self.split_bills(b["id"]):
+                    v = given.get(str(c["id"]), given.get(c["id"]))
+                    with about(f"split_{c['id']}"):
+                        part = typed_amount(v, "Amount", "+", "The part deposited into another account can't be negative.") if v not in (None, "") else c["expected"]
+                    if part:
+                        parts.append((c, part))
             if split:
-                lines = self.carve(amount, b["category_id"], split)
                 tid = self._enter_lines(tx, lines, 1 if b["kind"] == "deposit" else -1)
                 # (the parts' categories, offered again next time with blank amounts)
                 cats = [c for c in dict.fromkeys(int(x.get("category_id") or 0) for x in split) if c]
@@ -3556,21 +3631,14 @@ class Store:
                             (b["id"], tx["date"], amount, tid))
             # A deposit into more than one account: each other account gets its part (what was
             # entered for it this time, else what's expected), on the same date.
-            if b["kind"] == "deposit":
+            if parts:
                 from .paystubs import SPLIT_LABEL
-                given = data.get("splits") if isinstance(data.get("splits"), dict) else {}
-                for c in self.split_bills(b["id"]):
-                    v = given.get(str(c["id"]), given.get(c["id"]))
-                    with about(f"split_{c['id']}"):
-                        part = typed_amount(v, "Amount", "+", "The part deposited into another account can't be negative.") if v not in (None, "") else c["expected"]
-                    if not part:
-                        continue
+                for c, part in parts:
                     memo = (SPLIT_LABEL + (f" · {b['memo']}" if b["memo"] else "")) if b.get("paycheck") else b["memo"]
                     ctid = self.save_transaction({"account_id": c["account_id"], "date": tx["date"], "payee": b["payee"],
                                                   "memo": memo, "amount_cents": part, "category_id": c["category_id"]})
                     self.record_split(c["id"], tx["date"], part, ctid)
             self._advance_bill(b)
-            self.db.commit()
             self.changed()
         return tid
 
@@ -3580,7 +3648,7 @@ class Store:
             if not b:
                 raise ApiError("No such bill", 404)
             self._advance_bill(b)
-            self.db.commit()
+            self._commit()
             self.changed()
 
     def upcoming(self, days=31):
@@ -3704,7 +3772,7 @@ class Store:
                 if "in_budget" in it:
                     self.db.execute("UPDATE categories SET in_budget=? WHERE id=?",
                                     (int(bool(it["in_budget"])), cid))
-            self.db.commit()
+            self._commit()
             self.changed()
 
     def _actuals(self, start, end):
@@ -4321,7 +4389,7 @@ class Store:
                            + (f" or {made - 1}" if r["date"][5:] <= "04-15" else ""))
         with self.lock:
             self.db.execute("UPDATE transactions SET tax_year=? WHERE id=?", (None if y == made else y, tid))
-            self.db.commit()
+            self._commit()
             self.changed()
         return y
 
@@ -4574,7 +4642,7 @@ class Store:
                 raise ApiError("This section is the card's: it takes the card's name")
             self.db.execute("UPDATE promo_sections SET name=? WHERE id=?",
                             (self._promo_name(name, "name", "the account"), s["id"]))
-            self.db.commit()
+            self._commit()
             self.changed()
         return int(sid)
 
@@ -4637,7 +4705,7 @@ class Store:
                 pid = self.db.execute("INSERT INTO promos(section_id,name,balance,balance_date,end_date) VALUES(?,?,?,?,?)",
                                       (sid, name, bal, bdate, end)).lastrowid
             self._prune_promo_sections()   # (moved out of its section's last place: that section goes)
-            self.db.commit()
+            self._commit()
             self.changed()
         return int(pid)
 
@@ -4656,7 +4724,7 @@ class Store:
             if not self.db.execute("DELETE FROM promos WHERE id=?", (int(pid),)).rowcount:
                 raise ApiError("No such promotion", 404)
             self._prune_promo_sections()   # (its section's last one: the section goes with it)
-            self.db.commit()
+            self._commit()
             self.changed()
 
     def backup_status(self):
@@ -4670,7 +4738,7 @@ class Store:
                             (utc_stamp(), kind, destination, name, int(ok), message[:500]))
             self.db.execute("DELETE FROM backup_log WHERE id NOT IN (SELECT id FROM backup_log "
                             "ORDER BY id DESC LIMIT 200)")
-            self.db.commit()
+            self._commit()
 
     def backup_log(self, n=30):
         return self.q("SELECT * FROM backup_log ORDER BY id DESC LIMIT ?", (n,))
