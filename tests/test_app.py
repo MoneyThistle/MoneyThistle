@@ -5182,12 +5182,28 @@ class NetworkLockTests(unittest.TestCase):
         self.lock.evaluate()
         self.lock.start()
         self.addCleanup(self.lock.stop)
-        self.assertIn("0.0.0.0", self.listeners.hosts())
+
+        # The listeners as a finished swap left them. The watcher swaps them on its own thread: it
+        # closes them all, then opens each address in turn, holding the listeners' lock throughout, so
+        # reading under that lock never catches the moment between (no listeners, or only some).
+        def settled():
+            with self.listeners.lock:
+                return self.listeners.hosts()
+
+        def wait_for(ok, secs=10):
+            end = time.monotonic() + secs
+            while time.monotonic() < end:
+                h = settled()
+                if ok(h):
+                    return h
+                time.sleep(0.02)
+            return settled()
+
+        self.assertIn("0.0.0.0", settled())
         self.gw = {"ip": "172.16.0.1", "mac": "12:34:56:78:9a:bc"}               # the laptop wakes elsewhere
-        end = time.time() + 5
-        while "0.0.0.0" in self.listeners.hosts() and time.time() < end:
-            time.sleep(0.02)
-        self.assertEqual(self.listeners.hosts()[0], "127.0.0.1")
+        hosts = wait_for(lambda h: "0.0.0.0" not in h and "127.0.0.1" in h)
+        self.assertNotIn("0.0.0.0", hosts)
+        self.assertEqual(hosts[0], "127.0.0.1")
         # A request from the new network arriving before the watcher's turn is judged afresh.
         self.lock.INTERVAL = 60
         self.gw = dict(self.HOME)
@@ -9481,10 +9497,21 @@ class CombinedLookingAheadDialogTests(unittest.TestCase):
 
     def test_the_balances_observer_is_let_go(self):
         js = self.js()
-        fit = js[js.index("let fitBalancesObserver"):js.index("async function renderHome(")]
-        self.assertIn("if (fitBalancesObserver) { fitBalancesObserver.disconnect(); fitBalancesObserver = null; }", fit)
+        fit = js[js.index("function fitBalances("):js.index("async function renderHome(")]
+        self.assertIn('onWidth("balances", box, fit);', fit)
+        self.assertIn("if (widthObservers[slot]) { widthObservers[slot].disconnect(); delete widthObservers[slot]; }", fit)
         self.assertIn("if (!box.isConnected) { obs.disconnect();", fit)
-        self.assertEqual(fit.count("new ResizeObserver("), 1)
+        self.assertEqual(js.count("new ResizeObserver("), 1)   # (one watcher, shared by the table and the chart)
+
+    def test_the_chart_is_drawn_at_its_boxs_width(self):
+        js = self.js()
+        chart = js[js.index("function forecastChart("):js.index("const SPENDING_TYPES")]
+        self.assertNotIn("max-width", chart)
+        self.assertIn('onWidth("chart", box, () => { box.innerHTML = draw(Math.max(280, box.clientWidth || 760)); });', js)
+        # (one drawing for Home and Reports, both through it; neither works out a width of its own)
+        self.assertEqual(js.count("fillForecastChart("), 3)
+        self.assertNotIn('q("#fcCard").clientWidth', js)
+        self.assertNotIn("Math.max(320, fcBox.clientWidth)", js)
 
     def test_the_donut_centers_only_when_its_legend_goes_under_it(self):
         self.assertIn('[data-card="spending"] .chartwrap { justify-content: center; }', self.css())
@@ -9543,6 +9570,33 @@ class CombinedLookingAheadDialogTests(unittest.TestCase):
         t.assertEqual(sorted(rep["nums"], key=int), [x["n"] for x in rep["list"] if x["ticked"]])
         t.assertEqual([x["n"] for x in rep["list"] if not x["ticked"]], [""])
         t.assertEqual(len({x["top"] for x in rep["list"]}), len(rep["list"]), rep["list"])   # (one per row)
+        # The chart fills its card (fix of 2026-12-21): drawn at its box's own width (never a fixed
+        # width stretched or capped), as wide as the card less its padding, the plot spanning it with
+        # only the amounts at the left and the numbers' strip at the right, the numbers at the lines'
+        # ends. On Home and in Reports, at 390, 360, about 1000, 1300 and 2200.
+        def fills(fl, why):
+            t.assertTrue(fl, why)
+            t.assertLessEqual(abs(fl["svgWidth"] - fl["cardInner"]), 1, (why, fl))
+            t.assertLessEqual(abs(fl["vbWidth"] - fl["boxWidth"]), 1, (why, fl))
+            t.assertEqual(fl["right"], 24, (why, fl))
+            t.assertGreaterEqual(fl["plotPx"], fl["cardInner"] - fl["axis"] - 24 - 2, (why, fl))
+            t.assertTrue(fl["endsAtLines"] and fl["ends"] == 5, (why, fl))
+        places = {"390": r["sweep"]["390"]["Home"]["chart"], "360": r["sweep"]["360"]["Home"]["chart"],
+                  "1300": r["desktop"]["chart"], "1000": r["skinny"]["chart"], "2200": r["wide"]["chart"]}
+        reps = {"390": r["phoneReports"]["390"], "360": r["phoneReports"]["360"],
+                "1300": rep, "1000": r["skinny"]["reportsChart"], "2200": r["wide"]["reportsChart"]}
+        for w in places:
+            fills(places[w]["fill"], ("home", w))
+            fills(reps[w]["fill"], ("reports", w))
+            t.assertEqual(len({x["top"] for x in reps[w]["list"]}), len(reps[w]["list"]), (w, reps[w]["list"]))
+        t.assertGreater(reps["2200"]["fill"]["svgWidth"], 1500)   # (no cap however wide the card)
+        # A phone turned to landscape and back, the chart open: drawn again to fill each width.
+        for k in ("turnHome", "turnReports"):
+            tn = r[k]
+            for o in ("portrait", "landscape", "portraitAgain"):
+                fills(tn[o], (k, o))
+            t.assertGreater(tn["landscape"]["svgWidth"], tn["portrait"]["svgWidth"], (k, tn))
+            t.assertEqual(tn["portraitAgain"]["svgWidth"], tn["portrait"]["svgWidth"], (k, tn))
         # The donut: centered over its legend on a phone, side by side (unchanged) on a wide screen.
         for w in ("390", "360"):
             dn = r["sweep"][w]["Home"]["donut"]

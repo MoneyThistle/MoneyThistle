@@ -63,6 +63,17 @@ const LA = `(() => { const c = document.querySelector('.card[data-card="forecast
     labels: rows.map(r => [...r.querySelectorAll(".fcb-l")].filter(l => getComputedStyle(l).display !== "none").map(l => l.textContent)),
     millions: rows.some(r => /\\d,\\d{3},\\d{3}/.test(r.textContent)), cardWidth: Math.round(c.clientWidth),
     text: rows.map(r => r.textContent.replace(/\\s+/g, " ").trim()) }; })()`;
+// Does Looking ahead's chart fill its card? Drawn at its box's own width (not stretched), as wide as
+// the card less its padding, the plot spanning it, each line's number just past the lines' ends.
+const FILL = sel => `(() => { const svg = document.querySelector(${JSON.stringify(sel)}); if (!svg) return null;
+  const box = svg.parentElement, card = box.closest(".card"), vb = svg.viewBox.baseVal, grid = svg.querySelector("line.grid");
+  const x1 = +grid.getAttribute("x1"), x2 = +grid.getAttribute("x2"), sw = svg.getBoundingClientRect().width;
+  const inner = el => { const s = getComputedStyle(el); return el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); };
+  return { svgWidth: Math.round(sw), boxWidth: Math.round(inner(box)), cardInner: Math.round(inner(card)), vbWidth: Math.round(vb.width),
+    plotPx: Math.round((x2 - x1) * sw / vb.width), axis: Math.round(x1), right: Math.round(vb.width - x2),
+    endsAtLines: [...svg.querySelectorAll("text.endnum")].every(t => Math.abs(+t.getAttribute("x") - (x2 + 5)) < 0.5),
+    ends: svg.querySelectorAll("text.endnum").length, view: document.documentElement.clientWidth }; })()`;
+const HOMECHART = '.card[data-card="forecast"] svg.fcchart', REPCHART = "#fcChart svg.fcchart";
 // Its Chart view: the numbers at the lines' ends, the legend under it, how wide the plot is.
 const CH = `(() => { const c = document.querySelector('.card[data-card="forecast"]'); const svg = c && c.querySelector("svg.fcchart"); if (!svg) return null;
   const vb = svg.viewBox.baseVal, grid = svg.querySelector("line.grid"), x1 = +grid.getAttribute("x1"), x2 = +grid.getAttribute("x2");
@@ -72,7 +83,32 @@ const CH = `(() => { const c = document.querySelector('.card[data-card="forecast
   return { nums: [...svg.querySelectorAll("text.endlabel")].map(t => t.textContent), legend, plot: +((x2 - x1) / vb.width).toFixed(3),
     right: Math.round(vb.width - x2), svgWidth: Math.round(svg.getBoundingClientRect().width), cardWidth: Math.round(c.clientWidth),
     label: svg.getAttribute("aria-label"), pageOk: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-    cardFits: c.scrollWidth <= c.clientWidth + 1 }; })()`;
+    cardFits: c.scrollWidth <= c.clientWidth + 1, fill: ${FILL(HOMECHART)} }; })()`;
+// Reports → Looking ahead draws the same chart: numbered lines, its list of accounts the legend.
+const REP = `(() => { const svg = document.querySelector("#fcChart svg.fcchart"); if (!svg) return null;
+  const vb = svg.viewBox.baseVal, grid = svg.querySelector("line.grid");
+  return { nums: [...svg.querySelectorAll("text.endlabel")].map(t => t.textContent), label: svg.getAttribute("aria-label"),
+    right: Math.round(vb.width - +grid.getAttribute("x2")),
+    list: [...document.querySelectorAll(".fc-accts tr")].filter(r => r.querySelector(".fc-k")).map(r => ({ n: r.querySelector(".fc-k .lnum").textContent,
+      name: r.querySelector("label").textContent.replace(r.querySelector(".fc-k .lnum").textContent, "").trim(), ticked: !!(r.querySelector("input") || {}).checked,
+      top: Math.round(r.querySelector(".fc-k").getBoundingClientRect().top) })),
+    ok: document.documentElement.scrollWidth <= document.documentElement.clientWidth, fill: ${FILL(REPCHART)} }; })()`;
+async function reportsChart() {
+  await ev(`location.hash = "#/reports/forecast"; 1`); await sleep(500); await settle();
+  const r = await ev(REP);
+  await ev(`location.hash = "#/home"; 1`); await sleep(500); await settle();
+  return r;
+}
+// A phone turned to landscape and back, the chart open: it is drawn again at each width it is given.
+async function turn(sel) {
+  const out = {};
+  for (const [k, width, height] of [["portrait", 390, 844], ["landscape", 844, 390], ["portraitAgain", 390, 844]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
+    await sleep(700);
+    out[k] = await ev(FILL(sel));
+  }
+  return out;
+}
 // "Where the money went": side by side, or the legend under a centered donut.
 const DN = `(() => { const c = document.querySelector('.card[data-card="spending"]'); if (!c) return null;
   const svg = c.querySelector("svg.donut"), lg = c.querySelector(".legend"), cw = c.querySelector(".chartwrap").getBoundingClientRect();
@@ -171,6 +207,7 @@ async function homeCards(into, tag) {
         }
         if (name === "Home") await homeCards(page[name], String(width));
       }
+      (res.phoneReports = res.phoneReports || {})[width] = await reportsChart();
     }
     // A wide screen: Home in columns, the due card in one of them.
     await send("Emulation.setDeviceMetricsOverride", { width: 1300, height: 1000, deviceScaleFactor: 1, mobile: false });
@@ -194,14 +231,7 @@ async function homeCards(into, tag) {
     res.desktop.unsqueezed = await ev(LA);
     // Reports → Looking ahead draws the same chart: numbered lines, its list of accounts the legend.
     await ev(`location.hash = "#/reports/forecast"; 1`); await sleep(500); await settle();
-    res.reports = await ev(`(() => { const svg = document.querySelector("#fcChart svg.fcchart"); if (!svg) return null;
-      const vb = svg.viewBox.baseVal, grid = svg.querySelector("line.grid");
-      return { nums: [...svg.querySelectorAll("text.endlabel")].map(t => t.textContent), label: svg.getAttribute("aria-label"),
-        right: Math.round(vb.width - +grid.getAttribute("x2")),
-        list: [...document.querySelectorAll(".fc-accts tr")].filter(r => r.querySelector(".fc-k")).map(r => ({ n: r.querySelector(".fc-k .lnum").textContent,
-          name: r.querySelector("label").textContent.replace(r.querySelector(".fc-k .lnum").textContent, "").trim(), ticked: !!(r.querySelector("input") || {}).checked,
-          top: Math.round(r.querySelector(".fc-k").getBoundingClientRect().top) })),
-        ok: document.documentElement.scrollWidth <= document.documentElement.clientWidth }; })()`);
+    res.reports = await ev(REP);
     await shot("desktop-reports", "#fcCard");
     await ev(`location.hash = "#/home"; 1`); await sleep(500); await settle();
     // The same card in a skinny column (a narrower window): it narrows as it would on a phone.
@@ -211,12 +241,28 @@ async function homeCards(into, tag) {
     res.skinny.due = await ev(DUE);
     res.skinny.narrowForm = await ev(`getComputedStyle(document.querySelector('.card[data-card="due"] .duerow > td')).paddingLeft`);
     await homeCards(res.skinny);
+    res.skinny.reportsChart = await reportsChart();
     // A very wide screen: room for Looking ahead's whole table, even with figures in the millions.
     await send("Emulation.setDeviceMetricsOverride", { width: 2200, height: 1000, deviceScaleFactor: 1, mobile: false });
     await ev(`location.hash = "#/bills"; 1`); await sleep(300); await settle();
     await ev(`location.hash = "#/home"; 1`); await sleep(500); await settle();
     res.wide = await ev(MEASURE);
     await homeCards(res.wide);
+    res.wide.reportsChart = await reportsChart();
+    if (process.env.SWEEP_SHOTS) {
+      await ev(`document.querySelector("[data-fview=chart]").click(); 1`); await sleep(400); await settle();
+      await shot("wide-chart", '.card[data-card="forecast"]');
+      await ev(`document.querySelector("[data-fview=table]").click(); 1`); await sleep(400); await settle();
+    }
+    // Turning a phone with the chart open, on Home and in Reports.
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await ev(`location.hash = "#/home"; 1`); await sleep(500); await settle();
+    await ev(`document.querySelector("[data-fview=chart]").click(); 1`); await sleep(400); await settle();
+    res.turnHome = await turn(HOMECHART);
+    await shot("landscape-home-chart", '.card[data-card="forecast"]');
+    await ev(`document.querySelector("[data-fview=table]").click(); 1`); await sleep(400); await settle();
+    await ev(`location.hash = "#/reports/forecast"; 1`); await sleep(500); await settle();
+    res.turnReports = await turn(REPCHART);
     // Using the dialog (a wide screen): Pay this bill opens its page in a new tab and the dialog stays
     // open with what was typed; Record then records. View account the same, then Skip.
     await send("Emulation.setDeviceMetricsOverride", { width: 1300, height: 1000, deviceScaleFactor: 1, mobile: false });

@@ -1585,7 +1585,7 @@ function forecastChart(f, ids, opts) {
   }
   // (what a screen reader hears: the chart and its numbered lines by name)
   const said = accs.map(a => `${fcNum(f, a.id)} ${a.name}`).concat(showTotal ? [`${fcNum(f, "total")} ${tr("Total")}`] : []);
-  return `<svg viewBox="0 0 ${w} ${h}" width="100%" style="max-width:${w}px" class="chart fcchart" role="img" aria-label="${esc(tr("Looking ahead") + ": " + said.join(", "))}">${g}</svg>`;
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" class="chart fcchart" role="img" aria-label="${esc(tr("Looking ahead") + ": " + said.join(", "))}">${g}</svg>`;
 }
 const SPENDING_TYPES = ["Checking", "Savings", "Cash", "Credit Card", "Line of Credit"];
 
@@ -1680,27 +1680,38 @@ function homeForecast(f, H) {
 // its own, then Now, Lowest (with its date) and In N days as labelled figures, each in full. It keys
 // off the width the card is GIVEN, never the window's (as the due row does, Finding 61): stacked
 // under 400px, or wherever the table would be wider than the card. Nothing scrolls sideways.
-// One observer at a time: each Home render's box replaces the last one's, and the observer lets go of
-// a box that has left the page.
-let fitBalancesObserver = null;
 function fitBalances(box) {
-  if (fitBalancesObserver) { fitBalancesObserver.disconnect(); fitBalancesObserver = null; }
-  if (!box) return;
   const fit = () => {
     box.classList.remove("stacked");
     const t = box.querySelector("table");
     if (box.clientWidth < 400 || (t && t.getBoundingClientRect().width > box.clientWidth + 1)) box.classList.add("stacked");
   };
-  fit();
-  if (window.ResizeObserver) {
-    let w = box.clientWidth;
-    const obs = new ResizeObserver(() => {
-      if (!box.isConnected) { obs.disconnect(); if (fitBalancesObserver === obs) fitBalancesObserver = null; return; }
-      if (box.clientWidth !== w) { w = box.clientWidth; fit(); }
-    });
-    obs.observe(box);
-    fitBalancesObserver = obs;
-  }
+  onWidth("balances", box, fit);
+}
+
+// Something laid out by the width its box is given (Looking ahead's Balances, its chart): done now and
+// again whenever that width changes (a phone turned, a window resized, the layout changed). One
+// observer per slot at a time: the next box in the same slot replaces the last one's, and an observer
+// lets go of a box that has left the page.
+const widthObservers = {};
+function onWidth(slot, box, fn) {
+  if (widthObservers[slot]) { widthObservers[slot].disconnect(); delete widthObservers[slot]; }
+  if (!box) return;
+  fn();
+  if (!window.ResizeObserver) return;
+  let w = box.clientWidth;
+  const obs = new ResizeObserver(() => {
+    if (!box.isConnected) { obs.disconnect(); if (widthObservers[slot] === obs) delete widthObservers[slot]; return; }
+    if (box.clientWidth !== w) { w = box.clientWidth; fn(); }
+  });
+  obs.observe(box);
+  widthObservers[slot] = obs;
+}
+
+// Looking ahead's chart (Home and Reports) drawn at the width its box is given, never stretched, and
+// drawn again when that width changes. (A box that isn't laid out yet reports 0: the old 760 stands in.)
+function fillForecastChart(box, draw) {
+  onWidth("chart", box, () => { box.innerHTML = draw(Math.max(280, box.clientWidth || 760)); });
 }
 
 async function renderHome() {
@@ -1819,9 +1830,8 @@ async function renderHome() {
   const fcBox = q("#homeFcChart");
   if (fcBox && fc) {
     const ids = JSON.parse(fcBox.dataset.ids);
-    const w = Math.max(320, fcBox.clientWidth);
-    fcBox.innerHTML = forecastChart(fc, ids, { w, h: 210, total: fcTotal() });
-  }
+    fillForecastChart(fcBox, w => forecastChart(fc, ids, { w, h: 210, total: fcTotal() }));
+  } else onWidth("chart", null);
   // Came here from Settings → Customize Home.
   if (S.openCustomize) { S.openCustomize = false; customizeHome(); }
 }
@@ -7030,9 +7040,8 @@ async function renderReports() {
           label: `${niceDate(marked.date)} · ${marked.payee} ${marked.estimated ? "≈ " : ""}${fmt(marked.amount, true)}`,
           note: touched.some(id => chosen.includes(id)) ? "" : `${marked.account_name} isn't ticked` };
       }
-      q("#fcChart").innerHTML = chosen.length
-        ? forecastChart(f, chosen, { total: showTotal, mark, w: Math.max(560, Math.min(1500, q("#fcCard").clientWidth - 32)) })
-        : `<div class="empty">Tick an account in the list below to see its forecast.</div>`;
+      if (chosen.length) fillForecastChart(q("#fcChart"), w => forecastChart(f, chosen, { total: showTotal, mark, w }));
+      else { onWidth("chart", null); q("#fcChart").innerHTML = `<div class="empty">Tick an account in the list below to see its forecast.</div>`; }
       fcCharted(f, chosen, showTotal);
       qa(".fc-accts [data-fkey]").forEach(k => { k.outerHTML = fcLineKey(f, k.dataset.fkey); });
       const accs = f.accounts.filter(a => chosen.includes(String(a.id)));

@@ -747,7 +747,10 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   pairs each number with the line's key and the account's name, one entry per line (Home's legend
   included, at any width; Total its own last entry). The numbers take a 24px strip at the
   right; the amounts at the left take the room their longest label needs; the plot has the rest. The
-  chart's description for screen readers names every numbered line.
+  chart fills its card's width at any width (no cap however wide): it is drawn at the width its box is
+  given, never a fixed width stretched or shrunk, and drawn again whenever that width changes (a phone
+  turned, a window resized, the layout changed); its height stays as it was (210 on Home, 260 in
+  Reports). The chart's description for screen readers names every numbered line.
 - Home's "Where the money went": side by side (donut left, numbered legend right) where the card has
   room for both, unchanged; where the legend has to go under the donut, the donut is centered above it.
 - Account names (RULES ADDED, finding 75, Mike's rulings, Duet Package 5): two accounts in one
