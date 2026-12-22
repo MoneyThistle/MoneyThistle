@@ -3,6 +3,25 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.35 (2026-12-22)
+
+- **Passwords:** new and changed passwords need at least 12 characters, and can't be a very common
+  password or have 4 or more keys in a row on a keyboard (like qwer), the same character 3 or more
+  times in a row, or 4 or more letters or numbers in order (like 1234). An administrator can change
+  the minimum length and require a symbol, number, capital or lowercase letter under Settings ›
+  People & access › Password rules. Passwords already set keep working.
+- **Entries before an account opened** are refused: its opening balance already covers them, so
+  they would count twice. Imports show such rows as Not imported; bringing everything in from
+  another program leaves them out and says how many.
+- **Safer changes:** entering a statement balance, recording a scheduled bill or deposit, and
+  saving a scheduled item now happen all at once: if anything is refused, nothing is half-saved.
+- **Safer restores:** every money file in a backup is checked before anything is replaced, and a
+  damaged backup is refused with your money left as it was. Uploading a backup to restore needs an
+  administrator, is capped at 2 GB and leaves no temporary file behind. `--restore` also works when
+  the data folder itself is damaged (the damaged files are moved aside first).
+- **Sign-in and setup:** setting up MoneyThistle from two places at once makes one administrator;
+  a sign-in with an unknown user name takes as long as any other.
+
 ## 1.0.34 (2026-12-21)
 
 - **Looking ahead on phones:** on Home, the Balances view keeps its four columns where the card has
