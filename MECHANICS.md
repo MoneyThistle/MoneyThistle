@@ -744,7 +744,8 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   same order. Reports' Looking ahead list is its own table (tick boxes and a total row) and keeps its form.
 - Looking ahead's chart (Home and Reports, one drawing): each line is numbered at its end, the
   accounts in their order and then Total; the legend under it (Home) or the list of accounts (Reports)
-  pairs each number with the line's key and the account's name. The numbers take a 24px strip at the
+  pairs each number with the line's key and the account's name, one entry per line (Home's legend
+  included, at any width; Total its own last entry). The numbers take a 24px strip at the
   right; the amounts at the left take the room their longest label needs; the plot has the rest. The
   chart's description for screen readers names every numbered line.
 - Home's "Where the money went": side by side (donut left, numbered legend right) where the card has

@@ -66,8 +66,9 @@ const LA = `(() => { const c = document.querySelector('.card[data-card="forecast
 // Its Chart view: the numbers at the lines' ends, the legend under it, how wide the plot is.
 const CH = `(() => { const c = document.querySelector('.card[data-card="forecast"]'); const svg = c && c.querySelector("svg.fcchart"); if (!svg) return null;
   const vb = svg.viewBox.baseVal, grid = svg.querySelector("line.grid"), x1 = +grid.getAttribute("x1"), x2 = +grid.getAttribute("x2");
-  const legend = [...c.querySelectorAll(".fc-legend > span")].map(s => { const n = s.querySelector(".lnum"); const name = [...s.childNodes].filter(x => x.nodeType === 3).map(x => x.textContent).join("").trim();
-    return { n: n ? n.textContent : "", name, key: !!s.querySelector("svg.fc-key") }; });
+  const legend = [...c.querySelectorAll(".fc-legend > *")].map(s => { const n = s.querySelector(".lnum"); const name = [...s.childNodes].filter(x => x.nodeType === 3).map(x => x.textContent).join("").trim();
+    const r = s.getBoundingClientRect();
+    return { n: n ? n.textContent : "", name, key: !!s.querySelector("svg.fc-key"), top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left) }; });
   return { nums: [...svg.querySelectorAll("text.endlabel")].map(t => t.textContent), legend, plot: +((x2 - x1) / vb.width).toFixed(3),
     right: Math.round(vb.width - x2), svgWidth: Math.round(svg.getBoundingClientRect().width), cardWidth: Math.round(c.clientWidth),
     label: svg.getAttribute("aria-label"), pageOk: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
@@ -198,7 +199,8 @@ async function homeCards(into, tag) {
       return { nums: [...svg.querySelectorAll("text.endlabel")].map(t => t.textContent), label: svg.getAttribute("aria-label"),
         right: Math.round(vb.width - +grid.getAttribute("x2")),
         list: [...document.querySelectorAll(".fc-accts tr")].filter(r => r.querySelector(".fc-k")).map(r => ({ n: r.querySelector(".fc-k .lnum").textContent,
-          name: r.querySelector("label").textContent.replace(r.querySelector(".fc-k .lnum").textContent, "").trim(), ticked: !!(r.querySelector("input") || {}).checked })),
+          name: r.querySelector("label").textContent.replace(r.querySelector(".fc-k .lnum").textContent, "").trim(), ticked: !!(r.querySelector("input") || {}).checked,
+          top: Math.round(r.querySelector(".fc-k").getBoundingClientRect().top) })),
         ok: document.documentElement.scrollWidth <= document.documentElement.clientWidth }; })()`);
     await shot("desktop-reports", "#fcCard");
     await ev(`location.hash = "#/home"; 1`); await sleep(500); await settle();

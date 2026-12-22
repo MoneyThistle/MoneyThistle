@@ -9471,6 +9471,21 @@ class CombinedLookingAheadDialogTests(unittest.TestCase):
         self.assertIn('<span class="lnum" aria-hidden="true">${fcNum(f, id)}</span>', js)
         self.assertIn("fcLineKey(f, \"total\")}Total of the ticked accounts", js)
 
+    def test_the_chart_legend_has_one_entry_per_line(self):
+        js, css = self.js(), self.css()
+        home = js[js.index("function homeForecast("):js.index("function fitBalances(")]
+        legend = home[home.index('class="small fc-legend"'):home.index("Same accounts as Reports")]
+        self.assertNotIn("inline-block", legend)
+        self.assertEqual(legend.count('<div class="fc-legi">'), 2)   # (each account, and Total)
+        self.assertIn(".fc-legend .fc-legi { display: block;", css)
+
+    def test_the_balances_observer_is_let_go(self):
+        js = self.js()
+        fit = js[js.index("let fitBalancesObserver"):js.index("async function renderHome(")]
+        self.assertIn("if (fitBalancesObserver) { fitBalancesObserver.disconnect(); fitBalancesObserver = null; }", fit)
+        self.assertIn("if (!box.isConnected) { obs.disconnect();", fit)
+        self.assertEqual(fit.count("new ResizeObserver("), 1)
+
     def test_the_donut_centers_only_when_its_legend_goes_under_it(self):
         self.assertIn('[data-card="spending"] .chartwrap { justify-content: center; }', self.css())
 
@@ -9514,10 +9529,20 @@ class CombinedLookingAheadDialogTests(unittest.TestCase):
             t.assertTrue(ch["pageOk"] and ch["cardFits"])
             for x in ch["legend"]:
                 t.assertIn(f'{x["n"]} {x["name"]}', ch["label"])
+            # Each legend entry on a line of its own (three accounts or more, plus Total): no two
+            # entries share a row, at any card width (the fix of 2026-12-21; inline entries had
+            # let "4 Total" flow up beside entry 3).
+            lg = ch["legend"]
+            t.assertGreaterEqual(len(lg), 4, lg)
+            t.assertEqual(len({x["top"] for x in lg}), len(lg), lg)
+            for a, b in zip(lg, lg[1:]):
+                t.assertGreaterEqual(b["top"], a["bottom"] - 1, (a, b))
+            t.assertEqual(len({x["left"] for x in lg}), 1, lg)
         rep = r["reports"]   # (Reports draws the same chart: its list is the legend)
         t.assertTrue(rep and rep["ok"] and rep["right"] == 24, rep)
         t.assertEqual(sorted(rep["nums"], key=int), [x["n"] for x in rep["list"] if x["ticked"]])
         t.assertEqual([x["n"] for x in rep["list"] if not x["ticked"]], [""])
+        t.assertEqual(len({x["top"] for x in rep["list"]}), len(rep["list"]), rep["list"])   # (one per row)
         # The donut: centered over its legend on a phone, side by side (unchanged) on a wide screen.
         for w in ("390", "360"):
             dn = r["sweep"][w]["Home"]["donut"]

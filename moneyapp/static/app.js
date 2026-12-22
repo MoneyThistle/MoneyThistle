@@ -1660,7 +1660,7 @@ function homeForecast(f, H) {
     fcCharted(f, ids, fcTotal());
     const accs = f.accounts.filter(a => ids.includes(String(a.id)));
     inner = accs.length ? `<div id="homeFcChart" data-ids="${esc(JSON.stringify(ids))}"></div>
-      <div class="small fc-legend" style="margin-top:4px">${accs.map(a => `<span style="display:inline-block;margin-right:10px">${fcLineKey(f, a.id)}${esc(a.name)}${a.low < 0 ? ' <span class="pill red">below 0</span>' : ""}</span>`).join("")}${f._total ? `<span style="display:inline-block">${fcLineKey(f, "total")}Total</span>` : ""}</div>
+      <div class="small fc-legend" style="margin-top:4px">${accs.map(a => `<div class="fc-legi">${fcLineKey(f, a.id)}${esc(a.name)}${a.low < 0 ? ' <span class="pill red">below 0</span>' : ""}</div>`).join("")}${f._total ? `<div class="fc-legi">${fcLineKey(f, "total")}Total</div>` : ""}</div>
       <p class="small muted" style="margin-bottom:0">Same accounts as Reports → Looking ahead; tick others there.</p>`
       : `<div class="empty">No accounts chosen for the chart</div>`;
   } else {
@@ -1680,7 +1680,11 @@ function homeForecast(f, H) {
 // its own, then Now, Lowest (with its date) and In N days as labelled figures, each in full. It keys
 // off the width the card is GIVEN, never the window's (as the due row does, Finding 61): stacked
 // under 400px, or wherever the table would be wider than the card. Nothing scrolls sideways.
+// One observer at a time: each Home render's box replaces the last one's, and the observer lets go of
+// a box that has left the page.
+let fitBalancesObserver = null;
 function fitBalances(box) {
+  if (fitBalancesObserver) { fitBalancesObserver.disconnect(); fitBalancesObserver = null; }
   if (!box) return;
   const fit = () => {
     box.classList.remove("stacked");
@@ -1690,7 +1694,12 @@ function fitBalances(box) {
   fit();
   if (window.ResizeObserver) {
     let w = box.clientWidth;
-    new ResizeObserver(() => { if (box.isConnected && box.clientWidth !== w) { w = box.clientWidth; fit(); } }).observe(box);
+    const obs = new ResizeObserver(() => {
+      if (!box.isConnected) { obs.disconnect(); if (fitBalancesObserver === obs) fitBalancesObserver = null; return; }
+      if (box.clientWidth !== w) { w = box.clientWidth; fit(); }
+    });
+    obs.observe(box);
+    fitBalancesObserver = obs;
   }
 }
 
