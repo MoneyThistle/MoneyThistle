@@ -3,6 +3,12 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.37 (2026-12-23)
+
+- Choosing a payee for a new register entry no longer puts the date back to today, or clears the
+  memo and number you had typed.
+- Adding a person with a welcome email no longer fails now and then.
+
 ## 1.0.36 (2026-12-22)
 
 - **Dates in bank files** are read one way for the whole file: day first when any date can only be
