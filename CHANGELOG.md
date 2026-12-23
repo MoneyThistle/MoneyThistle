@@ -3,6 +3,30 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.36 (2026-12-22)
+
+- **Dates in bank files** are read one way for the whole file: day first when any date can only be
+  day first (13/12/2026), otherwise from the file's headings, your Date style setting, then the
+  app's language. The import review says how they were read, with an example, and you can change it
+  (remembered with the columns for a CSV).
+- **Better matching:** a line exactly like an entry you have is matched to it first, before any
+  near matches, so the order of lines in the file no longer matters. A split entry in a file is
+  compared with your split entry's total, so importing the same split purchase twice adds it once.
+- **Nothing changes behind your back:** if your register changes between the review and Import
+  these, nothing is imported and the review opens again as things are now.
+- **Amounts like 59.99-** (a minus after the number) are read as money out.
+- **Rows that aren't entries** in a CSV (the headings again, a Total line, a date or amount that
+  can't be read) are left out and listed in the review with their line numbers, instead of
+  stopping the import.
+- **MoneyThistle's own CSV export** comes back in with its cleared and reconciled marks, and its
+  split entries as split entries (a new Split group column).
+- **Moving accounts:** a loan and its escrow account move together, or you choose to drop the
+  escrow link; the result says what happened.
+- **Moving in from another program** reads UTF-16 files (Excel's Unicode text) and says plainly when
+  a file's text encoding can't be read; an entry with a split amount that can't be read comes in
+  whole, and the result says so.
+- **OFX files** whose transactions have no closing tags are read.
+
 ## 1.0.35 (2026-12-22)
 
 - **Passwords:** new and changed passwords need at least 12 characters, and can't be a very common
