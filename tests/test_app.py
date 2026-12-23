@@ -7771,7 +7771,7 @@ class LoanToolTests(unittest.TestCase):
         first = add_months(dt.date.today(), 1).isoformat()
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "loan_tool_check.js")
         out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
-                              json.dumps({"first": first})],
+                              json.dumps({"first": first, "shot": os.environ.get("LOAN_SHOT")})],
                              capture_output=True, text=True, encoding="utf-8", timeout=300)
         r = json.loads(out.stdout.strip().splitlines()[-1])
         self.assertNotIn("error", r, r.get("error"))
@@ -7794,7 +7794,16 @@ class LoanToolTests(unittest.TestCase):
         self.assertEqual(a["lines"]["Price"], "$20,000.20")   # (the engine's figure, rounded down to the cent)
         self.assertFalse(a["priceShown"])
         self.assertTrue(r["setup"]["opened"])              # ("Set up this loan…": the new loan form, filled in)
-        self.assertEqual(r["setup"]["amount"], "20000.00")
+        self.assertEqual((r["setup"]["amount"], r["setup"]["payments"]), ("20000.00", "60"))
+        # The loans package, in both homes: the final payment told apart, a loan never paid off, the payment cap.
+        for home in ("sidebarCards", "toolCards"):
+            b = r[home]["breakdown"]
+            self.assertEqual((b["Number of payments"], b["Breakdown"], b["Total of the payments"]),
+                             ("1040", "1039 payments of $1.92 and 1 payment of $5.12", "$2,000.00"))
+            self.assertEqual(r[home]["never"], "This payment doesn't cover the interest, so the loan would never be paid off.")
+            self.assertIn("up to 1200 payments", r[home]["cap"])
+        self.assertEqual(r["toolNever"], {"setup": True, "sched": False})
+        self.assertEqual(r["phone"], {"inside": True, "page": True})
         # (the Accounts sidebar calculator still opens and computes)
         self.assertEqual(r["sidebar"]["Each payment"], "$386.66")
         # Duet Package 3, in both homes: a first payment date a month out moves the payoff a month later, the
@@ -10739,6 +10748,238 @@ class BrowserCheckWaitTests(unittest.TestCase):
         r = self.wait("""let n = 0; run(() => pageWaits(null, () => ++n < 6 ? after(n === 5 ? 9000 : 0, n === 5 ? "old" : "early") : n === 6 ? "new" : never()).rest());""")
         self.assertIn("stopped answering", r["error"])
         self.assertTrue(r["error"].endswith("the page at rest (still: new)"), r["error"])
+
+
+class LoansAndPaystubsTests(unittest.TestCase):
+    """The loans and paystubs package (audit cards 19, 21-26, 30 and 31)."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    acct, cat = OvernightFixTests.acct, OvernightFixTests.cat
+
+    def calc(self, **k):
+        from moneyapp import loans
+        return loans.calculate(dict({"apr": "6", "years": "5", "payments_per_year": "12"}, **k))
+
+    def loan(self, **k):
+        from moneyapp import loans
+        return loans.save(self.st, dict({"name": "Loan", "original_amount": "1200", "apr": "0", "payments_per_year": 12,
+                                         "num_payments": 12, "first_payment": self.day(10), "start_date": self.day(-50)}, **k))
+
+    def test_the_summary_is_the_schedules_own(self):
+        # Card 19: $2,000 at 0% over 20 years, weekly.
+        r = self.calc(price="2000", apr="0", years="20", payments_per_year="52")
+        s = r["schedule"]
+        self.assertEqual((r["num_payments"], len(s), r["term"]), (1040, 1040, 1040))
+        self.assertEqual((r["total"], sum(x["payment"] for x in s)), (200000, 200000))
+        self.assertEqual((r["payoff_date"], s[-1]["balance"]), (s[-1]["date"], 0))
+        # "1039 payments of $1.92 and 1 payment of $5.12"
+        self.assertEqual({x["payment"] for x in s[:-1]}, {192})
+        self.assertEqual((r["payment"], r["final_payment"]), (192, 512))
+        # Rounded up to the cent, a tiny payment finishes early: the summary says what happens, and the
+        # term asked for is still there for "Set up this loan".
+        r = self.calc(price="2065", apr="0", years="20", payments_per_year="52")
+        self.assertEqual((r["num_payments"], r["term"], r["total"]), (len(r["schedule"]), 1040, 206500))
+        self.assertEqual((r["num_payments"], r["schedule"][-1]["balance"]), (1038, 0))
+        # The payment cap is what's named, both ways round.
+        for k in ({"price": "2000"}, {"mode": "amount", "payment": "10"}):
+            with self.assertRaises(ApiError) as e:
+                self.calc(years="30", payments_per_year="52", **k)
+            self.assertIn("up to 1200 payments", str(e.exception))
+            self.assertNotIn("years", str(e.exception))
+
+    def test_a_payment_that_never_pays_the_loan_off(self):
+        # Card 23, both ways round.
+        for k in ({"price": "500"}, {"mode": "amount", "payment": "10"}):
+            r = self.calc(apr="24", years="32", **k)
+            self.assertTrue(r["never_ends"])
+            self.assertEqual([r[f] for f in ("num_payments", "interest", "total", "payoff_date", "final_payment", "schedule")],
+                             [None, None, None, None, None, []])
+        r = self.calc(price="20000")
+        self.assertEqual((r["never_ends"], r["payment"], r["num_payments"]), (False, 38666, 60))
+
+    def test_years_that_are_no_number(self):
+        # Card 30.
+        for years in ("nan", "inf", "-inf", "abc", "-5", "0", "-1e308", "1e308"):
+            with self.assertRaises(ApiError, msg=years):
+                self.calc(price="1000", years=years)
+        RegisterActionTests.serve(self)
+        for years in ("nan", "inf"):
+            self.assertEqual(self.c.status("GET", f"/api/loans/calculate?price=1000&apr=6&years={years}", env=1), 400)
+        self.assertEqual(self.calc(price="1000", years="2,5")["num_payments"], 30)
+
+    def test_the_final_payment_clears_the_balance(self):
+        # Card 31: the audit's case, then realistic mortgages.
+        from moneyapp import loans
+        from moneyapp.store import add_months
+        r = self.calc(price="5000", apr="9", years="30")
+        self.assertEqual((r["num_payments"], r["schedule"][-1]["balance"]), (360, 0))
+        self.assertEqual(r["payoff_date"], add_months(self.t, 359, self.t.day).isoformat())
+        for price in range(5000, 350001, 34500):
+            for apr in (3, 5.25, 6.875, 9, 12):
+                for years in (15, 30):
+                    n = years * 12
+                    pay = loans.calc_payment(price * 100, apr, 12, n)
+                    rows = loans.schedule(price * 100, apr, 12, pay, self.t, self.t.day, term=n)
+                    self.assertEqual((len(rows), rows[-1]["balance"]), (n, 0), (price, apr, years))
+        # The loan's own schedule and What if keep to the same term, before and after some payments.
+        chk = self.acct("Checking", opening="9000")
+        lid = self.loan(original_amount="5000", apr="9", num_payments=360, pay_from_account_id=chk)
+        bill = next(b for b in self.st.bills() if b["kind"] == "loan")["id"]
+        for left in (360, 359, 358):
+            info, w = loans.get(self.st, lid), loans.what_if(self.st, lid, {})
+            self.assertEqual((info["payments_left"], info["schedule"][-1]["balance"]), (left, 0))
+            self.assertEqual((w["now"]["payments_left"], w["then"]["payments_left"]), (left, left))
+            self.assertEqual(w["now"]["payoff_date"], info["payoff_date"])
+            self.st.enter_bill(bill)
+        # Paying less isn't held to the term: it takes longer. Paying more ends sooner.
+        less = loans.what_if(self.st, lid, {"payment": "39"})
+        self.assertGreater(less["then"]["payments_left"], less["now"]["payments_left"])
+        self.assertEqual(less["schedule"][-1]["balance"], 0)
+        self.assertLess(loans.what_if(self.st, lid, {"extra_each": "10"})["then"]["payments_left"], 300)
+
+    def test_the_last_payment_of_a_loan(self):
+        # The loan's Pay offers the adjusted final payment, and it leaves nothing owed.
+        from moneyapp import loans
+        chk = self.acct("Checking")
+        lid = self.loan(original_amount="100", num_payments=3, pay_from_account_id=chk)
+        self.assertEqual([loans.get(self.st, lid)["payment"]] + [r["payment"] for r in loans.get(self.st, lid)["schedule"]],
+                         [3333, 3333, 3333, 3334])
+        bill = next(b for b in self.st.bills() if b["kind"] == "loan")["id"]
+        self.st.enter_bill(bill)
+        self.st.enter_bill(bill)
+        self.assertEqual(loans.get(self.st, lid)["next"]["principal"], 3334)
+        self.st.enter_bill(bill)
+        self.assertEqual(loans.get(self.st, lid)["owed"], 0)
+
+    def test_a_loan_past_its_term_keeps_its_regular_payment(self):
+        from moneyapp import loans
+        lid = self.loan(first_payment=self.day(-400), num_payments=6, balance_now="250")
+        info = loans.get(self.st, lid)
+        self.assertEqual([r["payment"] for r in info["schedule"]], [20000, 5000])
+        self.assertEqual(info["next"]["principal"], 20000)
+
+    def test_an_imported_loan_with_payments_missing_keeps_its_length(self):
+        # The register has 2 of the payments made over about a year: the term is counted by dates, so the
+        # saved loan isn't cut short with everything left in one last payment.
+        from moneyapp import loans
+        from moneyapp.store import add_months
+        chk = self.st.save_account({"name": "Checking", "type": "Checking", "opening_date": self.day(-500)})
+        lid = self.st.save_account({"name": "Old", "type": "Loan", "opening_balance": "-5000", "opening_date": self.day(-500)})
+        first = add_months(self.t.replace(day=1), -12)
+        for d in (first, add_months(first, 1)):
+            self.st.save_transaction({"account_id": chk, "date": d.isoformat(), "payee": "Bank", "amount": "-100",
+                                      "transfer_account_id": lid})
+        s = loans.suggest(self.st, lid)
+        loans.save(self.st, dict(s, name="Old", original_amount="5000", payment="100"), lid)
+        info = loans.get(self.st, lid)
+        self.assertEqual((info["owed"], info["payments_left"]), (480000, 48))
+        self.assertEqual({r["payment"] for r in info["schedule"]}, {10000})
+
+    def test_a_typed_balance_owed_is_what_is_owed(self):
+        # Card 21: two $100 payments recorded on $1,200, then $900 typed; then with other entries there too.
+        from moneyapp import loans
+        chk = self.acct("Checking")
+        lid = self.loan(pay_from_account_id=chk)
+        for d in (-20, -10):
+            loans.pay(self.st, lid, {"principal": "100", "date": self.day(d)})
+        self.assertEqual(loans.get(self.st, lid)["owed"], 100000)
+        entries = lambda: self.st.q("SELECT * FROM transactions ORDER BY id")
+        before = entries()
+        self.loan_edit(lid, "900")
+        self.assertEqual((loans.get(self.st, lid)["owed"], self.st.account(lid)["balance"]), (90000, -90000))
+        self.assertEqual((entries(), loans.get(self.st, lid)["payments_recorded"]), (before, 2))
+        self.st.save_transaction({"account_id": lid, "date": self.day(0), "payee": "Interest charge", "amount": "-12.34"})
+        self.st.save_transaction({"account_id": lid, "date": self.day(0), "payee": "Adjustment", "amount": "5"})
+        for typed, cents in (("900", 90000), ("0", 0), ("2500.01", 250001)):
+            self.loan_edit(lid, typed)
+            self.assertEqual((loans.get(self.st, lid)["owed"], self.st.account(lid)["balance"]), (cents, -cents))
+        self.assertEqual(self.st.totals([self.st.account(lid)])["net_worth"], -250001)
+        # Left empty, the balance stays.
+        self.loan_edit(lid, "")
+        self.assertEqual(loans.get(self.st, lid)["owed"], 250001)
+
+    def loan_edit(self, lid, owed):
+        from moneyapp import loans
+        loans.save(self.st, {"name": "Loan", "original_amount": "1200", "apr": "0", "payments_per_year": 12, "num_payments": 12,
+                             "first_payment": self.day(10), "balance_now": owed}, lid)
+
+    def test_interest_paid_without_a_category(self):
+        # Card 22: $0.88 of interest, with escrow the lender holds beside it (uncategorized too).
+        from moneyapp import loans
+        chk = self.acct("Checking")
+        lid = self.loan(pay_from_account_id=chk, escrow="50")
+        loans.pay(self.st, lid, {"principal": "99.12", "interest": "0.88", "escrow": "50", "memo": "extra note"})
+        info = loans.get(self.st, lid)
+        self.assertEqual((info["interest_paid"], info["payments_recorded"]), (88, 1))
+        # With a category: the lines in it, as before.
+        cat = self.cat("Loan : Loan Interest")
+        other = self.loan(name="Other", pay_from_account_id=chk, interest_category_id=cat)
+        loans.pay(self.st, other, {"principal": "50", "interest": "1.25"})
+        self.assertEqual(loans.get(self.st, other)["interest_paid"], 125)
+
+    def test_a_principal_larger_than_what_is_owed(self):
+        # Card 25.
+        from moneyapp import loans
+        chk = self.acct("Checking")
+        lid = self.loan(pay_from_account_id=chk)
+        count = lambda: self.st.q1("SELECT COUNT(*) n FROM transactions")["n"]
+        with self.assertRaises(ApiError) as e:
+            loans.pay(self.st, lid, {"principal": "1200.01"})
+        self.assertIn("owes 1,200.00", str(e.exception))
+        self.assertEqual((e.exception.field, count()), ("principal", 0))
+        loans.pay(self.st, lid, {"principal": "1200"})   # (exactly what's owed: fine)
+        self.assertEqual(loans.get(self.st, lid)["owed"], 0)
+        n = count()
+        with self.assertRaises(ApiError) as e:
+            loans.pay(self.st, lid, {"principal": "5000"})
+        self.assertIn("owes 0.00", str(e.exception))
+        self.assertEqual((count(), self.st.account(lid)["balance"]), (n, 0))
+
+    def test_a_split_added_to_a_paystub_later(self):
+        # Card 24: the same end as a paystub recorded with the split from the start.
+        from moneyapp import paystubs
+        st = self.st
+        gross = lambda: {"side": "earn", "label": "Gross pay", "amount": "1000", "category_id": self.cat("Wages & Salary : Gross Pay")}
+        ends = []
+        for i, late in enumerate((False, True)):
+            chk, sav = self.acct(f"Checking {i}", opening="0"), self.acct(f"Savings {i}", "Savings", opening="0")
+            bid = st.save_bill({"kind": "deposit", "payee": f"Acme {i}", "account_id": chk, "amount": "750", "paycheck": True,
+                                "category_id": self.cat("Wages & Salary : Net Pay"), "frequency": "Every other week",
+                                "next_date": self.day(-3), "splits": [{"account_id": sav, "amount": "250"}]})
+            child = st.q1("SELECT id FROM bills WHERE split_of=?", (bid,))["id"]
+            split = {"side": "split", "amount": "250", "account_id": sav}
+            # (a deduction already going to Savings isn't a split: it doesn't stand in for one)
+            fund = {"side": "deduct", "label": "Fund", "amount": "10", "account_id": sav}
+            d = {"account_id": chk, "date": self.day(-3), "employer": f"Acme {i}", "bill_id": bid}
+            r = paystubs.save(st, dict(d, lines=[gross(), fund] if late else [gross(), fund, split]))
+            if late:
+                self.assertEqual(st.q("SELECT * FROM bill_history WHERE bill_id=?", (child,)), [])
+                r = paystubs.save(st, dict(d, lines=[gross(), fund, split]), r["group_id"])
+            for again in range(2):   # (and saving it again records nothing twice)
+                hist = [(h["date"], h["amount"]) for h in st.q("SELECT * FROM bill_history WHERE bill_id=?", (child,))]
+                main = [(h["date"], h["amount"]) for h in st.q("SELECT * FROM bill_history WHERE bill_id=?", (bid,))]
+                ends.append((hist, main, st.account(sav)["balance"], st.account(chk)["balance"]))
+                r = paystubs.save(st, dict(d, lines=[gross(), fund, split]), r["group_id"])
+        self.assertEqual(ends[0], ([(self.day(-3), 25000)], [(self.day(-3), 74000)], 26000, 74000))
+        self.assertEqual(ends, [ends[0]] * 4)
+
+    def test_paystub_details_keep_the_paychecks_amount(self):
+        # Card 26: $1,000 recorded; a paystub that comes to $900 is refused, one that comes to $1,000 isn't.
+        from moneyapp import paystubs
+        st = self.st
+        chk = self.acct("Checking", opening="0")
+        tid = paystubs.save_net(st, {"account_id": chk, "date": self.day(-3), "employer": "Acme", "net": "1000"})["id"]
+        body = lambda gross, tax: {"account_id": chk, "date": self.day(-3), "employer": "Acme", "replace_tx": tid, "lines": [
+            {"side": "earn", "label": "Gross pay", "amount": gross, "category_id": self.cat("Wages & Salary : Gross Pay")},
+            {"side": "deduct", "label": "Tax", "amount": tax, "category_id": self.cat("Taxes : Federal Income Tax")}]}
+        before = st.q("SELECT * FROM transactions ORDER BY id")
+        with self.assertRaises(ApiError) as e:
+            paystubs.save(st, body("1100", "200"))
+        self.assertIn("The take-home pay must be the entry's amount (1,000.00)", str(e.exception))
+        self.assertEqual((st.q("SELECT * FROM transactions ORDER BY id"), st.account(chk)["balance"]), (before, 100000))
+        self.assertEqual(st.q("SELECT * FROM paystubs"), [])
+        r = paystubs.save(st, body("1200", "200"))
+        self.assertEqual((r["deposit"], st.account(chk)["balance"]), (100000, 100000))
+        self.assertIsNone(st.q1("SELECT 1 FROM transactions WHERE id=?", (tid,)))
 
 
 if __name__ == "__main__":

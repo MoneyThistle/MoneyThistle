@@ -200,7 +200,7 @@ const HELP = {
         <li><b>Scheduled paychecks:</b> in Bills &amp; Deposits, tick <b>This is a paycheck</b> on the deposit (its amount is the
           take-home pay, or its average). When it's due, <b>Enter</b> offers <b>Record take-home only</b> or <b>Fill in the paystub</b>.</li>
         <li><b>Adding details later:</b> a paycheck recorded with only its take-home pay is marked <b>Paycheck</b> in the register;
-          open it and choose <b>Add paystub details</b>.</li>
+          open it and choose <b>Add paystub details</b>. What the paystub puts in that account must be the amount already recorded.</li>
         <li><b>What's missing is flagged:</b> MoneyThistle learns what's usual for each employer (take-home only, gross and take-home,
           or every tax and deduction) from its latest paychecks. A paycheck with less than usual shows <b>⚑</b> in the register
           (<i>missing gross pay</i>, <i>missing: Medicare</i>, or <i>$220.00 not itemized</i> when that employer's paychecks are
@@ -343,6 +343,9 @@ const HELP = {
         <li>With the interest rate, the years and how often you'd pay, it shows each payment, how many there are, the loan
           amount, the price, the interest over the loan, the total of the payments and the <b>payoff date</b>. Open
           <b>Payment schedule</b> for every payment: its date, principal, interest and the balance left.</li>
+        <li>The last payment takes what rounding to the cent left over, so the loan ends on time. When it differs,
+          <b>Breakdown</b> says so: so many payments of one amount and 1 payment of another. If the payment doesn't cover the
+          interest, it says the loan would never be paid off. It works out up to 1200 payments.</li>
         <li><b>First payment date</b> (optional): the schedule and the payoff date start there. Left blank, the first
           payment is today; the payment amount is the same either way.</li>
         <li>Type the interest rate with a point or a comma (5.5 or 5,5); enter 0 for a loan without interest. A blank

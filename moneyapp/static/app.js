@@ -2631,11 +2631,13 @@ function loanCard(L) {
 const monthsBetween = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5, 7) - +a.slice(5, 7));
 function ppyLabel(v) { return (PPY.find(p => p[0] == v) || [v, v + " a year"])[1]; }
 
+const LOAN_NEVER_HTML = `<div class="notice err">This payment doesn't cover the interest, so the loan would never be paid off.</div>`;
+
 function whatIfResult(r) {
   const a = r.now, b = r.then;
   const end = s => s.never_ends ? "never" : (s.payoff_date ? niceDate(s.payoff_date) : "–");
   let verdict = "";
-  if (b.never_ends) verdict = `<div class="notice err">This payment doesn't cover the interest, so the loan would never be paid off.</div>`;
+  if (b.never_ends) verdict = LOAN_NEVER_HTML;
   else if (a.never_ends) verdict = `<div class="notice ok">With these payments it would be paid off ${niceDate(b.payoff_date)}.</div>`;
   else if (a.payoff_date && b.payoff_date) {
     const m = monthsBetween(b.payoff_date, a.payoff_date), less = a.interest - b.interest;
@@ -2720,6 +2722,23 @@ const LOAN_FIRST_FIELD = `<div><label>First payment date</label><input type="dat
 const loanCalcQuery = (f, m) => new URLSearchParams({ mode: m, price: f.price || "", payment: f.payment || "", down: f.down || "",
   apr: f.apr || "", years: f.years, payments_per_year: f.payments_per_year, first_payment: f.first_payment || "" }).toString();
 const LOAN_COVERED_HTML = () => `<div class="notice">${esc(tr("The down payment covers the whole price, so there's no loan to calculate."))}</div>`;
+// The answer's lines, in both homes. The count, the total and the payoff date are the schedule's own; when
+// the last payment differs (it takes what rounding left over) it's told apart from the others (audit card 19).
+function loanCalcSummary(r, m) {
+  const line = (label, v, strong) => `<tr><td>${label}</td><td class="num"${label === "Breakdown" ? ` style="white-space:normal"` : ""}>${strong ? `<b>${v}</b>` : v}</td></tr>`;
+  const n = r.num_payments - 1, last = fmt(r.final_payment, true);
+  return `<table class="lt-sum" style="max-width:460px">
+    ${line("Each payment", fmt(r.payment, true), m === "payment")}
+    ${line("Number of payments", r.num_payments)}
+    ${n > 0 && r.final_payment !== r.payment ? line("Breakdown", `${n} payment${n === 1 ? "" : "s"} of ${fmt(r.payment, true)} and 1 payment of ${last}`) : ""}
+    ${line("Loan amount", fmt(r.amount, true), m === "amount")}
+    ${r.down ? line("Down payment or trade-in", fmt(r.down, true)) : ""}
+    ${line("Price", fmt(r.price, true), m === "amount")}
+    ${line("Interest over the loan", fmt(r.interest, true))}
+    ${line("Total of the payments", fmt(r.total, true))}
+    ${r.payoff_date ? line("Payoff date", niceDate(r.payoff_date)) : ""}
+  </table>`;
+}
 // The loan calculator: the payment for a price, or the price a payment can buy. Nothing is
 // saved; "Set up this loan…" starts a new loan from it.
 async function loanCalculator() {
@@ -2744,7 +2763,7 @@ async function loanCalculator() {
     if (!last || !last.amount) { dialogError(new Error("Fill in the amounts first")); return false; }
     const r = last;
     setTimeout(() => editLoan(null, "", { original_amount: r.amount, apr: r.apr, payments_per_year: r.payments_per_year,
-      num_payments: r.num_payments, payment_mode: "calc" }), 0);
+      num_payments: r.term, payment_mode: "calc" }), 0);
   } });
   const p = dialog("Loan calculator", body, btns);
   const root = q("#dlgBody");
@@ -2761,17 +2780,8 @@ async function loanCalculator() {
       try {
         const r = last = await GET("/api/loans/calculate?" + loanCalcQuery(f, m));
         if (r.covered) { last = null; out.innerHTML = LOAN_COVERED_HTML(); return; }
-        const line = (label, v, strong) => `<tr><td>${label}</td><td class="num">${strong ? `<b>${v}</b>` : v}</td></tr>`;
-        out.innerHTML = `<table style="max-width:460px">
-          ${line("Each payment", fmt(r.payment, true), m === "payment")}
-          ${line("Number of payments", r.num_payments)}
-          ${line("Loan amount", fmt(r.amount, true), m === "amount")}
-          ${r.down ? line("Down payment or trade-in", fmt(r.down, true)) : ""}
-          ${line("Price", fmt(r.price, true), m === "amount")}
-          ${line("Interest over the loan", fmt(r.interest, true))}
-          ${line("Total of the payments", fmt(r.total, true))}
-          ${r.payoff_date ? line("Payoff date", niceDate(r.payoff_date)) : ""}
-        </table>`;
+        if (r.never_ends) { last = null; out.innerHTML = LOAN_NEVER_HTML; return; }
+        out.innerHTML = loanCalcSummary(r, m);
       } catch (e) { last = null; out.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
     }, 250);
   };
@@ -5033,19 +5043,10 @@ function renderLoanTool() {
       }
       try {
         const r = last = await GET("/api/loans/calculate?" + loanCalcQuery(f, m));
-        if (setup) setup.disabled = !r.amount;
+        if (setup) setup.disabled = !r.amount || r.never_ends;
         if (r.covered) { last = null; out.innerHTML = LOAN_COVERED_HTML(); return; }
-        const line = (label, v, strong) => `<tr><td>${label}</td><td class="num">${strong ? `<b>${v}</b>` : v}</td></tr>`;
-        out.innerHTML = `<table class="lt-sum" style="max-width:460px">
-          ${line("Each payment", fmt(r.payment, true), m === "payment")}
-          ${line("Number of payments", r.num_payments)}
-          ${line("Loan amount", fmt(r.amount, true), m === "amount")}
-          ${r.down ? line("Down payment or trade-in", fmt(r.down, true)) : ""}
-          ${line("Price", fmt(r.price, true), m === "amount")}
-          ${line("Interest over the loan", fmt(r.interest, true))}
-          ${line("Total of the payments", fmt(r.total, true))}
-          ${r.payoff_date ? line("Payoff date", niceDate(r.payoff_date)) : ""}
-        </table>
+        if (r.never_ends) { last = null; out.innerHTML = LOAN_NEVER_HTML; return; }
+        out.innerHTML = `${loanCalcSummary(r, m)}
         ${r.schedule && r.schedule.length ? `<details class="lt-sched" id="ltSched"${open ? " open" : ""}><summary>Payment schedule (${r.schedule.length})</summary>
           <div class="scrollx"><table><tr><th>Date</th><th class="num">Payment</th><th class="num">Principal</th><th class="num">Interest</th><th class="num">Balance</th></tr>
           ${r.schedule.map(s => `<tr><td class="small" style="white-space:nowrap">${niceDate(s.date)}</td><td class="num">${fmt(s.payment, true)}</td><td class="num">${fmt(s.principal, true)}</td>
@@ -5060,7 +5061,7 @@ function renderLoanTool() {
     const r = last;
     if (!await pickCreateEnv("New loan")) return;
     editLoan(null, "", { original_amount: r.amount, apr: r.apr, payments_per_year: r.payments_per_year,
-      num_payments: r.num_payments, payment_mode: "calc" });
+      num_payments: r.term, payment_mode: "calc" });
     markNewWhere();
   };
   qa("input,select", box).forEach(el => { el.addEventListener("input", refresh); el.addEventListener("change", refresh); });

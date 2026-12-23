@@ -164,10 +164,12 @@ def _write_lines(store, p, gid, status=""):
     return ids
 
 
-def _split_history(store, p, ids, bill_id, old_by_acct, new_entry):
+def _split_history(store, p, ids, bill_id, old_by_acct, had_split=()):
     """A scheduled paycheck into more than one account: each other account's own schedule
     keeps what it got (for its average). An entry it already had (the take-home-only one this
-    paystub replaces, or the paystub's earlier version) now points at the paystub's."""
+    paystub replaces, or the paystub's earlier version) now points at the paystub's. A part the
+    paystub didn't have before (`had_split`: the accounts it already did; none for a new one) gets
+    its record, whether the paystub is new or the part was added by an edit (audit card 24)."""
     for ln, tid in zip(p["lines"], ids):
         if ln["side"] != "split":
             continue
@@ -176,7 +178,7 @@ def _split_history(store, p, ids, bill_id, old_by_acct, new_entry):
         if old and store.q1("SELECT 1 FROM bill_history WHERE transaction_id=?", (old,)):
             store.db.execute("UPDATE bill_history SET transaction_id=?, amount=?, date=? WHERE transaction_id=?",
                              (partner, ln["amount"], p["date"], old))
-        elif bill_id and new_entry:
+        elif bill_id and ln["account_id"] not in had_split:
             child = store.q1("SELECT id FROM bills WHERE split_of=? AND account_id=?", (bill_id, ln["account_id"]))
             if child:
                 store.record_split(child["id"], p["date"], ln["amount"], partner)
@@ -190,15 +192,16 @@ def save(store, data, gid=None):
     from . import attachments
     p = _clean(store, data)
     with store.lock:
-        status, bill_id, old_first, old_ids = "", None, None, []
+        status, bill_id, old_first, old_ids, had_split = "", None, None, [], ()
         if data.get("replace_tx") and not gid:
             # A paycheck recorded with only its take-home pay, or (Package H) any plain deposit given a
-            # paystub from the register's split editor: its take-home pay must be the entry's amount.
+            # paystub from the register's split editor: either way what the paystub puts in this account
+            # must be the entry's amount (audit card 26).
             t = store.q1("SELECT * FROM transactions WHERE id=? AND (paycheck IS NOT NULL OR (group_id IS NULL AND "
                          "transfer_id IS NULL AND xlink_id IS NULL AND amount>0))", (int(data["replace_tx"]),))
             if not t:
                 raise ApiError("That paycheck isn't there any more", 404)
-            if t["paycheck"] is None and p["deposit"] != t["amount"]:
+            if p["deposit"] != t["amount"]:
                 raise ApiError(f"The take-home pay must be the entry's amount ({t['amount'] / 100:,.2f}): the paystub "
                                f"comes to {p['deposit'] / 100:,.2f}", field="net")
             bh = store.q1("SELECT bill_id FROM bill_history WHERE transaction_id=?", (t["id"],))
@@ -220,7 +223,7 @@ def save(store, data, gid=None):
             for did in old_by_acct.values():
                 store.delete_transaction(did, keep_history=True)
             ids = _write_lines(store, p, gid, status)
-            _split_history(store, p, ids, bill_id, old_by_acct, True)
+            _split_history(store, p, ids, bill_id, old_by_acct)
             store.delete_transaction(t["id"], keep_history=True)
             attachments.relink(store, t["id"], ids[0])   # its receipts and papers stay with the paycheck
             store.db.execute("INSERT INTO paystubs(group_id,account_id,employer,date,gross,net,net_category_id,lines,bill_id) "
@@ -239,6 +242,8 @@ def save(store, data, gid=None):
                 raise ApiError("No such paystub", 404)
             store.assert_group_unlocked(gid)   # (one locked line locks the paystub; nothing changed yet)
             bill_id = old["bill_id"]
+            had_split = {ln.get("account_id") for ln in json.loads(old["lines"] or "{}").get("lines", [])
+                         if ln.get("side") == "split"}
             first = store.q1("SELECT id, status FROM transactions WHERE group_id=? ORDER BY id LIMIT 1", (gid,))
             if first:
                 status, old_first = first["status"], first["id"]
@@ -253,7 +258,7 @@ def save(store, data, gid=None):
             b = store.q1("SELECT * FROM bills WHERE id=?", (int(data.get("bill_id") or 0),))
             bill_id = b["id"] if b else None
         ids = _write_lines(store, p, gid, status)
-        _split_history(store, p, ids, bill_id, old_by_acct if old_ids else {}, not old_ids)
+        _split_history(store, p, ids, bill_id, old_by_acct if old_ids else {}, had_split)
         if old_ids:
             # A part deposited into another account that the edit removed: its entry is gone, so that
             # account's schedule no longer remembers it as entered (finding 60; history follows the

@@ -64,19 +64,36 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   with the first payment on or after its date; "extra with every payment" goes with each one.
   Switching how often: the same amount a year (payment × old ÷ new payments a year), except
   monthly → every other week, which pays half the monthly payment 26 times a year (one extra
-  monthly payment a year). The payment can be changed by hand. Escrow is left out.
+  monthly payment a year). The payment can be changed by hand. Escrow is left out. Paying at least
+  as much as now (extra included) keeps to the loan's term, counted in the new payments a year; paying
+  less has no term to keep to, so it shows how much longer the loan takes.
+- **The final scheduled payment clears the balance** (audit card 31; one rule in the calculator, the
+  loan's own schedule and What if…): the term's last payment is whatever is still owed plus its
+  interest, so it takes what rounding to the cent left over, and the count, the payoff date and the
+  term agree. There's no threshold: a loan whose payment is too small for its term shows the rest in
+  that last payment. A loan's term runs from its first payment date, its number of payments long; the
+  payments left are those from its next payment date on. Once the term is over with something still
+  owed, the regular payments go on until it's paid. A loan paid ahead still ends early, and so can a
+  small one over a very long term, when rounding its payment up to the cent adds up to more than a payment.
 - "Months sooner" = months between the two payoff dates.
 - **Loan details for an imported loan** (`loans.suggest`): rate from the account's details,
   lender from its bank or company, payment = the most common of the last 6 payments into it (a
   payment that was part of a split counts whole), how often from their dates (as Schedule… guesses),
   paying account = the most common source, first payment = the first one, loan amount = what was
-  owed when its register starts, number of payments = those made + those left at that payment.
+  owed when its register starts, number of payments = the payment dates gone by since the first one +
+  those left at that payment (dates, as the loan's term is counted; not only the payments found).
   The register's balance is kept as what's owed now.
 - **Loan calculator**: payments = years × payments a year (rounded, 1–1200). Price → payment: the
-  loan is the price less the down payment, payment by the amortization formula. Payment →
+  loan is the price less the down payment, payment by the amortization formula (at least a cent). Payment →
   price: loan = payment × (1 − (1 + r)^−n) ÷ r (payment × n at 0%), rounded down to the cent;
-  price = loan + down payment. Interest is summed over the schedule. The schedule runs from today;
-  its last payment's date is the payoff date (both now in the engine's answer, for the Tools page).
+  price = loan + down payment. The schedule runs from today. The summary is the schedule's own (audit
+  card 19): the number of payments is its rows, the total their sum, the interest their interest, the
+  payoff date the last one's. When the final payment differs, both homes show it as "59 payments of
+  $386.66 and 1 payment of $386.30". A payment that doesn't cover the first interest (once rounded)
+  never pays the loan off: that's said, with no count, interest, total or payoff date (card 23). Years
+  that aren't a finite number are refused (card 30). The cap is 1200 payments: a loan that needs more
+  (30 years of weekly payments) is refused naming the cap, not the years. "Set up this loan…" starts
+  from the term asked for.
   RULES ADDED (Duet Package 3): the rate is read like the years, with a decimal comma or point ("5,5"
   is 5.5), in the calculator and when a loan is created or changed; a blank rate is refused with a
   message, never taken as 0% (a typed 0 is a genuine 0% loan; finding 67). An optional First payment
@@ -627,7 +644,19 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   another unlinked one, it may be the only record of an old occurrence and is never touched. A deletion's undo
   still brings its history back from the undo record. Editing a paystub so that a part deposited into
   another account is removed unrecords that part on the other account's schedule (its entry is
-  gone); the main schedule's record is untouched.
+  gone); the main schedule's record is untouched. A part added by an edit is recorded on that
+  account's schedule as it is when a new paystub has it (audit card 24).
+- Paystub details added to an entry already here (a paycheck recorded with its take-home pay, or a
+  plain deposit): what the paystub puts in that account (take-home pay less the parts sent to other
+  accounts) must be the entry's amount, or it's refused and nothing changes (audit card 26).
+- A balance owed typed on a loan already here is exactly what it owes afterwards (audit card 21): the
+  opening balance becomes that figure less everything recorded in the account (payments, interest
+  charges, fees, adjustments), and the entries stay as they are.
+- A loan payment's principal can't be more than what's owed (audit card 25): a typed one that is gets
+  refused with the amount owed, and nothing is written. The filled-in one is never more.
+- Interest paid so far on a loan with no interest category (audit card 22): the uncategorized interest
+  lines of its recorded payments (not the principal, and not escrow the lender holds). With a category,
+  the lines in that category, as before.
 - A loan that's paid off (owes nothing) has no more payments scheduled; deleting its last payment
   brings the schedule back.
 - A loan's start date (audit finding 52, Mike's ruling: "The Loan should have a start date associated

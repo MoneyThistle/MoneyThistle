@@ -162,6 +162,16 @@
     {"name": "move-in encodings", "group": "imports", "value": "UTF-16 by byte-order mark or by its bytes; an unreadable encoding is refused saying so", "source": "Mike's decisions (imports package, 2026-12-22)"},
     {"name": "move-in unreadable split", "group": "imports", "value": "the entry comes in whole, its splits dropped, counted in the preview and the result", "source": "Mike's decisions (imports package, 2026-12-22)"},
     {"name": "OFX unclosed blocks", "group": "imports", "value": "a STMTTRN block ends at </STMTTRN>, the next <STMTTRN>, </BANKTRANLIST> or <LEDGERBAL>", "source": "Mike's decisions (imports package, 2026-12-22)"},
-    {"name": "loan escrow on move", "group": "accounts", "value": "an escrow account moves with its loan, or the link is dropped by choice; the plan and the result say so", "source": "Mike's decisions (imports package, 2026-12-22)"}
+    {"name": "loan escrow on move", "group": "accounts", "value": "an escrow account moves with its loan, or the link is dropped by choice; the plan and the result say so", "source": "Mike's decisions (imports package, 2026-12-22)"},
+    {"name": "loan final payment", "group": "loans", "value": "the term's last payment clears whatever is owed plus its interest, no threshold; calculator, loan schedule and what-if alike; past the term, regular payments until paid", "source": "Mike's decisions (loans and paystubs package, 2026-12-23)"},
+    {"name": "loan what-if term", "group": "loans", "value": "kept when paying at least as much as now (converted to the new payments a year, rounded up); paying less has none", "source": "Mike's decisions (loans and paystubs package, 2026-12-23)"},
+    {"name": "loan calculator summary", "group": "loans", "value": "count, interest, total and payoff date read from the schedule; a differing final payment shown as N payments of X and 1 payment of Y", "source": "Mike's decisions (loans and paystubs package, 2026-12-23)"},
+    {"name": "loan payment cap", "group": "loans", "value": 1200, "source": "Mike's decisions (loans and paystubs package, 2026-12-23)"},
+    {"name": "loan calculator never pays off", "group": "loans", "value": "the rounded payment is no more than the first interest: said, with no count, interest, total or payoff date", "source": "Mike's decisions (loans and paystubs package, 2026-12-23)"},
+    {"name": "loan balance owed typed", "group": "loans", "value": "exactly what is owed afterwards: opening balance = minus that figure, less everything recorded in the account", "source": "Mike's decisions (loans and paystubs package, 2026-12-23)"},
+    {"name": "loan principal limit", "group": "loans", "value": "a typed principal larger than what's owed is refused, naming what's owed", "source": "Mike's decisions (loans and paystubs package, 2026-12-23)"},
+    {"name": "loan interest paid without a category", "group": "loans", "value": "the uncategorized interest lines of the recorded payments; lender-held escrow left out", "source": "Mike's decisions (loans and paystubs package, 2026-12-23)"},
+    {"name": "paystub split part added", "group": "schedules", "value": "recorded on the other account's schedule, on a new paystub or an edit alike", "source": "Mike's decisions (loans and paystubs package, 2026-12-23)"},
+    {"name": "paystub on an existing entry", "group": "paychecks", "value": "take-home pay less the parts sent elsewhere must be the entry's amount, for a paycheck or a plain deposit", "source": "Mike's decisions (loans and paystubs package, 2026-12-23)"}
   ]
 }

@@ -50,7 +50,8 @@ const cents = `(t => Math.round(parseFloat(t.replace(/[^0-9.-]/g, "")) * 100))`;
     // "Set up this loan…": the new loan form with the worked-out terms.
     await ev(`document.querySelector("#ltSetup").click(); 1`); await dialogOpen(); await shown("#dlgBody [name=original_amount]", "the new loan form");
     res.setup = { opened: await ev(`document.getElementById("dlg").open`),
-      amount: await ev(`(document.querySelector("#dlgBody [name=original_amount]") || {}).value || ""`) };
+      amount: await ev(`(document.querySelector("#dlgBody [name=original_amount]") || {}).value || ""`),
+      payments: await ev(`(document.querySelector("#dlgBody [name=num_payments]") || {}).value || ""`) };
     await ev(`document.getElementById("dlg").close(); 1`); await dialogShut();
     // The other direction: the payment you can afford.
     await ev(`(() => { const r = document.querySelector('#loanTool [name=lt_mode][value=amount]'); r.checked = true; r.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
@@ -65,6 +66,17 @@ const cents = `(t => Math.round(parseFloat(t.replace(/[^0-9.-]/g, "")) * 100))`;
     res.sidebar = await lines("#lcOut");
     // Duet Package 3 in the sidebar: a first payment date moves the payoff; a covered price is explained.
     const setD = async (n, v) => { await ev(`(() => { const e = document.querySelector("#dlgBody [name=${n}]"); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`); await rest(); };
+    // A long 0% loan: the final payment told apart; a payment that never pays the loan off; past the cap.
+    const cards = async (set, out) => {
+      const r = {};
+      for (const [k, apr, years, price, ppy] of [["breakdown", "0", "20", "2000", "52"], ["never", "24", "32", "500", "12"], ["cap", "6", "30", "2000", "52"]]) {
+        await set("apr", apr); await set("years", years); await set("price", price); await set("payments_per_year", ppy);
+        r[k] = k === "breakdown" ? await lines(out) : await ev(`document.querySelector("${out}").textContent.trim()`);
+      }
+      await set("apr", "6"); await set("years", "5"); await set("price", "20000"); await set("payments_per_year", "12");
+      return r;
+    };
+    res.sidebarCards = await cards(setD, "#lcOut");
     await setD("first_payment", W.first);
     res.sidebarFirst = await lines("#lcOut");
     await setD("down", "20000");
@@ -74,6 +86,18 @@ const cents = `(t => Math.round(parseFloat(t.replace(/[^0-9.-]/g, "")) * 100))`;
     await go("#/tools/loan"); await shown("#ltApr", "the Loan Calculator");
     await fill("#ltApr", "6"); await fill("#ltYears", "5"); await fill("#ltPriceIn", "20000"); await shown("#ltOut table tr", "the calculator's answer");
     res.toolBlank = await lines("#ltOut");
+    const setT = async (n, v) => { await ev(`(() => { const e = document.querySelector("#loanTool [name=${n}]"); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`); await rest(); };
+    res.toolCards = await cards(setT, "#ltOut");
+    await setT("apr", "24"); await setT("years", "32"); await setT("price", "500");
+    res.toolNever = await ev(`({ setup: document.querySelector("#ltSetup").disabled, sched: !!document.querySelector("#ltSched") })`);
+    // The breakdown on a phone: inside its card, the page never wider than the screen.
+    await setT("apr", "0"); await setT("years", "20"); await setT("price", "2000"); await setT("payments_per_year", "52");
+    await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 780, deviceScaleFactor: 1, mobile: true }); await rest();
+    res.phone = await ev(`(() => { const t = document.querySelector("#ltOut table").getBoundingClientRect(), c = document.querySelector("#loanTool").getBoundingClientRect();
+      return { inside: t.right <= c.right + 0.5, page: document.documentElement.scrollWidth <= window.innerWidth }; })()`);
+    if (W.shot) fs.writeFileSync(W.shot, Buffer.from((await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true })).data, "base64"));
+    await send("Emulation.clearDeviceMetricsOverride"); await rest();
+    await setT("apr", "6"); await setT("years", "5"); await setT("price", "20000"); await setT("payments_per_year", "12");
     await ev(`(() => { const e = document.querySelector('#loanTool [name=first_payment]'); e.value = ${JSON.stringify(W.first)}; e.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
     await rest();
     res.toolFirst = await lines("#ltOut");

@@ -203,7 +203,7 @@ I18N.helpText({
           es el sueldo neto, o su promedio). Cuando vence, <b>Registrar</b> ofrece <b>Registrar solo el sueldo neto</b> o
           <b>Llenar el recibo de nómina</b>.</li>
         <li><b>Agregar detalles después:</b> un pago registrado solo con su sueldo neto aparece marcado como <b>Pago de nómina</b>
-          en el registro; ábrelo y elige <b>Agregar detalles del recibo de nómina</b>.</li>
+          en el registro; ábrelo y elige <b>Agregar detalles del recibo de nómina</b>. Lo que el recibo deposita en esa cuenta debe ser el monto ya registrado.</li>
         <li><b>Lo que falta se marca:</b> MoneyThistle aprende lo habitual de cada empleador (solo neto, bruto y neto, o cada
           impuesto y deducción) a partir de sus últimos pagos. Un pago con menos de lo habitual muestra <b>⚑</b> en el registro
           (<i>falta el sueldo bruto</i>, <i>falta: Medicare</i>, o <i>$220.00 sin detallar</i> cuando los recibos de ese empleador
@@ -349,6 +349,9 @@ I18N.helpText({
         <li>Con la tasa, los años y cada cuánto pagarías, muestra cada pago, cuántos son, el monto del préstamo, el precio, los
           intereses durante el préstamo, el total de los pagos y la <b>fecha de liquidación</b>. Abre el <b>Calendario de pagos</b>
           para ver cada pago: su fecha, el capital, los intereses y el saldo que queda.</li>
+        <li>El último pago toma lo que dejó el redondeo al centavo, así que el préstamo termina a tiempo. Cuando es distinto,
+          <b>Desglose</b> lo dice: tantos pagos de un monto y 1 pago de otro. Si el pago no cubre los intereses, dice que el
+          préstamo nunca quedaría pagado. Llega hasta 1200 pagos.</li>
         <li><b>Fecha del primer pago</b> (opcional): el calendario y la fecha de liquidación empiezan ahí. En blanco, el primer
           pago es hoy; el monto del pago es el mismo en ambos casos.</li>
         <li>Escribe la tasa con punto o con coma (5.5 o 5,5); pon 0 para un préstamo sin intereses. Una tasa en blanco no se toma

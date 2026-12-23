@@ -202,7 +202,7 @@ I18N.helpText({
           líquido, ou a média). Quando vencer, <b>Lançar</b> oferece <b>Registrar só o salário líquido</b> ou
           <b>Preencher o holerite</b>.</li>
         <li><b>Adicionar detalhes depois:</b> um salário registrado só com o líquido aparece marcado como <b>Salário</b> no
-          extrato; abra e escolha <b>Adicionar detalhes do holerite</b>.</li>
+          extrato; abra e escolha <b>Adicionar detalhes do holerite</b>. O que o holerite deposita nessa conta deve ser o valor já registrado.</li>
         <li><b>O que falta é sinalizado:</b> o MoneyThistle aprende o que é normal para cada empregador (só líquido, bruto e
           líquido, ou cada imposto e desconto) pelos últimos salários. Um salário com menos que o normal mostra <b>⚑</b> no
           extrato (<i>falta o salário bruto</i>, <i>falta: Medicare</i>, ou <i>R$ 220,00 não detalhados</i> quando os holerites
@@ -347,6 +347,9 @@ I18N.helpText({
         <li>Com a taxa, os anos e a frequência dos pagamentos, mostra cada parcela, quantas são, o valor do empréstimo, o preço,
           os juros ao longo do empréstimo, o total das parcelas e a <b>data de quitação</b>. Abra o <b>Cronograma de pagamentos</b>
           para ver cada parcela: a data, o principal, os juros e o saldo que resta.</li>
+        <li>A última parcela fica com o que o arredondamento ao centavo deixou, então o empréstimo termina no prazo. Quando ela é
+          diferente, <b>Detalhamento</b> mostra: tantos pagamentos de um valor e 1 pagamento de outro. Se a parcela não cobre os
+          juros, ela avisa que o empréstimo nunca seria quitado. Vai até 1200 pagamentos.</li>
         <li><b>Data do primeiro pagamento</b> (opcional): o cronograma e a data de quitação começam ali. Em branco, o primeiro
           pagamento é hoje; o valor da parcela é o mesmo nos dois casos.</li>
         <li>Digite a taxa com ponto ou vírgula (5.5 ou 5,5); informe 0 para um empréstimo sem juros. Uma taxa em branco não é

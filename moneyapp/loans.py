@@ -13,12 +13,14 @@ cent; the fixed payment uses the standard amortization formula.
 """
 
 import datetime as dt
+import math
 
 from .store import ApiError, guess_frequency, next_occurrence, parse_date, to_cents, typed_amount
 
 FREQ_BY_PPY = {1: "Yearly", 2: "Twice a year", 4: "Every three months", 6: "Every other month",
                12: "Monthly", 24: "Twice a month", 26: "Every other week", 52: "Weekly"}
 PPY_BY_FREQ = {v: k for k, v in FREQ_BY_PPY.items()}
+MAX_PAYMENTS = 1200   # the payment cap: the longest schedule worked out, and the longest term taken
 
 
 def period_rate(apr, ppy):
@@ -26,36 +28,35 @@ def period_rate(apr, ppy):
 
 
 def calc_payment(principal_cents, apr, ppy, n):
-    """Principal + interest per payment that pays the loan off in n payments."""
+    """Principal + interest per payment that pays the loan off in n payments (never less than a cent)."""
     if n <= 0:
         raise ApiError("Number of payments must be at least 1")
     r = period_rate(apr, ppy)
     if r == 0:
-        return int(round(principal_cents / n))
-    return int(round(principal_cents * r / (1 - (1 + r) ** -n)))
+        return max(1, int(round(principal_cents / n)))
+    return max(1, int(round(principal_cents * r / (1 - (1 + r) ** -n))))
 
 
-def split_payment(owed, apr, ppy, payment):
-    """(principal, interest) of the next payment when `owed` cents are owed."""
+def split_payment(owed, apr, ppy, payment, final=False):
+    """(principal, interest) of the next payment when `owed` cents are owed. The term's final payment
+    clears whatever is left, so what rounding left over goes into it, as lenders do (audit card 31)."""
     interest = int(round(owed * period_rate(apr, ppy)))
-    principal = max(0, min(payment - interest, owed))
-    # Cents left over from rounding go into the last payment, as lenders do.
-    if 0 < owed - principal <= max(100, payment // 100):
-        principal = owed
-    return principal, interest
+    return (owed if final else max(0, min(payment - interest, owed))), interest
 
 
-def schedule(owed, apr, ppy, payment, start_date, anchor_day, limit=1200,
-             extra_each=0, extra_once=0, extra_once_date=None):
+def schedule(owed, apr, ppy, payment, start_date, anchor_day, limit=MAX_PAYMENTS,
+             extra_each=0, extra_once=0, extra_once_date=None, term=None):
     """Payments from start_date until the loan is paid off.
 
+    term: how many payments the term still has; that one is the final payment and clears the balance.
+    None: no term to keep to, so the regular payments go on until nothing is owed.
     extra_each: more principal paid with every payment; extra_once: more principal paid once,
     with the first payment on or after extra_once_date (the first payment when not given).
     A row's "extra" is that additional principal; "payment" includes it."""
     freq = FREQ_BY_PPY.get(ppy, "Monthly")
     rows, d, n, once_left = [], start_date, 0, extra_once
     while owed > 0 and n < limit:
-        principal, interest = split_payment(owed, apr, ppy, payment)
+        principal, interest = split_payment(owed, apr, ppy, payment, final=n + 1 == term)
         extra = extra_each
         if once_left and (extra_once_date is None or d >= extra_once_date):
             extra, once_left = extra + once_left, 0
@@ -99,21 +100,28 @@ def _rate(v):
         raise ApiError("The interest rate must be a number", field="apr")
 
 
-def _apr_ppy_n(data, need_n=True):
+def _apr_ppy_n(data):
     apr = _rate(data.get("apr"))
     try:
         ppy = int(data.get("payments_per_year") or 12)
         years = float(str(data.get("years") or 0).replace(",", "."))
+        if not math.isfinite(years):   # ("nan" and "inf" read as numbers; audit card 30)
+            raise ValueError
     except ValueError:
         raise ApiError("Payments per year and years must be numbers")
     if not 0 <= apr <= 100:
         raise ApiError("APR must be between 0 and 100")
     if ppy not in FREQ_BY_PPY:
         raise ApiError("Payments per year must be 1, 2, 4, 6, 12, 24, 26 or 52")
-    n = int(round(years * ppy))
-    if need_n and not 1 <= n <= 1200:
+    payments = years * ppy
+    if payments <= 0.5:
         raise ApiError("Enter how many years, up to 100")
-    return apr, ppy, n
+    # Past the payment cap: the cap is what's named, not the years (30 years of weekly payments is
+    # under 100 years; audit card 19).
+    if payments > MAX_PAYMENTS + 0.5:
+        raise ApiError(f"The calculator works out up to {MAX_PAYMENTS} payments, and this loan would take more. "
+                       "Try a shorter loan or paying less often.")
+    return apr, ppy, int(round(payments))
 
 
 def calculate(data):
@@ -121,7 +129,13 @@ def calculate(data):
 
     mode "payment": the price (less a down payment or trade-in) is borrowed; gives the payment.
     mode "amount": the payment you can afford; gives what you can borrow, and with the down
-    payment, the price you can afford."""
+    payment, the price you can afford.
+
+    The summary is read from the schedule itself (audit card 19): the count is its rows, the total
+    their sum, the payoff date the last one's. final_payment: the last payment, which takes what
+    rounding left over. term: the payments asked for, what "Set up this loan" starts from (the
+    schedule can only be shorter: a tiny payment rounded up to the cent can finish early).
+    never_ends: the payment doesn't cover the interest, so there are no such figures (card 23)."""
     apr, ppy, n = _apr_ppy_n(data)
     down = typed_amount(data.get("down") or 0, "down payment", "+", "A down payment can't be negative.")
     if (data.get("mode") or "payment") == "amount":
@@ -140,12 +154,16 @@ def calculate(data):
     # today, as before (most people want the payment, not the dates).
     first = parse_date(data["first_payment"], "first payment date") if str(data.get("first_payment") or "").strip() \
         else dt.date.today()
-    rows = schedule(amount, apr, ppy, payment, first, first.day, limit=n + 1) if amount else []
-    interest = sum(r["interest"] for r in rows)
+    rows = schedule(amount, apr, ppy, payment, first, first.day, term=n)
+    sm = _summary(rows, amount)
+    never = sm["never_ends"]
     # (the Tools page shows these too: its payoff date and the amortization schedule)
-    return {"apr": apr, "payments_per_year": ppy, "num_payments": n, "payment": payment, "amount": amount,
-            "down": down, "price": price, "interest": interest, "total": amount + interest,
-            "payoff_date": rows[-1]["date"] if rows else None, "schedule": rows, "first_payment": first.isoformat(),
+    return {"apr": apr, "payments_per_year": ppy, "term": n, "payment": payment, "amount": amount,
+            "down": down, "price": price, "never_ends": never,
+            "num_payments": None if never else sm["payments_left"], "interest": None if never else sm["interest"],
+            "total": None if never else sm["total"], "payoff_date": sm["payoff_date"],
+            "final_payment": rows[-1]["payment"] if rows else None,
+            "schedule": rows, "first_payment": first.isoformat(),
             # (finding 77: the down payment meets the price, so there's nothing to borrow; said, not refused)
             "covered": (data.get("mode") or "payment") != "amount" and price > 0 and down >= price}
 
@@ -161,7 +179,7 @@ def converted_payment(payment, ppy, new_ppy):
 
 def what_if(store, aid, data):
     """The loan as it is against the same loan with other payments; nothing is saved."""
-    loan, owed, start, anchor, _ = _plan(store, aid)
+    loan, owed, start, anchor, _, left = _plan(store, aid)
     apr, ppy, pay = loan["apr"], loan["payments_per_year"], loan["payment"]
     try:
         new_ppy = int(data.get("payments_per_year") or ppy)
@@ -169,14 +187,18 @@ def what_if(store, aid, data):
         raise ApiError("Payments per year must be a number")
     if new_ppy not in FREQ_BY_PPY:
         raise ApiError("Payments per year must be 1, 2, 4, 6, 12, 24, 26 or 52")
+    usual = pay if new_ppy == ppy else converted_payment(pay, ppy, new_ppy)
     new_pay = typed_amount(data["payment"], "payment", "+", "A payment can't be negative.") if data.get("payment") not in (None, "") \
-        else (pay if new_ppy == ppy else converted_payment(pay, ppy, new_ppy))
+        else usual
     extra_each = typed_amount(data.get("extra_each") or 0, "extra with every payment", "+", "An extra payment can't be negative.")
     extra_once = typed_amount(data.get("extra_once") or 0, "one-time extra payment", "+", "An extra payment can't be negative.")
     once_date = parse_date(data["extra_once_date"], "date of the extra payment") if data.get("extra_once_date") else None
-    now = schedule(owed, apr, ppy, pay, start, anchor)
+    now = schedule(owed, apr, ppy, pay, start, anchor, term=left)
+    # Paying at least as much keeps to the loan's term (counted in the new payments a year). Paying
+    # less is asking how much longer it takes, so there the count is an outcome.
+    new_left = math.ceil(left * new_ppy / ppy) if left and new_pay + extra_each >= usual else None
     then = schedule(owed, apr, new_ppy, new_pay, start, anchor, extra_each=extra_each,
-                    extra_once=extra_once, extra_once_date=once_date)
+                    extra_once=extra_once, extra_once_date=once_date, term=new_left)
     return {"owed": owed, "apr": apr, "start": start.isoformat(),
             "now": {**_summary(now, owed), "payment": pay, "payments_per_year": ppy},
             "then": {**_summary(then, owed), "payment": new_pay, "payments_per_year": new_ppy,
@@ -208,8 +230,8 @@ def _terms(store, data):
         raise ApiError("APR must be between 0 and 100")
     if ppy not in FREQ_BY_PPY:
         raise ApiError("Payments per year must be 1, 2, 4, 6, 12, 24, 26 or 52")
-    if not 1 <= n <= 1200:
-        raise ApiError("Number of payments must be between 1 and 1200")
+    if not 1 <= n <= MAX_PAYMENTS:
+        raise ApiError(f"Number of payments must be between 1 and {MAX_PAYMENTS}")
     first = parse_date(data.get("first_payment") or dt.date.today().isoformat(), "first payment date")
     mode = data.get("payment_mode") or "calc"
     payment = calc_payment(original, apr, ppy, n) if mode == "calc" else typed_amount(data.get("payment"), "payment", "+", "A payment can't be negative.")
@@ -235,7 +257,7 @@ def preview(store, data):
     made, nxt = payment_dates_until(first, t["payments_per_year"], dt.date.today() - dt.timedelta(days=1))
     made = min(made, t["num_payments"])
     rows = schedule(t["original_amount"], t["apr"], t["payments_per_year"], t["payment"], first, first.day,
-                    limit=max(made, 1))
+                    limit=max(made, 1), term=t["num_payments"])
     if not made:
         owed = t["original_amount"]
     else:
@@ -281,7 +303,11 @@ def save(store, data, aid=None):
             for k in ("notes", "favorite", "closed"):
                 if k not in data:
                     acct[k] = old.get(k)
-            acct["opening_balance"] = f"{(-owed_now if typed else old['opening_balance']) / 100:.2f}"
+            # A typed balance owed is what's owed once everything already in the account is counted
+            # (payments, interest charges, fees, adjustments; audit card 21): the opening balance is
+            # set so the two together come to exactly that figure. The entries stay as they are.
+            recorded = old["balance"] - old["opening_balance"]
+            acct["opening_balance"] = f"{(-owed_now - recorded if typed else old['opening_balance']) / 100:.2f}"
             acct["opening_date"] = (start or (dt.date.today() if typed else None) or
                                     dt.date.fromisoformat(old["opening_date"])).isoformat()
             store.save_account(acct, aid)
@@ -355,15 +381,19 @@ def suggest(store, aid, today=None):
         first = (dt.date.fromisoformat(acc["opening_date"]) + dt.timedelta(days=30)).isoformat() \
             if acc.get("opening_date") else today.isoformat()
     left = len(schedule(owed, apr, ppy, payment, today, today.day)) if payment and owed else 0
+    # The term is counted as the loan's schedule counts it (_plan): the payment dates gone by, then
+    # those left. Counting the payments found instead would end the term early when some are missing.
+    gone, _ = payment_dates_until(dt.date.fromisoformat(first), ppy, today - dt.timedelta(days=1))
     return {"original_amount": abs(acc.get("opening_balance") or 0) or owed, "apr": apr, "payments_per_year": ppy,
-            "num_payments": max(1, min(1200, len(pays) + left)) if (pays or left) else 360,
+            "num_payments": max(1, min(MAX_PAYMENTS, gone + left)) if (pays or left) else 360,
             "first_payment": first, "payment_mode": "fixed" if payment else "calc", "payment": payment,
             "payee": det.get("institution") or "", "pay_from_account_id": common([p["from"] for p in recent if p["from"]]),
             "found_payments": len(pays)}
 
 
 def _plan(store, aid):
-    """The loan's terms, what is owed now, its next payment date and payment day, its bill."""
+    """The loan's terms, what is owed now, its next payment date and payment day, its bill, and how
+    many payments its term still has from that date (None once the term is over)."""
     loan = store.q1("SELECT * FROM loans WHERE account_id=?", (aid,))
     if not loan:
         raise ApiError("This account has no loan details", 404)
@@ -374,19 +404,27 @@ def _plan(store, aid):
     else:
         _, start = payment_dates_until(dt.date.fromisoformat(loan["first_payment"]), loan["payments_per_year"],
                                       dt.date.today() - dt.timedelta(days=1))
-    return loan, owed, start, dt.date.fromisoformat(loan["first_payment"]).day, bill
+    first = dt.date.fromisoformat(loan["first_payment"])
+    gone, _ = payment_dates_until(first, loan["payments_per_year"], start - dt.timedelta(days=1))
+    left = loan["num_payments"] - gone
+    return loan, owed, start, first.day, bill, left if left > 0 else None
 
 
 def get(store, aid):
-    loan, owed, start, anchor, bill = _plan(store, aid)
+    loan, owed, start, anchor, bill, left = _plan(store, aid)
     acc = store.account(aid)
-    rows = schedule(owed, loan["apr"], loan["payments_per_year"], loan["payment"], start, anchor)
-    principal, interest = split_payment(owed, loan["apr"], loan["payments_per_year"], loan["payment"])
+    rows = schedule(owed, loan["apr"], loan["payments_per_year"], loan["payment"], start, anchor, term=left)
+    principal, interest = split_payment(owed, loan["apr"], loan["payments_per_year"], loan["payment"], final=left == 1)
+    # Interest paid: the payments' lines in the loan's interest category. With no such category pay()
+    # leaves that line uncategorized, so those are summed (audit card 22), not the principal (a
+    # transfer) and not escrow the lender holds, uncategorized too but labelled as pay() writes it.
     paid = store.q1(
-        "SELECT COALESCE(SUM(CASE WHEN t.category_id=? THEN -t.amount END),0) AS interest, "
+        "SELECT COALESCE(SUM(CASE WHEN t.category_id=? OR (? IS NULL AND t.category_id IS NULL AND "
+        "t.transfer_id IS NULL AND COALESCE(t.memo,'') NOT LIKE 'Escrow%') THEN -t.amount END),0) AS interest, "
         "COUNT(DISTINCT t.group_id) AS payments FROM transactions t WHERE t.group_id IN "
         "(SELECT p.group_id FROM transactions p JOIN transactions q ON q.id=p.transfer_id "
-        " WHERE q.account_id=? AND p.group_id IS NOT NULL)", (loan["interest_category_id"], aid))
+        " WHERE q.account_id=? AND p.group_id IS NOT NULL)",
+        (loan["interest_category_id"], loan["interest_category_id"], aid))
     names = {a["id"]: a["name"] for a in store.accounts()}
     cats = {c["id"]: c["full_name"] for c in store.categories()}
     return {**loan, "account": acc, "owed": owed, "bill": bill,
@@ -419,6 +457,8 @@ def pay(store, aid, data=None):
         v = data.get(key)
         return typed_amount(v, key, "+", "Payment amounts can't be negative.") if v not in (None, "") else default
     principal = amount("principal", info["next"]["principal"])
+    if principal > info["owed"]:   # (only a typed one can be: the default is capped; audit card 25)
+        raise ApiError(f"This loan owes {info['owed'] / 100:,.2f}, so the principal can't be more than that", field="principal")
     interest = amount("interest", info["next"]["interest"])
     escrow = amount("escrow", info["next"]["escrow"])
     if principal + interest + escrow == 0:

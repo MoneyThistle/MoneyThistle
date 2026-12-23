@@ -208,7 +208,7 @@ I18N.helpText({
           net, ou sa moyenne). À l'échéance, <b>Inscrire</b> propose <b>Inscrire seulement le salaire net</b> ou
           <b>Remplir le talon de paie</b>.</li>
         <li><b>Ajouter les détails plus tard :</b> une paie inscrite avec seulement son salaire net est marquée <b>Paie</b> dans le
-          registre; ouvrez-la et choisissez <b>Ajouter les détails du talon de paie</b>.</li>
+          registre; ouvrez-la et choisissez <b>Ajouter les détails du talon de paie</b>. Ce que le talon verse dans ce compte doit être le montant déjà inscrit.</li>
         <li><b>Ce qui manque est signalé :</b> MoneyThistle apprend ce qui est habituel pour chaque employeur (net seulement, brut et
           net, ou chaque impôt et retenue) à partir de ses dernières paies. Une paie avec moins que d'habitude affiche <b>⚑</b> dans
           le registre (<i>salaire brut manquant</i>, <i>manquant : Medicare</i>, ou <i>220,00 $ non détaillés</i> quand les talons
@@ -354,6 +354,9 @@ I18N.helpText({
         <li>Avec le taux, les années et la fréquence des versements, elle montre chaque versement, leur nombre, le montant du prêt,
           le prix, les intérêts sur la durée du prêt, le total des versements et la <b>date de remboursement final</b>. Ouvrez le
           <b>Calendrier des versements</b> pour voir chaque versement : sa date, le capital, les intérêts et le solde restant.</li>
+        <li>Le dernier versement prend ce que l'arrondi au cent a laissé, donc le prêt se termine à temps. Quand il est différent,
+          <b>Détail</b> l'indique : tant de versements d'un montant et 1 versement d'un autre. Si le versement ne couvre pas les
+          intérêts, elle dit que le prêt ne serait jamais remboursé. Elle va jusqu'à 1200 versements.</li>
         <li><b>Date du premier versement</b> (facultative) : le calendrier et la date de remboursement final partent de là. Laissée vide,
           le premier versement est aujourd'hui; le montant du versement est le même dans les deux cas.</li>
         <li>Tapez le taux avec un point ou une virgule (5.5 ou 5,5); inscrivez 0 pour un prêt sans intérêt. Un taux laissé vide n'est
