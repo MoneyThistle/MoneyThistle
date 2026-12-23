@@ -2,13 +2,63 @@
 
 MoneyThistle is a self-hosted personal finance app (a "slightly better" Microsoft Money Plus
 Sunset). It runs on this computer, a home server, Docker or Unraid. It has no bank connections and
-must never be exposed to the public internet. The person who owns it doesn't code: explain
-changes in plain words, and discuss before building when they ask to discuss.
+must never be exposed to the public internet. The owner, Mike, does code: he is a largely
+self-taught Python and SQL scripter who learned just in time at work. Explain changes in plain
+words and do not assume jargon, but do not write as if he cannot read code, and discuss before
+building when he asks to discuss. He works with a second agent, Nova, who writes the package
+prompts, verifies builds independently, and keeps the project record. Mike makes the product
+decisions and gives the go-ahead; when he directs a release, you do the tagging and releasing and
+report it back.
 
 ## Philosophy
 
 Do fewer things, well. Before adding a feature, check whether an existing screen already covers
 it. Keep the screens simple by default (the "Simple" view folds extras under "More options").
+
+## How work arrives, and standing law
+
+- Work arrives as one self-contained package prompt per round, dropped by Mike into the Inbox at
+  `C:\Users\Claude\GitHubProjects\MoneyThistle\Inbox\`, beside the repo at `..\Inbox`. That
+  folder is outside this repo and is never part of it; it is only where orders are picked up
+  from. Mike's message names the file or directory that needs attention. Read it in full before
+  touching code, check the base it names against git, and build exactly that scope. If something
+  else looks needed, name it in your report and leave it unbuilt.
+- Scratch work lives outside the repo, in the `Work` folder beside it (`..\Work` from the repo
+  root): test copies of the app, test data folders, screenshots, and trial builds go there, never
+  inside the repo, so `git status` only ever shows real changes. Work is disposable. The person's
+  real data folder never goes in Work, or anywhere else in the project folder.
+- One release per package. Do not tag or release unless Mike directs it in that round; when he
+  does, you perform the tag and release and report it back. A build is not done until it is
+  pushed and reported. Never push a partial round: if a session limit stops you mid-round, stop,
+  report which items are done and what remains, finish after the reset, and push only once, when
+  the whole round is complete.
+- Start each package in a fresh session. Do not resume a previous package's session for a new
+  package. The release follow-up for a package belongs to that same package's session.
+- Your report back, every round, without being asked: the commit you pushed, what changed card by
+  card or part by part, the files touched, the exact test results (full suite count, skipped
+  count, i18n), and a plain list of anything not verified, including any check that could not run
+  in a real browser.
+- Decided is not built. If a prompt says a decision is settled, build it as settled; do not reopen
+  it because the code suggests another way. If the prompt and the code genuinely conflict, stop
+  and report the conflict. The app's behavior rules are settled law and change only by explicit
+  decision in the same round; a build that contradicts a settled rule is a defect, not an
+  improvement.
+- Reuse what works (rule 176). One way of doing each thing. Before adding a helper, a pattern, or
+  a second path, check whether the app already does it somewhere and extend that. Duplicated
+  patterns are defects, even when both copies work.
+- Design for the laziest busy user. Every manual step must justify its existence; if the app can
+  work it out, it should. No deceptive marketing, ever: honest wording, no fake urgency or claims.
+- Cards do not scroll sideways at any size. The one exception is a table or register view that
+  cannot fit its card, which may scroll contained inside the card, with nothing rendering outside
+  the card's bounds and the page itself never moving.
+- Copy is plain: plain words, contractions, concrete specifics, no em-dashes in user-facing text.
+  All new user-facing text ships in English, French, Spanish, and Portuguese through the existing
+  i18n path, Help included.
+- Account selection follows the current view and the user's rights (Mike's ruling, 2026-12-22):
+  in a view covering Personal and Household, a picker offers the accounts the user has rights to
+  in those environments, and not Business; in All, every environment the user has rights in. The
+  display pages already compute this scope (`scopeEnvs()`); several creation pickers do not yet.
+  The scope of that fix is Mike's open decision. Do not build it until a package prompt says so.
 
 ## Layout
 
