@@ -3,6 +3,22 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.38 (2026-12-23)
+
+- The loan calculator's payment count, total and payoff date now come from its own schedule, and
+  when the last payment differs it is shown as a breakdown, like "1039 payments of $1.92 and 1
+  payment of $5.12".
+- A loan's last scheduled payment now clears what is left, so the payment count and payoff date
+  agree with the term.
+- Typing a balance owed on an existing loan now makes the loan owe exactly that amount.
+- Interest paid now shows on a loan that has no interest category.
+- The loan calculator now says when a payment would never pay the loan off, instead of showing
+  finished figures.
+- A loan payment with a principal larger than what the loan owes is now refused, with the amount
+  owed named.
+- A split added to a paystub later now counts in the other account's schedule, and adding paystub
+  details to a recorded paycheck can no longer change its amount silently.
+
 ## 1.0.37 (2026-12-23)
 
 - Choosing a payee for a new register entry no longer puts the date back to today, or clears the
