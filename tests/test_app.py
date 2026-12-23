@@ -10533,5 +10533,60 @@ class ImportsPackageTests(unittest.TestCase):
         self.assertEqual(fileio.import_rows(self.st, chk, fileio.parse_ofx(closed)[0])["skipped"], 2)
 
 
+class PayeeFillTests(unittest.TestCase):
+    """Choosing a payee in a new entry reset its date to today (Mike's field report, 1.0.34): the fill-in
+    draws the form again, and now keeps what was entered the way the kind buttons do."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    acct, cat, serve = OvernightFixTests.acct, OvernightFixTests.cat, RegisterActionTests.serve
+
+    def test_one_way_to_draw_it_again(self):
+        js = RegisterFilterTests.app_js(self)
+        self.assertEqual(js.count("const redrawAs = (k, amt) => {"), 1)
+        self.assertIn("b.onclick = () => redrawAs(b.dataset.k, amtEl.value)", js)
+        self.assertIn('redrawAs(p.last_amount > 0 ? "deposit" : "payment", dollars(Math.abs(p.last_amount)))', js)
+
+    def test_in_a_browser(self):
+        _node_and_chrome(self)
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        chk, groc = self.acct("Checking"), self.cat("Groceries")
+        self.st.db.execute("UPDATE accounts SET opening_date='2026-01-01' WHERE id=?", (chk,))
+        self.st.db.commit()
+        inc = self.st.q1("SELECT id FROM categories WHERE kind='income' ORDER BY id LIMIT 1")["id"]
+        add = lambda payee, amount, cat: self.st.save_transaction({"account_id": chk, "date": self.day(-3), "payee": payee,
+                                                                    "amount": amount, "category_id": cat})
+        add("Paypal - Chewy", "-42.50", groc)
+        add("Employer", "1500", inc)
+        other = add("Corner Cafe", "-4.10", self.cat("Dining Out"))
+        r = _run_check(self, "payee_fill_check.js", "alex", "correct-horse", chk, other)
+        self.assertEqual((r["start"]["date"], r["start"]["kind"]), (self.day(0), "payment"))   # (a new entry starts on today)
+        kept = {"date": "2026-09-11", "num": "1042", "memo": "Backfilled"}
+        self.assertEqual(r["filled"], dict(kept, payee="paypal - chewy", amt="42.50", cat=str(groc), kind="payment"))
+        saved = self.st.q("SELECT date, number, amount, category_id FROM transactions WHERE memo='Backfilled'")
+        self.assertEqual([tuple(x.values()) for x in map(dict, saved)], [("2026-09-11", "1042", -4250, groc)])
+        self.assertEqual(r["deposit"], dict(kept, payee="Employer", amt="1500.00", cat=str(inc), kind="deposit"))
+        self.assertEqual(r["typedAmount"], dict(kept, payee="Paypal - Chewy", amt="7.25", cat=str(groc), kind="payment"))
+        # The kind buttons keep all five fields.
+        five = dict(kept, payee="Somebody new", amt="7.25", cat="")
+        self.assertEqual((r["toDeposit"], r["toPayment"]), (dict(five, kind="deposit"), dict(five, kind="payment")))
+        # An existing entry being edited: only the payee typed changes.
+        self.assertEqual(r["editAfter"], dict(r["editBefore"], payee="Paypal - Chewy"))
+        self.assertEqual(r["editBefore"]["amt"], "4.10")
+
+
+class BrowserCheckWaitTests(unittest.TestCase):
+    """The browser checks wait for a state of the page (tests/page_wait.js), never for a fixed time."""
+
+    def test_no_check_sleeps(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        checks = [f for f in os.listdir(here) if f.endswith("_check.js") and f != "i18n_check.js"]   # (that one opens no page)
+        self.assertGreaterEqual(len(checks), 16)
+        for f in checks:
+            with open(os.path.join(here, f), encoding="utf-8") as fh:
+                js = fh.read()
+            self.assertIn('require("./page_wait.js")', js, f)
+            self.assertNotRegex(js, r"\bsleep\b|setTimeout", f)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,12 +11,12 @@
 // then Skip.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
+const { poll, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
 const [BASE, CHROME, USER, PASS, ACCT, SHARE] = process.argv.slice(2);
 const PORT = 9200 + Math.floor(Math.random() * 90);
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), "mt_sweep_"));
 const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${prof}`,
   "--window-size=1300,1000", "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ws, id = 0;
 const pending = new Map();
 const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })); });
@@ -25,7 +25,7 @@ async function ev(expr) {
   if (r.exceptionDetails) throw new Error(expr.slice(0, 120) + " :: " + JSON.stringify(r.exceptionDetails).slice(0, 400));
   return r.result.value;
 }
-const settle = async () => { await sleep(80); for (let i = 0; i < 200; i++) { if (await ev("window.__pending || 0") === 0) break; await sleep(50); } await sleep(300); };
+const { watch, rest, shown, front, go, resized, dialogOpen, dialogShut, signInForm, signedIn } = pageWaits(send, ev);
 
 // The pages swept: every main surface, each tool, the shared account's page.
 const PAGES = [["Home", "#/home"], ["Accounts", "#/accounts"], ["Register", `#/accounts/${ACCT}`], ["Bills: Coming up", "#/bills"],
@@ -94,9 +94,9 @@ const REP = `(() => { const svg = document.querySelector("#fcChart svg.fcchart")
       top: Math.round(r.querySelector(".fc-k").getBoundingClientRect().top) })),
     ok: document.documentElement.scrollWidth <= document.documentElement.clientWidth, fill: ${FILL(REPCHART)} }; })()`;
 async function reportsChart() {
-  await ev(`location.hash = "#/reports/forecast"; 1`); await sleep(500); await settle();
+  await go("#/reports/forecast");
   const r = await ev(REP);
-  await ev(`location.hash = "#/home"; 1`); await sleep(500); await settle();
+  await go("#/home");
   return r;
 }
 // A phone turned to landscape and back, the chart open: it is drawn again at each width it is given.
@@ -104,7 +104,7 @@ async function turn(sel) {
   const out = {};
   for (const [k, width, height] of [["portrait", 390, 844], ["landscape", 844, 390], ["portraitAgain", 390, 844]]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
-    await sleep(700);
+    await resized(width);
     out[k] = await ev(FILL(sel));
   }
   return out;
@@ -151,7 +151,7 @@ const DUE = `(() => [...document.querySelectorAll(".duelist")].map(d => ({
 // Pictures for a person to look at (SWEEP_SHOTS=<folder>): the element scrolled into view.
 async function shot(name, selector) {
   const dir = process.env.SWEEP_SHOTS; if (!dir) return;
-  await ev(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (e) e.scrollIntoView({ block: "center" }); return 1; })()`); await sleep(200);
+  await ev(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (e) e.scrollIntoView({ block: "center" }); return 1; })()`); await rest();
   const r = await send("Page.captureScreenshot", { format: "png" });
   fs.writeFileSync(path.join(dir, name + ".png"), Buffer.from(r.data, "base64"));
 }
@@ -160,32 +160,28 @@ async function homeCards(into, tag) {
   if (tag) { await shot(tag + "-balances", '.card[data-card="forecast"]'); await shot(tag + "-donut", '.card[data-card="spending"]'); }
   into.looking = await ev(LA);
   into.donut = await ev(DN);
-  await ev(`document.querySelector("[data-fview=chart]").click(); 1`); await sleep(400); await settle();
+  await ev(`document.querySelector("[data-fview=chart]").click(); 1`); await shown(HOMECHART, "Looking ahead's chart");
   into.chart = await ev(CH);
   if (tag) await shot(tag + "-chart", '.card[data-card="forecast"]');
-  await ev(`document.querySelector("[data-fview=table]").click(); 1`); await sleep(400); await settle();
+  await ev(`document.querySelector("[data-fview=table]").click(); 1`); await shown(".fcbal", "Looking ahead's balances");
   into.back = await ev(LA);
 }
 
 (async () => {
   const res = { sweep: {} };
   try {
-    let list;
-    for (let i = 0; i < 80; i++) { try { list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json(); break; } catch (e) { await sleep(200); } }
-    ws = new WebSocket(list.find(t => t.type === "page").webSocketDebuggerUrl);
+    ws = new WebSocket((await browserPage(PORT)).webSocketDebuggerUrl);
     await new Promise(r => ws.onopen = r);
     ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
-    await send("Page.enable"); await send("Runtime.enable");
-    await send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__pending = 0; (() => { const f = window.fetch.bind(window);
-      window.fetch = (...a) => { window.__pending++; return f(...a).finally(() => { window.__pending--; }); }; })();` });
-    await send("Page.navigate", { url: BASE + "/" }); await sleep(2500);
+    await send("Page.enable"); await send("Runtime.enable"); await watch();
+    await send("Page.navigate", { url: BASE + "/" }); await signInForm();
     await ev(`(() => { const f = document.querySelector("#signForm"); f.querySelector("[name=username]").value = ${JSON.stringify(USER)}; f.querySelector("[name=password]").value = ${JSON.stringify(PASS)}; f.querySelector("button.primary").click(); return 1; })()`);
-    await sleep(3000); await settle();
+    await signedIn();
     for (const width of [390, 360]) {
-      await send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: true });
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: true }); await resized(width);
       const page = res.sweep[width] = {};
       for (const [name, hash] of PAGES) {
-        await ev(`location.hash = ${JSON.stringify(hash)}; 1`); await sleep(500); await settle();
+        await go(hash);
         page[name] = await ev(MEASURE);
         if (name === "Register")   // (a balance checkpoint row among the entries: no wider than the other rows)
           page[name].checkpoint = await ev(`[...document.querySelectorAll("#reg tr.checkpoint")].map(r => ({ fits: r.getBoundingClientRect().width <= Math.max(...[...document.querySelectorAll("#reg tr.click:not(.checkpoint)")].map(o => o.getBoundingClientRect().width)) + 1,
@@ -199,10 +195,10 @@ async function homeCards(into, tag) {
           page[name].dialogs = {};
           for (const who of ["Lakeside Electric", "Brookside", "Northern Regional"]) {
             if (!await ev(enterRow(who))) { page[name].dialogs[who] = null; continue; }
-            await sleep(300); await settle();
+            await dialogOpen();
             page[name].dialogs[who] = await ev(DLG);
             if (name === "Home" && who === "Lakeside Electric") await shot(width + "-dialog", "#dlgFoot");
-            await ev(clickFoot("Cancel")); await sleep(200);
+            await ev(clickFoot("Cancel")); await dialogShut();
           }
         }
         if (name === "Home") await homeCards(page[name], String(width));
@@ -210,9 +206,9 @@ async function homeCards(into, tag) {
       (res.phoneReports = res.phoneReports || {})[width] = await reportsChart();
     }
     // A wide screen: Home in columns, the due card in one of them.
-    await send("Emulation.setDeviceMetricsOverride", { width: 1300, height: 1000, deviceScaleFactor: 1, mobile: false });
-    await ev(`location.hash = "#/bills"; 1`); await sleep(300); await settle();
-    await ev(`location.hash = "#/home"; 1`); await sleep(500); await settle();
+    await send("Emulation.setDeviceMetricsOverride", { width: 1300, height: 1000, deviceScaleFactor: 1, mobile: false }); await resized(1300);
+    await go("#/bills");
+    await go("#/home");
     res.desktop = await ev(MEASURE);
     res.desktop.columns = await ev(`getComputedStyle(document.querySelector(".grid.home")).gridTemplateColumns.split(" ").length`);
     res.desktop.card = await ev(`(() => { const c = document.querySelector('.card[data-card="due"]'); const col = c.parentElement;
@@ -223,80 +219,78 @@ async function homeCards(into, tag) {
     res.desktop.rows = await ev(ROWS);
     // The same wide window with Looking ahead given a skinny column (330px): it stacks, by the width
     // the card is given and not the window's.
-    await ev(`document.querySelector('.card[data-card="forecast"]').style.width = "330px"; 1`); await sleep(400);
+    await ev(`document.querySelector('.card[data-card="forecast"]').style.width = "330px"; 1`); await shown('.card[data-card="forecast"] .fcbal.stacked', "the balances stacked");
     res.desktop.squeezed = await ev(LA);
     res.desktop.squeezedPage = await ev(MEASURE);
     await shot("desktop-squeezed", '.card[data-card="forecast"]');
-    await ev(`document.querySelector('.card[data-card="forecast"]').style.width = ""; 1`); await sleep(400);
+    await ev(`document.querySelector('.card[data-card="forecast"]').style.width = ""; 1`); await rest();
     res.desktop.unsqueezed = await ev(LA);
     // Reports → Looking ahead draws the same chart: numbered lines, its list of accounts the legend.
-    await ev(`location.hash = "#/reports/forecast"; 1`); await sleep(500); await settle();
+    await go("#/reports/forecast");
     res.reports = await ev(REP);
     await shot("desktop-reports", "#fcCard");
-    await ev(`location.hash = "#/home"; 1`); await sleep(500); await settle();
+    await go("#/home");
     // The same card in a skinny column (a narrower window): it narrows as it would on a phone.
     await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 1000, deviceScaleFactor: 1, mobile: false });
-    await sleep(400);
+    await resized(1000);
     res.skinny = await ev(MEASURE);
     res.skinny.due = await ev(DUE);
     res.skinny.narrowForm = await ev(`getComputedStyle(document.querySelector('.card[data-card="due"] .duerow > td')).paddingLeft`);
     await homeCards(res.skinny);
     res.skinny.reportsChart = await reportsChart();
     // A very wide screen: room for Looking ahead's whole table, even with figures in the millions.
-    await send("Emulation.setDeviceMetricsOverride", { width: 2200, height: 1000, deviceScaleFactor: 1, mobile: false });
-    await ev(`location.hash = "#/bills"; 1`); await sleep(300); await settle();
-    await ev(`location.hash = "#/home"; 1`); await sleep(500); await settle();
+    await send("Emulation.setDeviceMetricsOverride", { width: 2200, height: 1000, deviceScaleFactor: 1, mobile: false }); await resized(2200);
+    await go("#/bills");
+    await go("#/home");
     res.wide = await ev(MEASURE);
     await homeCards(res.wide);
     res.wide.reportsChart = await reportsChart();
     if (process.env.SWEEP_SHOTS) {
-      await ev(`document.querySelector("[data-fview=chart]").click(); 1`); await sleep(400); await settle();
+      await ev(`document.querySelector("[data-fview=chart]").click(); 1`); await shown(HOMECHART, "Looking ahead's chart");
       await shot("wide-chart", '.card[data-card="forecast"]');
-      await ev(`document.querySelector("[data-fview=table]").click(); 1`); await sleep(400); await settle();
+      await ev(`document.querySelector("[data-fview=table]").click(); 1`); await shown(".fcbal", "Looking ahead's balances");
     }
     // Turning a phone with the chart open, on Home and in Reports.
-    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-    await ev(`location.hash = "#/home"; 1`); await sleep(500); await settle();
-    await ev(`document.querySelector("[data-fview=chart]").click(); 1`); await sleep(400); await settle();
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }); await resized(390);
+    await go("#/home");
+    await ev(`document.querySelector("[data-fview=chart]").click(); 1`); await shown(HOMECHART, "Looking ahead's chart");
     res.turnHome = await turn(HOMECHART);
     await shot("landscape-home-chart", '.card[data-card="forecast"]');
-    await ev(`document.querySelector("[data-fview=table]").click(); 1`); await sleep(400); await settle();
-    await ev(`location.hash = "#/reports/forecast"; 1`); await sleep(500); await settle();
+    await ev(`document.querySelector("[data-fview=table]").click(); 1`); await shown(".fcbal", "Looking ahead's balances");
+    await go("#/reports/forecast");
     res.turnReports = await turn(REPCHART);
     // Using the dialog (a wide screen): Pay this bill opens its page in a new tab and the dialog stays
     // open with what was typed; Record then records. View account the same, then Skip.
-    await send("Emulation.setDeviceMetricsOverride", { width: 1300, height: 1000, deviceScaleFactor: 1, mobile: false });
-    await ev(`location.hash = "#/home"; 1`); await sleep(500); await settle();
+    await send("Emulation.setDeviceMetricsOverride", { width: 1300, height: 1000, deviceScaleFactor: 1, mobile: false }); await resized(1300);
+    await go("#/home");
     const use = res.use = {};
     const tabs = async () => (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).filter(t => t.type === "page").length;
     use.tabsBefore = await tabs();
-    await ev(enterRow("Lakeside Electric")); await sleep(300); await settle();
+    await ev(enterRow("Lakeside Electric")); await dialogOpen();
     await ev(`(() => { const a = document.querySelector("#dlgBody [name=amount]"); a.value = "61.25"; a.dispatchEvent(new Event("input", { bubbles: true }));
       document.querySelector("#dlgBody [name=number]").value = "conf-77"; return 1; })()`);
     use.hash = await ev("location.hash");
     use.payClicked = await realClick('#dlgFoot [data-dlgbtn="pay"]');
-    await sleep(1500);
+    await poll(async () => await tabs() > use.tabsBefore, "the bill's page in a new tab"); await front();
     use.tabsAfterPay = await tabs();
     use.afterPay = await ev(`({ open: document.getElementById("dlg").open, amount: (document.querySelector("#dlgBody [name=amount]") || {}).value,
       number: (document.querySelector("#dlgBody [name=number]") || {}).value, hash: location.hash, title: document.getElementById("dlgTitle").textContent })`);
-    await ev(clickFoot("Record")); await sleep(500); await settle();
+    await ev(clickFoot("Record")); await dialogShut();
     use.afterRecord = await ev(`({ open: document.getElementById("dlg").open, toast: document.getElementById("toast").textContent })`);
-    await ev(`location.hash = "#/bills"; 1`); await sleep(500); await settle();
-    await ev(enterRow("Brookside")); await sleep(300); await settle();
+    await go("#/bills");
+    await ev(enterRow("Brookside")); await dialogOpen();
     use.viewClicked = await realClick('#dlgFoot [data-dlgbtn="view"]');
-    await sleep(1500);
+    await poll(async () => await tabs() > use.tabsAfterPay, "the account's page in a new tab"); await front();
     use.tabsAfterView = await tabs();
     use.afterView = await ev(`({ open: document.getElementById("dlg").open, hash: location.hash })`);
-    await ev(clickFoot("Skip this occurrence")); await sleep(500); await settle();
+    await ev(clickFoot("Skip this occurrence")); await dialogShut();
     use.afterSkip = await ev(`({ open: document.getElementById("dlg").open, toast: document.getElementById("toast").textContent })`);
     // No Skip button on any row: the record dialog has it.
-    await ev(`location.hash = "#/bills"; 1`); await sleep(500); await settle();
+    await go("#/bills");
     res.skipOnRows = await ev(`[...document.querySelectorAll(".duerow button, .duerow .btn")].filter(b => /skip/i.test(b.textContent)).length`);
   } catch (e) { res.error = String(e && e.stack || e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
-  chrome.kill();
-  await sleep(400);
-  try { fs.rmSync(prof, { recursive: true, force: true }); } catch (e) { }
+  await closeBrowser(chrome, prof);
   process.exit(0);
 })();

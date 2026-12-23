@@ -97,7 +97,9 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   unchanged, the unsaved-changes question included.
 - A file holds at most 63 accounts in the original (obres.dll message). Not enforced here.
 - Payee fill-in: the last category and amount used with a payee are offered again (the original's
-  automatic fill-in idea; exact rules **estimated**).
+  automatic fill-in idea; exact rules **estimated**). Only in a new entry, and only into an empty category
+  and an empty amount; the kind follows the last amount's sign. The date, number and memo already entered
+  stay as they are, as they do when the kind is changed by its buttons.
 - Reconcile ("Balance account"): starting balance = opening balance + reconciled transactions;
   finishing requires the difference to be zero (**estimated** from the original's workflow text).
 - Budget: follows the original's simple "Essential Budget", which leaves out transfers, loan

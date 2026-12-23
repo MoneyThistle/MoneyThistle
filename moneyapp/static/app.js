@@ -5713,22 +5713,21 @@ function entryForm(acc, tx, done) {
     hint();
     if (q("#e_cp", el)) q("#e_cp", el).onclick = () => checkpointForm(acc, null, done, { date: q("#e_date", el).value, memo: q("#e_memo", el).value });
     if (q("#e_stub", el)) q("#e_stub", el).onclick = () => paystubDialog(acc, null, done, { employer: payee.value.trim(), date: q("#e_date", el).value });
-    qa("[data-k]", el).forEach(b => b.onclick = () => {
-      const keep = { payee: payee.value, amt: amtEl.value, memo: q("#e_memo", el).value, num: q("#e_num", el).value, date: q("#e_date", el).value };
-      catVal = cat.value; kind = b.dataset.k; draw();
+    // Changing the kind draws the form again: what's been entered so far is kept across it (the one way,
+    // for the kind buttons and for a payee's fill-in, which used to lose the date, number and memo).
+    const redrawAs = (k, amt) => {
+      const keep = { payee: payee.value, amt, memo: q("#e_memo", el).value, num: q("#e_num", el).value, date: q("#e_date", el).value };
+      catVal = cat.value; kind = k; draw();
       q("#e_payee", el).value = keep.payee; q("#e_amt", el).value = keep.amt; q("#e_memo", el).value = keep.memo;
       q("#e_num", el).value = keep.num; q("#e_date", el).value = keep.date;
-    });
+    };
+    qa("[data-k]", el).forEach(b => b.onclick = () => redrawAs(b.dataset.k, amtEl.value));
     payee.onchange = () => {
       // Fill in what was used last time for this payee (like the original's automatic fill-in).
       const p = S.payees.find(x => x.name.toLowerCase() === payee.value.trim().toLowerCase());
       if (!p || tx) return;
       if (!cat.value && p.category_id) { cat.value = p.category_id; catVal = cat.value; }
-      if (!amtEl.value && p.last_amount) {
-        const keep = { payee: payee.value, amt: dollars(Math.abs(p.last_amount)) };
-        kind = p.last_amount > 0 ? "deposit" : "payment"; draw();
-        q("#e_payee", el).value = keep.payee; q("#e_amt", el).value = keep.amt;
-      }
+      if (!amtEl.value && p.last_amount) redrawAs(p.last_amount > 0 ? "deposit" : "payment", dollars(Math.abs(p.last_amount)));
     };
     if (q("#e_save", el)) q("#e_save", el).onclick = async () => {
       // What was typed goes as typed, under its kind (findings 66 and 76): the server reads it strictly and

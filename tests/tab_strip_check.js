@@ -4,13 +4,13 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
+const { pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
 const [BASE, CHROME, USER, PASS, USER2, PASS2, JS] = process.argv.slice(2);
 const W2 = JSON.parse(JS || "{}");
 const PORT = 9400 + Math.floor(Math.random() * 90);
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), "mt_tabs_"));
 const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${prof}`,
   "--window-size=1400,1000", "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ws, id = 0;
 const pending = new Map();
 const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })); });
@@ -19,17 +19,16 @@ async function ev(expr) {
   if (r.exceptionDetails) throw new Error(expr.slice(0, 120) + " :: " + JSON.stringify(r.exceptionDetails).slice(0, 400));
   return r.result.value;
 }
-const settle = async () => { await sleep(80); for (let i = 0; i < 200; i++) { if (await ev("window.__pending || 0") === 0) break; await sleep(50); } await sleep(200); };
-const click = async sel => { await ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) throw new Error("no " + ${JSON.stringify(sel)}); e.click(); return 1; })()`); await settle(); };
-const go = async h => { await ev(`location.hash = ${JSON.stringify(h)}; 1`); await sleep(500); await settle(); };
-const open = async () => { await ev(`(() => { const m = document.querySelector(".envmenu .menu"); if (!m || m.hidden) document.querySelector("#envSel").click(); return 1; })()`); await sleep(300); };
-const shut = async () => { await ev(`(() => { const m = document.querySelector(".envmenu .menu"); if (m && !m.hidden) document.querySelector("#envSel").click(); return 1; })()`); await sleep(200); };
-const topTab = async t => { await click(`#tabs a[data-tab="${t}"]`); await sleep(300); await settle(); };
+const { watch, rest, settled, front, go, resized, signInForm, signedIn } = pageWaits(send, ev);
+const click = async sel => { await ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) throw new Error("no " + ${JSON.stringify(sel)}); e.click(); return 1; })()`); await rest(); };
+const open = async () => { await ev(`(() => { const m = document.querySelector(".envmenu .menu"); if (!m || m.hidden) document.querySelector("#envSel").click(); return 1; })()`); await settled(`(m => m && !m.hidden)(document.querySelector(".envmenu .menu"))`, "the environment menu open"); };
+const shut = async () => { await ev(`(() => { const m = document.querySelector(".envmenu .menu"); if (m && !m.hidden) document.querySelector("#envSel").click(); return 1; })()`); await settled(`(m => !m || m.hidden)(document.querySelector(".envmenu .menu"))`, "the environment menu closed"); };
+const topTab = async t => { await click(`#tabs a[data-tab="${t}"]`); await settled(`location.hash.startsWith("#/${t}")`, `the ${t} tab`); };
 const signIn = async (u, p) => {
   await ev(`(() => { const f = document.querySelector("#signForm"); f.querySelector("[name=username]").value = ${JSON.stringify(u)}; f.querySelector("[name=password]").value = ${JSON.stringify(p)}; f.querySelector("button.primary").click(); return 1; })()`);
-  await sleep(2500); await settle();
+  await signedIn();
 };
-const fresh = async (u, p) => { await ev("signOutNow().then(() => 1)"); await sleep(1200); await signIn(u, p); };   // (a new session)
+const fresh = async (u, p) => { await ev("signOutNow().then(() => 1)"); await signInForm(); await signIn(u, p); };   // (a new session)
 const tools = () => ev(`({ tracker: !!document.querySelector("#promoTool"), loan: !!document.querySelector("#loanTool"),
   on: (document.querySelector("nav.settabs .tabcell.on a") || {}).textContent || "" })`);
 const stars = area => ev(`Object.fromEntries([...document.querySelectorAll('nav.settabs [data-tabstar^="${area}|"]')].map(b => [b.dataset.tabstar.split("|")[1], b.getAttribute("aria-pressed") === "true"]))`);
@@ -37,15 +36,11 @@ const stars = area => ev(`Object.fromEntries([...document.querySelectorAll('nav.
 (async () => {
   const res = {};
   try {
-    let list;
-    for (let i = 0; i < 80; i++) { try { list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json(); break; } catch (e) { await sleep(200); } }
-    ws = new WebSocket(list.find(t => t.type === "page").webSocketDebuggerUrl);
+    ws = new WebSocket((await browserPage(PORT)).webSocketDebuggerUrl);
     await new Promise(r => ws.onopen = r);
     ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
-    await send("Page.enable"); await send("Runtime.enable");
-    await send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__pending = 0; (() => { const f = window.fetch.bind(window);
-      window.fetch = (...a) => { window.__pending++; return f(...a).finally(() => { window.__pending--; }); }; })();` });
-    await send("Page.navigate", { url: BASE + "/" }); await sleep(2500);
+    await send("Page.enable"); await send("Runtime.enable"); await watch();
+    await send("Page.navigate", { url: BASE + "/" }); await signInForm();
     await signIn(USER, PASS);
     // 1. Tools: one tool at a time.
     await topTab("tools");
@@ -84,7 +79,7 @@ const stars = area => ev(`Object.fromEntries([...document.querySelectorAll('nav.
     await topTab("tools"); res.freshTools = await tools();
     // 7. A phone: the strip is a drop-down, with stars.
     await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    await sleep(600); await go("#/tools/promos");
+    await resized(390); await go("#/tools/promos");
     res.phone = await ev(`({ strip: getComputedStyle(document.querySelector("nav.settabs")).display, drop: getComputedStyle(document.querySelector(".tabdrop")).display })`);
     await click(".tabdrop .tabdrop-btn");
     res.phone.entries = await ev(`[...document.querySelectorAll(".tabdrop .mrow")].map(r => ({ name: r.querySelector(".mpick").textContent.trim(), star: !!r.querySelector(".tabstar") }))`);
@@ -98,7 +93,7 @@ const stars = area => ev(`Object.fromEntries([...document.querySelectorAll('nav.
     await click('.tabdrop [data-tabhref="#/tools/promos"]');
     await fresh(USER, PASS); await topTab("tools");
     res.phone.fresh = await tools();
-    await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false }); await resized(1400);
     // 9. The defaults follow the browser tab (Mike's ruling, 2026-12-11), the sign-in unchanged.
     const newTab = async hash => {
       const t = await (await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method: "PUT" })).json();
@@ -108,11 +103,13 @@ const stars = area => ev(`Object.fromEntries([...document.querySelectorAll('nav.
       const s2 = (method, params = {}) => new Promise((res, rej) => { const i = ++n; waiting.set(i, { res, rej }); w.send(JSON.stringify({ id: i, method, params })); });
       const e2 = async expr => { const r = await s2("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
         if (r.exceptionDetails) throw new Error(expr.slice(0, 120) + " :: " + JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
-      await s2("Page.enable"); await s2("Runtime.enable");
+      const p2 = pageWaits(s2, e2);
+      await s2("Page.enable"); await s2("Runtime.enable"); await p2.watch();
       await s2("Emulation.setDeviceMetricsOverride", { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
-      await s2("Page.navigate", { url: BASE + "/" + hash }); await sleep(3500);
-      const top = async tab => { await e2(`document.querySelector('#tabs a[data-tab="${tab}"]').click(); 1`); await sleep(2200); };
-      return { e2, top, w };
+      await s2("Page.navigate", { url: BASE + "/" + hash });
+      await p2.settled(`!!document.querySelector("#signForm, #signOut")`, "the new tab's page");
+      const top = async tab => { await p2.front(); await e2(`document.querySelector('#tabs a[data-tab="${tab}"]').click(); 1`); await p2.settled(`location.hash.startsWith("#/${tab}")`, `the ${tab} tab`); };
+      return { e2, p2, top, w };
     };
     const tabTools = e => e(`({ tracker: !!document.querySelector("#promoTool"), loan: !!document.querySelector("#loanTool") })`);
     await go("#/tools/promos");                       // (this tab: the tracker, last used)
@@ -120,40 +117,39 @@ const stars = area => ev(`Object.fromEntries([...document.querySelectorAll('nav.
     res.tabs = { signedIn: !(await t2.e2(`!!document.querySelector("#signForm")`)) };   // (the sign-in carries over, as ever)
     await t2.top("tools");
     res.tabs.secondTools = await tabTools(t2.e2);    // (a new tab: the star, the Loan Calculator)
-    await topTab("accounts"); await topTab("tools");
+    await front(); await topTab("accounts"); await topTab("tools");
     res.tabs.firstTools = await tools();               // (this tab: still the tracker)
     await t2.top("reports"); res.tabs.secondReports = await t2.e2("location.hash");
     await t2.top("settings"); res.tabs.secondSettings = await t2.e2("location.hash");
     await t2.top("reports");
-    await t2.e2(`document.querySelector('nav.settabs [data-tabstar="reports|income"]').click(); 1`); await sleep(1200);   // (clear it)
+    await t2.e2(`document.querySelector('nav.settabs [data-tabstar="reports|income"]').click(); 1`);
+    await t2.p2.settled(`document.querySelector('nav.settabs [data-tabstar="reports|income"]').getAttribute("aria-pressed") === "false"`, "the star cleared");
     const t3 = await newTab("#/home");
     await t3.top("reports"); res.tabs.thirdReports = await t3.e2("location.hash");
     // The bar: with an environment starred a new tab starts on it; tabs don't move each other; with nothing
     // starred a new tab starts on the remembered selection.
     const barSel = e => e(`document.querySelector("#envSel").textContent.replace(" ▾", "").trim()`);
-    await go("#/home"); await open(); await click(`[data-barpick="e:1"]`); await sleep(1500);
+    await front(); await go("#/home"); await open(); await click(`[data-barpick="e:1"]`);
     await open(); await click(`.envmenu [data-barstar="e:${W2.home}"]`); await shut();
     const t4 = await newTab("#/home");
     res.bar = { newTabStar: await barSel(t4.e2) };
-    await t4.e2(`document.querySelector("#envSel").click(); 1`); await sleep(300);
-    await t4.e2(`document.querySelector('[data-barpick="all"]').click(); 1`); await sleep(2500);
+    await t4.e2(`document.querySelector("#envSel").click(); 1`); await t4.p2.shown('[data-barpick="all"]', "the environment menu");
+    await t4.e2(`document.querySelector('[data-barpick="all"]').click(); 1`); await t4.p2.settled(`document.querySelector("#envSel").textContent.trim().startsWith("All")`, "All in view");
     res.bar.secondNow = await barSel(t4.e2);
-    await go("#/accounts"); await go("#/home");
+    await front(); await go("#/accounts"); await go("#/home");
     res.bar.firstStill = await barSel(ev);
     await open(); await click(`.envmenu [data-barstar="e:${W2.home}"]`); await shut();   // (unstarred)
     const t5 = await newTab("#/home");
     res.bar.newTabRemembered = await barSel(t5.e2);
     for (const t of [t2, t3, t4, t5]) try { t.w.close(); } catch (e) { }
     // 8. Another person: their own defaults (none yet).
-    await ev("signOutNow().then(() => 1)"); await sleep(1200); await signIn(USER2, PASS2);
+    await front(); await ev("signOutNow().then(() => 1)"); await signInForm(); await signIn(USER2, PASS2);
     await topTab("tools");
     res.other = { tools: await tools(), stars: await stars("tools") };
     await topTab("reports"); res.other.reports = await ev("location.hash");
   } catch (e) { res.error = String(e && e.stack || e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
-  chrome.kill();
-  await sleep(400);
-  try { fs.rmSync(prof, { recursive: true, force: true }); } catch (e) { }
+  await closeBrowser(chrome, prof);
   process.exit(0);
 })();
