@@ -8374,7 +8374,8 @@ class DuetPackageFourTests(unittest.TestCase):
         text = "Day;What;How much;Ref\n15/12/2026;Bakery;-12,50;x1\n"
         pv = self.c.call("POST", "/api/import", {"account_id": self.chk, "text": text, "filename": "a.csv", "preview": True}, env=1)
         self.assertTrue(pv["needs_mapping"])
-        self.assertEqual([f["key"] for f in pv["fields"]], ["date", "amount", "debit", "credit", "payee", "memo", "category", "number"])
+        self.assertEqual([f["key"] for f in pv["fields"]], ["date", "amount", "debit", "credit", "payee", "memo", "category", "number",
+                                                             "status", "group"])   # (Status and Split group: audit card 7)
         self.assertEqual(pv["headers"], ["Day", "What", "How much", "Ref"])
         both = {"date": 0, "amount": 0}
         self.assertEqual(self.c.status("POST", "/api/import", {"account_id": self.chk, "text": text, "filename": "a.csv", "preview": True,
@@ -8409,7 +8410,8 @@ class DuetPackageFourTests(unittest.TestCase):
                              capture_output=True, text=True, encoding="utf-8", timeout=300)
         r = json.loads(out.stdout.strip().splitlines()[-1])
         self.assertNotIn("error", r, r.get("error"))
-        self.assertEqual(r["fields"], ["Date", "Amount", "Debit (money out)", "Credit (money in)", "Payee or description", "Memo", "Category", "Number"])
+        self.assertEqual(r["fields"], ["Date", "Amount", "Debit (money out)", "Credit (money in)", "Payee or description", "Memo", "Category", "Number",
+                                       "Status", "Split group", "Dates are written"])   # (audit cards 7 and 1)
         self.assertTrue(r["twiceFlagged"] and r["blocked"])                     # (one column for two fields: flagged, the import waits)
         self.assertEqual(r["review"], ["Bakery"])                               # (sorted out: on to the review)
         self.assertEqual(self.entries(), [("2026-12-15", -1250, "Bakery")])
@@ -10212,6 +10214,323 @@ class SecurityCorePackageTests(unittest.TestCase):
         raw = [h for u, h in seen if not u.startswith("https://api.github.com/")]
         self.assertEqual([h.get("Authorization") for h in api], ["Bearer t0ken"])
         self.assertTrue(raw and all("Authorization" not in h for h in raw))   # (the token only goes to the API)
+
+
+class ImportsPackageTests(unittest.TestCase):
+    """The imports package (1.0.35 audit cards 1 to 11), Mike's decisions of 2026-12-22."""
+    setUp, tearDown, day, cat = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day, OvernightFixTests.cat
+    serve, req = RegisterActionTests.serve, RegisterActionTests.req
+
+    def acct(self, name="Checking", typ="Checking"):
+        return self.st.save_account({"name": name, "type": typ, "opening_balance": "1000", "opening_date": "2026-01-01"})
+
+    def rows(self, aid):
+        return self.st.q("SELECT * FROM transactions WHERE account_id=? ORDER BY id", (aid,))
+
+    def preview(self, aid, text, filename="bank.csv", **k):
+        return self.req("POST", "/api/import", dict({"account_id": aid, "text": text, "filename": filename,
+                                                     "preview": True, "lang": "en"}, **k))[0]
+
+    def commit(self, aid, text, pv, filename="bank.csv", **k):
+        return self.req("POST", "/api/import", dict({"account_id": aid, "text": text, "filename": filename, "choices": {},
+                                                     "lang": "en", "reviewed": pv["reviewed"]}, **k))[0]
+
+    @staticmethod
+    def app_js():
+        return open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "moneyapp", "static", "app.js"),
+                    encoding="utf-8").read()
+
+    # ----- card 1: the date order, decided once per file --------------------------------------------
+    PT = "Data;Descrição;Valor\n01/12/2026;Mercado;-10,00\n05/12/2026;Padaria;-5,00\n13/12/2026;Farmácia;-7,50\n"
+
+    def test_a_portuguese_csv_reads_every_date_day_first(self):
+        got = fileio.read_csv(self.PT)
+        self.assertEqual([r["date"] for r in got["rows"]], ["2026-12-01", "2026-12-05", "2026-12-13"])
+        self.assertEqual((got["dates"]["order"], got["dates"]["why"]), ("dmy", "file"))
+        # A month-first file still reads month first, the whole file.
+        us = "Date,Description,Amount\n12/01/2026,A,-1\n12/05/2026,B,-2\n12/13/2026,C,-3\n"
+        got = fileio.read_csv(us)
+        self.assertEqual([r["date"] for r in got["rows"]], ["2026-12-01", "2026-12-05", "2026-12-13"])
+        self.assertEqual(got["dates"]["order"], "mdy")
+        # Dates that don't say: the headings' language, then the Date style setting, then the language.
+        amb = "Date,Description,Amount\n12/01/2026,A,-1\n12/05/2026,B,-2\n"
+        self.assertEqual(fileio.read_csv(amb, hints={"lang": "en"})["rows"][0]["date"], "2026-12-01")
+        self.assertEqual(fileio.read_csv(amb, hints={"lang": "fr"})["rows"][0]["date"], "2026-01-12")
+        self.assertEqual(fileio.read_csv(amb, hints={"lang": "fr", "date_style": "us"})["dates"]["why"], "setting")
+        self.assertEqual(fileio.read_csv(amb, hints={"lang": "en", "date_style": "uk"})["rows"][0]["date"], "2026-01-12")
+        pt_amb = "Data;Descrição;Valor\n01/12/2026;Mercado;-10,00\n05/12/2026;Padaria;-5,00\n"
+        self.assertEqual(fileio.read_csv(pt_amb, hints={"lang": "en"})["dates"], {"order": "dmy", "why": "headings",
+                         "sample": "01/12/2026", "sample_read": "2026-12-01"})
+        # QIF the same way: one order for the whole file.
+        qif = "!Type:Bank\nD01/12/2026\nT-1.00\nPA\n^\nD13/12/2026\nT-2.00\nPB\n^\n"
+        self.assertEqual([r["date"] for r in fileio.read_qif(qif)["rows"]], ["2026-12-01", "2026-12-13"])
+
+    def test_the_date_order_is_shown_in_review_changeable_and_remembered(self):
+        self.serve()
+        chk = self.acct()
+        amb = "Date,Description,Amount\n12/01/2026,A,-1\n12/05/2026,B,-2\n"
+        pv = self.preview(chk, amb)
+        self.assertEqual((pv["dates"]["order"], pv["dates"]["why"], pv["dates"]["sample_read"]), ("mdy", "language", "2026-12-01"))
+        self.assertEqual(self.preview(chk, amb, lang="pt")["dates"]["order"], "dmy")
+        # Changed on the columns screen and remembered with the columns for these headings.
+        cols = pv["csv"]["mapping"]
+        pv2 = self.preview(chk, amb, mapping=cols, date_order="dmy")
+        self.assertEqual((pv2["dates"]["why"], pv2["plan"][0]["date"]), ("chosen", "2026-01-12"))
+        out = self.commit(chk, amb, pv2, mapping=cols, date_order="dmy", remember=True)
+        self.assertEqual(out["added"], 2)
+        self.assertEqual({r["date"] for r in self.rows(chk)}, {"2026-01-12", "2026-05-12"})
+        again = self.preview(chk, amb.replace("-1\n", "-9\n"))
+        self.assertEqual((again["dates"]["order"], again["dates"]["why"]), ("dmy", "remembered"))
+        # The review shows it under Check the columns; the columns screen and a QIF's review change it.
+        js = self.app_js()
+        self.assertIn("${importDatesLine(pv)}", js)
+        self.assertLess(js.index('id="impCols"'), js.index("${importDatesLine(pv)}"))
+        self.assertIn('id="mapOrder"', js)
+        self.assertIn('id="impOrder"', js)
+
+    # ----- card 2: a split row compared with a split group's total --------------------------------
+    QIF_SPLIT = ("!Type:Bank\nD12/10/2026\nT-40.00\nPMarket\nSGroceries\n$-25.00\nSDining Out\n$-15.00\n^\n")
+
+    def test_a_split_qif_imported_twice_is_one_group(self):
+        self.serve()
+        chk = self.acct()
+        for n in range(2):
+            pv = self.preview(chk, self.QIF_SPLIT, "bank.qif")
+            self.assertEqual(pv["plan"][0]["action"], "add" if n == 0 else "skip")
+            self.commit(chk, self.QIF_SPLIT, pv, "bank.qif")
+        rows = self.rows(chk)
+        self.assertEqual((len(rows), len({r["group_id"] for r in rows}), sum(r["amount"] for r in rows)), (2, 1, -4000))
+        self.assertTrue(rows[0]["group_id"])
+
+    def test_two_identical_split_purchases_in_one_file_both_land(self):
+        chk = self.acct()
+        two = self.QIF_SPLIT * 2
+        got = fileio.import_rows(self.st, chk, fileio.parse_qif(two))
+        self.assertEqual(got["added"], 2)
+        rows = self.rows(chk)
+        self.assertEqual((len(rows), len({r["group_id"] for r in rows})), (4, 2))
+        # And the file again: each one is already there, one for one.
+        self.assertEqual(fileio.import_rows(self.st, chk, fileio.parse_qif(two))["skipped"], 2)
+        self.assertEqual(len(self.rows(chk)), 4)
+
+    # ----- card 3: the commit carries out the plan that was reviewed ---------------------------------
+    def test_a_match_whose_entry_was_deleted_meanwhile_writes_nothing(self):
+        self.serve()
+        chk = self.acct()
+        tid = self.st.save_transaction({"account_id": chk, "date": "2026-12-01", "payee": "Store", "amount": "-50"})
+        text = "Date,Payee,Amount\n2026-12-03,Store #5,-50.00\n2026-12-04,Cafe,-3.00\n"
+        pv = self.preview(chk, text)
+        self.assertEqual([p["action"] for p in pv["plan"]], ["match", "add"])
+        self.st.delete_transaction(tid)   # (in another session, between the review and Import these)
+        before = self.st.q("SELECT * FROM transactions ORDER BY id")
+        out = self.commit(chk, text, pv)
+        self.assertTrue(out["changed"])
+        self.assertEqual([p["action"] for p in out["plan"]], ["add", "add"])   # (the refreshed review)
+        self.assertEqual(self.st.q("SELECT * FROM transactions ORDER BY id"), before)
+        # Imported from the refreshed review: as it now says.
+        self.assertEqual(self.commit(chk, text, out)["added"], 2)
+
+    def test_a_vanished_target_never_turns_into_an_added_entry(self):
+        chk = self.acct()
+        tid = self.st.save_transaction({"account_id": chk, "date": "2026-12-01", "payee": "Store", "amount": "-50"})
+        rows = fileio.parse_csv("Date,Payee,Amount\n2026-12-03,Store #5,-50.00\n2026-12-04,Cafe,-3.00\n")
+        plan = fileio.plan_import(self.st, chk, rows)
+        self.st.delete_transaction(tid)
+        n = len(self.rows(chk))
+        with self.assertRaises(fileio.ImportChanged):
+            with self.st.atomic():
+                fileio.apply_import(self.st, chk, rows, plan)
+        self.assertEqual(len(self.rows(chk)), n)        # (not even the Cafe line before it)
+        self.assertFalse(self.st.db.in_transaction)
+
+    def test_a_row_before_the_opening_date_is_never_written_whatever_is_chosen(self):
+        chk = self.acct()
+        rows = fileio.parse_csv("Date,Payee,Amount\n2025-06-01,Old,-5.00\n2026-12-04,Cafe,-3.00\n")
+        plan = fileio.plan_import(self.st, chk, rows)
+        self.assertEqual([p["action"] for p in plan], ["error", "add"])
+        for want in ("add", "skip"):
+            got = fileio.apply_import(self.st, chk, rows, [p for p in plan if p["action"] == "error"], {0: want})
+            self.assertEqual((got["not_imported"], got["skipped"], got["added"]), (1, 0, 0))
+        self.assertEqual(len(self.rows(chk)), 0)
+
+    # ----- card 4: one list, exact likenesses first --------------------------------------------------
+    def test_nova_probe_in_both_line_orders(self):
+        for lines in (["2026-12-03,Store #5,-50.00", "2026-12-01,Store,-50.00"],
+                      ["2026-12-01,Store,-50.00", "2026-12-03,Store #5,-50.00"]):
+            st = self.st
+            chk = self.acct(f"Checking {lines[0][8:10]}")
+            st.save_transaction({"account_id": chk, "date": "2026-12-01", "payee": "Store", "amount": "-50"})
+            text = "Date,Payee,Amount\n" + "\n".join(lines) + "\n"
+            plan = fileio.plan_import(st, chk, fileio.parse_csv(text))
+            by = {p["payee"]: p["action"] for p in plan}
+            self.assertEqual(by, {"Store": "skip", "Store #5": "add"}, lines)
+            got = fileio.import_rows(st, chk, fileio.parse_csv(text))
+            self.assertEqual((got["skipped"], got["added"], len(self.rows(chk))), (1, 1, 2), lines)
+
+    # ----- card 5: a minus after the number ------------------------------------------------------------
+    def test_a_trailing_minus_reads_as_negative_in_csv_and_qif(self):
+        from moneyapp.store import to_cents
+        csv_rows = fileio.parse_csv("Date,Payee,Amount\n2026-12-01,A,59.99-\n2026-12-02,B,(59.99)\n2026-12-03,C,-59.99\n"
+                                    "2026-12-04,D,59.99\n")
+        self.assertEqual([r["amount"] for r in csv_rows], [-5999, -5999, -5999, 5999])
+        qif = "!Type:Bank\nD12/01/2026\nT59.99-\nPA\n^\nD12/02/2026\nT(59.99)\nPB\n^\nD12/03/2026\nT-59.99\nPC\n^\n"
+        self.assertEqual([r["amount"] for r in fileio.parse_qif(qif)], [-5999, -5999, -5999])
+        for text, cents in (("59,99-", -5999), ("$1,234.56-", -123456), ("R$ 1.234,56", 123456), ("(1.234,56)", -123456),
+                            ("+5.00", 500), ("$-5", -500)):
+            self.assertEqual(to_cents(text, strict=False), cents, text)
+
+    # ----- card 6: rows that aren't entries, skipped where it can be seen --------------------------
+    def test_a_repeated_header_and_a_total_line_are_skipped_and_reported(self):
+        self.serve()
+        chk = self.acct()
+        text = ("Date,Payee,Amount\n2026-12-01,A,-1.00\n\nDate,Payee,Amount\n2026-12-02,B,-2.00\nTotal,,-3.00\n")
+        pv = self.preview(chk, text)
+        self.assertEqual([p["payee"] for p in pv["plan"]], ["A", "B"])
+        self.assertEqual(pv["skipped_rows"], [{"line": 4, "reason": "The headings again", "text": "Date,Payee,Amount"},
+                                              {"line": 6, "reason": "A total or balance line", "text": "Total,,-3.00"}])
+        out = self.commit(chk, text, pv)
+        self.assertEqual((out["added"], out["rows_skipped"], out["not_imported"]), (2, 2, 0))
+        # A dozen of them: still read, each listed with its line and why.
+        many = "Date,Payee,Amount\n" + "".join(f"2026-12-{d:02},P{d},-1.00\nTotal,,-{d}.00\n" for d in range(1, 13))
+        got = fileio.read_csv(many)
+        self.assertEqual((len(got["rows"]), len(got["skipped"])), (12, 12))
+        self.assertEqual([s["line"] for s in got["skipped"]], list(range(3, 26, 2)))
+        # Nothing readable at all: refused plainly.
+        with self.assertRaises(ApiError) as e:
+            fileio.read_csv("Date,Payee,Amount\nTotal,,-3.00\nnot a date,X,1\n")
+        self.assertIn("Nothing in this file could be read as an entry", str(e.exception))
+        # The review folds them away, grouped by why when there are many, the text in a capped area.
+        js = self.app_js()
+        self.assertIn('<details class="imp-skipped small">', js)
+        self.assertIn("rows skipped`", js)
+        self.assertIn("max-height:24vh;overflow:auto", js)
+
+    # ----- card 7: the app's own export comes back with its marks and splits ----------------------
+    def test_export_keeps_status_and_splits_through_a_reimport(self):
+        st = self.st
+        chk = self.acct()
+        tid = st.save_transaction({"account_id": chk, "date": "2026-12-01", "payee": "Rent", "amount": "-900"})
+        st.db.execute("UPDATE transactions SET status='R' WHERE id=?", (tid,))
+        st.db.commit()
+        st.save_split({"account_id": chk, "date": "2026-12-05", "payee": "Big store", "lines": [
+            {"amount": "-50", "category_id": self.cat("Groceries")}, {"amount": "-30", "category_id": self.cat("Household")}]})
+        text = fileio.export_csv(st, chk)
+        self.assertIn("Split group", text.splitlines()[0])
+        fresh = st.save_account({"name": "Fresh", "type": "Checking", "opening_balance": "0", "opening_date": "2026-01-01"})
+        got = fileio.import_rows(st, fresh, fileio.parse_csv(text))
+        self.assertEqual(got["added"], 2)
+        rows = self.rows(fresh)
+        rent = next(r for r in rows if r["payee"] == "Rent")
+        self.assertEqual(rent["status"], "R")
+        parts = [r for r in rows if r["payee"] == "Big store"]
+        self.assertEqual(len(parts), 2)
+        self.assertEqual(len({r["group_id"] for r in parts}), 1)
+        self.assertTrue(parts[0]["group_id"])
+        self.assertEqual(sorted((r["amount"], r["category_id"]) for r in parts),
+                         [(-5000, self.cat("Groceries")), (-3000, self.cat("Household"))])
+
+    # ----- card 8: a loan's escrow account comes along, or its link is dropped on purpose -----------
+    def test_moving_a_loan_without_its_escrow_account_asks_and_says_what_happened(self):
+        from moneyapp import loans, moveacct
+        sy = self.system
+        me = sy.create_user("alex", "long-password-1")
+        home = sy.create_env(me, "Household")
+        p = sy.store(1)
+        chk = p.save_account({"name": "Checking", "type": "Checking", "opening_balance": "5000", "opening_date": "2026-01-01"})
+        esc = p.save_account({"name": "Escrow", "type": "Savings", "opening_balance": "0", "opening_date": "2026-01-01"})
+        lid = loans.save(p, {"name": "Mortgage", "original_amount": "200000", "apr": "6", "payments_per_year": 12,
+                             "num_payments": 360, "first_payment": "2027-01-01", "escrow": "300",
+                             "escrow_account_id": esc, "pay_from_account_id": chk})
+        self.assertEqual(p.q1("SELECT escrow FROM loans WHERE account_id=?", (lid,))["escrow"], 30000)
+        plan = moveacct.plan(sy, me, 1, home, [lid, chk])
+        self.assertEqual(plan["escrow_left_behind"], [{"loan": "Mortgage", "escrow": "Escrow", "moving": "loan"}])
+        with self.assertRaises(ApiError) as e:
+            moveacct.move(sy, me, 1, home, [lid, chk])
+        self.assertIn("drop the escrow link", str(e.exception))
+        self.assertEqual(len(sy.store(home).accounts()), 0)               # (nothing moved)
+        out = moveacct.move(sy, me, 1, home, [lid, chk], drop_escrow=True)
+        self.assertEqual(out["escrow_links_dropped"], [{"loan": "Mortgage", "escrow": "Escrow", "moving": "loan"}])
+        h = sy.store(home)
+        loan = h.q1("SELECT * FROM loans")
+        self.assertIsNone(loan["escrow_account_id"])
+        self.assertEqual(loan["escrow"], 30000)
+        self.assertEqual([a["name"] for a in p.accounts()], ["Escrow"])
+        # The move screen shows the choice, and its result says what happened.
+        js = self.app_js()
+        self.assertIn('id="dropEscrow"', js)
+        self.assertIn("drop_escrow:", js)
+        self.assertIn("Escrow link dropped for", js)
+
+    def test_a_loan_moved_with_its_escrow_account_keeps_the_link(self):
+        from moneyapp import loans, moveacct
+        sy = self.system
+        me = sy.create_user("alex", "long-password-1")
+        home = sy.create_env(me, "Household")
+        p = sy.store(1)
+        chk = p.save_account({"name": "Checking", "type": "Checking", "opening_balance": "5000", "opening_date": "2026-01-01"})
+        esc = p.save_account({"name": "Escrow", "type": "Savings", "opening_balance": "0", "opening_date": "2026-01-01"})
+        lid = loans.save(p, {"name": "Mortgage", "original_amount": "200000", "apr": "6", "payments_per_year": 12,
+                             "num_payments": 360, "first_payment": "2027-01-01", "escrow": "300",
+                             "escrow_account_id": esc, "pay_from_account_id": chk})
+        self.assertEqual(moveacct.plan(sy, me, 1, home, [lid, chk, esc])["escrow_left_behind"], [])
+        out = moveacct.move(sy, me, 1, home, [lid, chk, esc])
+        self.assertEqual(out["escrow_links_dropped"], [])
+        h = sy.store(home)
+        self.assertEqual(h.q1("SELECT escrow_account_id FROM loans")["escrow_account_id"],
+                         next(a["id"] for a in h.accounts() if a["name"] == "Escrow"))
+
+    # ----- card 9: UTF-16 files, and a plain refusal when the encoding can't be read ------------------
+    def test_a_utf16_csv_moves_in_and_an_unreadable_one_says_why(self):
+        from moneyapp import migrate
+        text = "Account,Date,Payee,Amount\r\nChecking,2026-12-01,Shop,-5.00\r\nChecking,2026-12-02,Cafe,-3.00\r\n"
+        plain = migrate.read([{"filename": "export.csv", "content": base64.b64encode(text.encode()).decode()}])
+        for raw in (text.encode("utf-16"), text.encode("utf-16-le"), text.encode("utf-16-be")):
+            got = migrate.read([{"filename": "export.csv", "content": base64.b64encode(raw).decode()}])
+            self.assertEqual(got["accounts"]["Checking"]["rows"], plain["accounts"]["Checking"]["rows"])
+        out = migrate.bring_in(self.st, [{"filename": "export.csv", "content": base64.b64encode(text.encode("utf-16")).decode()}], {})
+        self.assertEqual(out["added"], 2)
+        bad = b"Account,Date,Amount\r\nChecking,\x00\x00\x002026-12-01\x00,5\x00\x00\r\n"
+        with self.assertRaises(ApiError) as e:
+            migrate.read([{"filename": "export.csv", "content": base64.b64encode(bad).decode()}])
+        self.assertIn("text encoding couldn't be read", str(e.exception))
+        self.assertNotIn("column", str(e.exception))
+
+    # ----- card 10: a split amount that can't be read, in a move-in ---------------------------------
+    def test_a_bad_split_amount_in_a_move_in_lands_unsplit_and_is_reported(self):
+        from moneyapp import migrate
+        qif = ("!Option:AutoSwitch\n!Account\nNChecking\nTBank\n^\nNSavings\nTBank\n^\n!Clear:AutoSwitch\n"
+               "!Account\nNChecking\nTBank\n^\n!Type:Bank\nD12/01/2026\nT-40.00\nPMarket\nSGroceries\n$-25.00\n"
+               "SDining Out\n$abc\n^\nD12/02/2026\nT-10.00\nPShop\nLGroceries\n^\n"
+               "!Account\nNSavings\nTBank\n^\n!Type:Bank\nD12/03/2026\nT100.00\nPDeposit\nLSalary\n^\n")
+        files = [{"filename": "everything.qif", "content": base64.b64encode(qif.encode()).decode()}]
+        pv = migrate.preview(self.st, files)
+        self.assertEqual((sorted(a["name"] for a in pv["accounts"]), pv["unsplit"]), (["Checking", "Savings"], 1))
+        out = migrate.bring_in(self.st, files, {})
+        self.assertEqual((out["accounts"], out["added"], out["unsplit"]), (2, 3, 1))
+        chk = next(a["id"] for a in self.st.accounts() if a["name"] == "Checking")
+        market = [r for r in self.rows(chk) if r["payee"] == "Market"]
+        self.assertEqual((len(market), market[0]["amount"], market[0]["group_id"]), (1, -4000, None))
+        js = self.app_js()
+        self.assertIn("prev.unsplit", js)
+        self.assertIn("r.unsplit", js)
+
+    # ----- card 11: OFX 1.02 without closing tags ---------------------------------------------------
+    OFX_OPEN = ("OFXHEADER:100\nDATA:OFXSGML\nVERSION:102\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD\n"
+                "<BANKACCTFROM><BANKID>000000000<ACCTID>0000004321<ACCTTYPE>CHECKING</BANKACCTFROM>\n<BANKTRANLIST>\n"
+                "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261210<TRNAMT>-23.40<FITID>OPEN-1<NAME>CORNER CAFE<MEMO>coffee\n"
+                "<STMTTRN><TRNTYPE>CREDIT<DTPOSTED>20261211<TRNAMT>100.00<FITID>OPEN-2<NAME>REFUND\n"
+                "</BANKTRANLIST><LEDGERBAL><BALAMT>1076.60<DTASOF>20261212</LEDGERBAL></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>\n")
+
+    def test_ofx_with_unclosed_transactions_reads_like_the_closed_version(self):
+        closed = self.OFX_OPEN.replace("<MEMO>coffee\n", "<MEMO>coffee</STMTTRN>\n").replace("<NAME>REFUND\n", "<NAME>REFUND</STMTTRN>\n")
+        rows, info = fileio.parse_ofx(self.OFX_OPEN)
+        self.assertEqual([(r["fitid"], r["amount"], r["payee"], r["memo"]) for r in rows],
+                         [("OPEN-1", -2340, "CORNER CAFE", "coffee"), ("OPEN-2", 10000, "REFUND", "")])
+        self.assertEqual(info, {"balance": 107660, "balance_date": "2026-12-12", "account_last4": "4321"})
+        self.assertEqual(fileio.parse_ofx(closed), (rows, info))
+        chk = self.acct()
+        self.assertEqual(fileio.import_rows(self.st, chk, rows)["added"], 2)
+        self.assertEqual(fileio.import_rows(self.st, chk, fileio.parse_ofx(closed)[0])["skipped"], 2)
 
 
 if __name__ == "__main__":

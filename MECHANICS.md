@@ -440,6 +440,53 @@ split) are used when there are at least two. Worked out by the server (`store.gu
     under the chosen columns (nothing saved until Import these; "Remember" as on that screen); Cancel
     returns to the review as it was, its per-line choices kept. OFX, QFX, QBO and QIF have no columns
     and are unchanged.
+- Imports (RULES ADDED, the imports package: 1.0.35 audit cards 1 to 11, Mike's decisions of 2026-12-22):
+  - Date order, once per file (card 1): dates written as two small numbers and a year (05/12/2026) are
+    read one way for the whole file. If any date's first number is over 12, the file is day first; if
+    any date's second number is over 12, month first; dates written with dots are day first. Otherwise
+    the headings' language decides (any French, Spanish or Portuguese heading: day first), then the
+    Date style setting (US: month first; UK and Europe: day first; This device and ISO say nothing
+    here), then the app's language (English: month first; French, Spanish, Portuguese: day first).
+    CSV and QIF alike, and the move-in's QIF and CSV files. The review shows the order, why, and one of
+    the file's dates as read; for a CSV it's changed on "Check the columns..." and remembered with that
+    header set's columns, for a QIF in the review itself.
+  - One list, exact first (card 4, Mike's design; supersedes the pool's line order): the register is
+    one list of entries, a split entry once at its total (card 2). Pass one, in file order: lines imported
+    before (bank id) are skipped, and each line exactly like an entry (date, amount, payee) spends that
+    entry, which leaves the list. Then rows dated before the account opened become Not imported (card
+    14, unchanged: never spend an entry, never written). Pass two: the lines left look for a near match
+    (same amount within 4 days) or an estimate to correct among the entries still in the list. No entry
+    answers two lines, whatever their order. Two identical split purchases in one file both land; the
+    same file again is skipped one for one.
+  - The plan carried out is the one reviewed (card 3): the commit plans again inside one transaction
+    and compares, row by row, the action, the entry it changes and the entry it's like with what was
+    reviewed. Any difference (an entry deleted, a different one matching) writes nothing and the review
+    opens again with "Your register changed since you reviewed this file, so nothing was imported yet".
+    An entry the plan changes that is gone never becomes an added one. A Not imported row is never
+    written, whatever is chosen for it.
+  - Signs around a bank file's number (card 5): characters before and after the digits are taken off
+    and remembered first; a minus among them (59.99-, -$5, $-5) or brackets around it mean negative.
+    Then the separators are read as before. CSV, QIF and every other file.
+  - Rows that aren't entries (card 6): a CSV's headings again, a total or balance line, a row with no
+    date, a date or an amount that can't be read are skipped, each with its line number, a plain reason
+    and its text; the rest import. The review counts them apart from Not imported ("N rows of the file
+    skipped") and folds them under "N rows skipped" (grouped by reason when there are more than six, in a
+    scroll-capped area); the result says how many too. Blank lines aren't counted. A file with no
+    readable row is refused: "Nothing in this file could be read as an entry...". An amount over the
+    ceiling still refuses the whole file ("Amount is too large.", finding 84).
+  - The app's own CSV (card 7): Status is an import field (headings Status, Cleared, Statut, Estado),
+    read as R, C or nothing; a new Split group column gives a split entry's parts a shared number, and
+    rows sharing one import as one split entry (a part's "Transfer to X" becomes a transfer). The Balance
+    checkpoint column stays a move-in matter.
+  - UTF-16 (card 9): the move-in reads UTF-16 files by their byte-order mark, or by their bytes without
+    one; a file whose text encoding can't be read is refused saying so ("This file's text encoding
+    couldn't be read. Save it again as UTF-8..."), never that a column is missing.
+  - A split amount that can't be read in a move-in (card 10): the register import's fallback, shared
+    (fileio.qif_entry_splits): the entry comes in whole, its splits dropped; the preview and the result
+    say how many.
+  - OFX without closing tags (card 11): a transaction block ends at its </STMTTRN>, or at the next
+    <STMTTRN>, the end of the transaction list or the ledger balance. Files with closing tags read
+    exactly as before.
 - Balance and Cleared: Balance = opening balance + every entry (any status, any date); Cleared =
   opening balance + entries marked C or R.
 - Figures for now count entries dated today or earlier: Cleared, Home's net worth (the same as
@@ -834,6 +881,11 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   such a row in its preview as Not imported, with that reason, and never adds it. Bringing everything
   in from another program leaves such rows out too (a transfer when either account opened later) and
   says how many: "{n} left out: dated before their account opened".
+- A loan's escrow account when moving accounts (audit card 8): like its pay-from account. When a loan
+  moves and its escrow account doesn't (or the other way round), the plan says so and the move waits
+  for a choice: move them together, or tick "Drop the escrow link"; then the loan has no escrow account
+  (its escrow amount stays) and the result says which links were dropped. Never a link left pointing at
+  nothing; no link across environments is made.
 - One change, all or nothing (audit card 13): entering a statement balance, recording a scheduled
   bill or deposit, and saving a scheduled item each run as one transaction. Everything typed is
   checked before anything is written; a refusal anywhere rolls the whole change back, including its

@@ -362,7 +362,17 @@ const HELP = {
       <p>CSV headings in English, French, Spanish and Portuguese are recognized. When they don't say which column is which, you
       choose the columns yourself (one column per field), and MoneyThistle can remember your choice for files with the same
       headings. A QIF entry split between categories comes in as one split entry.</p>
-      <p>For any CSV, the review has <b>Check the columns…</b>: the same column screen, filled in with the columns in use (matched from the headings or remembered). Change a column and <b>Continue</b> to see the review again with it; <b>Cancel</b> goes back to the review as it was.</p>` },
+      <p>For any CSV, the review has <b>Check the columns…</b>: the same column screen, filled in with the columns in use (matched from the headings or remembered). Change a column and <b>Continue</b> to see the review again with it; <b>Cancel</b> goes back to the review as it was.</p>
+      <p>Dates like 05/12/2026 are read the same way for the whole file: day first when any date in it can only be day first
+      (13/12/2026), otherwise from the language of its headings (French, Spanish or Portuguese headings mean day first), then your
+      Date style setting, then the app's language. The review says how they were read, with one of its dates as an example. Change it
+      on <b>Check the columns…</b> (remembered with the columns), or right in the review for a QIF file.</p>
+      <p>Lines of a CSV that aren't entries, like the headings again partway through or a Total line at the end, are left out and
+      listed under <b>rows skipped</b> in the review, each with its line number, why, and its text. A minus after the number (59.99-)
+      or brackets mean money out. A CSV exported from MoneyThistle comes back with its cleared and reconciled marks, and with its
+      split entries as split entries.</p>
+      <p>If the register changes between the review and <b>Import these</b> (an entry it would match is deleted, say), nothing is
+      imported and the review opens again as things are now.</p>` },
     { id: "move-in", title: "Moving in from another program", tab: "settings", body: `
       <p>Settings → <b>Bring in everything from another program…</b> brings in every account and its history at once.</p>
       <ul>
@@ -377,6 +387,8 @@ const HELP = {
       <p>Comes across: accounts, opening balances, categories, payees and every transaction with its splits, transfers and cleared marks.
       Doesn't: scheduled bills, budgets and investment holdings. Entries already in an account you choose aren't added twice.
       Make a backup first; a single account's bank download still goes through <a href="#/help/import">Import file</a>.</p>
+      <p>Files saved as UTF-16 (Excel's "Unicode text") are read too. A split entry whose split amount can't be read comes in whole,
+      without its splits, and the preview and the result say how many.</p>
       <p>To set up your schedule again, open a register and click a bill, paycheck or transfer that repeats, then <b>Schedule…</b>.
       It fills in a new scheduled item from that entry: the payee, account, category and amount, and how often and the next
       date from the same payee's other entries in that account (an amount that changes is set to vary, at its average).
@@ -459,8 +471,9 @@ const HELP = {
         <li><b>Moving accounts:</b> to give accounts a new home (say, from your Personal environment to a Household one you
           both own), open the account, choose <b>Account details → Move to another environment…</b>, tick every account to
           move together, and check what will happen before it does. Everything comes along: transactions, scheduled items,
-          categories and payees. Transfers to accounts that stay behind become transfers between environments. A backup is
-          made first.</li>
+          categories and payees. Transfers to accounts that stay behind become transfers between environments. A loan and its
+          escrow account move together; to move one without the other, tick <b>Drop the escrow link</b> (the loan then has no
+          escrow account until you choose one). A backup is made first.</li>
       </ul>` },
     { id: "backups", title: "Backups", tab: "settings/backups", body: `
       <p>MoneyThistle backs up by itself: after changes, and on a schedule. Each backup holds everything: all

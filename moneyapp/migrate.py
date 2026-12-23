@@ -25,7 +25,7 @@ import datetime as dt
 import io
 import re
 
-from .fileio import match_category, parse_any_date, qif_add, qif_splits
+from .fileio import date_order_for, match_category, parse_any_date, qif_add, qif_date_values, qif_entry_splits, read_status
 from . import defaults
 from .store import ApiError, to_cents
 
@@ -34,16 +34,40 @@ QIF_TYPES = {"bank": "Checking", "ccard": "Credit Card", "cash": "Cash", "oth a"
 TRANSFER_WORDS = ("transfer", "credit card payment", "payment thank you")
 
 
+UNREADABLE_ENCODING = ("This file's text encoding couldn't be read. Save it again as UTF-8 (in Excel: CSV UTF-8) "
+                       "and choose it again.")
+
+
 def decode(raw):
-    """Text from the file's bytes: UTF-8, else Windows-1252 (what older programs write)."""
+    """Text from the file's bytes: UTF-16 when it says so with its byte-order mark (what Excel's
+    "Unicode text" writes; audit card 9) or its bytes show it, else UTF-8, else Windows-1252 (what
+    older programs write). Bytes that are none of these are refused, saying so."""
     if isinstance(raw, str):
-        return raw.lstrip("﻿")
+        return raw.lstrip("\ufeff")
+    enc = None
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        enc = "utf-16"   # (the mark says which byte comes first)
+    elif b"\x00" in raw[:4096]:
+        # No mark: UTF-16 has a zero in every other byte of plain text (one side for little-endian).
+        head = raw[:4096]
+        even, odd = head[0::2].count(0), head[1::2].count(0)
+        if odd > len(head) // 4 and even == 0:
+            enc = "utf-16-le"
+        elif even > len(head) // 4 and odd == 0:
+            enc = "utf-16-be"
+        else:
+            raise ApiError(UNREADABLE_ENCODING)
+    if enc:
+        try:
+            return raw.decode(enc).lstrip("\ufeff")
+        except UnicodeDecodeError:
+            raise ApiError(UNREADABLE_ENCODING)
     for enc in ("utf-8-sig", "cp1252", "latin-1"):
         try:
             return raw.decode(enc)
         except UnicodeDecodeError:
             continue
-    return raw.decode("utf-8", "replace")
+    raise ApiError(UNREADABLE_ENCODING)
 
 
 def guess_type(name, default="Checking"):
@@ -63,9 +87,7 @@ def guess_type(name, default="Checking"):
     return default
 
 
-def _status(v):
-    v = (v or "").strip().lower()
-    return "R" if v in ("x", "r", "reconciled", "true", "yes") else ("C" if v in ("*", "c", "cleared") else "")
+_status = read_status   # (the one reading every import shares)
 
 
 def _row(account, date, amount, payee="", memo="", number="", category=None, transfer_to=None, status="", splits=None):
@@ -105,7 +127,7 @@ INVST_OUT = ("xout", "withdrwx", "sellx")
 INVST_EXPENSE = ("miscexp", "margint")
 
 
-def _invst_row(acc, r):
+def _invst_row(acc, r, order=None):
     """One investment-format entry as a row of the account's cash; None when it only changes
     holdings (a buy or sell), False when there's nothing to bring in."""
     action = (r.get("N") or "").strip().lower().replace(" ", "")
@@ -119,7 +141,7 @@ def _invst_row(acc, r):
     amount = abs(to_cents(money, strict=False))
     if not amount:
         return False
-    date = parse_any_date(r["D"]).isoformat()
+    date = parse_any_date(r["D"], order).isoformat()
     lab = (r.get("L") or "").strip()
     transfer = lab[1:lab.index("]")].strip() if lab.startswith("[") and "]" in lab else None
     cat = None if transfer is not None else (lab.split("/")[0].strip() or None)
@@ -146,8 +168,10 @@ def _invst_row(acc, r):
     return None
 
 
-def parse_qif_all(text, fallback_name="Imported account"):
-    """Every account in a QIF file (or the one account of a single-account file)."""
+def parse_qif_all(text, fallback_name="Imported account", hints=None):
+    """Every account in a QIF file (or the one account of a single-account file). How its dates are
+    written is decided once for the file (audit card 1)."""
+    order = date_order_for(qif_date_values(text), None, hints)[0]
     accounts, kinds, skipped = {}, {}, {"investment entries": 0}
     section, current, in_list, rec = None, None, False, {}
     renamed = [None]
@@ -189,7 +213,7 @@ def parse_qif_all(text, fallback_name="Imported account"):
             acc = current or _new_account(accounts, fallback_name, QIF_TYPES.get(section))
             if "D" not in r or ("T" not in r and "U" not in r):
                 return
-            date = parse_any_date(r["D"]).isoformat()
+            date = parse_any_date(r["D"], order).isoformat()
             amount = to_cents(r.get("T") or r.get("U"), strict=False)
             cat = (r.get("L") or "").strip()
             transfer = cat[1:-1].strip() if cat.startswith("[") and "]" in cat else None
@@ -210,16 +234,19 @@ def parse_qif_all(text, fallback_name="Imported account"):
                     # "[Account name]" on its opening balance is the account's real name.
                     renamed[0] = transfer
                 return
-            # (the split lines, read by the code the register import shares: fileio.qif_splits)
-            splits, one = qif_splits(r)
+            # (the split lines, read by the code the register import shares, with its fallback: a split
+            # amount that can't be read brings the entry in whole, its splits dropped; audit card 10)
+            splits, one, unreadable = qif_entry_splits(r)
             if one:
                 cat, transfer = one["category"] or "", one["transfer_to"]
-            acc["rows"].append(_row(acc["name"], date, amount, payee, r.get("M", ""), r.get("N", ""),
-                                    None if transfer is not None else (cat or None), transfer, _status(r.get("C")),
-                                    splits))
+            row = _row(acc["name"], date, amount, payee, r.get("M", ""), r.get("N", ""),
+                       None if transfer is not None else (cat or None), transfer, _status(r.get("C")), splits)
+            if unreadable:
+                row["unsplit"] = True
+            acc["rows"].append(row)
         elif section == "invst":
             acc = current or _new_account(accounts, fallback_name, "Investment")
-            row = _invst_row(acc, r)
+            row = _invst_row(acc, r, order)
             if row:
                 acc["rows"].append(row)
             elif row is None:
@@ -311,14 +338,17 @@ def _transfer_from_payee(p):
     return m.group(1).strip() if m else None
 
 
-def parse_csv_all(text):
+def parse_csv_all(text, hints=None):
     head, data = _csv_rows(text)
     g = lambda r, i: r[i].strip() if i is not None and i < len(r) else ""
+    # (how its dates are written, decided once for the file: audit card 1)
+    dcol = _col(head, "date", "transaction date", "posted date")
+    order = date_order_for([g(r, dcol) for r in data], head, hints)[0] if dcol is not None else None
     accounts = {}
 
     # GnuCash: one row per split, grouped into transactions.
     if _col(head, "full account name") is not None and _col(head, "transaction id") is not None:
-        return _gnucash(head, data, accounts), "GnuCash"
+        return _gnucash(head, data, accounts, order), "GnuCash"
 
     # Firefly III: source and destination accounts, typed.
     if _col(head, "source_name") is not None and _col(head, "destination_name") is not None:
@@ -327,7 +357,7 @@ def parse_csv_all(text):
         pi, ni = _col(head, "description"), _col(head, "notes")
         for r in data:
             kind, amt = g(r, ti).lower(), abs(_money(g(r, ai)))
-            date = parse_any_date(g(r, di)[:10]).isoformat()
+            date = parse_any_date(g(r, di)[:10], order).isoformat()
             if kind == "deposit":
                 _new_account(accounts, g(r, de))["rows"].append(
                     _row(g(r, de), date, amt, g(r, si) or g(r, pi), g(r, ni), category=g(r, ci)))
@@ -367,7 +397,7 @@ def parse_csv_all(text):
         if not name or not g(r, di):
             continue
         if cpi is not None and g(r, cpi):
-            row = _row(name, parse_any_date(g(r, di)).isoformat(), 0, memo=g(r, mi), status="C")
+            row = _row(name, parse_any_date(g(r, di), order).isoformat(), 0, memo=g(r, mi), status="C")
             row["checkpoint"] = _money(g(r, cpi))
             _new_account(accounts, name)["rows"].append(row)
             continue
@@ -382,7 +412,7 @@ def parse_csv_all(text):
             cat = ""   # "Inflow: Ready to Assign" is YNAB's own bookkeeping
         payee = g(r, pi)
         xfer = _transfer_from_payee(payee)
-        row =_row(name, parse_any_date(g(r, di)).isoformat(), amt, payee if not xfer else f"Transfer: {xfer}",
+        row =_row(name, parse_any_date(g(r, di), order).isoformat(), amt, payee if not xfer else f"Transfer: {xfer}",
                    g(r, mi), g(r, ni), None if xfer else (cat.replace(": ", ":") or None), xfer,
                    _status(g(r, sti)))
         _new_account(accounts, name)["rows"].append(row)
@@ -390,7 +420,7 @@ def parse_csv_all(text):
     return accounts, fmt
 
 
-def _gnucash(head, data, accounts):
+def _gnucash(head, data, accounts, order=None):
     c = {k: _col(head, *v) for k, v in {
         "date": ("date",), "id": ("transaction id",), "num": ("number",), "desc": ("description",),
         "notes": ("notes",), "memo": ("memo",), "acct": ("full account name",),
@@ -414,7 +444,7 @@ def _gnucash(head, data, accounts):
         t = groups[tid]
         if not t["date"]:
             continue
-        date = parse_any_date(t["date"]).isoformat()
+        date = parse_any_date(t["date"], order).isoformat()
         money = [s for s in t["splits"] if top(s["acct"]) not in ("income", "expenses", "expense", "equity")
                  and not top(s["acct"]).startswith(("imbalance", "orphan"))]
         cats = [s for s in t["splits"] if s not in money]
@@ -470,7 +500,7 @@ def _pair_transfers(accounts):
 
 
 # ----- preview and bringing it in ---------------------------------------------------------
-def read(files):
+def read(files, hints=None):
     """One or more exported files (Microsoft Money writes one account per QIF file) as
     one set of accounts. `files`: [{"filename", "content" (base64)}]."""
     if not isinstance(files, list) or not files:
@@ -479,7 +509,7 @@ def read(files):
     formats = []
     for f in files[:50]:
         try:
-            one = read_one(f.get("filename"), f.get("content"))
+            one = read_one(f.get("filename"), f.get("content"), hints)
         except ApiError as e:
             raise ApiError(f"{f.get('filename') or 'A file'}: {e}")
         formats.append(one["format"])
@@ -512,28 +542,31 @@ def missing_targets(p):
     return miss
 
 
-def read_one(filename, content_b64):
+NOT_AN_EXPORT = ("This file isn't a QIF or CSV export. Move in reads QIF files (Microsoft Money, "
+                 "Quicken, Moneydance) and CSV exports with an Account column.")
+
+
+def read_one(filename, content_b64, hints=None):
     try:
         raw = base64.b64decode(content_b64 or "", validate=False)
     except Exception:
         raise ApiError("The file couldn't be read")
     if not raw:
         raise ApiError("The file is empty")
-    text = decode(raw)
+    if raw.startswith((b"%PDF", b"PK\x03\x04", b"\xd0\xcf\x11\xe0", b"\x89PNG", b"\xff\xd8\xff")):   # (PDF, ZIP or xlsx, xls, pictures)
+        raise ApiError(NOT_AN_EXPORT)
+    text = decode(raw)   # (refused, saying so, when its text encoding can't be read: audit card 9)
     name = (filename or "").lower()
     if name.endswith(".qif") or text.lstrip().startswith("!"):
         base = re.sub(r"\.qif$", "", (filename or "Imported account").rsplit("/", 1)[-1].rsplit("\\", 1)[-1], flags=re.I)
-        accounts, kinds, skipped = parse_qif_all(text, base or "Imported account")
+        accounts, kinds, skipped = parse_qif_all(text, base or "Imported account", hints)
         return {"format": "QIF", "accounts": accounts, "kinds": kinds, "skipped": skipped}
     # Name the kind of file it really is (never guess "CSV" for something else).
     head = text[:4096].upper()
     if re.search(r"\.(ofx|qfx|qbo)$", name) or "OFXHEADER" in head or "<OFX>" in head:
         raise ApiError("This OFX file is a single-account bank download, not a full export from another "
                        "program. To bring in one account, use Import file in that account's register instead.")
-    if raw[:4] in (b"%PDF", b"PK\x03\x04") or (b"\x00" in raw[:4096] and raw[:2] not in (b"\xff\xfe", b"\xfe\xff")):
-        raise ApiError("This file isn't a QIF or CSV export. Move in reads QIF files (Microsoft Money, "
-                       "Quicken, Moneydance) and CSV exports with an Account column.")
-    accounts, fmt = parse_csv_all(text)
+    accounts, fmt = parse_csv_all(text, hints)
     if not accounts:
         raise ApiError("No accounts or transactions found in this file")
     return {"format": fmt, "accounts": accounts, "kinds": {}, "skipped": {}}
@@ -574,8 +607,8 @@ def _file_balance(a):
     return bal
 
 
-def preview(store, files, aliases=None):
-    p = read(files)
+def preview(store, files, aliases=None, hints=None):
+    p = read(files, hints)
     _apply_aliases(p, aliases)
     mine = {a["name"].lower(): a for a in store.accounts()}
     accounts = []
@@ -587,12 +620,14 @@ def preview(store, files, aliases=None):
                          "balance": _file_balance(a),
                          "transfers": sum(1 for r in a["rows"] if r["transfer_to"]),
                          "splits": sum(1 for r in a["rows"] if r["splits"]),
+                         "unsplit": sum(1 for r in a["rows"] if r.get("unsplit")),
                          "same_name_id": (mine.get(a["name"].lower()) or {}).get("id")})
     accounts.sort(key=lambda x: (-x["count"], x["name"].lower()))
     new_cats = sorted(c for c in _categories_used(p) if not match_category(store, c))
     return {"format": p["format"], "accounts": accounts, "new_categories": new_cats,
             "skipped": {k: v for k, v in p["skipped"].items() if v},
             "transactions": sum(a["count"] for a in accounts),
+            "unsplit": sum(a["unsplit"] for a in accounts),
             "missing_transfer_accounts": [{"name": n, "count": c} for n, c in sorted(missing_targets(p).items())]}
 
 
@@ -618,10 +653,10 @@ def _ensure_category(store, path, kind, made):
     return cid
 
 
-def bring_in(store, files, choices, aliases=None):
+def bring_in(store, files, choices, aliases=None, hints=None):
     """choices: {account key: {"to": "new" | "skip" | <account id>, "type": "Checking"...}};
     aliases: {name transfers use: account key} for names that differ between files."""
-    p = read(files)
+    p = read(files, hints)
     _apply_aliases(p, aliases)
     choices = choices or {}
     target, created = {}, []
@@ -758,6 +793,8 @@ def bring_in(store, files, choices, aliases=None):
                                      [gid] + ids)
                     store.db.commit()
             counts["added"] += len(ids) > 0
+            if r.get("unsplit") and ids:
+                counts["unsplit"] = counts.get("unsplit", 0) + 1   # (in whole, its splits dropped: audit card 10)
     counts["categories"] = len(made)
     counts["created_accounts"] = created
     return counts

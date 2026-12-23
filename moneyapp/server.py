@@ -383,9 +383,10 @@ class App:
             self.store, q.get("from") or None, q.get("to") or None)})
         r("POST", r"/api/import", self.import_file)
         # Moving in from another money program (one file with every account).
-        r("POST", r"/api/migrate/preview", lambda q, b: migrate.preview(self.store, b.get("files"), b.get("aliases")))
+        r("POST", r"/api/migrate/preview", lambda q, b: migrate.preview(self.store, b.get("files"), b.get("aliases"),
+                                                                        hints=self.date_hints(b)))
         r("POST", r"/api/migrate", lambda q, b: migrate.bring_in(self.store, b.get("files"), b.get("choices"),
-                                                                b.get("aliases")))
+                                                                b.get("aliases"), hints=self.date_hints(b)))
         r("POST", r"/api/sample", lambda q, b: {"loaded": load_sample(self.store, self.system.data_dir)})
 
     def route(self, method, pattern, fn, scope="env", share=None):
@@ -1180,13 +1181,16 @@ class App:
     def move_accounts(self, q, b):
         """Move accounts to another environment, after a backup of everything (a move
         touches two money files)."""
-        moveacct.plan(self.system, self.uid, self.env_id, b.get("to"), b.get("accounts"))   # checks first
+        p = moveacct.plan(self.system, self.uid, self.env_id, b.get("to"), b.get("accounts"))   # checks first
+        if p["escrow_left_behind"] and not b.get("drop_escrow"):
+            raise ApiError(moveacct.ESCROW_CHOICE)   # (before the backup: nothing happens until the person chooses)
         if self.backups is not None and self.backups.targets(self.backups.settings()):
             results = self.backups.run("manual")
             if results and not any(r.get("ok") for r in results):
                 raise ApiError("Couldn't make a backup before moving, so nothing was moved: "
                                + "; ".join(str(r.get("error") or "") for r in results))
-        return moveacct.move(self.system, self.uid, self.env_id, b.get("to"), b.get("accounts"))
+        return moveacct.move(self.system, self.uid, self.env_id, b.get("to"), b.get("accounts"),
+                             drop_escrow=bool(b.get("drop_escrow")))
 
     def admin_update_user(self, q, b, i):
         self.system.update_user(int(i), b, True)
@@ -2404,32 +2408,48 @@ class App:
                 self.store.db.commit()
         return res
 
+    def date_hints(self, b):
+        """What says how a file writes its dates when its own dates don't (audit card 1): the Date
+        style setting, then the language the screens are in."""
+        ui = self.ui_settings()
+        return {"date_style": ui.get("date_style"), "lang": str(b.get("lang") or ui.get("lang") or "en")[:2].lower()}
+
     def import_file(self, q, b):
         aid = int(b.get("account_id") or 0)
         self.store.account(aid)
         text = b.get("text") or ""
         name = (b.get("filename") or "").lower()
-        info, csv_cols = {}, None
+        info, csv_cols, skipped, dates = {}, None, [], None
+        hints = self.date_hints(b)
+        chosen = b.get("date_order") if b.get("date_order") in ("dmy", "mdy") else None
         if name.endswith((".ofx", ".qfx", ".qbo")) or "OFXHEADER" in text[:300].upper() or "<OFX" in text[:2000].upper():
             rows, info = fileio.parse_ofx(text)
         elif name.endswith(".qif") or text.lstrip().startswith("!Type"):
-            rows = fileio.parse_qif(text)
+            got = fileio.read_qif(text, chosen, hints)
+            rows, dates = got["rows"], got["dates"]
         else:
             # Which column is which (finding 69): the one chosen on the mapping screen, else one remembered
-            # for exactly these headings, else the headings themselves; when they can't say, ask.
+            # for exactly these headings, else the headings themselves; when they can't say, ask. How
+            # its dates are written (audit card 1) is remembered with its columns.
             header, _data = fileio.csv_rows(text)
             hkey = fileio.csv_header_key(header)
             saved = self.store.get_setting("csv_mappings", {}) or {}
-            mapping = b.get("mapping") or saved.get(hkey)
+            kept = saved.get(hkey) if isinstance(saved.get(hkey), dict) else None
+            mapping = b.get("mapping") or kept
             if not isinstance(mapping, dict):
                 mapping = None
+            if chosen is None and kept and kept.get("date_order") in ("dmy", "mdy"):
+                chosen = kept["date_order"]
             try:
-                rows = fileio.parse_csv(text, mapping)
+                got = fileio.read_csv(text, mapping, chosen, hints)
             except fileio.NeedsMapping as e:
                 if not b.get("preview"):
                     raise
                 return {"needs_mapping": True, "headers": e.header, "mapping": e.guess,
                         "fields": [{"key": k, "label": label} for k, label, _n in fileio.CSV_FIELDS]}
+            rows, skipped, dates = got["rows"], got["skipped"], got["dates"]
+            if dates and kept and chosen == kept.get("date_order") and not b.get("date_order"):
+                dates["why"] = "remembered"
             # The columns in effect, so the review can show them and have them changed (the addendum
             # to finding 69: always viewable): the ones chosen, the remembered ones, or the headings'.
             csv_cols = {"headers": header, "mapping": fileio.csv_mapping_clean(mapping) if mapping else fileio.csv_auto_map(header),
@@ -2437,16 +2457,34 @@ class App:
                         "fields": [{"key": k, "label": label} for k, label, _n in fileio.CSV_FIELDS]}
             if isinstance(b.get("mapping"), dict) and b.get("remember") and not b.get("preview"):
                 # (for files with exactly these headings, and no others)
-                self.store.set_setting("csv_mappings", dict(saved, **{hkey: {k: v for k, v in b["mapping"].items()}}))
-        plan = fileio.plan_import(self.store, aid, rows)
-        if b.get("preview"):
-            # Review first: what would happen to each row; nothing is changed.
+                keep = {k: v for k, v in b["mapping"].items() if k != "date_order"}
+                if b.get("date_order") in ("dmy", "mdy"):
+                    keep["date_order"] = b["date_order"]
+                self.store.set_setting("csv_mappings", dict(saved, **{hkey: keep}))
+
+        def preview(plan):
             out = {"plan": plan, "file_account": info.get("account_last4"),
-                   "bank_balance": info.get("balance"), "bank_balance_date": info.get("balance_date")}
+                   "bank_balance": info.get("balance"), "bank_balance_date": info.get("balance_date"),
+                   "skipped_rows": skipped, "dates": dates,
+                   "reviewed": fileio.plan_signature(plan)}   # (sent back with the import: audit card 3)
             if csv_cols:
                 out["csv"] = csv_cols
             return out
-        out = fileio.apply_import(self.store, aid, rows, plan, b.get("choices"))
+        if b.get("preview"):
+            # Review first: what would happen to each row; nothing is changed.
+            return preview(fileio.plan_import(self.store, aid, rows))
+        # The plan carried out is the one reviewed (audit card 3): planned again against the register as
+        # it is now, in one transaction; when anything it does changed (an entry it matched is gone, a
+        # different one now matches), nothing is written and the new review is shown instead.
+        try:
+            with self.store.atomic():
+                plan = fileio.plan_import(self.store, aid, rows)
+                if isinstance(b.get("reviewed"), list) and b["reviewed"] != fileio.plan_signature(plan):
+                    raise fileio.ImportChanged()
+                out = fileio.apply_import(self.store, aid, rows, plan, b.get("choices"))
+        except fileio.ImportChanged:
+            return dict(preview(fileio.plan_import(self.store, aid, rows)), changed=True)
+        out["rows_skipped"] = len(skipped)
         if info.get("balance") is not None:
             # The bank's balance next to the register's on the same day: a quick check.
             d = info.get("balance_date") or dt.date.today().isoformat()

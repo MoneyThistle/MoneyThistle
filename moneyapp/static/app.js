@@ -2034,16 +2034,22 @@ async function moveAccountsDialog(firstId) {
           ${pl.transfers_to_staying.length ? `<div style="margin-top:6px">Transfers to accounts staying in ${esc(here)} become transfers between environments (a connection is made for them):
             ${pl.transfers_to_staying.map(t => `${esc(t.moving)} ↔ ${esc(t.staying)} (${t.count})`).join(", ")}. If ${esc(pl.to_env_name)} should have those too, tick them above.</div>` : ""}
           ${pl.shares_ending ? `<div style="margin-top:6px">${pl.shares_ending} share${pl.shares_ending === 1 ? "" : "s"} into ${esc(pl.to_env_name)} end: the account lives there now.</div>` : ""}
+          ${(pl.escrow_left_behind || []).length ? `<div style="margin-top:6px"><span class="pill amber">${esc(tr("Escrow"))}</span> ${pl.escrow_left_behind.map(e =>
+            `${esc(tr(`The loan ${e.loan} keeps its escrow in ${e.escrow}.`))}`).join(" ")} ${esc(tr("Tick that account above to move them together, or drop the escrow link: the loan then has no escrow account until you choose one."))}
+            <label class="check" style="margin-top:4px"><input type="checkbox" id="dropEscrow"> ${esc(tr("Drop the escrow link"))}</label></div>` : ""}
           <div style="margin-top:6px">A backup is made first. Choose <b>Move now</b> to go ahead.</div></div>`;
       q("#dlgFoot button.primary").textContent = "Move now";
       qa("[data-macc], [name=to]", root).forEach(x => x.onchange = () => { checked = null; q("#movePlan", root).innerHTML = ""; q("#dlgFoot button.primary").textContent = "Check what moves"; });
       return false;
     }
+    const drop = q("#dropEscrow", root);
+    if (drop && !drop.checked) { toast(tr("A loan and its escrow account would end up in different environments. Move them together, or choose to drop the escrow link"), true); return false; }
     const btn = q("#dlgFoot button.primary"); btn.disabled = true; btn.textContent = "Moving…";
     try {
-      const r = await api("POST", "/api/accounts/move", want);
+      const r = await api("POST", "/api/accounts/move", Object.assign({ drop_escrow: !!(drop && drop.checked) }, want));
       await loadBasics();
-      toast(`Moved ${r.moved.join(", ")} to ${r.to}`);
+      toast(`Moved ${r.moved.join(", ")} to ${r.to}` + ((r.escrow_links_dropped || []).length
+        ? ". " + tr(`Escrow link dropped for ${r.escrow_links_dropped.map(e => e.loan).join(", ")}`) : ""));
       location.hash = "#/accounts"; render();
     } finally { btn.disabled = false; }
   } }]);
@@ -5865,7 +5871,7 @@ async function importFile(acc) {
       const f = q("#impfile", root).files[0];
       if (!f) { toast("Choose a file", true); return false; }
       const text = await f.text();
-      const pv = await api("POST", "/api/import", { account_id: acc.id, text, filename: f.name, preview: true });
+      const pv = await api("POST", "/api/import", { account_id: acc.id, text, filename: f.name, preview: true, lang: LANG });
       setTimeout(() => pv.needs_mapping ? importMapping(acc, f.name, text, pv) : importReview(acc, f.name, text, pv), 0);
     }
   }]);
@@ -5884,6 +5890,10 @@ function importMapping(acc, filename, text, pv, back) {
       <td><select id="map_${f.key}" data-map="${f.key}"><option value="">${esc(tr("(not in this file)"))}</option>${cols.map(([i, h]) =>
         `<option value="${i}" ${pv.mapping[f.key] === i ? "selected" : ""} translate="no">${esc(h)}</option>`).join("")}</select></td></tr>`).join("")}</table>
     <p class="notice err" id="mapTwice" hidden>${esc(tr("One column can't be used for two fields: choose a different column for one of them"))}</p>
+    <div class="imp-map"><label for="mapOrder">${esc(tr("Dates are written"))}</label>
+      <select id="mapOrder"><option value="">${esc(tr("As the file's dates show"))}</option>
+        <option value="dmy" ${pv.date_order === "dmy" ? "selected" : ""}>${esc(tr("Day first (31/12/2026)"))}</option>
+        <option value="mdy" ${pv.date_order === "mdy" ? "selected" : ""}>${esc(tr("Month first (12/31/2026)"))}</option></select></div>
     <label class="check small"><input type="checkbox" id="mapRemember"> ${esc(tr("Remember these columns for files with these same headings"))}</label>`;
   const read = root => Object.fromEntries(qa("[data-map]", root).map(s => [s.dataset.map, s.value === "" ? null : +s.value]));
   const check = root => {
@@ -5895,9 +5905,10 @@ function importMapping(acc, filename, text, pv, back) {
   };
   const p = dialog(tr("Choose the columns") + ": " + filename, body, [{ label: "Cancel" }, { label: "Continue", cls: "primary", action: async root => {
     if (!check(root)) return false;   // (one column for two fields: not until it's sorted out)
-    const mapping = read(root), remember = q("#mapRemember", root).checked;
-    const next = await api("POST", "/api/import", { account_id: acc.id, text, filename, preview: true, mapping });
-    setTimeout(() => importReview(acc, filename, text, next, { mapping, remember }), 0);
+    const mapping = read(root), remember = q("#mapRemember", root).checked, date_order = q("#mapOrder", root).value || null;
+    const next = await api("POST", "/api/import", { account_id: acc.id, text, filename, preview: true, mapping, date_order, lang: LANG });
+    if (next.needs_mapping) { toast(tr("Choose the Date column, and the Amount column (or Debit and Credit)"), true); return false; }
+    setTimeout(() => importReview(acc, filename, text, next, { mapping, remember, date_order }), 0);
     return "continued";
   } }]);
   const root = q("#dlgBody");
@@ -5905,6 +5916,37 @@ function importMapping(acc, filename, text, pv, back) {
   check(root);
   if (back) p.then(r => { if (r !== "continued") setTimeout(back, 0); });
   return p;
+}
+
+// How the file's dates are read (audit card 1): decided once for the whole file, shown with one of its
+// dates as read. A CSV's is changed (and remembered) with its columns; a QIF's right here.
+function importDatesLine(pv) {
+  const d = pv.dates;
+  if (!d) return "";
+  const why = { file: "the file's own dates show it", headings: "from the language of its headings", setting: "from your Date style setting",
+    language: "from the language the app is in", chosen: "as you chose", remembered: "remembered for these headings" }[d.why] || "";
+  const how = d.order === "dmy" ? "Dates read day first" : "Dates read month first";
+  const said = tr(d.sample && d.sample_read ? `${how}: ${d.sample} is read as ${niceDate(d.sample_read)}` : how);
+  const pick = pv.csv ? "" : ` <select id="impOrder" class="small" aria-label="${esc(tr("Dates are written"))}">
+      <option value="dmy" ${d.order === "dmy" ? "selected" : ""}>${esc(tr("Day first (31/12/2026)"))}</option>
+      <option value="mdy" ${d.order === "mdy" ? "selected" : ""}>${esc(tr("Month first (12/31/2026)"))}</option></select>`;
+  return `<p class="small imp-dates"><span translate="no">${esc(said)}</span>${why ? ` <span class="muted">(${esc(tr(why))})</span>` : ""}${pick}</p>`;
+}
+
+// Lines of a CSV file that aren't entries (the headings again, a total line, a date or amount that
+// can't be read: audit card 6), folded away; opened, each with its line number, why, and its text.
+function importSkippedList(rows) {
+  if (!rows.length) return "";
+  const groups = {};
+  rows.forEach(r => (groups[r.reason] = groups[r.reason] || []).push(r));
+  const many = rows.length > 6;
+  const line = r => `<li><span class="muted">${esc(tr(`Line ${r.line}`))}</span>${many ? "" : ` · ${esc(tr(r.reason))}`}
+    <code class="imp-raw" translate="no">${esc(r.text)}</code></li>`;
+  return `<details class="imp-skipped small"><summary>${esc(tr(`${rows.length} rows skipped`))}</summary>
+    <p class="muted">${esc(tr("These lines of the file aren't entries, so they're left out. Nothing to do."))}</p>
+    <div style="max-height:24vh;overflow:auto">${many
+      ? Object.entries(groups).map(([why, rs]) => `<div><b>${esc(tr(why))}</b> (${rs.length})<ul>${rs.map(line).join("")}</ul></div>`).join("")
+      : `<ul>${rows.map(line).join("")}</ul>`}</div></details>`;
 }
 
 // Review an import before anything is saved: each row's planned action, which the
@@ -5920,9 +5962,13 @@ function importReview(acc, filename, text, pv, extra, kept) {
   const opts = it => it.action === "error" ? null : it.action === "skip" ? (it.why === "already in the register" ? [["skip", "Skip"], ["add", "Add anyway"]] : null)
     : [[it.action, it.action === "add" ? "Add" : (it.action === "match" ? "Match" : "Update")], ...(it.action !== "add" ? [["add", "Add as new"]] : []), ["skip", "Skip"]];
   const count = a => plan.filter(p => p.action === a).length;
-  const body = `<p class="small">${count("add")} new · ${count("match")} matched · ${count("correct")} automatic entr${count("correct") === 1 ? "y" : "ies"} to update · ${count("skip")} already there${count("error") ? ` · <b>${count("error")} not imported</b>` : ""}</p>
+  const skipped = pv.skipped_rows || [];
+  const body = `${pv.changed ? `<p class="notice err">${esc(tr("Your register changed since you reviewed this file, so nothing was imported yet. This is the review again, as things are now."))}</p>` : ""}
+    <p class="small">${count("add")} new · ${count("match")} matched · ${count("correct")} automatic entr${count("correct") === 1 ? "y" : "ies"} to update · ${count("skip")} already there${count("error") ? ` · <b>${count("error")} not imported</b>` : ""}${skipped.length ? ` · ${esc(tr(`${skipped.length} rows of the file skipped`))}` : ""}</p>
     ${pv.csv ? `<p class="small imp-cols"><button type="button" class="small" id="impCols">${esc(tr("Check the columns…"))}</button>
       <span class="muted">${esc(tr(pv.csv.remembered ? "Columns remembered for these headings" : (extra && extra.mapping ? "Columns as you chose them" : "Columns matched from the headings")))}</span></p>` : ""}
+    ${importDatesLine(pv)}
+    ${importSkippedList(skipped)}
     ${pv.file_account && acc.details && acc.details.account_number && !String(acc.details.account_number).endsWith(pv.file_account)
       ? `<p class="small"><span class="pill red">Check</span> This file is for an account ending ${esc(pv.file_account)}, but this account's number ends ${esc(lastFour(acc.details.account_number).slice(-4))}.</p>` : ""}
     <div style="max-height:52vh;overflow:auto"><table class="imp-review"><tr><th>Date</th><th>From the bank</th><th class="num">Amount</th><th>What happens</th></tr>
@@ -5936,12 +5982,17 @@ function importReview(acc, filename, text, pv, extra, kept) {
     label: "Import these", cls: "primary", action: async root => {
       const choices = {};
       qa("[data-imp]", root).forEach(s => { choices[s.dataset.imp] = s.value; });
-      const r = await api("POST", "/api/import", Object.assign({ account_id: acc.id, text, filename, choices }, extra || {}));
+      // (the plan reviewed goes with it: when the register changed meanwhile, nothing is written and
+      // the review opens again as things are now; audit card 3)
+      const r = await api("POST", "/api/import", Object.assign({ account_id: acc.id, text, filename, choices, lang: LANG,
+        reviewed: pv.reviewed }, extra || {}));
+      if (r.changed) { setTimeout(() => importReview(acc, filename, text, r, extra), 0); return; }
       const parts = [`${r.added} added`];
       if (r.matched) parts.push(`${r.matched} matched to entries you had`);
       if (r.corrected) parts.push(`${r.corrected} automatic entr${r.corrected === 1 ? "y" : "ies"} updated to the bank's amount`);
       if (r.skipped) parts.push(`${r.skipped} already there`);
       if (r.not_imported) parts.push(`${r.not_imported} not imported`);
+      if (r.rows_skipped) parts.push(tr(`${r.rows_skipped} rows of the file skipped`));
       let msg = `<p>${parts.join(" · ")}.</p>`;
       if (r.bank_balance != null) {
         const same = r.bank_balance === r.register_balance;
@@ -5957,12 +6008,21 @@ function importReview(acc, filename, text, pv, extra, kept) {
   const root = q("#dlgBody");
   // (back from the columns screen without changing them: each row's choice as it was left)
   if (kept) qa("[data-imp]", root).forEach(s => { if (kept[s.dataset.imp]) s.value = kept[s.dataset.imp]; });
+  // (a QIF file's date order, changed here: the file is read again that way and reviewed again)
+  if (q("#impOrder", root)) q("#impOrder", root).onchange = async e => {
+    const date_order = e.target.value;
+    const next = await api("POST", "/api/import", { account_id: acc.id, text, filename, preview: true, date_order, lang: LANG });
+    const d = q("#dlg");
+    d.addEventListener("close", () => setTimeout(() => importReview(acc, filename, text, next, Object.assign({}, extra, { date_order })), 0), { once: true });
+    d.close();
+  };
   if (q("#impCols", root)) q("#impCols", root).onclick = () => {
     const now = {};
     qa("[data-imp]", root).forEach(s => { now[s.dataset.imp] = s.value; });
     // The same screen as when the headings can't say, with the columns in effect; Continue previews
     // again under the chosen columns, leaving it reopens this review unchanged.
-    const cols = { ...pv.csv, mapping: { ...pv.csv.mapping } };
+    const cols = { ...pv.csv, mapping: { ...pv.csv.mapping },
+      date_order: (extra && extra.date_order) || (pv.dates && ["chosen", "remembered"].includes(pv.dates.why) ? pv.dates.order : "") };
     const d = q("#dlg");
     d.addEventListener("close", () => setTimeout(() => importMapping(acc, filename, text, cols,
       () => importReview(acc, filename, text, pv, extra, now)), 0), { once: true });
@@ -7892,6 +7952,7 @@ async function migrateDialog() {
     box.innerHTML = `<div class="notice" style="margin:0 0 8px">Found a <b>${esc(prev.format)}</b> file: ${prev.accounts.length} account${prev.accounts.length === 1 ? "" : "s"},
         ${prev.transactions} transactions${prev.new_categories.length ? `, ${prev.new_categories.length} categories to add` : ""}.
         ${Object.entries(prev.skipped || {}).map(([k, v]) => ` Not brought in: ${v} ${esc(k)}.`).join("")}
+        ${prev.unsplit ? `<div class="small" style="margin-top:4px">${esc(tr(`${prev.unsplit} split entries have a split amount that can't be read: they come in whole, each in one entry, without their splits.`))}</div>` : ""}
         ${(prev.skipped || {})["investment entries"] ? `<div class="small" style="margin-top:4px">Investment accounts come in with their transfers, dividends and interest; buys and sells aren't entries here. Check each account's type, and update an investment's value afterwards.</div>` : ""}</div>
       <div style="max-height:320px;overflow:auto"><table class="migtable"><tr><th>Account in the file</th><th>Bring it in as</th><th class="num">Entries</th><th class="num">Balance</th></tr>
       ${prev.accounts.map(a => `<tr><td><b>${esc(a.name)}</b><div class="small muted">${a.first ? niceDate(a.first) + " – " + niceDate(a.last) : ""}${a.transfers ? ` · ${a.transfers} transfers` : ""}${a.splits ? ` · ${a.splits} splits` : ""}</div></td>
@@ -7927,12 +7988,13 @@ async function migrateDialog() {
     });
     const btn = q("#dlgFoot button.primary"); btn.disabled = true; btn.textContent = "Bringing it in…";
     try {
-      const r = await api("POST", "/api/migrate", { files, choices, aliases });
+      const r = await api("POST", "/api/migrate", { files, choices, aliases, lang: LANG });
       await loadBasics();
       toast(`Brought in ${r.added} entries${r.accounts ? ` into ${r.accounts} new account${r.accounts === 1 ? "" : "s"}` : ""}` +
         `${r.transfers ? `, ${r.transfers} transfers` : ""}${r.categories ? `, ${r.categories} categories` : ""}` +
         `${r.duplicates ? ` (${r.duplicates} already there)` : ""}` +
-        `${r.before_opening ? `. ${r.before_opening} left out: dated before their account opened` : ""}`);
+        `${r.before_opening ? `. ${r.before_opening} left out: dated before their account opened` : ""}` +
+        `${r.unsplit ? ". " + tr(`${r.unsplit} came in whole, without their splits (a split amount couldn't be read)`) : ""}`);
       location.hash = "#/accounts"; render();
     } finally { btn.disabled = false; btn.textContent = "Bring it in"; }
   } }]);
@@ -7945,7 +8007,7 @@ async function migrateDialog() {
     try {
       files = [];
       for (const f of picked) files.push({ filename: f.name, content: bytesToBase64(await f.arrayBuffer()) });
-      prev = await api("POST", "/api/migrate/preview", { files });
+      prev = await api("POST", "/api/migrate/preview", { files, lang: LANG });
       q("#dlgErr").hidden = true;
       draw();
     } catch (err) { q("#migPrev").innerHTML = ""; dialogError(err); }

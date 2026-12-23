@@ -373,7 +373,18 @@ I18N.helpText({
       <p>Les en-têtes CSV en anglais, français, espagnol et portugais sont reconnus. Quand ils ne disent pas quelle colonne est
       laquelle, vous choisissez les colonnes vous-même (une colonne par champ), et MoneyThistle peut retenir votre choix pour les
       fichiers ayant les mêmes en-têtes. Une écriture QIF ventilée entre catégories arrive comme une seule écriture ventilée.</p>
-      <p>Pour tout CSV, la révision offre <b>Vérifier les colonnes…</b> : le même écran des colonnes, rempli avec les colonnes en usage (reconnues d'après les en-têtes ou mémorisées). Changez une colonne puis <b>Continuer</b> pour revoir la révision avec elle; <b>Annuler</b> revient à la révision telle qu'elle était.</p>` },
+      <p>Pour tout CSV, la révision offre <b>Vérifier les colonnes…</b> : le même écran des colonnes, rempli avec les colonnes en usage (reconnues d'après les en-têtes ou mémorisées). Changez une colonne puis <b>Continuer</b> pour revoir la révision avec elle; <b>Annuler</b> revient à la révision telle qu'elle était.</p>
+      <p>Les dates comme 05/12/2026 sont lues de la même façon pour tout le fichier : jour d'abord quand une de ses dates ne peut être
+      que jour d'abord (13/12/2026), sinon d'après la langue de ses en-têtes (des en-têtes en français, espagnol ou portugais veulent dire
+      jour d'abord), puis votre réglage Style de date, puis la langue de l'application. La révision dit comment elles ont été lues, avec
+      une de ses dates en exemple. Changez-le dans <b>Vérifier les colonnes…</b> (mémorisé avec les colonnes), ou directement dans la
+      révision pour un fichier QIF.</p>
+      <p>Les lignes d'un CSV qui ne sont pas des opérations, comme les en-têtes répétés en cours de fichier ou une ligne Total à la fin,
+      sont laissées de côté et listées sous <b>lignes ignorées</b> dans la révision, chacune avec son numéro de ligne, la raison et son
+      texte. Un signe moins après le nombre (59.99-) ou des parenthèses veulent dire de l'argent qui sort. Un CSV exporté de MoneyThistle
+      revient avec ses marques de compensation et de rapprochement, et ses opérations réparties restent réparties.</p>
+      <p>Si le registre change entre la révision et <b>Importer celles-ci</b> (une opération qu'elle associerait est supprimée, par
+      exemple), rien n'est importé et la révision s'ouvre à nouveau telle que les choses sont maintenant.</p>` },
     "move-in": { title: "Emménager depuis un autre programme", body: `
       <p>Paramètres → <b>Tout importer d'un autre programme…</b> importe chaque compte et son historique d'un coup.</p>
       <ul>
@@ -390,6 +401,8 @@ I18N.helpText({
       et marques de compensation. Ce qui ne vient pas : factures prévues, budgets et placements détenus. Les écritures déjà dans un
       compte choisi ne sont pas ajoutées deux fois. Faites une sauvegarde d'abord; le téléchargement bancaire d'un seul compte
       passe toujours par <a href="#/help/import">Importer un fichier</a>.</p>
+      <p>Les fichiers enregistrés en UTF-16 (le « Texte Unicode » d'Excel) sont lus aussi. Une opération répartie dont un montant de
+      répartition est illisible arrive entière, sans sa répartition, et l'aperçu comme le résultat disent combien.</p>
       <p>Pour refaire votre calendrier, ouvrez un registre et cliquez sur une facture, une paie ou un virement qui revient, puis
       <b>Planifier…</b>. Un nouvel élément prévu est rempli à partir de cette opération : le bénéficiaire, le compte, la catégorie et
       le montant, ainsi que la fréquence et la prochaine date d'après les autres opérations du même bénéficiaire dans ce compte
@@ -477,7 +490,9 @@ I18N.helpText({
           vers un environnement du ménage que vous possédez tous les deux), ouvrez le compte, choisissez <b>Détails du compte →
           Déplacer vers un autre environnement…</b>, cochez chaque compte à déplacer ensemble et vérifiez ce qui se passera avant.
           Tout suit : opérations, éléments prévus, catégories et bénéficiaires. Les transferts vers des comptes qui restent
-          deviennent des transferts entre environnements. Une sauvegarde est faite d'abord.</li>
+          deviennent des transferts entre environnements. Un prêt et son compte de séquestre se déplacent ensemble; pour déplacer l'un
+          sans l'autre, cochez <b>Retirer le lien de séquestre</b> (le prêt n'a alors plus de compte de séquestre jusqu'à ce que vous en
+          choisissiez un). Une sauvegarde est faite d'abord.</li>
       </ul>` },
     backups: { title: "Sauvegardes", body: `
       <p>MoneyThistle sauvegarde tout seul : après des changements, et selon un horaire. Chaque sauvegarde contient tout : tous les

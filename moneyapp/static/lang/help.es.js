@@ -368,7 +368,17 @@ I18N.helpText({
       <p>Se reconocen los encabezados CSV en inglés, francés, español y portugués. Cuando no dicen qué columna es cuál, eliges tú
       las columnas (una por campo), y MoneyThistle puede recordar tu elección para los archivos con los mismos encabezados. Un
       movimiento QIF dividido entre categorías llega como un solo movimiento dividido.</p>
-      <p>Para cualquier CSV, la revisión tiene <b>Revisar las columnas…</b>: la misma pantalla de columnas, con las columnas en uso (reconocidas por los encabezados o recordadas). Cambia una columna y elige <b>Continuar</b> para ver de nuevo la revisión con ella; <b>Cancelar</b> vuelve a la revisión tal como estaba.</p>` },
+      <p>Para cualquier CSV, la revisión tiene <b>Revisar las columnas…</b>: la misma pantalla de columnas, con las columnas en uso (reconocidas por los encabezados o recordadas). Cambia una columna y elige <b>Continuar</b> para ver de nuevo la revisión con ella; <b>Cancelar</b> vuelve a la revisión tal como estaba.</p>
+      <p>Las fechas como 05/12/2026 se leen igual en todo el archivo: con el día primero cuando alguna de sus fechas solo puede llevar el
+      día primero (13/12/2026); si no, según el idioma de sus encabezados (encabezados en francés, español o portugués quieren decir día
+      primero), luego tu ajuste Estilo de fecha y luego el idioma de la aplicación. La revisión dice cómo se leyeron, con una de sus fechas
+      como ejemplo. Cámbialo en <b>Revisar las columnas…</b> (se recuerda con las columnas), o en la misma revisión para un archivo QIF.</p>
+      <p>Las líneas de un CSV que no son movimientos, como los encabezados repetidos a mitad del archivo o una línea Total al final, se
+      omiten y aparecen en <b>filas omitidas</b> en la revisión, cada una con su número de línea, el motivo y su texto. Un signo menos
+      después del número (59.99-) o los paréntesis indican dinero que sale. Un CSV exportado de MoneyThistle vuelve con sus marcas de
+      compensado y conciliado, y sus movimientos divididos siguen divididos.</p>
+      <p>Si el registro cambia entre la revisión e <b>Importar estos</b> (por ejemplo, se borra un movimiento con el que coincidiría), no
+      se importa nada y la revisión se abre de nuevo tal como están las cosas ahora.</p>` },
     "move-in": { title: "Mudarse desde otro programa", body: `
       <p>Configuración → <b>Traer todo desde otro programa…</b> trae cada cuenta y su historial de una vez.</p>
       <ul>
@@ -384,6 +394,8 @@ I18N.helpText({
       de conciliado. No viene: facturas programadas, presupuestos y posiciones de inversión. Los movimientos que ya están en una
       cuenta que eliges no se agregan dos veces. Haz un respaldo antes; la descarga del banco de una sola cuenta sigue pasando por
       <a href="#/help/import">Importar archivo</a>.</p>
+      <p>También se leen los archivos guardados en UTF-16 (el "Texto Unicode" de Excel). Un movimiento dividido con un importe de división
+      que no se puede leer entra entero, sin su división, y la vista previa y el resultado dicen cuántos.</p>
       <p>Para volver a armar tu calendario, abre un registro y haz clic en una factura, un sueldo o una transferencia que se repite, y luego
       en <b>Programar…</b>. Se llena un nuevo elemento programado a partir de ese movimiento: el beneficiario, la cuenta, la categoría y
       el monto, y la frecuencia y la próxima fecha según los otros movimientos del mismo beneficiario en esa cuenta (un monto que
@@ -466,7 +478,9 @@ I18N.helpText({
         <li><b>Mover cuentas:</b> para darles un nuevo hogar a unas cuentas (por ejemplo, de tu entorno Personal a uno del hogar que
           comparten), abre la cuenta, elige <b>Detalles de la cuenta → Mover a otro entorno…</b>, marca todas las cuentas que se van
           juntas y revisa qué pasará antes. Todo se va con ellas: movimientos, elementos programados, categorías y beneficiarios.
-          Las transferencias a cuentas que se quedan se vuelven transferencias entre entornos. Primero se hace un respaldo.</li>
+          Las transferencias a cuentas que se quedan se vuelven transferencias entre entornos. Un préstamo y su cuenta de depósito en
+          garantía se mueven juntos; para mover uno sin el otro, marca <b>Quitar el vínculo del depósito en garantía</b> (el préstamo queda
+          sin cuenta de depósito en garantía hasta que elijas una). Primero se hace un respaldo.</li>
       </ul>` },
     backups: { title: "Respaldos", body: `
       <p>MoneyThistle respalda solo: después de cambios y con un horario. Cada respaldo guarda todo: todos los entornos y accesos.</p>

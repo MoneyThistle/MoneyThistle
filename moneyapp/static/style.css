@@ -1093,6 +1093,12 @@ nav.tabs a.on { font-weight: 700; box-shadow: inset 0 -3px 0 var(--accent); }
 .imp-map td { padding: 4px 8px 4px 0; }
 .imp-map select { min-width: 220px; }
 .imp-map select.bad { outline: 2px solid var(--red, #b3261e); }
+div.imp-map { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.imp-skipped { margin: 4px 0 8px; }
+.imp-skipped summary { cursor: pointer; }
+.imp-skipped ul { margin: 2px 0 6px 18px; padding: 0; }
+.imp-raw { display: block; white-space: pre-wrap; word-break: break-all; font-size: 0.9em; opacity: 0.85; }
+.imp-dates select { margin-left: 6px; }
 
 /* Spending outside the budget (finding 81): one line under the budget's totals, opening to its
    categories and the accounts each was spent from. */

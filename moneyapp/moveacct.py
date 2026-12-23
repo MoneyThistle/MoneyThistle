@@ -63,6 +63,14 @@ def plan(system, uid, src, dst, account_ids):
         if loan["account_id"] not in ids and loan["pay_from_account_id"] in ids:
             raise ApiError(f"\"{accs[loan['pay_from_account_id']]['name']}\" pays the loan "
                            f"\"{accs[loan['account_id']]['name']}\": move them together")
+    # A loan's escrow account is like its pay-from account (audit card 8): it comes along, or the
+    # person drops the escrow link on purpose. Never a link left pointing nowhere.
+    escrow = []
+    for loan in s.q("SELECT account_id, escrow_account_id FROM loans WHERE escrow_account_id IS NOT NULL"):
+        la, ea = loan["account_id"], loan["escrow_account_id"]
+        if ea in accs and la in accs and (la in ids) != (ea in ids):
+            escrow.append({"loan": accs[la]["name"], "escrow": accs[ea]["name"],
+                           "moving": "loan" if la in ids else "escrow"})
     marks = ",".join("?" * len(ids))
     tx = s.q(f"SELECT t.id, t.account_id, p.account_id AS other FROM transactions t "
              f"LEFT JOIN transactions p ON p.id=t.transfer_id WHERE t.account_id IN ({marks})", list(ids))
@@ -80,11 +88,18 @@ def plan(system, uid, src, dst, account_ids):
             "transfers_to_staying": [{"moving": k[0], "staying": k[1], "count": n} for k, n in sorted(staying.items())],
             "bills": len(bills),
             "shares_ending": sum(1 for x in shares if x["account_a"] in ids and x["env_b"] == dst),
-            "shares_following": sum(1 for x in shares if x["account_a"] in ids and x["env_b"] != dst)}
+            "shares_following": sum(1 for x in shares if x["account_a"] in ids and x["env_b"] != dst),
+            "escrow_left_behind": escrow}
 
 
-def move(system, uid, src, dst, account_ids):
+ESCROW_CHOICE = ("A loan and its escrow account would end up in different environments. Move them together, "
+                 "or choose to drop the escrow link")
+
+
+def move(system, uid, src, dst, account_ids, drop_escrow=False):
     info = plan(system, uid, src, dst, account_ids)
+    if info["escrow_left_behind"] and not drop_escrow:
+        raise ApiError(ESCROW_CHOICE)
     src, dst = int(src), int(dst)
     ids = {a["id"] for a in info["accounts"]}
     s, d = system.store(src), system.store(dst)
@@ -217,7 +232,7 @@ def move(system, uid, src, dst, account_ids):
             row["account_id"] = amap[loan["account_id"]]
             for k in ("pay_from_account_id", "escrow_account_id"):
                 if row.get(k):
-                    row[k] = amap.get(row[k])
+                    row[k] = amap.get(row[k])   # (an escrow account left behind: dropped, as the person chose)
             for k in ("interest_category_id", "escrow_category_id"):
                 if row.get(k):
                     row[k] = cat(row[k])
@@ -323,6 +338,8 @@ def move(system, uid, src, dst, account_ids):
             s.db.execute(f"DELETE FROM bills WHERE id IN ({bm})", old_bills)
         s.db.execute(f"DELETE FROM paystubs WHERE account_id IN ({marks})", list(ids))
         s.db.execute(f"DELETE FROM loans WHERE account_id IN ({marks})", list(ids))
+        # (a loan staying here whose escrow account moved: its escrow link dropped, as the person chose)
+        s.db.execute(f"UPDATE loans SET escrow_account_id=NULL WHERE escrow_account_id IN ({marks})", list(ids))
         s.db.execute(f"DELETE FROM transactions WHERE account_id IN ({marks})", list(ids))
         s._drop_promo_pointers(list(ids))   # (the tracker keeps its promotions here, under the card's name)
         s.db.execute(f"DELETE FROM accounts WHERE id IN ({marks})", list(ids))
@@ -339,4 +356,5 @@ def move(system, uid, src, dst, account_ids):
         history.record(system, dst, "account", amap.get(a["id"]), "change", None, None,
                        f"Moved account {a['name']} ({a['transactions']} entries) here from {system.env_name(src)}")
     return {"moved": [a["name"] for a in info["accounts"]], "to": info["to_env_name"],
-            "connections_made": links_made, "transactions": len(tmap)}
+            "connections_made": links_made, "transactions": len(tmap),
+            "escrow_links_dropped": info["escrow_left_behind"]}

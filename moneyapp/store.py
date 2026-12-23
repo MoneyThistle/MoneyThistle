@@ -229,6 +229,24 @@ def normalize_number(v):
     return s
 
 
+def file_number_sign(v):
+    """A bank file's amount as (negative, the number itself): what stands before its first digit and
+    after its last (a currency sign, a space, a minus, parentheses...) is set aside and read for its
+    sign first (audit card 5, Mike's direction): a minus there, before or after the number ("59.99-",
+    "-$5", "$-5"), or parentheses around it, make it negative. A decimal mark just before the first
+    digit (".99") stays with the number."""
+    s = str(v).strip()
+    digits = [i for i, ch in enumerate(s) if ch.isdigit()]
+    if not digits:
+        return False, s
+    first, last = digits[0], digits[-1] + 1
+    while first and s[first - 1] in ".,":
+        first -= 1
+    lead, body, trail = s[:first], s[first:last], s[last:]
+    neg = "-" in lead or "-" in trail or ("(" in lead and ")" in trail)
+    return neg, body
+
+
 # The most a single amount may be: one trillion currency units (finding 84). Amounts are exact whole
 # cents, read through a float; well under 2^53 cents they stay exact.
 AMOUNT_MAX_CENTS = 10 ** 14
@@ -298,10 +316,8 @@ def to_cents(v, field="amount", strict=True):
         cents = int(round(float(s) * 100))
     else:
         try:
-            s = normalize_number(v)
-            neg = s.startswith("(") and s.endswith(")")
-            s = s.strip("()")
-            cents = int(round(float(s) * 100))
+            neg, s = file_number_sign(v)
+            cents = int(round(float(normalize_number(s)) * 100))
             cents = -cents if neg else cents
         except Exception:
             raise ApiError(f"'{field}' must be a number")

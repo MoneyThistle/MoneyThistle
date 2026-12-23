@@ -366,7 +366,17 @@ I18N.helpText({
       <p>Cabeçalhos CSV em inglês, francês, espanhol e português são reconhecidos. Quando não dizem qual coluna é qual, você
       escolhe as colunas (uma por campo), e o MoneyThistle pode lembrar a escolha para arquivos com os mesmos cabeçalhos. Um
       lançamento QIF dividido entre categorias chega como um único lançamento dividido.</p>
-      <p>Para qualquer CSV, a revisão tem <b>Verificar as colunas…</b>: a mesma tela de colunas, preenchida com as colunas em uso (reconhecidas pelos cabeçalhos ou lembradas). Mude uma coluna e escolha <b>Continuar</b> para ver a revisão de novo com ela; <b>Cancelar</b> volta à revisão como estava.</p>` },
+      <p>Para qualquer CSV, a revisão tem <b>Verificar as colunas…</b>: a mesma tela de colunas, preenchida com as colunas em uso (reconhecidas pelos cabeçalhos ou lembradas). Mude uma coluna e escolha <b>Continuar</b> para ver a revisão de novo com ela; <b>Cancelar</b> volta à revisão como estava.</p>
+      <p>Datas como 05/12/2026 são lidas do mesmo jeito no arquivo todo: com o dia primeiro quando alguma data dele só pode ter o dia
+      primeiro (13/12/2026); senão, pelo idioma dos cabeçalhos (cabeçalhos em francês, espanhol ou português querem dizer dia primeiro),
+      depois pela sua configuração Estilo de data e depois pelo idioma do aplicativo. A revisão diz como foram lidas, com uma das datas
+      como exemplo. Mude isso em <b>Verificar as colunas…</b> (lembrado com as colunas), ou na própria revisão para um arquivo QIF.</p>
+      <p>Linhas de um CSV que não são lançamentos, como os cabeçalhos repetidos no meio do arquivo ou uma linha Total no fim, ficam de
+      fora e aparecem em <b>linhas ignoradas</b> na revisão, cada uma com o número da linha, o motivo e o texto. Um sinal de menos depois
+      do número (59.99-) ou parênteses indicam dinheiro que sai. Um CSV exportado do MoneyThistle volta com as marcas de compensado e
+      conciliado, e os lançamentos divididos continuam divididos.</p>
+      <p>Se o registro mudar entre a revisão e <b>Importar estes</b> (por exemplo, um lançamento com que ele combinaria é apagado), nada
+      é importado e a revisão abre de novo como as coisas estão agora.</p>` },
     "move-in": { title: "Trazer tudo de outro programa", body: `
       <p>Configurações → <b>Trazer tudo de outro programa…</b> traz cada conta e o histórico dela de uma vez.</p>
       <ul>
@@ -383,6 +393,8 @@ I18N.helpText({
       compensado. Não vem: contas agendadas, orçamentos e posições de investimento. Lançamentos que já estão numa conta escolhida
       não são adicionados duas vezes. Faça um backup antes; o download do banco de uma só conta continua passando por
       <a href="#/help/import">Importar arquivo</a>.</p>
+      <p>Arquivos salvos em UTF-16 (o "Texto Unicode" do Excel) também são lidos. Um lançamento dividido com um valor de divisão que não
+      pode ser lido entra inteiro, sem a divisão, e a prévia e o resultado dizem quantos.</p>
       <p>Para montar sua agenda de novo, abra um registro e clique numa conta, salário ou transferência que se repete, depois em
       <b>Agendar…</b>. Um novo item agendado é preenchido a partir desse lançamento: o favorecido, a conta, a categoria e o valor, e
       a frequência e a próxima data pelos outros lançamentos do mesmo favorecido nessa conta (um valor que muda fica variável, pela
@@ -465,7 +477,9 @@ I18N.helpText({
         <li><b>Mover contas:</b> para dar um novo lar às contas (por exemplo, do seu ambiente Pessoal para um da casa que vocês
           dois têm), abra a conta, escolha <b>Detalhes da conta → Mover para outro ambiente…</b>, marque todas as contas que vão
           juntas e confira o que vai acontecer antes. Tudo vai junto: lançamentos, itens agendados, categorias e favorecidos.
-          Transferências para contas que ficam viram transferências entre ambientes. Um backup é feito antes.</li>
+          Transferências para contas que ficam viram transferências entre ambientes. Um empréstimo e sua conta de escrow vão juntos;
+          para mover um sem o outro, marque <b>Tirar o vínculo do escrow</b> (o empréstimo fica sem conta de escrow até você escolher
+          uma). Um backup é feito antes.</li>
       </ul>` },
     backups: { title: "Backups", body: `
       <p>O MoneyThistle faz backup sozinho: depois de alterações e numa agenda. Cada backup guarda tudo: todos os ambientes e acessos.</p>
