@@ -3,6 +3,23 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.39 (2026-12-23)
+
+- Looking ahead now credits a transfer between two currencies at the amount that usually arrives,
+  not the amount that left.
+- The promotional balances tracker now keeps the latest-dated statement, even when an older one is
+  entered afterward.
+- The long-promotion confirmation is now asked only when the end date is entered or changed, not
+  on every save.
+- "Schedule this" from an entry dated on the 31st now suggests the last day of the next month
+  instead of skipping into the month after.
+- The Budget page's month buttons now move one month at a time in time zones ahead of UTC.
+- Start fresh on sample data you have added to or changed now says everything it wipes and asks
+  you to type the environment's name, like a real environment.
+- Half cents now round up when an amount is saved, matching what the screen shows.
+- Amount error messages now name the box by its label on the screen, and register form boxes now
+  carry their labels as their names for screen readers.
+
 ## 1.0.38 (2026-12-23)
 
 - The loan calculator's payment count, total and payoff date now come from its own schedule, and
