@@ -431,9 +431,10 @@ function sampleBar() {
   if (q("#sampleFresh")) q("#sampleFresh").onclick = () => startFresh();
 }
 async function startFresh() {
+  S.me = await GET("/api/me");   // (as it is now: something may have been added since the page loaded)
   const env = curEnv();
   let done;
-  if (env.sample_data) {
+  if (env.sample_data && !env.sample_changed) {   // (sample data someone added to is reset like any environment)
     done = await dialog("Start fresh", `<p>The sample data goes, and this environment is ready for your own accounts, as on the
       first day. Your sign-in and settings stay.</p>`,
       [{ label: "Cancel", value: false }, { label: "Start fresh", cls: "primary", action: async () => { await api("POST", `/api/envs/${env.id}/start-fresh`, {}); return true; } }]);
@@ -5252,10 +5253,7 @@ async function renderPromoTool(focusKey) {
     try {
       if (t.kind === "revert") { revert(p); lights(); return; }
       if (t.kind === "zero") { await removeZero(p); return again(); }
-      // (more than 12 months left: asked first, as in the form; declined, the typed balance waits unsaved)
-      const body = await promoConfirmed({ balance: (t.cents / 100).toFixed(2) }, p.end_date);
-      if (!body) return;
-      await api("PUT", tpath(p), body);
+      await api("PUT", tpath(p), { balance: (t.cents / 100).toFixed(2) });
       PROMO_PENDING.delete(p.key);
       again(next);
     } catch (e) { toast(e.message, true); }
@@ -5264,13 +5262,7 @@ async function renderPromoTool(focusKey) {
     const plan = promoSectionPlan(s.promos.map(p => ({ id: p.key, saved: p.balance, typed: q(`[data-pbal="${p.key}"]`, box).value })));
     try {
       plan.revert.forEach(k => revert(byKey(k)));
-      let saved = 0;
-      for (const r of plan.save) {
-        const body = await promoConfirmed({ balance: (r.cents / 100).toFixed(2) }, byKey(r.id).end_date);
-        if (!body) continue;   // (declined: that one waits unsaved)
-        await api("PUT", tpath(byKey(r.id)), body); PROMO_PENDING.delete(r.id); saved++;
-      }
-      plan.save.length = saved;   // (the count below says what was saved)
+      for (const r of plan.save) { await api("PUT", tpath(byKey(r.id)), { balance: (r.cents / 100).toFixed(2) }); PROMO_PENDING.delete(r.id); }
       for (const k of plan.zero) await removeZero(byKey(k));   // (each its own confirmation; declining undoes nothing saved)
       if (plan.save.length) toast(tr(plan.save.length === 1 ? "1 balance saved" : `${plan.save.length} balances saved`));
     } catch (e) { toast(e.message, true); }
@@ -5319,7 +5311,8 @@ function promoWhereBody(where) {
   return {};
 }
 // Finding 80: more than 12 months left (the settled count: days to the end date / 30, rounded down) is
-// saved only once confirmed, naming the end date and the months; the server refuses it otherwise.
+// saved only once confirmed, naming the end date and the months; the server refuses it otherwise. Asked
+// when the end date is entered or changed, never for a balance or a name alone (audit card 29).
 function promoMonthsLeft(end) {
   const [y, m, d] = String(end || "").split("-").map(Number), [ty, tm, td] = todayISO().split("-").map(Number);
   if (!y) return 0;
@@ -5378,7 +5371,7 @@ async function promoDialog(d, p, done, preset) {
       if (p && p.balance === Math.round((parseAmount(f.balance) || 0) * 100)) delete body.balance;   // (unchanged: its date stays)
       if (p && promoTyped(f.balance).kind === "zero") return { zero: true, body };
       // (a past end date is the server's to refuse, with its message; a far one is asked about here)
-      if (f.end_date && f.end_date >= todayISO() && !(await promoConfirmed(body, f.end_date))) return false;
+      if (f.end_date && f.end_date >= todayISO() && !(p && f.end_date === p.end_date) && !(await promoConfirmed(body, f.end_date))) return false;
       // Where it ends up, and what to call that place in the confirmation.
       const target = w === null ? { env_id: chosenEnv } : w;
       const card = w && w.account_id ? d.cards.find(c => c.env_id === w.env_id && c.id === w.account_id) : null;
@@ -5583,7 +5576,7 @@ function checkpointForm(acc, tx, done, keep) {
         : editing ? "<b>Editing</b> this balance checkpoint" : "Viewing a balance checkpoint: choose <b>Edit checkpoint</b> to change it"}</span></div>
       <div class="row">
         <div><label for="cp_date">Date</label><input type="date" id="cp_date" max="${todayISO()}" value="${tx ? tx.date : ((keep && keep.date) || todayISO())}"></div>
-        <div><label for="cp_bal">Balance the bank shows</label><input id="cp_bal" class="num" data-signed value="${tx ? dollars(tx.value) : ""}" placeholder="0.00" autocomplete="off"></div>
+        <div><label for="cp_bal">Balance the bank shows</label><input id="cp_bal" class="num" inputmode="decimal" data-signed value="${tx ? dollars(tx.value) : ""}" placeholder="0.00" autocomplete="off"></div>
         <div class="cpmemo"><label for="cp_memo">Memo</label><input id="cp_memo" value="${esc(tx ? tx.memo : ((keep && keep.memo) || ""))}"></div>
         <div style="display:flex;gap:6px">${!tx ? `<button class="primary" id="cp_save">Enter</button>` : ""}</div>
       </div>${tx ? `<div class="entry-actions">${!editing
@@ -5652,16 +5645,16 @@ function entryForm(acc, tx, done) {
       <span class="small" id="e_hint" style="margin-left:12px;align-self:center;color:var(--teal)"></span>
       <span id="e_stmt" style="margin-left:10px;align-self:center"></span></div>
       <div class="row">
-        <div><label>Date</label><input type="date" id="e_date" value="${tx ? tx.date : todayISO()}"></div>
-        <div class="xtra"><label>Number</label><input id="e_num" value="${tx ? esc(tx.number) : ""}"></div>
-        <div><label>${kind === "deposit" ? "From (payer)" : "Pay to"}</label><input id="e_payee" list="payeeList" value="${tx ? esc(tx.payee) : ""}" autocomplete="off"></div>
-        <div><label>Category or transfer${canEdit() && !acc._shared ? ` <a href="#/settings/categories" class="small catedit" title="Add or change categories (Settings › Categories)">edit</a>` : ""}</label><select id="e_cat">${registerCatOptions(acc, kind, catVal,
+        <div><label for="e_date">Date</label><input type="date" id="e_date" value="${tx ? tx.date : todayISO()}"></div>
+        <div class="xtra"><label for="e_num">Number</label><input id="e_num" value="${tx ? esc(tx.number) : ""}"></div>
+        <div><label for="e_payee">${kind === "deposit" ? "From (payer)" : "Pay to"}</label><input id="e_payee" list="payeeList" value="${tx ? esc(tx.payee) : ""}" autocomplete="off"></div>
+        <div><div class="lblrow"><label for="e_cat">Category or transfer</label>${canEdit() && !acc._shared ? ` <a href="#/settings/categories" class="small catedit" title="Add or change categories (Settings › Categories)">edit</a>` : ""}</div><select id="e_cat">${registerCatOptions(acc, kind, catVal,
           tx && tx.gone_transfer && !tx.category_id && !tx.transfer_id && !tx.xlink_id ? tx.category_label : null)}</select></div>
-        <div class="xtra"><label>Memo</label><input id="e_memo" value="${tx ? esc(tx.memo) : ""}"></div>
-        <div><label>${isVal ? "Value on that date" : "Amount"}</label><input id="e_amt" class="num" value="${amt === "" ? "" : dollars(amt)}" placeholder="0.00"></div>
-        <div id="e_recvbox" style="display:none"><label id="e_recvlbl">Amount received</label><input id="e_recv" class="num" placeholder="0.00"
+        <div class="xtra"><label for="e_memo">Memo</label><input id="e_memo" value="${tx ? esc(tx.memo) : ""}"></div>
+        <div><label for="e_amt">${isVal ? "Value on that date" : "Amount"}</label><input id="e_amt" class="num" inputmode="decimal" value="${amt === "" ? "" : dollars(amt)}" placeholder="0.00"></div>
+        <div id="e_recvbox" style="display:none"><label id="e_recvlbl" for="e_recv">Amount received</label><input id="e_recv" class="num" inputmode="decimal" placeholder="0.00"
           value="${tx && tx.transfer_currency && tx.transfer_currency !== tx.currency && tx.transfer_amount != null ? dollars(Math.abs(tx.transfer_amount)) : ""}"></div>
-        <div class="${locked ? "" : "xtra"}"><label>Status</label><select id="e_st"><option value="">—</option><option value="C" ${tx && tx.status === "C" ? "selected" : ""}>Cleared</option><option value="R" ${tx && tx.status === "R" ? "selected" : ""}>Reconciled</option></select></div>
+        <div class="${locked ? "" : "xtra"}"><label for="e_st">Status</label><select id="e_st"><option value="">—</option><option value="C" ${tx && tx.status === "C" ? "selected" : ""}>Cleared</option><option value="R" ${tx && tx.status === "R" ? "selected" : ""}>Reconciled</option></select></div>
         <div style="display:flex;gap:6px">${!tx ? `<button class="primary" id="e_save">Enter</button>` : ""}</div>
       </div>${!tx ? `<div class="entry-attach small">${attachPickers("ea")}<span id="e_pending" class="muted">${pendingText()}</span></div>` : `<div class="entry-actions">${!editing
           ? `${tx.paycheck != null && canEdit() ? `<button id="e_paydet" title="Gross pay, taxes and deductions from the pay slip">Add paystub details</button>${tx.pay_flag
@@ -6032,6 +6025,14 @@ function importReview(acc, filename, text, pv, extra, kept) {
 }
 
 // ---------- BILLS ----------
+// A date n months on, on the month's last day when it has no such day (Jan 31: Feb 28 or 29): the
+// server's add_months.
+function addMonths(iso, n) {
+  const [y, m, d] = iso.split("-").map(Number), to = new Date(y, m - 1 + n, 1);
+  const day = Math.min(d, new Date(to.getFullYear(), to.getMonth() + 1, 0).getDate());
+  return `${to.getFullYear()}-${String(to.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
 // ---------- a scheduled item from a register entry ----------
 // After moving in from another program the schedule is empty: an entry in the register can
 // start one. The server works it out (who, how much, the category and the account from the
@@ -6041,8 +6042,7 @@ async function scheduleFromEntry(acc, tx) {
   if (tx.xlink_id) {
     // A transfer with another environment: scheduled between the same two accounts, monthly
     // from a month later (change it before saving).
-    const d = new Date(tx.date + "T00:00:00"); d.setMonth(d.getMonth() + 1);
-    const next = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const next = addMonths(tx.date, 1);
     const other = (S.xlinks || []).find(l => l.link_id == tx.xlink_id);
     return editBill(null, "transfer", { kind: "transfer", payee: tx.payee || "Transfer", account_id: acc.id, x_link_id: tx.xlink_id,
       x_dir: tx.amount < 0 ? "out" : "in", to_account_name: other ? `${other.account_name} (${other.env_name})` : "", amount: Math.abs(tx.amount),
@@ -6831,8 +6831,7 @@ async function renderBudget() {
     <table><tr><th>Category</th><th>Kind</th><th class="num">This month</th><th></th></tr>
     ${b.shared_outside.map(r => `<tr><td>${esc(r.name)}</td><td class="small">${r.kind === "income" ? "Income" : "Spending"}</td><td class="num">${fmt(r.actual, true)}</td>
       <td class="num">${r.category_id ? `<button class="small" data-addb="${r.category_id}">Add to budget</button>` : '<span class="small muted" title="Add a category with this name under Categories to count it">no category with this name</span>'}</td></tr>`).join("")}</table></div>` : ""}</div>`;
-  const shift = n => { const d = new Date(budgetMonth + "-01T00:00:00"); d.setMonth(d.getMonth() + n); budgetMonth = d.toISOString().slice(0, 7); renderBudget(); };
-  q("#prev").onclick = () => shift(-1); q("#next").onclick = () => shift(1);
+  q("#prev").onclick = () => shiftBudgetMonth(-1); q("#next").onclick = () => shiftBudgetMonth(1);
   wireBudgetStyle();
   if (q("#saveb")) q("#saveb").onclick = async () => {
     const items = qa("[data-b]").map(i => ({ category_id: +i.dataset.b, amount: i.value || "0" }));
@@ -7747,7 +7746,7 @@ function renderDataTab() {
     <div class="setrow"><label>History</label><div><a class="btn small" href="#/history">Change history</a> <span class="small muted">who added, changed or deleted what; undo</span></div></div>
     ${S.me.user.is_admin ? `<div class="setrow"><label>Backups</label><div><a class="btn small" href="#/settings/backups">Backups</a> <span class="small muted">automatic backups, Nextcloud / WebDAV, restore</span></div></div>` : ""}
     ${envRole() === "owner" ? `<div class="setrow"><label>Start fresh</label><div><button class="small danger" id="freshBtn">Start fresh…</button>
-      <div class="small muted" style="margin-top:3px">${curEnv().sample_data ? "Remove the sample data and begin with your own accounts." :
+      <div class="small muted" style="margin-top:3px">${curEnv().sample_data && !curEnv().sample_changed ? "Remove the sample data and begin with your own accounts." :
         "Clear this environment back to a new start (its name typed to confirm). A copy of what's there now is kept."}</div></div></div>` : ""}
   </div>`;
   if (q("#migrateBtn")) q("#migrateBtn").onclick = () => migrateDialog();

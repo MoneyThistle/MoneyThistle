@@ -985,8 +985,9 @@
 @A budget amount can't be negative.|Un montant du budget ne peut pas être négatif.|Un monto del presupuesto no puede ser negativo.|Um valor do orçamento não pode ser negativo.
 @An HSA limit can't be negative.|Une limite de HSA ne peut pas être négative.|Un límite de HSA no puede ser negativo.|Um limite de HSA não pode ser negativo.
 @A promotion's balance can't be negative.|Le solde d'une promotion ne peut pas être négatif.|El saldo de una promoción no puede ser negativo.|O saldo de uma promoção não pode ser negativo.
-@'{}' can't be negative|« {} » ne peut pas être négatif|'{}' no puede ser negativo|'{}' não pode ser negativo
-@'{}' can't be positive|« {} » ne peut pas être positif|'{}' no puede ser positivo|'{}' não pode ser positivo
+@The amount could not be read: type digits with a decimal mark, without letters or symbols|Le montant n'a pas pu être lu : tapez des chiffres avec une marque décimale, sans lettres ni symboles|No se pudo leer el monto: escribe dígitos con un separador decimal, sin letras ni símbolos|Não foi possível ler o valor: digite números com um separador decimal, sem letras nem símbolos
+@The amount must be a number|Le montant doit être un nombre|El monto debe ser un número|O valor deve ser um número
+@Use this amount|Utiliser ce montant|Usar este monto|Usar este valor
 @Blank: today|Vide : aujourd'hui|En blanco: hoy|Em branco: hoje
 @The down payment covers the whole price, so there's no loan to calculate.|L'acompte couvre tout le prix, donc il n'y a pas de prêt à calculer.|El enganche cubre todo el precio, así que no hay préstamo que calcular.|A entrada cobre o preço todo, então não há empréstimo a calcular.
 @Enter the interest rate (APR %): 0 for a loan without interest|Inscrivez le taux d'intérêt (TAP %) : 0 pour un prêt sans intérêt|Escribe la tasa de interés (TAE %): 0 para un préstamo sin intereses|Informe a taxa de juros (% a.a.): 0 para um empréstimo sem juros

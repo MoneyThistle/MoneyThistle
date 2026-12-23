@@ -145,8 +145,12 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   counts the whole take-home pay, the schedule and its history what reached the scheduled account.
 - Start fresh (the person's request): an environment's money file is set aside (renamed
   "<file>.before-reset-<date-time>", never deleted) and a new one with the starting categories takes its
-  place; its links, shares and change history end; the main currency is kept. Sample data: one click;
-  otherwise the environment's name typed. Owners only.
+  place; its links, shares and change history end; the main currency is kept. Sample data nobody added
+  to or changed: one click; otherwise the environment's name typed. Owners only.
+  RULE CHANGED (audit card 33, Mike's decision 2026-12-23): the first thing anyone adds or changes in a
+  sample environment (even if it's deleted again) makes Start fresh there use the full wording and ask
+  for the name, on the screen and on the server alike; the reset is the same. Counted as changed too: a
+  sample loaded before this was kept track of, and one loaded where something was already set up.
 - QIF accounts: entries right after an account header belong to that account, even when the file never
   clears AutoSwitch (Moneydance). Investment accounts (QIF Invst/Port) are always kept. Their
   investment-format entries become cash entries: dividends, interest and capital gains (also reinvested)
@@ -277,7 +281,7 @@ split) are used when there are at least two. Worked out by the server (`store.gu
 - The tracker's character (NEW RULES, Mike's rulings 2026-12-07/08): its values are typed (a promotion's
   name, current balance, end date, and the section it's under) and it links to nothing inside or outside
   the app, with one exception: a section pointing at a card in the same environment reads that card's
-  most recently entered statement balance, read only, nothing written back; the statement balance less
+  latest-dated statement balance, read only, nothing written back; the statement balance less
   the card's typed promo balances is shown as the LIKELY non-promo amount, and the card's suggested
   payment is the promo total plus it (no statement: neither shows). The balance is a value (never
   signed); changing it moves its "updated" date to today, changing anything else doesn't. It models no
@@ -303,7 +307,8 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   whenever an edit sets the end date. More than 12 months remaining (the settled count: days / 30,
   rounded down) saves only once confirmed: the screens ask, naming the end date and the months
   remaining (Confirm or Cancel; cancel saves nothing), and send a confirmed flag; the server refuses an
-  unconfirmed save past 12 months, on any save of that promotion (a balance alone included). Exactly 12
+  unconfirmed save past 12 months. RULE CHANGED (audit card 29, Mike's decision 2026-12-23): only when
+  the end date is entered or changed; a balance, a name or a section saved alone never asks. Exactly 12
   months needs no confirmation; there is no hard cap once confirmed. A promotion moved to another
   environment carries over as it is. The payoff formula is unchanged.
 - /api/meta's port (finding 83): the port the server actually bound at startup (from --port, or the
@@ -430,7 +435,13 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   decimals (0.125 is 12 cents); well-formed thousands readings are unchanged ("3.459" is 3459). Bank
   files (CSV, QIF, OFX) are read leniently as before (symbols and stray letters stripped). One amount
   may be at most one trillion currency units (10^14 cents; finding 84), typed or imported: over that is
-  refused with "Amount is too large." Rounding to whole cents is unchanged.
+  refused with "Amount is too large."
+  RULES ADDED (audit cards 37 and 39, Mike's decisions 2026-12-23): half a cent rounds up, away from
+  zero, in the one conversion typed fields and bank files share (0.125 is 13 cents, 0.135 is 14, a
+  file's -0.125 is -13). For that a file's "0.125" and ".125" are decimals, as typed ones already were
+  (they used to be read as grouped thousands, 125.00). An amount that can't be read is refused naming
+  the box by its label on the screen ("Withdrawal", "Deposit", "Statement balance"...), in the person's
+  language; where no label fits, no name is given.
 - Imports (RULES ADDED, Duet Package 4):
   - QIF split lines (finding 68): an entry's S/E/$ lines are read by the same code as the move-in
     (fileio.qif_add and fileio.qif_splits, which migrate.parse_qif_all now calls); two or more parts
@@ -756,7 +767,10 @@ split) are used when there are at least two. Worked out by the server (`store.gu
 - Card statements (a card kept by statement balance): a statement states what the card owed on its
   date; one entry that day makes the card owe exactly that. A statement dated before the card's
   opening date is kept as the last statement and adds no entry (the opening balance already covers
-  that day). "Update value" (investments, assets) follows the same rule.
+  that day). "Update value" (investments, assets) follows the same rule. The latest-dated statement is
+  the card's current one, whatever order they're entered in (audit card 28, Mike's decision 2026-12-23):
+  the tracker, what's left to pay and the reminders read it. An earlier one entered after it records its
+  own entry only. A later statement whose entry was deleted, or given another date, gives way.
 - A scheduled payment into a card kept by statement balance can carry the statement, whatever kind it
   is: the card's own payment, a plain transfer into the card, or a payment from another environment
   (through a connection). It's decided by the card the money goes into, and the statement goes in
@@ -792,7 +806,8 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   at the end of today ("Now"), then entries already in its register for later dates count on their
   own dates, and scheduled items not entered yet count on theirs (overdue ones today). An occurrence
   already entered is counted once: entering it moves its schedule on, and one whose date is already
-  in its history is left out.
+  in its history is left out. A scheduled transfer between two currencies credits the other account with
+  what usually arrives, as entering it does (audit card 27).
 - Accounts list (the person's design): favorites and order are each person's own, per environment,
   kept with their sign-in (never on the shared account). Favorites first in their type group, then the
   person's order, then by name. Until someone changes theirs, the account's own Favorite counts.

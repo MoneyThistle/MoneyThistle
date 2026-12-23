@@ -491,7 +491,7 @@ class App:
         nd = parse_date(b.get("next_date") or old["next_date"], "next date")
         terms = {"due_day": 31 if b.get("last_day") else nd.day}
         mode = b.get("amount_mode") or old.get("amount_mode") or "fixed"
-        amt = abs(to_cents(b.get("amount") or 0, "amount"))
+        amt = abs(to_cents(b.get("amount") or 0, "Amount"))
         if old.get("card_account_id"):
             card_env, card_id = self.env_id, old["card_account_id"]
         else:
@@ -1131,9 +1131,11 @@ class App:
         for e in envs:
             # (holding the made-up sample data: the screens offer Start fresh)
             try:
-                e["sample_data"] = bool(self.system.store(e["id"]).get_setting("sample_data"))
+                sample = self.system.store(e["id"]).sample_state()
             except ApiError:
-                e["sample_data"] = False
+                sample = None
+            # (sample_changed: someone added to it or changed it, so Start fresh asks for its name)
+            e["sample_data"], e["sample_changed"] = bool(sample), sample == "changed"
         return {"user": {k: u.get(k) for k in ("id", "username", "display_name", "email", "is_admin")},
                 "envs": envs,
                 # An administrator hid the coffee cup and donation line for everyone.
@@ -1297,13 +1299,13 @@ class App:
         self.system.delete_env(int(i))
 
     def start_fresh(self, q, b, i):
-        """Start an environment over (owners only). Sample data goes with a click; anything else
-        needs the environment's name typed, so it's never done by accident."""
+        """Start an environment over (owners only). Sample data nobody added to or changed goes with a
+        click; anything else needs the environment's name typed, so it's never done by accident."""
         env_id = int(i)
         self.system.require(self.uid, env_id, "owner")
         env = self.system.q1("SELECT name FROM environments WHERE id=?", (env_id,))
         st = self.system.store(env_id)
-        if not st.get_setting("sample_data") and \
+        if st.sample_state() != "untouched" and \
                 (b.get("confirm") or "").strip().lower() != (env["name"] or "").strip().lower():
             raise ApiError("Type the environment's name to confirm", field="confirm")
         return self.system.reset_env(env_id)

@@ -126,4 +126,5 @@ section, push a tag `v<version>`. The release workflow tests, builds and signs (
 set up) the Windows setup, publishes it with its `.sha256` (the in-app updater checks it), and
 publishes the container image `ghcr.io/moneythistle/moneythistle` (tags `x.y.z`, `x.y`, `x`,
 `latest`) that the Unraid template (`unraid/moneythistle.xml`) and `docker-compose.yml` use.
+Then update the website's What's new (a named step there; the website is its own repository).
 Screenshots in `docs/screenshots/` are made with `python main.py --screenshot FILE --page PAGE`.

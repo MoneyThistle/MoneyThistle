@@ -1407,13 +1407,13 @@ class System:
             cst.enter_statement(cid, sdate, data["statement_balance"],
                                 data.get("statement_category_id") if cst is st else None,
                                 data.get("statement_split") if cst is st else None,
-                                in_favor=bool(data.get("statement_in_favor")))
+                                in_favor=bool(data.get("statement_in_favor")), label="Statement balance")
             if data.get("amount") in (None, ""):
                 data["amount"] = data["statement_balance"]
         if not bill or not bill.get("x_link_id"):
             return st.enter_bill(bid, data)
         with st.lock:
-            amount = typed_amount(data["amount"], "amount", *({"in": KIND_SIGN["deposit"], "out": KIND_SIGN["bill"]}.get(bill.get("x_dir"), (None, None)))) \
+            amount = typed_amount(data["amount"], "Amount", *({"in": KIND_SIGN["deposit"], "out": KIND_SIGN["bill"]}.get(bill.get("x_dir"), (None, None)))) \
                 if data.get("amount") not in (None, "") else st.expected_amount(bill)
             if not amount:
                 raise ApiError("Enter the amount for this time")

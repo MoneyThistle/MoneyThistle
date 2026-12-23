@@ -659,7 +659,7 @@ I18N.helpText({
     { q: "Puis-je apporter mon historique de Microsoft Money ou Quicken?", a: `Oui : chaque compte, catégorie et opération. Voir <a href="#/help/move-in">Emménager depuis un autre programme</a>.` },
     { q: "Comment revoir la visite?", a: `Choisissez <b>Faire la visite</b> en haut de cette page d'aide.` },
     { q: "Comment retirer les données d'exemple, ou recommencer?", a: `Tant que les données d'exemple sont utilisées, une barre
-      en haut de chaque page propose <b>Recommencer à neuf avec mon propre argent</b>. Plus tard, un propriétaire peut remettre un
+      en haut de chaque page propose <b>Recommencer à neuf avec mon propre argent</b> (dès que vous avez ajouté ou changé quelque chose, le nom de l'environnement est aussi demandé). Plus tard, un propriétaire peut remettre un
       environnement à neuf sous Paramètres → Vos données (en tapant son nom pour confirmer) : les comptes, écritures, la
       planification, le budget et les reçus partent; les personnes, connexions, paramètres de sauvegarde et autres environnements
       restent, et une copie de ce qui s'y trouvait est gardée dans le dossier de données de MoneyThistle.` },

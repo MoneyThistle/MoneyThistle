@@ -5,6 +5,7 @@ import datetime as dt
 import random
 
 from . import attachments, loans
+from .store import Store
 
 
 def sample_pdf(title, lines):
@@ -52,10 +53,26 @@ def _sample_files(store, data_dir, chk, card):
                     account_id=chk)
 
 
+def _as_new(store):
+    """Whether an environment without accounts holds nothing of anyone's own yet: the starting
+    categories as they come, and no promotions, budget amounts, rough rates or limits typed in."""
+    def cats(s):
+        return sorted((c["full_name"], c["kind"], c["tax_related"], c["in_budget"], sorted(c["names"].items()))
+                      for c in s.categories())
+    new = Store(":memory:")
+    try:
+        same = cats(store) == cats(new)
+    finally:
+        new.close()
+    return same and not any(store.q1(f"SELECT 1 FROM {t} LIMIT 1") for t in ("promos", "bills", "budget")) \
+        and not any(store.get_setting(k) for k in ("rough_rates", "hsa_limits"))
+
+
 def load_sample(store, data_dir=None):
     if store.accounts():
         return False
-    store.set_setting("sample_data", True)   # (Start fresh then needs no typed confirmation)
+    as_new = _as_new(store)
+    store.set_setting("sample_data", True)
     rnd = random.Random(7)
     cats = {c["full_name"]: c["id"] for c in store.categories()}
     t = dt.date.today()
@@ -165,4 +182,6 @@ def load_sample(store, data_dir=None):
     ])
     if data_dir:
         _sample_files(store, data_dir, chk, card)
+    # (Start fresh then needs no typed confirmation, until something is added or changed: Store.changed)
+    store.set_setting("sample_untouched", as_new)
     return True

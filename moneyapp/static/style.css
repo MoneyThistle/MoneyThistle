@@ -969,6 +969,9 @@ th.sortable { cursor: pointer; user-select: none; }
 .subview > .pagehead { justify-content: flex-end; margin-top: 0; margin-bottom: 6px; }
 .subview > .pagehead + p { margin-top: 0 !important; }   /* (text that tucks under a page title doesn't slide under its buttons) */
 .catedit { font-weight: normal; margin-left: 4px; }
+/* (a label with its link beside it, not inside: the link isn't part of the box's name) */
+.lblrow { margin-bottom: 3px; font-size: 12px; }
+.lblrow label { display: inline; margin: 0; }
 @media (max-width: 700px) {
   .settabs:not(.reptabs) { display: none; }   /* (Reports measures its own: fitReportTabs) */
   .settab-select, .tabdrop:not(.repdrop) { display: block; }

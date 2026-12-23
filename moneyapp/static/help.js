@@ -628,7 +628,7 @@ const HELP = {
     { q: "Can I bring my history over from Microsoft Money or Quicken?", a: `Yes: every account, category and transaction. See <a href="#/help/move-in">Moving in from another program</a>.` },
     { q: "How do I see the tour again?", a: `Choose <b>Take the tour</b> at the top of this Help page.` },
     { q: "How do I remove the sample data, or start over?", a: `While sample data is in use, a bar at the top of every page offers
-      <b>Start fresh with my own money</b>. Any time later, an owner can start an environment fresh under Settings → Your data
+      <b>Start fresh with my own money</b> (once you've added or changed something, it asks for the environment's name too). Any time later, an owner can start an environment fresh under Settings → Your data
       (its name typed to confirm): accounts, entries, the schedule, the budget and receipts go; people, sign-ins, backup settings
       and other environments stay, and a copy of what was there is kept in MoneyThistle's data folder.` },
     { q: "How do I keep an investment's value current?", a: `MoneyThistle doesn't look values up. Open the account and choose

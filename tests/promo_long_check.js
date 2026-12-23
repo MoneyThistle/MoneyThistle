@@ -58,14 +58,23 @@ const promos = () => ev(`fetch("/api/tracker?envs=" + S.env, { headers: { "X-Hom
     res.afterConfirm = { formOpen: await ev(`document.getElementById("dlg").open`), promos: (await promos()).length,
       err: await ev(`(() => { const e = document.querySelector("#dlgErr"); return e && !e.hidden ? e.textContent : ""; })()`),
       asking: await asking() };
-    // Its balance alone, saved in place: asked again (13 months); the short one's: not.
+    // Its balance alone, saved in place: never asked (audit card 29), however long it has left.
     const long = (await promos()).find(p => p.name === "Chair").key;
     await shown(`[data-pbal="${long}"]`, "the long promotion's balance");
-    await fill(`[data-pbal="${long}"]`, "440"); await ev(`document.querySelector('[data-psave="${long}"]').click(); 1`); await settled(ASKING, "the question about a long promotion");
+    await fill(`[data-pbal="${long}"]`, "440"); await ev(`document.querySelector('[data-psave="${long}"]').click(); 1`); await rest();   // (no question should come: the save has finished)
     res.inlineLongAsked = await asking();
-    await ev(`(() => { const b = document.querySelector('#dlgAsk [data-pick="no"]'); if (b) b.click(); return 1; })()`); await answered();
     await fill(`[data-pbal="${W.short}"]`, "290"); await ev(`document.querySelector('[data-psave="${W.short}"]').click(); 1`); await rest();   // (no question should come: the save has finished)
     res.inlineShortAsked = await asking();
+    // The section's own save: not asked either.
+    await fill(`[data-pbal="${long}"]`, "430"); await ev(`document.querySelector("[data-psavesec]").click(); 1`); await rest();
+    res.sectionAsked = await asking();
+    // The form: a new name with the same end date isn't asked; another far end date is.
+    const edit = async () => { await ev(`document.querySelector('[data-pedit="${long}"]').click(); 1`); await dialogOpen(); await shown("#dlgBody [name=where] option", "the Account list"); };
+    await edit(); await fill("#dlgBody [name=name]", "Armchair"); await clickBtn("Save"); await dialogShut();
+    res.renameAsked = await asking(); res.afterRename = (await promos()).map(p => p.name);
+    await edit(); await fill("#dlgBody [name=end_date]", W.later); await clickBtn("Save"); await settled(ASKING, "the question about a long promotion");
+    res.dateAsked = await asking();
+    await ev(`document.querySelector('#dlgAsk [data-pick="yes"]').click(); 1`); await answered(); await dialogShut();
   } catch (e) { res.error = String(e && e.stack || e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }

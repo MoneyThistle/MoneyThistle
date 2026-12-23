@@ -151,7 +151,11 @@ zone). Everything else is set up in the app, so keep it that way when changing t
 6. Watch **Actions → release** on GitHub (about 10 minutes). When both jobs are green:
    - the release page has the setup and its `.sha256` file;
    - the package shows the tags `1.4.2`, `1.4`, `1` and `latest`.
-7. Within a day, every install that checks for updates sees it.
+7. **Update the website's What's new**: add this version's section there, from `CHANGELOG.md`, and
+   check that the page names it as the current version. It's part of the release: the weekly site sync
+   runs on Mondays, so a midweek release would otherwise wait days (the website still called 1.0.30
+   current two releases later, until the sync of 2026-12-21).
+8. Within a day, every install that checks for updates sees it.
 
 The first release (v1.0.0) is also the first run of the release robot, so watch it closely. If a
 job fails, read its log on GitHub, fix the cause, and run it again: delete the release and the tag

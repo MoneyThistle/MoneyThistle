@@ -639,7 +639,7 @@ I18N.helpText({
     { q: "Posso trazer meu histórico do Microsoft Money ou do Quicken?", a: `Sim: cada conta, categoria e lançamento. Veja <a href="#/help/move-in">Trazer tudo de outro programa</a>.` },
     { q: "Como vejo o tour de novo?", a: `Escolha <b>Fazer o tour</b> no topo desta página de Ajuda.` },
     { q: "Como removo os dados de exemplo, ou começo do zero?", a: `Enquanto os dados de exemplo estiverem em uso, uma barra no
-      topo de cada página oferece <b>Começar do zero com meu próprio dinheiro</b>. Depois, um proprietário pode começar um ambiente
+      topo de cada página oferece <b>Começar do zero com meu próprio dinheiro</b> (se você já adicionou ou mudou algo, também pede o nome do ambiente). Depois, um proprietário pode começar um ambiente
       do zero em Configurações → Seus dados (digitando o nome para confirmar): saem as contas, lançamentos, a agenda, o orçamento e
       os recibos; pessoas, logins, configurações de backup e outros ambientes ficam, e uma cópia do que havia fica guardada na
       pasta de dados do MoneyThistle.` },

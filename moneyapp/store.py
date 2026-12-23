@@ -14,6 +14,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+from decimal import ROUND_HALF_UP, Decimal
 
 from . import currencies, defaults
 
@@ -214,7 +215,8 @@ def normalize_number(v):
     """An amount as typed, in any of the styles used in the Americas and Europe, as plain
     digits with a decimal point: "$1,234.56", "R$ 1.234,56", "1 234,56", "1234,5", "(12.00)".
     The last of "," and "." is the decimal mark when both appear; one alone is the decimal
-    mark unless exactly three digits follow it (then it groups thousands: "1,080", "1.080")."""
+    mark unless exactly three digits follow it (then it groups thousands: "1,080", "1.080"), except
+    after nothing or a lone 0, as in strict_number: "0.125" and ".125" are always decimals."""
     s = re.sub(r"[^\d,.\-()]", "", str(v))
     if "," in s and "." in s:
         dec = "," if s.rfind(",") > s.rfind(".") else "."
@@ -222,7 +224,7 @@ def normalize_number(v):
     elif "," in s or "." in s:
         mark = "," if "," in s else "."
         parts = s.split(mark)
-        if len(parts) > 2 or len(parts[-1].rstrip(")")) == 3:
+        if len(parts) > 2 or (len(parts[-1].rstrip(")")) == 3 and parts[0].lstrip("-(") not in ("", "0")):
             s = s.replace(mark, "")
         else:
             s = s.replace(",", ".")
@@ -248,19 +250,21 @@ def file_number_sign(v):
 
 
 # The most a single amount may be: one trillion currency units (finding 84). Amounts are exact whole
-# cents, read through a float; well under 2^53 cents they stay exact.
+# cents (well under 2^53, so they stay exact in the screens too).
 AMOUNT_MAX_CENTS = 10 ** 14
 
 
-def strict_number(v, field="amount"):
+def strict_number(v, field=None):
     """A TYPED amount, read strictly (finding 66; the screens' parseAmount reads exactly the same): only
     digits, "," and "." (decimal mark or thousands), one leading sign or parentheses around it, and
     spaces (the French "1 234,56"). Letters and currency symbols are refused (the account already says
     its currency), as are a sign inside the number ("12-3") and separators that don't make a well-formed
     reading ("1.2.3", "1,2.3.4"). "0.125" (and "0,125") is always a decimal. Well-formed readings are as
     before: "3.459" groups thousands (3459), "1,234.56" and "1.234,56" are 1234.56. Returns plain digits
-    with a decimal point and a leading "-" for a negative ("" for no amount)."""
-    bad = ApiError(f"'{field}' could not be read as an amount: type digits with a decimal mark, without letters or symbols")
+    with a decimal point and a leading "-" for a negative ("" for no amount). `field` is the box's label
+    on the screen, which a refusal names (audit card 39); None where no label fits: no name then."""
+    bad = ApiError((f"'{field}' could not be read as an amount" if field else "The amount could not be read")
+                   + ": type digits with a decimal mark, without letters or symbols")
     s = str(v).replace(" ", " ").replace(" ", " ").strip()
     if s == "":
         return ""
@@ -303,7 +307,17 @@ def strict_number(v, field="amount"):
     return ("-" if neg else "") + num
 
 
-def to_cents(v, field="amount", strict=True):
+def half_up_cents(s):
+    """Plain digits (a decimal point, a leading "-") as whole cents, half a cent rounded up as the
+    screens' toFixed(2) does: 0.125 is 13 cents, -0.125 is -13 (audit card 37). Read exactly, never
+    through a float."""
+    n = Decimal(s)
+    if abs(n) > AMOUNT_MAX_CENTS:   # (far over the ceiling, refused by to_cents: nothing to round)
+        return int(n) * 100
+    return int(n.quantize(Decimal("0.01"), ROUND_HALF_UP) * 100)
+
+
+def to_cents(v, field=None, strict=True):
     """An amount as whole cents. strict (the default): as typed in a field, read by strict_number.
     strict=False: a bank file's amount (imports), read leniently as ever (normalize_number strips what
     isn't a number). Either way an amount over one trillion is refused (finding 84)."""
@@ -313,14 +327,14 @@ def to_cents(v, field="amount", strict=True):
         s = strict_number(v, field)
         if s == "":
             return 0
-        cents = int(round(float(s) * 100))
+        cents = half_up_cents(s)
     else:
         try:
             neg, s = file_number_sign(v)
-            cents = int(round(float(normalize_number(s)) * 100))
+            cents = half_up_cents(normalize_number(s))
             cents = -cents if neg else cents
         except Exception:
-            raise ApiError(f"'{field}' must be a number")
+            raise ApiError(f"'{field}' must be a number" if field else "The amount must be a number")
     if abs(cents) > AMOUNT_MAX_CENTS:
         raise ApiError("Amount is too large.")
     return cents
@@ -334,17 +348,17 @@ KIND_SIGN = {"bill": ("-", "A bill's amount can't be positive: leave out the plu
              "deposit": ("+", "A deposit's amount can't be negative: leave out the minus sign.")}
 
 
-def typed_amount(v, field="amount", sign=None, conflict=None):
+def typed_amount(v, field=None, sign=None, conflict=None):
     """A typed amount as a magnitude (finding 76: amounts are magnitudes; their direction comes from the
     kind of thing they are). sign "+": the field implies a positive figure or money in, so a typed minus
     or parentheses contradicts it; "-": it implies money out, so a typed "+" contradicts it (a minus
-    agrees: -45.67 pasted into a withdrawal is fine). A contradiction is refused with `conflict`. None:
-    no implied direction (the sign is dropped, as before)."""
+    agrees: -45.67 pasted into a withdrawal is fine). A contradiction is refused with `conflict` (always
+    given with a sign). None: no implied direction (the sign is dropped, as before)."""
     cents = to_cents(v, field)
     if sign == "+" and cents < 0:
-        raise ApiError(conflict or f"'{field}' can't be negative")
+        raise ApiError(conflict)
     if sign == "-" and str(v).strip().startswith("+"):
-        raise ApiError(conflict or f"'{field}' can't be positive")
+        raise ApiError(conflict)
     return abs(cents)
 
 
@@ -483,7 +497,7 @@ def amount_filter_bounds(a):
     if not a:
         return (None, None)
     if str(a.get("equals") or "").strip():
-        v = abs(to_cents(a["equals"], "Amount"))
+        v = abs(to_cents(a["equals"], "Equals"))
         return (v, v)
     lo = abs(to_cents(a["from"], "From")) if str(a.get("from") or "").strip() else None
     hi = abs(to_cents(a["to"], "To")) if str(a.get("to") or "").strip() else None
@@ -926,6 +940,17 @@ class Store:
         if self.dirty_since is None:
             self.dirty_since = now
         self.last_change = now
+        # Sample data someone has added to or changed isn't only sample data any more (audit card 33):
+        # Start fresh then says everything goes, and asks for the environment's name.
+        if self.get_setting("sample_untouched"):
+            self.set_setting("sample_untouched", False)
+
+    def sample_state(self):
+        """None: not the sample. "untouched": the made-up data as it was loaded. "changed": someone added
+        to it or changed it (or it was loaded before this was kept track of, so nobody can tell)."""
+        if not self.get_setting("sample_data"):
+            return None
+        return "untouched" if self.get_setting("sample_untouched") else "changed"
 
     # One connection is shared by the web server's threads, so reads take the same
     # lock as writes (two at once can fail with "bad parameter or other API misuse").
@@ -1321,7 +1346,7 @@ class Store:
                     raise ApiError("Payment amount must be full, fixed or varies", field="pay_mode")
                 out["pay_mode"] = mode
                 with about("pay_amount"):
-                    amt = typed_amount(d.get("pay_amount") or 0, "Payment amount", "+", "A payment can't be negative.")
+                    amt = typed_amount(d.get("pay_amount") or 0, "Amount", "+", "A payment can't be negative.")
                 if mode == "fixed" and not amt:
                     raise ApiError("Enter the amount you pay each month (or choose \"It varies\")", field="pay_amount")
                 out["pay_amount"] = amt
@@ -1426,7 +1451,12 @@ class Store:
 
     def _statement_entry(self, aid, last, d):
         """The lines of the statement entry already entered for date d (a split one: all its
-        lines), or []."""
+        lines), or []. An earlier statement than the card's current one isn't kept in its details
+        (audit card 28): its entry is known by what enter_statement wrote in it, when it's still one
+        plain, unlocked entry."""
+        if last.get("date") and last["date"] > d:
+            return self.q("SELECT id, status FROM transactions WHERE account_id=? AND date=? AND payee LIKE '% statement' "
+                          "AND memo LIKE 'Statement balance%' AND group_id IS NULL AND transfer_id IS NULL AND status=''", (aid, d))
         if not (last.get("date") == d and last.get("tid")):
             return []
         r = self.q1("SELECT id, group_id FROM transactions WHERE id=? AND account_id=?", (last["tid"], aid))
@@ -1436,7 +1466,7 @@ class Store:
             else self.q("SELECT id, status FROM transactions WHERE id=?", (r["id"],))
 
     @staticmethod
-    def _stated(balance, in_favor, field="statement balance"):
+    def _stated(balance, in_favor, field="New balance on the statement"):
         """A statement balance as typed: a value, never a sign (Package I, findings 47/49). It's owed
         (what the card owes), or with `in_favor` a credit in the person's favor (negative here)."""
         # (finding 76: owed is the field's direction; a credit in the person's favor is chosen, not typed)
@@ -1469,7 +1499,8 @@ class Store:
                 "default_category_id": det.get("purpose_category_id"),
                 "previous": last if last.get("date") == d else None}
 
-    def enter_statement(self, aid, date, balance, category_id=None, split=None, in_favor=False):
+    def enter_statement(self, aid, date, balance, category_id=None, split=None, in_favor=False,
+                        label="New balance on the statement"):
         """For a card kept by statement balance: one entry on the statement date that
         makes the card owe exactly the statement balance on that day (the purchases in
         one line). Entering it again for the same date replaces it. Returns the entry
@@ -1479,14 +1510,17 @@ class Store:
         `category_id`: the purchases' category; left out (None), the card's own ("What is this
         card used for?"), and with neither, no category. `split`: parts carved out of the entry
         by category (see carve; the rest stays in that category), for a card kept by statement
-        balance whose entry is new charges; the lines always total the entry."""
+        balance whose entry is new charges; the lines always total the entry.
+        The card's current statement (what the tracker and what's left to pay read) is the latest-dated
+        one: an earlier one entered after it records its entry and changes nothing else (audit card 28).
+        `label`: the balance box's label on the screen it came from, for a refusal."""
         acc = self.account(aid)
         if acc["type"] not in self.CARD_TYPES:
             raise ApiError("Statement balances are for credit cards and lines of credit")
         d = parse_date(date, "statement date").isoformat()
         # A value, never signed: what the card owes, or with `in_favor` (the statement shows a credit)
         # what it holds in the person's favor; either way the card lands on exactly the stated balance.
-        owed = self._stated(balance, in_favor)   # what the card owes (a credit is negative)
+        owed = self._stated(balance, in_favor, label)   # what the card owes (a credit is negative)
         det = dict(acc["details"])
         if category_id is None:
             category_id = det.get("purpose_category_id")
@@ -1495,6 +1529,10 @@ class Store:
             raise ApiError("A statement is split by category only for a card kept by statement balance", field="split")
         with self.atomic():
             last = det.get("last_statement") or {}
+            # (a later statement whose entry was since deleted, or given another date, isn't one any more:
+            # it gives way. Looked up before anything is written: a deleted entry's id can be used again.)
+            later = (last.get("date") or "") > d and (not last.get("tid") or self.q1(
+                "SELECT 1 FROM transactions WHERE id=? AND account_id=? AND date=?", (last["tid"], aid, last["date"])))
             old = self._statement_entry(aid, last, d)
             if old:
                 st = next((r["status"] for r in old if r["status"] in self.LOCKED), "")
@@ -1521,9 +1559,10 @@ class Store:
                     kept = [{"category_id": int(x.get("category_id") or 0) or None, "amount": x.get("amount")} for x in split]
                 else:   # (payments and refunds outweighing the charges: one line, never split)
                     tid = self.save_transaction(dict(tx, amount_cents=change, category_id=category_id or None))
-            det["last_statement"] = {"date": d, "balance": owed, "tid": tid, "split": kept,
-                                     "category_id": int(category_id) if category_id else None}
-            self.db.execute("UPDATE accounts SET details=? WHERE id=?", (json.dumps(det), aid))
+            if not later:
+                det["last_statement"] = {"date": d, "balance": owed, "tid": tid, "split": kept,
+                                         "category_id": int(category_id) if category_id else None}
+                self.db.execute("UPDATE accounts SET details=? WHERE id=?", (json.dumps(det), aid))
             self.changed()
         return tid
 
@@ -1558,7 +1597,7 @@ class Store:
         if d > today().isoformat():
             raise ApiError("A value can only be recorded for today or earlier", field="date")
         with about("value"):
-            v = to_cents(value, "Value")
+            v = to_cents(value, "Value on that date")
         det = dict(acc["details"])
         # Every value recorded, by date (the last one recorded alone can be for any date).
         vals = [x for x in (det.get("values") or []) if isinstance(x, dict) and x.get("date")]
@@ -1947,8 +1986,8 @@ class Store:
             # the direction, so "-50" as a payment still takes 50 out.
             # (finding 76: a sign that agrees with the field is fine, -50 as a payment; one that
             # contradicts it is refused)
-            amount = typed_amount(data.get("deposit"), "deposit", "+", DEPOSIT_NEGATIVE) - \
-                typed_amount(data.get("payment"), "payment", "-", WITHDRAWAL_POSITIVE)
+            amount = typed_amount(data.get("deposit"), "Deposit", "+", DEPOSIT_NEGATIVE) - \
+                typed_amount(data.get("payment"), "Withdrawal", "-", WITHDRAWAL_POSITIVE)
         cat0 = data.get("category_id")
         if cat0 and not data.get("transfer_account_id"):
             vc = self.q1("SELECT 1 FROM categories c, accounts a WHERE c.id=? AND a.id=? AND c.parent_id IS NULL "
@@ -2065,7 +2104,7 @@ class Store:
             v = int(data["balance_cents"])
         elif data.get("balance") not in (None, ""):
             with about("balance"):
-                v = to_cents(data["balance"], "Balance")
+                v = to_cents(data["balance"], "Balance the bank shows")
         elif old:
             v = old["value_cents"]
         else:
@@ -2139,7 +2178,7 @@ class Store:
             data.get("amount") if data.get("amount_cents") is None else None)
         if raw not in (None, ""):
             with about("amount"):
-                v = typed_amount(raw, "Value", "+", "A value can't be negative.")
+                v = typed_amount(raw, "Value on that date", "+", "A value can't be negative.")
         status = data.get("status") if data.get("status") is not None else old["status"]
         if status not in ("", "C", "R"):
             raise ApiError("status must be '', C or R")
@@ -2170,7 +2209,7 @@ class Store:
         sign = 1 if amount < 0 else -1
         if received not in (None, ""):
             with about("received"):
-                got = abs(to_cents(received, "Amount received"))
+                got = abs(to_cents(received, "Amount received" if amount < 0 else "Amount that left"))
             if not got:
                 raise ApiError(f"Enter what arrived in {c[xfer]['name']}", field="received")
             return sign * got
@@ -3129,7 +3168,7 @@ class Store:
     def reconcile(self, aid, statement_balance, statement_date, ids):
         """Balance an account against a statement: the chosen transactions become
         reconciled when the totals agree."""
-        target = to_cents(statement_balance, "statement balance")
+        target = to_cents(statement_balance, "Statement ending balance")
         ids = [int(i) for i in ids or []]
         sdate = parse_date(statement_date or today().isoformat()).isoformat()
         with self.lock:
@@ -3343,7 +3382,7 @@ class Store:
                 raise ApiError("x_dir must be in or out")
         elif kind == "transfer" and (not to_aid or to_aid == aid):
             raise ApiError("A transfer needs a different 'to' account")
-        amount = typed_amount(data.get("amount"), "amount", *KIND_SIGN.get(kind, (None, None)))
+        amount = typed_amount(data.get("amount"), "Amount", *KIND_SIGN.get(kind, (None, None)))
         mode = data.get("amount_mode") or "fixed"
         if mode not in ("fixed", "average"):
             raise ApiError("amount_mode must be fixed or average")
@@ -3368,7 +3407,7 @@ class Store:
         received = None
         if kind == "transfer" and to_aid and data.get("received") not in (None, ""):
             with about("received"):
-                received = abs(to_cents(data.get("received"), "Amount that arrives")) or None
+                received = abs(to_cents(data.get("received"), "Usually arrives")) or None
         pay_url = web_address(data.get("pay_url"), "pay_url") if "pay_url" in data else None
         vals = (kind, (data.get("payee") or "").strip(), aid, to_aid if kind == "transfer" else None,
                 (data.get("category_id") or None) if kind != "transfer" else None,
@@ -3600,12 +3639,13 @@ class Store:
                 acct = int(data["account_id"])
                 if not self.q1("SELECT 1 FROM accounts WHERE id=?", (acct,)):
                     raise ApiError("Choose the account it went into", field="account_id")
-            amount = typed_amount(data["amount"], "amount", *KIND_SIGN.get(b["kind"], (None, None))) if data.get("amount") not in (None, "") \
+            label = "Take-home pay" if b.get("paycheck") else "Amount"   # (the record dialog's own label)
+            amount = typed_amount(data["amount"], label, *KIND_SIGN.get(b["kind"], (None, None))) if data.get("amount") not in (None, "") \
                 else self.expected_amount(b)
             if b["kind"] == "deposit" and not data.get("plain") and not data.get("take_home"):
                 # A paycheck that has had a paystub: a copy of the latest one (same lines).
                 from . import paystubs
-                given = typed_amount(data["amount"], "amount", *KIND_SIGN.get(b["kind"], (None, None))) if data.get("amount") not in (None, "") else None
+                given = typed_amount(data["amount"], label, *KIND_SIGN.get(b["kind"], (None, None))) if data.get("amount") not in (None, "") else None
                 res = paystubs.copy_for_bill(self, b, data.get("date") or b["next_date"], given, acct)
                 if res:
                     return res["ids"][0]
@@ -3697,6 +3737,7 @@ class Store:
         accs = [a for a in self.accounts(include_closed=False)]
         bal = {a["id"]: self.balance_on(a["id"], ts) for a in accs}
         now = dict(bal)
+        currency = {r["id"]: r["currency"] for r in self.q("SELECT id, currency FROM accounts")}
         moves = {}  # day index -> list of (account_id, cents)
         events = []
         # (an account opened after today: its opening balance counts from its opening date)
@@ -3745,7 +3786,9 @@ class Store:
             elif o.get("x_link_id"):   # out to an account in another environment
                 parts = [(o["account_id"], -amt)]
             elif o["kind"] == "transfer":
-                parts = [(o["account_id"], -amt), (o["to_account_id"], amt)]
+                # (between two currencies, what usually arrives, as entering it credits; audit card 27)
+                a, b = currency.get(o["account_id"]), currency.get(o["to_account_id"])
+                parts = [(o["account_id"], -amt), (o["to_account_id"], o["received"] if a != b and o.get("received") else amt)]
             else:  # bill or loan payment (the loan's own balance isn't projected)
                 parts = [(o["account_id"], -amt)]
             for aid, c in parts:
@@ -3782,7 +3825,7 @@ class Store:
         with self.lock:
             for it in items:
                 cid = int(it["category_id"])
-                amt = typed_amount(it.get("amount"), "amount", "+", "A budget amount can't be negative.")
+                amt = typed_amount(it.get("amount"), None, "+", "A budget amount can't be negative.")
                 self.db.execute("INSERT INTO budget(category_id,amount) VALUES(?,?) "
                                 "ON CONFLICT(category_id) DO UPDATE SET amount=excluded.amount", (cid, amt))
                 if "in_budget" in it:
@@ -4379,7 +4422,7 @@ class Store:
         if amount in (None, ""):
             limits.pop(str(y), None)
         else:
-            cents = typed_amount(amount, "HSA limit", "+", "An HSA limit can't be negative.")
+            cents = typed_amount(amount, f"IRS limit for {year}", "+", "An HSA limit can't be negative.")
             limits[str(y)] = cents
         self.set_setting("hsa_limits", limits)
         self.changed()
@@ -4705,8 +4748,9 @@ class Store:
             end = old["end_date"]
         # More than 12 months left (the settled count, days / 30 rounded down) is saved only once confirmed:
         # the tracker is for the usual short promotions, and a far-off date is most often a typing slip.
+        # Asked when the end date is entered or changed, never for a save that leaves it (audit card 29).
         months = self.promo_math(bal, end)["months"]
-        if months > 12 and not data.get("confirmed") and not balance_date:
+        if months > 12 and (not old or end != old["end_date"]) and not data.get("confirmed") and not balance_date:
             raise ApiError(f"This promotion has {months} months left, ending {end}. Confirm to save it.", 409, field="end_date")
         with self.lock:
             moving = not old or any(data.get(k) not in (None, "") for k in ("section_id", "account_id", "section_name"))

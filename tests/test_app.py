@@ -8030,10 +8030,17 @@ class DuetPackageOneTests(unittest.TestCase):
         long_ = P(self.day(400), confirmed=True)                       # (confirmed: saved, no hard cap)
         self.assertEqual(st.q1("SELECT COUNT(*) n FROM promos")["n"], n + 1)
         P(self.day(365 * 9), confirmed=True)
-        # Editing only the balance: asks again past 12 months, not within them.
-        with self.assertRaises(ApiError):
-            st.save_promo({"balance": "1100"}, long_)
-        st.save_promo({"balance": "1100", "confirmed": True}, long_)
+        # A balance or a name alone is never asked about; the end date is, when it changes (audit card 29).
+        st.save_promo({"balance": "1100"}, long_)
+        st.save_promo({"name": "Big TV", "balance": "1100", "end_date": self.day(400)}, long_)
+        with self.assertRaises(ApiError) as e:
+            st.save_promo({"end_date": self.day(430)}, long_)
+        self.assertEqual(e.exception.status, 409)
+        with self.assertRaises(ApiError) as e:
+            st.save_promo({"end_date": self.day(-1)}, long_)
+        self.assertIn("passed", str(e.exception))
+        self.assertEqual(st.q1("SELECT end_date FROM promos WHERE id=?", (long_,))["end_date"], self.day(400))
+        st.save_promo({"end_date": self.day(430), "confirmed": True}, long_)
         st.save_promo({"balance": "1100"}, twelve)
         # The settled payoff formula is unchanged.
         self.assertEqual(st.promo_math(120000, self.day(185)), {"days": 185, "months": 6, "payment": 20000, "urgent": False})
@@ -8046,8 +8053,10 @@ class DuetPackageOneTests(unittest.TestCase):
         self.assertEqual(self.c.status("POST", "/api/tracker/promos", dict(body, end_date=self.day(-2)), env=1), 400)
         self.assertEqual(st.q1("SELECT COUNT(*) n FROM promos")["n"], 0)
         made = self.c.call("POST", "/api/tracker/promos", dict(body, confirmed=True), env=1)
-        self.assertEqual(self.c.status("PUT", f"/api/tracker/promos/1/{made['id']}", {"balance": "800"}, env=1), 409)
-        self.assertEqual(self.c.status("PUT", f"/api/tracker/promos/1/{made['id']}", {"balance": "800", "confirmed": True}, env=1), 200)
+        self.assertEqual(self.c.status("PUT", f"/api/tracker/promos/1/{made['id']}", {"balance": "800"}, env=1), 200)
+        far = {"balance": "800", "end_date": self.day(450)}
+        self.assertEqual(self.c.status("PUT", f"/api/tracker/promos/1/{made['id']}", far, env=1), 409)
+        self.assertEqual(self.c.status("PUT", f"/api/tracker/promos/1/{made['id']}", dict(far, confirmed=True), env=1), 200)
 
     def test_the_long_promotion_dialog_in_a_browser(self):
         node = shutil.which("node")
@@ -8063,7 +8072,7 @@ class DuetPackageOneTests(unittest.TestCase):
         short = st.save_promo({"name": "Desk", "balance": "300", "end_date": self.day(200), "account_id": cid})
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "promo_long_check.js")
         out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
-                              json.dumps({"end": self.day(400), "card": f"c:1:{cid}", "short": f"1:{short}"})],
+                              json.dumps({"end": self.day(400), "later": self.day(430), "card": f"c:1:{cid}", "short": f"1:{short}"})],
                              capture_output=True, text=True, encoding="utf-8", timeout=300)
         r = json.loads(out.stdout.strip().splitlines()[-1])
         self.assertNotIn("error", r, r.get("error"))
@@ -8073,10 +8082,11 @@ class DuetPackageOneTests(unittest.TestCase):
         self.assertIn(self.day(400)[:4], r["endShown"])
         self.assertEqual((r["afterCancel"]["formOpen"], r["afterCancel"]["promos"]), (True, 1))   # (cancelled: nothing saved)
         self.assertEqual((r["afterConfirm"]["promos"], r["afterConfirm"]["formOpen"]), (2, False), r["afterConfirm"])
-        self.assertTrue(r["inlineLongAsked"])        # (the long one's balance alone: asked)
-        self.assertFalse(r["inlineShortAsked"])      # (12 months or fewer: not)
-        long_ = st.q1("SELECT * FROM promos WHERE name='Chair'")
-        self.assertEqual((long_["end_date"], long_["balance"]), (self.day(400), 45000))
+        self.assertEqual([r[k] for k in ("inlineLongAsked", "inlineShortAsked", "sectionAsked", "renameAsked")], [False] * 4)
+        self.assertIn("Armchair", r["afterRename"])
+        self.assertTrue(r["dateAsked"])              # (another far end date: asked)
+        long_ = st.q1("SELECT * FROM promos WHERE name='Armchair'")
+        self.assertEqual((long_["end_date"], long_["balance"]), (self.day(430), 43000))
 
     # ----- Item 3: task 22 -----
     def test_the_intended_use_note(self):
@@ -8201,7 +8211,7 @@ class DuetPackageTwoTests(unittest.TestCase):
             code, msg = self.post({"deposit": typed})
             self.assertEqual(code, 400, typed)
             self.assertIn("could not be read as an amount", msg, typed)
-        for typed, cents in (("0.125", 12), ("0,125", 12), ("3.459", 345900), ("1 234,56", 123456), ("1,234.56", 123456),
+        for typed, cents in (("0.125", 13), ("0,125", 13), ("3.459", 345900), ("1 234,56", 123456), ("1,234.56", 123456),
                              ("1.234,56", 123456)):
             self.assertEqual(to_cents(typed), cents, typed)
         self.assertEqual(self.post({"deposit": "1 234,56"}), (200, 123456))
@@ -10980,6 +10990,227 @@ class LoansAndPaystubsTests(unittest.TestCase):
         r = paystubs.save(st, body("1200", "200"))
         self.assertEqual((r["deposit"], st.account(chk)["balance"]), (100000, 100000))
         self.assertIsNone(st.q1("SELECT 1 FROM transactions WHERE id=?", (tid,)))
+
+
+class TrackerWordingSiteTests(unittest.TestCase):
+    """The tracker, wording and site package (audit cards 27-29 and 32-39)."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    acct, cat, serve = OvernightFixTests.acct, OvernightFixTests.cat, RegisterActionTests.serve
+
+    # ----- card 27 -----
+    def test_forecast_credits_what_arrives(self):
+        usd = self.acct("Dollars")
+        eur = self.st.save_account({"name": "Euros", "type": "Checking", "currency": "EUR", "opening_balance": "0", "opening_date": self.day(-60)})
+        sav = self.acct("Savings", "Savings", "0")
+        body = {"kind": "transfer", "payee": "Move", "account_id": usd, "amount": "100", "frequency": "Yearly", "next_date": self.day(5)}
+        self.st.save_bill(dict(body, to_account_id=eur, received="90"))
+        end = lambda: {a["id"]: a["end"] for a in self.st.forecast(30)["accounts"]}
+        self.assertEqual(end(), {usd: 90000, eur: 9000, sav: 0})
+        self.st.save_bill(dict(body, to_account_id=sav))          # (one currency: as before)
+        self.assertEqual(end(), {usd: 80000, eur: 9000, sav: 10000})
+        bid = self.st.q1("SELECT id FROM bills WHERE to_account_id=?", (eur,))["id"]
+        self.st.enter_bill(bid)                                   # (what entering it does)
+        self.assertEqual(self.st.q1("SELECT amount FROM transactions WHERE account_id=?", (eur,))["amount"], 9000)
+
+    # ----- card 28 -----
+    def test_the_latest_dated_statement_stays(self):
+        st = self.st
+        card = st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60)})
+        st.save_promo({"name": "TV", "balance": "100", "end_date": self.day(200), "account_id": card})
+        figures = lambda: next((s["statement_date"], s["statement_balance"], s["likely_non_promo"]) for s in st.promotions()["sections"])
+        entries = lambda: [tuple(r.values()) for r in st.q("SELECT date, amount FROM transactions WHERE account_id=? ORDER BY date, id", (card,))]
+        new, old = self.day(-8), self.day(-9)
+        tid = st.enter_statement(card, new, "450")
+        self.assertEqual(figures(), (new, 45000, 35000))
+        st.enter_statement(card, old, "300")
+        self.assertEqual(figures(), (new, 45000, 35000))
+        self.assertEqual(st.statement_due(card)["date"], new)
+        self.assertEqual(entries(), [(old, -30000), (new, -45000)])
+        # The earlier one entered again for its date still replaces its entry.
+        self.assertEqual(st.statement_preview(card, old, "310")["entry"], -31000)
+        st.enter_statement(card, old, "310")
+        self.assertEqual(entries(), [(old, -31000), (new, -45000)])
+        # A later date moves it on; the same date replaces it; one whose entry is deleted gives way.
+        later = self.day(-2)
+        tid = st.enter_statement(card, later, "900")
+        self.assertEqual(figures()[:2], (later, 90000))
+        st.delete_transaction(tid)
+        st.enter_statement(card, self.day(-3), "800")
+        self.assertEqual(figures()[:2], (self.day(-3), 80000))
+
+    # ----- card 33 -----
+    def test_start_fresh_on_sample_data(self):
+        self.serve()
+        fresh = lambda **b: self.c.status("POST", "/api/envs/1/start-fresh", b)
+        def me():
+            e = self.c.call("GET", "/api/me")["envs"][0]
+            return e["sample_data"], e["sample_changed"]
+        entry = lambda: self.c.call("POST", "/api/transactions", {"account_id": self.c.call("GET", "/api/accounts", env=1)[0]["id"],
+                                                                  "date": self.day(0), "payee": "Mine", "payment": "5"}, env=1)
+        self.assertEqual(me(), (False, False))
+        self.c.call("POST", "/api/sample", {}, env=1)
+        for path in ("accounts", "bills", "budget", "tracker?envs=1", "transactions"):   # (looking changes nothing)
+            self.c.call("GET", "/api/" + path, env=1)
+        self.assertEqual(me(), (True, False))
+        self.assertEqual(fresh(), 200)                                    # (untouched: one click)
+        name = self.c.call("GET", "/api/me")["envs"][0]["name"]
+        cats = self.c.call("GET", "/api/categories", env=1)
+        promo = {"env_id": 1, "section_name": "Store card", "name": "TV", "balance": "100", "end_date": self.day(90)}
+        changes = {"an entry": entry, "a promotion": lambda: self.c.call("POST", "/api/tracker/promos", promo, env=1),
+                   "a budget amount": lambda: self.c.call("PUT", "/api/budget", {"items": [{"category_id": self.system.store(1).q1(
+                       "SELECT id FROM categories WHERE name='Groceries'")["id"], "amount": "5"}]}, env=1),
+                   "a receipt": lambda: self.c.call("POST", f"/api/accounts/{self.c.call('GET', '/api/accounts', env=1)[0]['id']}/attachments",
+                                                    {"name": "a.pdf", "data": base64.b64encode(b"%PDF-1.4 x").decode()}, env=1)}
+        for what, change in changes.items():
+            self.c.call("POST", "/api/sample", {}, env=1)
+            self.assertEqual(me(), (True, False), what)
+            change()
+            self.assertEqual(me(), (True, True), what)
+            self.assertEqual((fresh(), fresh(confirm="nope")), (400, 400), what)
+            self.assertTrue(self.c.call("GET", "/api/accounts", env=1), what)
+            self.assertEqual(fresh(confirm=name), 200, what)
+            self.assertEqual(self.c.call("GET", "/api/accounts", env=1), [], what)
+        self.assertEqual(len(self.c.call("GET", "/api/categories", env=1)), len(cats))
+        # A sample from before this was kept track of, or loaded over someone's own category: asked too.
+        self.c.call("POST", "/api/sample", {}, env=1)
+        st = self.system.store(1)
+        st.db.execute("DELETE FROM settings WHERE key='sample_untouched'")
+        st.db.commit()
+        self.assertEqual((me(), fresh(), fresh(confirm=name)), ((True, True), 400, 200))
+        self.system.store(1).save_category({"name": "My hobby", "kind": "expense"})
+        self.c.call("POST", "/api/sample", {}, env=1)
+        self.assertEqual(me(), (True, True))
+
+    # ----- card 37 -----
+    def test_half_cents_round_up(self):
+        from moneyapp import fileio
+        from moneyapp.store import to_cents
+        for typed, cents in (("0.125", 13), ("0.135", 14), ("0,125", 13), ("-0.125", -13), ("0.1249", 12), ("0.005", 1), ("1.005", 100500), ("2.50", 250),
+                             ("1234567890.1250", 123456789013)):
+            self.assertEqual((typed, to_cents(typed)), (typed, cents))
+            self.assertEqual((typed, to_cents(typed, strict=False)), (typed, cents))
+        rows = fileio.parse_csv("Date,Payee,Amount\n2026-12-01,A,.125\n2026-12-02,B,-.125\n2026-12-03,C,0.135\n2026-12-04,D,1.080\n")
+        self.assertEqual([r["amount"] for r in rows], [13, -13, 14, 108000])   # (1.080: still thousands)
+        chk = self.acct("Checking")
+        tid = self.st.save_transaction({"account_id": chk, "date": self.day(0), "payee": "X", "deposit": "0.125"})
+        self.assertEqual(self.st.q1("SELECT amount FROM transactions WHERE id=?", (tid,))["amount"], 13)
+        for strict in (True, False):
+            with self.assertRaises(ApiError) as e:
+                to_cents("9" * 60, strict=strict)
+            self.assertEqual(str(e.exception), "Amount is too large.")
+
+    # ----- card 39 -----
+    def test_messages_name_the_label(self):
+        chk = self.acct("Checking")
+        card = self.st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60)})
+        from moneyapp import loans
+        def said(fn):
+            with self.assertRaises(ApiError) as e:
+                fn()
+            return str(e.exception)
+        tail = " could not be read as an amount: type digits with a decimal mark, without letters or symbols"
+        loan = {"price": "1", "apr": "5", "years": "5"}
+        cases = {"Withdrawal": lambda: self.st.save_transaction({"account_id": chk, "payment": "abc"}),
+                 "Deposit": lambda: self.st.save_transaction({"account_id": chk, "deposit": "abc"}),
+                 "Balance the bank shows": lambda: self.st.save_transaction({"account_id": chk, "checkpoint": True, "balance": "abc"}),
+                 "New balance on the statement": lambda: self.st.enter_statement(card, self.day(-1), "abc"),
+                 "Statement balance": lambda: self.st.enter_statement(card, self.day(-1), "abc", label="Statement balance"),
+                 "Statement ending balance": lambda: self.st.reconcile(chk, "abc", self.day(0), []),
+                 "Down payment or trade-in": lambda: loans.calculate(dict(loan, down="abc"))}
+        for label, fn in cases.items():
+            self.assertEqual(said(fn), f"'{label}'" + tail)
+        plain = "The amount could not be read: type digits with a decimal mark, without letters or symbols"
+        groc = self.cat("Groceries")
+        self.assertEqual(said(lambda: self.st.set_budget([{"category_id": groc, "amount": "abc"}])), plain)
+        # Every label given to the amount reader, and both messages, in each language: none left in English.
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        labels = set(cases)
+        for f in ("store", "loans", "paystubs", "server", "system"):
+            src = open(os.path.join(root, "moneyapp", f + ".py"), encoding="utf-8").read()
+            labels |= set(re.findall(r'(?:to_cents|typed_amount)\((?:[^()"]|"[^"]*"[])]|\([^()]*\))*, "([^"+-]+)"', src))
+        self.assertGreater(len(labels), 20, labels)
+        self.assertEqual([x for x in labels if not x[0].isupper()], [])   # (no internal names)
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        shown = {"fr": "« Retrait » n'a pas pu être lu", "es": "No se pudo leer 'Retiro' como un monto", "pt": "Não foi possível ler 'Saque' como um valor"}
+        for lang, start in shown.items():
+            texts = sorted(labels)
+            out = subprocess.run([node, "-e", """
+                const fs = require("fs"), [root, lang, list] = process.argv.slice(1);
+                global.document = { documentElement: {}, body: {} }; global.location = { search: "" }; global.localStorage = { getItem() { return null; } };
+                const read = f => fs.readFileSync(root + "/moneyapp/static/" + f, "utf8");
+                (0, eval)(read("i18n.js") + ";LANG = " + JSON.stringify(lang) + ";global.tr = tr; global.I18N = I18N;");
+                (0, eval)(read("lang/" + lang + ".js"));
+                console.log(JSON.stringify(JSON.parse(list).map(t => tr(t))));""", root, lang,
+                                  json.dumps([f"'{x}'" + tail for x in texts] + texts + [plain])],
+                                 capture_output=True, text=True, encoding="utf-8", timeout=60)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            got = json.loads(out.stdout)
+            n = len(texts)
+            for label, msg, name in zip(texts, got[:n], got[n:2 * n]):
+                self.assertIn(name, msg, (lang, label))
+                self.assertNotIn("could not", msg)
+                if name == label:   # (spelled the same in that language)
+                    self.assertIn(label, ("Principal",), lang)
+            self.assertTrue(got[texts.index("Withdrawal")].startswith(start), got[texts.index("Withdrawal")])
+            self.assertNotIn("could not", got[-1])
+
+    # ----- card 38 -----
+    def test_the_release_steps_name_the_website(self):
+        doc = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "PUBLISHING.md"), encoding="utf-8").read()
+        steps = doc[doc.index("## Publishing a new version"):doc.index("## If a release is bad")]
+        self.assertRegex(steps, r"(?m)^\d+\. \*\*Update the website's What's new\*\*")
+
+    # ----- cards 32, 33, 34 and 36, on the screen -----
+    def test_in_a_browser(self):
+        _node_and_chrome(self)
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        chk = self.acct("Checking")
+        self.st.save_account({"name": "Euros", "type": "Checking", "currency": "EUR", "opening_balance": "0", "opening_date": self.day(-60)})
+        inv = self.acct("Fund", "Investment")
+        value = self.st.update_value(inv, self.day(-1), "1200")["id"]
+        self.assertEqual(self.c.status("PUT", "/api/budget", {"items": [{"category_id": self.cat("Groceries"), "amount": "50"}]}, env=1), 200)
+        env = self.system.create_env(self.system.q1("SELECT id FROM users WHERE username='alex'")["id"], "Tryout")
+        self.c.call("POST", "/api/sample", {}, env=env)
+        r = _run_check(self, "tracker_wording_check.js", "alex", "correct-horse", chk, inv, value, env)
+        # Card 36: every control's accessible name is its visible label; the amounts bring up the number pad.
+        common = {"e_date": "Date", "e_num": "Number", "e_cat": "Category or transfer", "e_memo": "Memo", "e_st": "Status"}
+        modes = {"payment": {"e_payee": "Pay to", "e_amt": "Amount"}, "deposit": {"e_payee": "From (payer)", "e_amt": "Amount"},
+                 "transfer": {"e_payee": "Pay to", "e_amt": "Amount", "e_recv": "Amount received (EUR)"},
+                 "value": {"e_payee": "From (payer)", "e_amt": "Value on that date"}}
+        for mode, own in modes.items():
+            got = r["names"][mode]
+            want = dict(common, **own)
+            if mode == "value":
+                want["e_payee"] = got["e_payee"]["label"]   # (a value entry has no direction: whichever the form shows)
+                self.assertIn(want["e_payee"], ("Pay to", "From (payer)"))
+            self.assertEqual({k: v["name"] for k, v in got.items()}, want, mode)
+            self.assertEqual({k: v["label"] for k, v in got.items()}, want, mode)
+            self.assertEqual({k for k, v in got.items() if v["mode"] == "decimal"}, {"e_amt", "e_recv"} & set(got), mode)
+        self.assertEqual({k: (v["name"], v["mode"]) for k, v in r["names"]["checkpoint"].items()},
+                         {"cp_date": ("Date", ""), "cp_bal": ("Balance the bank shows", "decimal"), "cp_memo": ("Memo", "")})
+        self.assertEqual({k: v["name"] for k, v in r["names"]["french"].items()}, {k: v["label"] for k, v in r["names"]["french"].items()})
+        self.assertNotEqual(r["names"]["french"]["e_cat"]["name"], "Category or transfer")
+        self.assertTrue(r["editLink"])                                    # (the link is still there, beside the label)
+        # Card 34: one month at a time, both ways, in both styles; card 32: the month's last day.
+        next_dates = {"2026-01-31": "2026-02-28", "2026-01-29": "2026-02-28", "2028-01-31": "2028-02-29", "2028-01-29": "2028-02-29",
+                      "2026-03-31": "2026-04-30", "2026-10-31": "2026-11-30", "2026-12-31": "2027-01-31", "2026-05-15": "2026-06-15"}
+        for zone in ("Europe/Paris", "Pacific/Auckland", "America/Chicago"):
+            z = r["zones"][zone]
+            self.assertEqual(z["zone"], zone)
+            for style in ("categories", "schedule"):
+                self.assertEqual(z[style], ["2026-12", "2027-01", "2027-02", "2027-01", "2026-12", "2026-11"], (zone, style))
+            self.assertEqual(z["dates"], next_dates, zone)
+        # Card 33: the light wording, then the full one once something is added.
+        light, full = r["fresh"]["untouched"], r["fresh"]["changed"]
+        self.assertIn("The sample data goes", light["text"])
+        self.assertFalse(light["asks"])
+        self.assertIn("every account, entry", full["text"])
+        self.assertIn("is kept in MoneyThistle's data folder", full["text"])
+        self.assertTrue(full["asks"])
+        self.assertEqual((r["fresh"]["wrong"], r["fresh"]["left"]), ("Type the environment's name to confirm", 0))
 
 
 if __name__ == "__main__":

@@ -88,7 +88,7 @@ def _clean(store, data):
             raise ApiError("Each line is an earning or a deduction")
         label = (ln.get("label") or "").strip()[:80]
         with about(f"line_{i}_amount"):
-            amount = typed_amount(ln.get("amount"), f"Amount of {label or 'a line'}", *LINE_SIGN.get(side, (None, None)))
+            amount = typed_amount(ln.get("amount"), None, *LINE_SIGN.get(side, (None, None)))
         if not amount:
             continue   # empty lines (a blank row, a tax that was 0 this time) are left out
         cid = int(ln.get("category_id") or 0) or None
