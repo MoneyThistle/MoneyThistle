@@ -7,7 +7,6 @@ connections; administrators manage people, backups and restarts.
 """
 
 import base64
-import secrets
 import datetime as dt
 import hmac
 import json
@@ -23,7 +22,7 @@ import urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import attachments, autostart, currencies, defaults, fileio, history, loans, migrate, moveacct, paystubs, version
+from . import attachments, autostart, currencies, defaults, fileio, history, loans, migrate, moveacct, passwords, paystubs, version
 from .notify import Notifier
 from .demo import load_sample
 from .store import (LIST_COLUMNS, ApiError, filter_register, parse_date, register_filters_active, register_values,
@@ -1211,7 +1210,7 @@ class App:
         password = b.get("password")
         if welcome and not password:
             # They choose their own from the welcome email's link; until then nobody knows this one.
-            password = secrets.token_urlsafe(24)
+            password = passwords.placeholder_password(self.system.password_rules())
         uid = self.system.create_user(b.get("username"), password, b.get("display_name"),
                                       bool(b.get("is_admin")), "full" if b.get("show_everything") else "simple")
         if email:

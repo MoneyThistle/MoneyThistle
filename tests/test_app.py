@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import struct
 import subprocess
@@ -26,7 +27,7 @@ from moneyapp.backup import BackupManager  # noqa: E402
 from moneyapp.demo import load_sample  # noqa: E402
 from moneyapp.server import App, make_server  # noqa: E402
 from moneyapp.store import ApiError, Store, add_months, next_occurrence  # noqa: E402
-from moneyapp.system import System  # noqa: E402
+from moneyapp.system import System, check_password  # noqa: E402
 from moneyapp import fileio  # noqa: E402
 
 
@@ -8921,6 +8922,83 @@ class PasswordPolicyTests(unittest.TestCase):
         js_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "moneyapp", "system.py"), encoding="utf-8").read()
         self.assertEqual(js_src.count("check_new_password(password, self.password_rules())"), 2)   # (creating and setting: one shared check)
         self.assertNotIn("< 8", js_src)
+
+    def welcome_ready(self):
+        """Alex signed in as the administrator, with email set up; returns the emails sent."""
+        app, sent = self.serve(), []
+        app.notifier.mail_server = lambda: {"host": "smtp.example.com"}
+        app.notifier.mail_to = lambda to, title, body: sent.append((to, title, body))
+        return sent
+
+    def placeholders(self, *first):
+        """Starting passwords as made (24 random bytes), these ones first; other tokens (sign-ins, links) untouched."""
+        from unittest import mock
+        real, queue, made = secrets.token_urlsafe, list(first), []
+
+        def fake(n=None):
+            if n != 24:
+                return real(n)
+            made.append(queue.pop(0) if queue else real(n))
+            return made[-1]
+        p = mock.patch("moneyapp.passwords.secrets.token_urlsafe", fake)
+        p.start()
+        self.addCleanup(p.stop)
+        return made
+
+    def add_sam(self):
+        return self.c.call("POST", "/api/users", {"username": "sam", "display_name": "Sam", "email": "sam@example.com", "welcome": True})
+
+    def test_a_welcome_placeholder_that_breaks_a_rule_is_replaced_unseen(self):
+        from moneyapp import passwords
+        sent = self.welcome_ready()
+        bad, good = "Kx7-mQ2_vT1234pLw9Zr-hB5nYc8Jd3G", "Kx7-mQ2_vT9wRpLw6Zr-hB5nYc8Jd3Gs"
+        with self.assertRaises(ApiError) as e:
+            passwords.check_new_password(bad)
+        self.assertEqual(str(e.exception), passwords.KEYBOARD)
+        passwords.check_new_password(good)
+        made = self.placeholders(bad, good)
+        r = self.add_sam()
+        self.assertEqual(made, [bad, good])   # (the first thrown away, the second used)
+        self.assertEqual(r["welcome_sent_to"], "sam@example.com")
+        self.assertEqual(len(sent), 1)
+        for pw in made:                       # (neither is told to anyone)
+            self.assertNotIn(pw, json.dumps(r))
+            self.assertNotIn(pw, "".join(sent[0]))
+        anon = Client(self.c.base)
+        self.assertEqual(anon.status("POST", "/api/login", {"username": "sam", "password": bad}), 401)
+        stored = self.system.q1("SELECT pw_hash FROM users WHERE username='sam'")["pw_hash"]
+        self.assertFalse(check_password(bad, stored))
+        self.assertTrue(check_password(good, stored))
+        # One an administrator types is checked once and refused, as ever: never replaced.
+        self.assertEqual(self.refused(self.c, "POST", "/api/users", {"username": "kim", "email": "kim@example.com", "welcome": True,
+                                                                      "password": bad}), (400, passwords.KEYBOARD))
+        self.assertEqual((len(made), len(sent)), (2, 1))
+
+    def test_a_welcome_placeholder_follows_this_installations_rules(self):
+        from moneyapp import passwords
+        sent = self.welcome_ready()
+        # Every option on, and the longest minimum there is: longer than one random piece (32 characters).
+        rules = self.system.set_password_rules({"min_length": passwords.MIN_CEILING, "symbol": True, "number": True, "upper": True, "lower": True})
+        self.placeholders()
+        self.assertEqual(self.add_sam()["welcome_sent_to"], "sam@example.com")
+        self.assertEqual(len(sent), 1)
+        for _ in range(50):
+            passwords.check_new_password(passwords.placeholder_password(rules), rules)
+        # A candidate fine by the defaults but not here (no number) is thrown away too.
+        plain, good = "Kx-mQ_vTwRpLwZr-hBnYcJdGsHtKvNbQ", "Kx7-mQ2_vT9wRpLw6Zr-hB5nYc8Jd3Gs"
+        passwords.check_new_password(plain)
+        rules = self.system.set_password_rules({"min_length": 20})
+        self.placeholders(plain, good)
+        self.assertEqual(passwords.placeholder_password(rules), good)
+        self.assertEqual(len(passwords.placeholder_password(dict(passwords.DEFAULT_RULES))), 32)   # (its strength as before)
+
+    def test_a_missing_list_stops_the_placeholder_too(self):
+        from unittest import mock
+        from moneyapp import passwords
+        with mock.patch.object(passwords, "_common", None), mock.patch.object(passwords, "read_list", side_effect=OSError):
+            with self.assertRaises(ApiError) as e:   # (said at once, not tried for ever)
+                passwords.placeholder_password(dict(passwords.DEFAULT_RULES))
+        self.assertEqual(e.exception.status, 500)
 
     def test_a_password_from_before_the_rule_still_signs_in(self):
         from moneyapp import passwords

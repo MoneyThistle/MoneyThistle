@@ -28,6 +28,7 @@ the blank line. tools/blocklist.py refreshes it and checks it against the source
 """
 import hashlib
 import os
+import secrets
 import threading
 
 from .store import ApiError
@@ -196,3 +197,20 @@ def check_new_password(password, rules=None):
                   ("upper", str.isupper), ("lower", str.islower)):
         if rules.get(k) and not any(ok(c) for c in password):
             raise ApiError(NEEDS[k], field="password")
+
+
+def placeholder_password(rules):
+    """A random starting password for someone who will choose their own from a link: never shown,
+    sent or logged. It goes through the same check as any other, with this installation's options
+    (rules), and about 3 in 100 random ones break a rule by chance: those are thrown away here,
+    unseen, and another is made. No limit on the tries: most candidates pass under any options."""
+    while True:
+        candidate = secrets.token_urlsafe(24)
+        while len(candidate) < rules["min_length"]:   # (32 characters; an administrator may ask for up to 128)
+            candidate += secrets.token_urlsafe(24)
+        try:
+            check_new_password(candidate, rules)
+            return candidate
+        except ApiError as e:
+            if e.status != 400:   # (not this candidate's fault: the common-password list is missing)
+                raise
