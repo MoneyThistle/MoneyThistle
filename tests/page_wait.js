@@ -4,24 +4,33 @@
 //   pageWaits(send, ev) for a page: until(expression, what), rest() and the few built on them
 // Not a check itself: nothing here asserts on the app.
 const fs = require("fs");
-const LIMIT = 30000, EVERY = 200;
+const LIMIT = 30000, EVERY = 200, LOOK = 5000;   // (the whole wait, between two looks, one look)
 const pause = ms => new Promise(r => setTimeout(r, ms));   // (between two looks, in here only)
 
 // what: the state awaited, in words (or a function giving them, asked for only when it never came).
+// A look with no answer after LOOK is given up on and the next one tried, so one that hangs can't use up
+// the whole wait. Its answer or failure, should one still come, goes nowhere (the race is over).
 async function poll(fn, what, every = EVERY) {
   const end = Date.now() + LIMIT, LATE = {};
-  let seen;
+  let seen, silent = 0;   // (silent: looks in a row without an answer, up to now)
   while (true) {
+    const left = end - Date.now();
     let timer;
-    const late = new Promise(r => { timer = setTimeout(() => r(LATE), Math.max(0, end - Date.now())); });
+    const late = new Promise(r => { timer = setTimeout(() => r(LATE), Math.max(0, Math.min(LOOK, left))); });
     try {
       const v = await Promise.race([fn(), late]);
-      if (v === LATE) seen = "the page didn't answer";
+      // (a look the end of the wait cut short had less than its time: alone, it doesn't make a stall)
+      if (v === LATE) { if (silent || left >= LOOK) silent++; }
       else if (v) return v;
-      else seen = undefined;
-    } catch (e) { seen = String(e && e.message || e); }   // (not there yet, or between two pages: look again)
+      else { seen = undefined; silent = 0; }
+    } catch (e) { seen = String(e && e.message || e); silent = 0; }   // (not there yet, or between two pages: look again)
     finally { clearTimeout(timer); }
-    if (Date.now() >= end) throw new Error(`Waited ${LIMIT / 1000} s and this never came: ${typeof what === "function" ? what() : what}${seen ? ` (last look: ${seen.slice(0, 300)})` : ""}`);
+    if (Date.now() >= end) {
+      const state = typeof what === "function" ? what() : what;
+      throw new Error(silent
+        ? `Waited ${LIMIT / 1000} s and the page stopped answering (looks in a row without an answer at the end: ${silent}, each given up to ${LOOK / 1000} s). Awaited: ${state}`
+        : `Waited ${LIMIT / 1000} s and this never came: ${state}${seen ? ` (last look: ${seen.slice(0, 300)})` : ""}`);
+    }
     await pause(every);
   }
 }
@@ -82,7 +91,14 @@ function pageWaits(send, ev) {
   const until = (expr, what) => poll(() => ev(expr), what);
   // Everything the last action set off has finished. It's also what a check that something did NOT
   // happen waits for: the page has nothing left that could still make it happen.
-  const rest = () => { let why = ""; return poll(async () => !(why = await ev(REST)), () => `the page at rest (still: ${why})`, 50); };
+  const rest = () => {
+    let why = "", looks = 0;
+    return poll(async () => {
+      const look = ++looks, now = await ev(REST);
+      if (look === looks) why = now;   // (not the late answer of a look given up on, over a newer one's)
+      return !now;
+    }, () => `the page at rest (still: ${why})`, 50);
+  };
   const and = async (expr, what) => { await until(expr, what); await rest(); };
   return {
     until, rest,

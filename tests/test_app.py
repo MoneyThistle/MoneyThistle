@@ -10665,6 +10665,81 @@ class BrowserCheckWaitTests(unittest.TestCase):
             self.assertIn('require("./page_wait.js")', js, f)
             self.assertNotRegex(js, r"\bsleep\b|setTimeout", f)
 
+    # Node with a clock of its own: setTimeout and Date.now are replaced before page_wait.js is loaded, and
+    # time moves to the next timer only when nothing else is left to run. 30 s pass at once, always the same.
+    CLOCK = """
+      const real = setImmediate, timers = new Map(); let now = 0, ids = 0;
+      Date.now = () => now;
+      globalThis.setTimeout = (fn, ms) => { timers.set(++ids, { at: now + (+ms || 0), fn }); return ids; };
+      globalThis.clearTimeout = id => { timers.delete(id); };
+      const tick = () => {
+        const next = [...timers].sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+        if (next) { timers.delete(next[0]); now = Math.max(now, next[1].at); next[1].fn(); }
+        real(tick);
+      };
+      const after = (ms, v) => new Promise((res, rej) => setTimeout(() => v instanceof Error ? rej(v) : res(v), ms));
+      const never = () => new Promise(() => {});
+      const { poll, pageWaits } = require(process.argv[1]);
+      const loose = []; process.on("unhandledRejection", e => loose.push(String(e)));
+      const run = async wait => {
+        const out = {};
+        try { out.value = await wait(); } catch (e) { out.error = e.message; }
+        out.ms = now;
+        await after(60000);   // (time for whatever a look given up on still does)
+        console.log(JSON.stringify({ ...out, loose })); process.exit(0);
+      };
+      real(tick);
+    """
+
+    def wait(self, js):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is needed to try the browser checks' wait")
+        helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "page_wait.js")
+        out = subprocess.run([node, "-e", self.CLOCK + js, helper], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        r = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertEqual(r["loose"], [])   # (nothing a look left behind goes unhandled)
+        return r
+
+    def test_a_look_that_hangs_once_does_not_use_up_the_wait(self):
+        r = self.wait("let n = 0; run(() => poll(() => ++n === 1 ? never() : 'look ' + n, 'it'));")
+        self.assertEqual((r.get("value"), r["ms"]), ("look 2", 5200))   # (one look's limit, one pause)
+
+    def test_a_late_answer_or_failure_goes_nowhere(self):
+        # The first look answers "yes" after 6 s, the second fails after 7 s: both long given up on.
+        r = self.wait("""let n = 0; run(() => poll(() => { n++;
+            return n === 1 ? after(6000, "late") : n === 2 ? after(7000, new Error("late failure")) : n > 10 && "look " + n; }, "it"));""")
+        self.assertEqual((r.get("value"), r["ms"]), ("look 11", 2 * 5200 + 8 * 200))
+
+    def test_a_page_that_never_answers_reads_as_a_stall(self):
+        r = self.wait("run(() => poll(never, 'signed in'));")
+        self.assertEqual(r["ms"], 30000)
+        self.assertEqual(r["error"], "Waited 30 s and the page stopped answering (looks in a row without an answer at the end: 6, "
+                                     "each given up to 5 s). Awaited: signed in")
+        # Wrong answers for 10 s first: only the looks after them count.
+        r = self.wait("run(() => poll(() => Date.now() < 10000 ? false : never(), 'signed in'));")
+        self.assertEqual(r["ms"], 30000)
+        self.assertIn("stopped answering (looks in a row without an answer at the end: 4,", r["error"])
+
+    def test_a_state_that_never_comes_reads_as_one(self):
+        r = self.wait("run(() => poll(() => false, 'signed in'));")
+        self.assertEqual((r["error"], r["ms"]), ("Waited 30 s and this never came: signed in", 30000))
+        r = self.wait("run(() => poll(() => { throw new Error('no form'); }, 'signed in'));")
+        self.assertEqual(r["error"], "Waited 30 s and this never came: signed in (last look: no form)")
+        # A page that answers "no" after 0.9 s every time: the look the end cuts short isn't a stall.
+        r = self.wait("run(() => poll(() => after(900, false), 'signed in'));")
+        self.assertEqual((r["error"], r["ms"]), ("Waited 30 s and this never came: signed in", 30000))
+        # A stall that passes, then wrong answers to the end.
+        r = self.wait("let n = 0; run(() => poll(() => ++n === 1 ? never() : false, 'signed in'));")
+        self.assertEqual(r["error"], "Waited 30 s and this never came: signed in")
+
+    def test_rest_keeps_the_newest_reason(self):
+        # The fifth look answers after 9 s, when the sixth already has and those after it hang: the sixth's stands.
+        r = self.wait("""let n = 0; run(() => pageWaits(null, () => ++n < 6 ? after(n === 5 ? 9000 : 0, n === 5 ? "old" : "early") : n === 6 ? "new" : never()).rest());""")
+        self.assertIn("stopped answering", r["error"])
+        self.assertTrue(r["error"].endswith("the page at rest (still: new)"), r["error"])
+
 
 if __name__ == "__main__":
     unittest.main()
