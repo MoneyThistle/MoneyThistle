@@ -103,7 +103,9 @@ async function form(res) {
   res.arrives = [await box()];
   await set("#e_to", await by("Euro Savings")); res.arrives.push(await box());
   const rect = `(s => { const r = document.querySelector(s).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })`;
-  res.layout = await ev(`({ enter: ${rect}("#e_save"), attach: ${rect}("#entry .entry-attach .filepick:last-child"), cp: ${rect}("#e_cp"), stub: ${rect}("#e_stub"), other: [...document.querySelectorAll(".entry-other button")].map(b => b.textContent.trim()) })`);
+  // (the bottom row's container holds all three buttons)
+  const oneRow = `["#e_cp", "#e_stub", ".entry-attach .filepick"].every(s => document.querySelectorAll("#entry .entry-foot").length === 1 && document.querySelector("#entry .entry-foot " + s))`;
+  res.layout = await ev(`({ oneRow: ${oneRow}, enter: ${rect}("#e_save"), attach: ${rect}("#entry .entry-attach .filepick:last-child"), cp: ${rect}("#e_cp"), stub: ${rect}("#e_stub"), other: [...document.querySelectorAll(".entry-other button")].map(b => b.textContent.trim()) })`);
   await set("#e_amt", "20"); await set("#e_recv", "18"); await set("#e_memo", "Euros"); await set("#e_st", "");
   await click("#e_save"); await settled(`[...document.querySelectorAll("#reg tr[data-id]")].some(r => r.textContent.includes("Euros"))`, "the transfer in the register");
   await kind("transfer"); await unfold(false);
@@ -116,7 +118,7 @@ async function form(res) {
   res.phone = {};
   for (const w of [390, 360]) {
     await send("Emulation.setDeviceMetricsOverride", { width: w, height: 800, deviceScaleFactor: 1, mobile: false }); await resized(w);
-    res.phone[w] = await ev(`({ enter: ${rect}("#e_save"), attach: ${rect}("#entry .entry-attach .filepick:last-child"), cp: ${rect}("#e_cp"), stub: ${rect}("#e_stub"), overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth || document.querySelector("#entry").scrollWidth > document.querySelector("#entry").clientWidth + 1 })`);
+    res.phone[w] = await ev(`({ oneRow: ${oneRow}, enter: ${rect}("#e_save"), attach: ${rect}("#entry .entry-attach .filepick:last-child"), cp: ${rect}("#e_cp"), stub: ${rect}("#e_stub"), overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth || document.querySelector("#entry").scrollWidth > document.querySelector("#entry").clientWidth + 1 })`);
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1300, height: 1000, deviceScaleFactor: 1, mobile: false }); await resized(1300);
   // An entry whose other account isn't in view: looked at, whole; then with everything in view, changed.
