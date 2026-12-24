@@ -908,7 +908,17 @@ dl.terms dd { margin: 2px 0 0 18px; }
 .clip { color: var(--muted); white-space: nowrap; font-size: 12px; }
 .filepick { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 /* (right-aligned: its button ends under Enter, which ends the fields' row) */
-.entry-attach { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; margin-top: 8px; }
+/* A new entry's bottom row: the other two forms at the left, the receipt at the right end, under Enter. (Files
+   picked are named above it. Where a phone or a longer language has no room, the receipt goes below, still right.) */
+.entry-foot { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.entry-foot .entry-other, .entry-foot .filepick { margin: 0; }
+.entry-attach { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; margin-left: auto; }
+#e_pending { margin-top: 8px; text-align: right; }
+#e_pending:empty { display: none; }
+@media (max-width: 760px) {
+  .entry-foot, .entry-foot .entry-other { gap: 4px; }
+  .entry-foot .small { padding-left: 5px; padding-right: 5px; }
+}
 @media (max-width: 760px) { .entry .row > .esave:has(button) { grid-column: 2; justify-content: flex-end; } .entry .kind { flex-wrap: wrap; } }
 .att-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 .att { min-width: 0; }

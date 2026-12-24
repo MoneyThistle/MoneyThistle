@@ -5857,9 +5857,9 @@ async function entryForm(acc, tx, done, keep, files) {
         ${xfer ? `<div id="e_recvbox" style="display:none"><label id="e_recvlbl" for="e_recv">Amount that arrives</label><input id="e_recv" class="num" inputmode="decimal" placeholder="0.00" value="${esc(v.recv)}"></div>` : ""}
         <div class="${locked ? "" : "xtra"}"><label for="e_st">Status</label><select id="e_st">${statusOpts}</select></div>
         <div class="esave">${!tx ? `<button class="primary" id="e_save">Enter</button>` : ""}</div>
-      </div>${!tx ? `<div class="entry-attach small"><span id="e_pending" class="muted">${pendingText()}</span>${attachPickers("ea")}</div>${cp || stub ? `<div class="entry-other">
+      </div>${!tx ? `<div id="e_pending" class="small muted">${pendingText()}</div><div class="entry-foot">${cp || stub ? `<div class="entry-other">
         ${cp ? `<button type="button" class="small" id="e_cp" title="The balance your bank shows: from here on the balance starts from it">Balance checkpoint</button>` : ""}
-        ${stub ? `<button type="button" class="small" id="e_stub" title="A paycheck in full: gross pay, each tax and deduction, and the take-home pay that reached this account">Paycheck…</button>` : ""}</div>` : ""}` : `<div class="entry-actions">${!editing
+        ${stub ? `<button type="button" class="small" id="e_stub" title="A paycheck in full: gross pay, each tax and deduction, and the take-home pay that reached this account">Paycheck…</button>` : ""}</div>` : ""}<div class="entry-attach">${attachPickers("ea")}</div></div>` : `<div class="entry-actions">${!editing
           ? `${tx.paycheck != null && canEdit() ? `<button id="e_paydet" title="Gross pay, taxes and deductions from the pay slip">Add paystub details</button>${tx.pay_flag
               ? `<button id="e_paydone" title="This paycheck won't get more detail: stop flagging it">Complete as is</button>`
               : (tx.paycheck === 2 ? `<button id="e_paydone" data-undo="1" title="Marked complete as is: flag it again if it's missing what's usual">Flag if incomplete</button>` : "")}` : ""}<button id="e_att" title="Photos of the receipt, PDFs">${CLIP_ICON} Receipts${tx.attachments ? ` (${tx.attachments})` : ""}</button>${canEdit() && !acc._shared && !S.shareCtx

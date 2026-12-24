@@ -11558,14 +11558,18 @@ class CrossEnvironmentTests(unittest.TestCase):
         self.assertEqual(r["pickToAgain"], ["My Checking", "Shop Checking"])
         self.assertEqual(r["one"], ["Euro Savings", "My Checking", "My Savings"])
         self.assertEqual(r["arrives"], [False, "Amount that arrives (EUR)"])
-        # The layout: Add a receipt ends under Enter; the other two forms are at the bottom, on the left.
+        # The layout: one bottom row, Balance checkpoint and Paycheck at the left, Add a receipt ending under Enter.
         lay = r["layout"]
-        self.assertLessEqual(abs(lay["attach"]["right"] - lay["enter"]["right"]), 1)
-        self.assertGreaterEqual(lay["attach"]["top"], lay["enter"]["bottom"])
-        self.assertGreaterEqual(lay["cp"]["top"], lay["attach"]["bottom"] - 1)
+        for where, m in (("desktop", lay), ("390", r["phone"]["390"])):
+            self.assertLessEqual(abs(m["attach"]["right"] - m["enter"]["right"]), 1, where)
+            self.assertGreaterEqual(m["cp"]["top"], m["enter"]["bottom"], where)
+            mid = lambda k: (m[k]["top"] + m[k]["bottom"]) / 2   # noqa: B023,E731
+            self.assertLessEqual(max(map(mid, ("cp", "stub", "attach"))) - min(map(mid, ("cp", "stub", "attach"))), 1, (where, m))
+            self.assertLess(m["cp"]["right"], m["stub"]["left"], where)
+            self.assertLess(m["stub"]["right"], m["attach"]["left"], where)
         self.assertEqual(lay["other"], ["Balance checkpoint", "Paycheck…"])
         for w, m in r["phone"].items():
-            self.assertLessEqual(abs(m["attach"] - m["enter"]), 1, w)
+            self.assertLessEqual(abs(m["attach"]["right"] - m["enter"]["right"]), 1, w)
             self.assertFalse(m["overflow"], w)
         self.assertEqual(r["checkpoint"], {"pills": ["Withdrawal", "Deposit", "Transfer"], "pressed": 0, "back": "Transfer"})
         # Saved from the form, two currencies: what arrives as typed.
