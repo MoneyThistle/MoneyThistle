@@ -590,6 +590,16 @@ class System:
     def save_ui_settings(self, uid, s):
         self.exec("UPDATE users SET ui_json=? WHERE id=?", (json.dumps(s), uid))
 
+    def change_ui_settings(self, uid, change):
+        """The one way a request changes a person's settings: `change` gets the record as it is now and
+        returns it changed. The lock is held from the read to the write, so of two saves at the same
+        moment the second starts from what the first one saved (each writes the whole record). Look up
+        anything else `change` needs before calling this. If it raises, nothing is written."""
+        with self.lock:
+            s = change(self.ui_settings(uid))
+            self.save_ui_settings(uid, s)
+            return s
+
     # ----- signing in -----------------------------------------------------------
     def login(self, username, password, addr="?", remember=True):
         # Guessing is slowed down: each wrong try waits, and after LOGIN_TRIES wrong tries from

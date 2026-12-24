@@ -1406,15 +1406,18 @@ class App:
                                                b.get("other_env_id"), b.get("other_account_id"), b.get("note"))}
 
     # ----- settings per person ---------------------------------------------------------
-    def ui_settings(self):
+    def ui_settings(self, ui=None):
         s = dict(self.UI_DEFAULTS)
-        s.update(self.system.ui_settings(self.uid))
+        s.update(ui if ui is not None else self.system.ui_settings(self.uid))
         if not isinstance(s.get("home"), dict):
             s["home"] = json.loads(json.dumps(self.HOME_DEFAULT))
         return s
 
     def save_ui_settings(self, b):
-        s = self.ui_settings()
+        return self.system.change_ui_settings(self.uid, lambda ui: self._changed_settings(self.ui_settings(ui), b))
+
+    def _changed_settings(self, s, b):
+        """The settings `s` with the changes in `b`, checked."""
         if "theme" in b:
             if b["theme"] not in ("light", "dark", "auto", "contrast", "cb-light", "cb-dark"):
                 raise ApiError("Unknown theme")
@@ -1451,7 +1454,7 @@ class App:
                 raise ApiError("Please enter a number between 1 and 90.")
             s["due_days"] = d
         if "home" in b:
-            s["home"] = self.clean_home(b["home"])
+            s["home"] = self.clean_home(b["home"], s["home"])
         if isinstance(b.get("forecast"), dict):
             # Looking ahead: which accounts it shows, per environment ("all": all of them together).
             fc = dict(s.get("forecast") or {})
@@ -1515,7 +1518,6 @@ class App:
                     else:
                         folds[k] = bool(v)
             s["folds"] = dict(list(folds.items())[-100:])
-        self.system.save_ui_settings(self.uid, s)
         return s
 
     # The Home page: which cards show, in which column and order, plus a few choices
@@ -1527,12 +1529,12 @@ class App:
                     "forecast_view": "table", "forecast_days": 30, "recent_count": 8,
                     "hide_zero": False, "show_networth": True}
 
-    def clean_home(self, h):
+    def clean_home(self, h, cur):
         if h is None:
             return json.loads(json.dumps(self.HOME_DEFAULT))
         if not isinstance(h, dict):
             raise ApiError("Home layout must be an object")
-        cur = self.ui_settings().get("home") or self.HOME_DEFAULT
+        cur = cur or self.HOME_DEFAULT
         out = {k: cur.get(k, v) for k, v in self.HOME_DEFAULT.items()}
         if "cards" in h:
             cards, seen = [], set()
@@ -1734,23 +1736,25 @@ class App:
             raise ApiError("Unknown tab")
         if op != "star":
             raise ApiError("Unknown change")
-        ui = self.system.ui_settings(self.uid)
-        out = self._tabs(ui)
-        out[area]["fav"] = None if out[area]["fav"] == tab else tab   # (one default per area: starring it again clears it)
-        ui["tabs"] = out
-        self.system.save_ui_settings(self.uid, ui)
-        return out
+
+        def change(ui):
+            out = self._tabs(ui)
+            out[area]["fav"] = None if out[area]["fav"] == tab else tab   # (one default per area: starring it again clears it)
+            ui["tabs"] = out
+            return ui
+        return self.system.change_ui_settings(self.uid, change)["tabs"]
 
     def envbar_put(self, q, b):
         import uuid
         from . import envbar
-        envs, shares = self._bar_inputs()
-        ui = self.system.ui_settings(self.uid)
-        op = str(b.get("op") or "")
-        state = envbar.apply(ui.get("envbar"), op, b, envs, [s["share_id"] for s in shares], uuid.uuid4().hex[:10])
-        ui = self.system.ui_settings(self.uid)
-        ui["envbar"] = envbar.resolve(state, envs, [s["share_id"] for s in shares])[0]
-        self.system.save_ui_settings(self.uid, ui)
+        envs, shares = self._bar_inputs()   # (looked up first: only the settings are read under the lock)
+        sids, op, new_id = [s["share_id"] for s in shares], str(b.get("op") or ""), uuid.uuid4().hex[:10]
+
+        def change(ui):
+            state = envbar.apply(ui.get("envbar"), op, b, envs, sids, new_id)
+            ui["envbar"] = envbar.resolve(state, envs, sids)[0]
+            return ui
+        ui = self.system.change_ui_settings(self.uid, change)
         # (the tab that asked shows what it chose, or a view it made; any other change keeps its selection)
         sel = ui["envbar"]["sel"] if op in ("select", "create", "init") or b.get("sel") is None else b.get("sel")
         return self.envbar_get({"sel": sel})

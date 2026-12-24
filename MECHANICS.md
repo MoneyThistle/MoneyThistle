@@ -938,6 +938,9 @@ split) are used when there are at least two. Worked out by the server (`store.gu
 - The first administrator (audit card 12): setting up checks that nobody can sign in yet and adds the
   person in one step under the system's lock, so two setups at once make exactly one administrator;
   the others get "MoneyThistle is already set up; sign in instead".
+- Saving a person's settings (NEW, 2026-12-24; display choices, Home layout, favorites, folds, default tabs and the
+  environment bar are one record): each change reads the record, changes its part and writes it back in one
+  step under the system's lock (System.change_ui_settings), so two saves at once both stay.
 - Restoring a backup (audit cards 15, 16 and 20, one path for the web, the Backups page, setting up
   from a backup and main.py --restore). An upload is first checked for who sent it (an administrator
   on the Backups page; before setup, only while nobody can sign in), before any of it is read; then

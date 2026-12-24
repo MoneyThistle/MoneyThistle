@@ -11620,5 +11620,115 @@ class CrossEnvironmentTests(unittest.TestCase):
         self.assertEqual(r["moved"], self.home)
 
 
+class _WatchedLock:
+    """The system's own lock, watched: who holds it, and who is waiting for it."""
+
+    def __init__(self, lock):
+        self.lock, self.owner, self.depth, self.waiting = lock, None, 0, set()
+
+    def __enter__(self):
+        me = threading.get_ident()
+        if not self.lock.acquire(blocking=False):
+            self.waiting.add(me)
+            self.lock.acquire()
+            self.waiting.discard(me)
+        self.owner, self.depth = me, self.depth + 1
+
+    def __exit__(self, *a):
+        self.depth -= 1
+        if not self.depth:
+            self.owner = None
+        self.lock.release()
+
+
+class OverlappingSettingsTests(unittest.TestCase):
+    """Two saves of one person's settings at the same moment both stay (lost settings race, 2026-12-24).
+    The overlap is forced: nothing is written until both saves are ready to write (each has read the
+    record), or until the other save is seen waiting for the lock the first one holds."""
+    setUp, tearDown = OvernightFixTests.setUp, OvernightFixTests.tearDown
+    PUT = {"theme": ("/api/settings", {"theme": "dark"}),
+           "days": ("/api/settings", {"due_days": 21}),
+           "tab": ("/api/tabs", {"area": "tools", "op": "star", "tab": "loan"}),
+           "star": ("/api/envbar", {"op": "star", "key": "e:1"}),
+           "view": ("/api/envbar", {"op": "create", "name": "Both"})}
+
+    def overlap(self, first, second, other=None):
+        """Sends the two saves (the second as `other`, when given) so that they overlap."""
+        sysm, write = self.system, self.system.save_ui_settings
+        lock = sysm.lock = _WatchedLock(sysm.lock)
+        ready, late, answers = set(), [], {}
+
+        def held_write(uid, record):
+            me = threading.get_ident()
+            ready.add(me)
+            end = time.monotonic() + 30
+            while len(ready) < 2 and not (lock.owner == me and lock.waiting):
+                if time.monotonic() > end:   # (never expected: the test fails, nothing hangs)
+                    late.append(me)
+                    break
+                time.sleep(0.002)
+            write(uid, record)
+
+        def send(client, name):
+            path, body = self.PUT[name]
+            answers[name] = client.status("PUT", path, body)
+
+        sysm.save_ui_settings = held_write
+        try:
+            ts = [threading.Thread(target=send, args=a, daemon=True) for a in ((self.c, first), (other or self.c, second))]
+            [t.start() for t in ts]
+            [t.join(60) for t in ts]
+        finally:
+            del sysm.save_ui_settings
+            sysm.lock = lock.lock
+        self.assertEqual(late, [], "the two saves never overlapped")
+        self.assertEqual(answers, {first: 200, second: 200})
+
+    def kept(self, client):
+        """Which of the changes the person's settings hold."""
+        s, bar = client.call("GET", "/api/settings"), client.call("GET", "/api/envbar")
+        return {name for name, there in (("theme", s["theme"] == "dark"), ("days", s["due_days"] == 21),
+                                         ("tab", bar["tabs"]["tools"]["fav"] == "loan"), ("star", bar["state"]["fav"] == "e:1"),
+                                         ("view", [v["name"] for v in bar["state"]["views"]] == ["Both"])) if there}
+
+    def both_stay(self, first, second):
+        RegisterActionTests.serve(self)
+        self.assertEqual(self.kept(self.c), set())
+        self.overlap(first, second)
+        self.assertEqual(self.kept(self.c), {first, second})
+
+    def test_settings_and_tabs(self):
+        self.both_stay("theme", "tab")
+
+    def test_settings_and_the_environment_bar(self):
+        self.both_stay("theme", "star")
+
+    def test_tabs_and_the_environment_bar(self):
+        self.both_stay("tab", "star")
+
+    def test_settings_twice(self):
+        self.both_stay("theme", "days")
+
+    def test_the_environment_bar_twice(self):
+        self.both_stay("star", "view")
+
+    def test_two_people_never_touch_each_other(self):
+        RegisterActionTests.serve(self)
+        self.system.create_user("bea", "bea-pass-123")
+        bea = Client(self.c.base)
+        bea.call("POST", "/api/login", {"username": "bea", "password": "bea-pass-123"})
+        self.overlap("theme", "tab", bea)
+        self.assertEqual((self.kept(self.c), self.kept(bea)), ({"theme"}, {"tab"}))
+
+    def test_a_refused_change_writes_nothing_and_frees_the_lock(self):
+        RegisterActionTests.serve(self)
+        self.c.call("PUT", "/api/settings", {"theme": "dark"})
+        for path, body in (("/api/settings", {"due_days": 21, "theme": "no such theme"}), ("/api/envbar", {"op": "star", "key": "all"})):
+            self.assertEqual(self.c.status("PUT", path, body), 400)
+        self.assertEqual(self.kept(self.c), {"theme"})
+        self.c.call("PUT", "/api/tabs", self.PUT["tab"][1])   # (a request of its own thread: the lock is free)
+        self.assertEqual(self.kept(self.c), {"theme", "tab"})
+
+
 if __name__ == "__main__":
     unittest.main()
