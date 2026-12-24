@@ -3085,10 +3085,15 @@ DATA:OFXSGML
         b = wife.call("GET", "/api/transactions?account=%d" % bchk, env=biz)
         self.assertEqual(b[0]["amount"], 25000)
         self.assertEqual(b[0]["category_label"], "Transfer from Personal Checking (Personal)")
-        # Changing my side changes hers; deleting removes both.
-        me.call("PUT", f"/api/transactions/{tid}", {"account_id": chk, "amount": "-300", "xlink_id": lid}, env=1)
-        self.assertEqual(wife.call("GET", "/api/transactions?account=%d" % bchk, env=biz)[0]["amount"], 30000)
-        me.call("DELETE", f"/api/transactions/{tid}", env=1)
+        # Her account isn't mine to change: I see the pair and can't change or delete it.
+        change = {"account_id": chk, "amount": "-300", "xlink_id": lid}
+        self.assertEqual(me.status("PUT", f"/api/transactions/{tid}", change, env=1), 403)
+        self.assertEqual(me.status("DELETE", f"/api/transactions/{tid}", env=1), 403)
+        # She may change both: her side changes mine, and deleting removes both.
+        wife.call("PUT", f"/api/transactions/{b[0]['id']}", {"account_id": bchk, "amount": "300", "xlink_id": lid}, env=biz)
+        self.assertEqual(me.call("GET", "/api/transactions?account=%d" % chk, env=1)[0]["amount"], -30000)
+        wife.call("DELETE", f"/api/transactions/{b[0]['id']}", env=biz)
+        self.assertEqual(me.call("GET", "/api/transactions?account=%d" % chk, env=1), [])
         self.assertEqual(wife.call("GET", "/api/transactions?account=%d" % bchk, env=biz), [])
         # Either owner can end it; then no more transfers through it.
         wife.call("POST", f"/api/links/{lid}/end")
@@ -3710,7 +3715,8 @@ class OvernightFixTests(unittest.TestCase):
         block = css[css.index("@media (min-width: 761px) {\n  .entry.compact .row"):]
         block = block[:block.index("\n}")]
         self.assertIn(".entry.compact .row { grid-template-columns: 130px 1.6fr 1.4fr 110px auto; }", block)
-        self.assertIn("130px 1.6fr 1.4fr 110px 110px auto", block)   # (Amount received, when it shows)
+        self.assertIn(".entry.xfer.compact .row { grid-template-columns: 130px 1.5fr 1.5fr 110px auto; }", block)   # (a transfer: From and To)
+        self.assertIn("130px 1.5fr 1.5fr 110px 130px auto", block)   # (Amount that arrives, when it shows)
 
 
 class EntryIntegrityTests(unittest.TestCase):
@@ -8284,7 +8290,7 @@ class DuetPackageTwoTests(unittest.TestCase):
         card = st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "-500", "opening_date": self.day(-30)})
         self.assertEqual(st.account(card)["balance"], -50000)                    # (an opening balance: either sign, as ever)
         js = RegisterFilterTests.app_js(self)
-        self.assertIn('[kind === "deposit" ? "deposit" : "payment"]: typed', js)   # (the register sends what was typed)
+        self.assertIn('[out ? "payment" : "deposit"]: out ? typed : arrived', js)   # (the register sends what was typed)
 
 
 class DuetPackageFourTests(unittest.TestCase):
@@ -9288,7 +9294,8 @@ class BalanceCheckpointTests(unittest.TestCase):
             self.assertIn("checking, savings and cash", str(e.exception))
         js = RegisterFilterTests.app_js(self)
         self.assertIn('const CHECKPOINT_TYPES = ["Checking", "Savings", "Cash"];', js)
-        self.assertIn('!tx && CHECKPOINT_TYPES.includes(acc.type) && !acc._shared && !S.shareCtx ? `<button type="button" class="small" id="e_cp"', js)
+        self.assertIn('const cp = !tx && CHECKPOINT_TYPES.includes(acc.type) && !acc._shared && !S.shareCtx,', js)
+        self.assertIn('${cp ? `<button type="button" class="small" id="e_cp"', js)
 
     def test_not_money_in_or_out(self):
         self.serve()
@@ -10641,7 +10648,7 @@ class PayeeFillTests(unittest.TestCase):
     def test_one_way_to_draw_it_again(self):
         js = RegisterFilterTests.app_js(self)
         self.assertEqual(js.count("const redrawAs = (k, amt) => {"), 1)
-        self.assertIn("b.onclick = () => redrawAs(b.dataset.k, amtEl.value)", js)
+        self.assertIn("redrawAs(b.dataset.k)", js)
         self.assertIn('redrawAs(p.last_amount > 0 ? "deposit" : "payment", dollars(Math.abs(p.last_amount)))', js)
 
     def test_in_a_browser(self):
@@ -11178,13 +11185,15 @@ class TrackerWordingSiteTests(unittest.TestCase):
         self.c.call("POST", "/api/sample", {}, env=env)
         r = _run_check(self, "tracker_wording_check.js", "alex", "correct-horse", chk, inv, value, env)
         # Card 36: every control's accessible name is its visible label; the amounts bring up the number pad.
-        common = {"e_date": "Date", "e_num": "Number", "e_cat": "Category or transfer", "e_memo": "Memo", "e_st": "Status"}
+        common = {"e_date": "Date", "e_num": "Number", "e_cat": "Category", "e_memo": "Memo", "e_st": "Status"}
         modes = {"payment": {"e_payee": "Pay to", "e_amt": "Amount"}, "deposit": {"e_payee": "From (payer)", "e_amt": "Amount"},
-                 "transfer": {"e_payee": "Pay to", "e_amt": "Amount", "e_recv": "Amount received (EUR)"},
+                 "transfer": {"e_from": "From", "e_to": "To", "e_amt": "Amount", "e_recv": "Amount that arrives (EUR)"},
                  "value": {"e_payee": "From (payer)", "e_amt": "Value on that date"}}
         for mode, own in modes.items():
             got = r["names"][mode]
             want = dict(common, **own)
+            if mode == "transfer":   # (no payee, number or category)
+                want = {k: x for k, x in want.items() if k not in ("e_num", "e_cat")}
             if mode == "value":
                 want["e_payee"] = got["e_payee"]["label"]   # (a value entry has no direction: whichever the form shows)
                 self.assertIn(want["e_payee"], ("Pay to", "From (payer)"))
@@ -11194,7 +11203,7 @@ class TrackerWordingSiteTests(unittest.TestCase):
         self.assertEqual({k: (v["name"], v["mode"]) for k, v in r["names"]["checkpoint"].items()},
                          {"cp_date": ("Date", ""), "cp_bal": ("Balance the bank shows", "decimal"), "cp_memo": ("Memo", "")})
         self.assertEqual({k: v["name"] for k, v in r["names"]["french"].items()}, {k: v["label"] for k, v in r["names"]["french"].items()})
-        self.assertNotEqual(r["names"]["french"]["e_cat"]["name"], "Category or transfer")
+        self.assertEqual(r["names"]["french"]["e_cat"]["name"], "Catégorie")
         self.assertTrue(r["editLink"])                                    # (the link is still there, beside the label)
         # Card 34: one month at a time, both ways, in both styles; card 32: the month's last day.
         next_dates = {"2026-01-31": "2026-02-28", "2026-01-29": "2026-02-28", "2028-01-31": "2028-02-29", "2028-01-29": "2028-02-29",
@@ -11419,6 +11428,122 @@ class CrossEnvironmentTests(unittest.TestCase):
         self.assertEqual(self.schedule(h["id"], self.home, payee="Visa payment", account_env_id=1, account_id=self.p_chk)[1]["env_id"], 1)
         self.assertEqual([x for x in self.rows(self.home) if x["active"]], [])
         self.assertEqual([x["card_account_id"] for x in self.rows(1) if x["active"]], [card])
+
+    # ----- the register -----
+    def entry(self, tid=None, env=None, acct=None, view=None, who=None, **k):
+        """A transfer from Household's checking to Business's, as the Transfer form sends it."""
+        body = dict({"account_id": acct or self.h_chk, "date": self.day(-2), "payment": "40", "memo": "", "status": "", "number": "",
+                     "payee": "", "transfer_env_id": self.biz, "transfer_account_id": self.b_chk}, **k)
+        return self.ask("PUT" if tid else "POST", "/api/transactions" + (f"/{tid}" if tid else ""), body, env or self.home, view, who)
+
+    def tx(self, env):
+        return self.system.store(env).q("SELECT * FROM transactions ORDER BY id")
+
+    def listed(self, env, acct, view=None, who=None):
+        return self.ask("GET", f"/api/transactions?account={acct}", None, env, view, who)[1]
+
+    def test_a_register_transfer_between_environments_is_a_linked_pair(self):
+        self.world()
+        st, r = self.entry(memo="Till float")
+        self.assertEqual(st, 200)
+        (h,), (b,) = self.tx(self.home), self.tx(self.biz)
+        self.assertEqual((h["amount"], b["amount"], h["xlink_id"], h["xtx_id"], b["xtx_id"]), (-4000, 4000, b["xlink_id"], b["id"], h["id"]))
+        # A number (and a payee) it carries stays through a change that doesn't touch them.
+        self.system.store(self.home).db.execute("UPDATE transactions SET number='1042', payee='Shop' WHERE id=?", (h["id"],))
+        t = self.listed(self.home, self.h_chk)[0]
+        self.assertEqual(self.entry(h["id"], number=t["number"], payee=t["payee"], payment="45")[0], 200)
+        (h,), (b,) = self.tx(self.home), self.tx(self.biz)
+        self.assertEqual((h["number"], h["payee"], h["amount"], b["amount"]), ("1042", "Shop", -4500, 4500))
+        # Turned into a withdrawal: its other side goes.
+        self.assertEqual(self.entry(h["id"], transfer_env_id=None, transfer_account_id=None, category_id=None)[0], 200)
+        self.assertEqual((len(self.tx(self.home)), self.tx(self.home)[0]["xlink_id"], self.tx(self.biz)), (1, None, []))
+
+    def test_a_register_transfer_in_two_currencies_says_what_arrives(self):
+        self.world()
+        st, r = self.entry(env=1, acct=self.p_chk, transfer_env_id=self.home, transfer_account_id=self.h_eur)
+        self.assertEqual((st, "enter how much arrived in Euro Account" in r["error"]), (400, True))
+        self.assertEqual((self.tx(1), self.tx(self.home)), ([], []))   # (neither side saved)
+        self.assertEqual(self.entry(env=1, acct=self.p_chk, transfer_env_id=self.home, transfer_account_id=self.h_eur, received="36.50")[0], 200)
+        self.assertEqual([t["amount"] for e in (1, self.home) for t in self.tx(e)], [-4000, 3650])
+        t = self.listed(1, self.p_chk)[0]
+        self.assertEqual((t["x_account_name"], t["x_currency"], t["x_amount"]), ("Euro Account", "EUR", 3650))
+
+    def test_a_transfer_is_changed_only_with_both_accounts_in_view_and_in_reach(self):
+        self.world()
+        tid = self.entry()[1]["id"]
+        before = (self.tx(self.home), self.tx(self.biz))
+        # The owner, one environment in view: both accounts named, nothing changed or deleted.
+        t = self.listed(self.home, self.h_chk, [self.home])[0]
+        self.assertEqual((t["x_account_name"], t["x_env_name"], t["x_block"]), ("Shop Checking", "Business", "view"))
+        for st, r in (self.entry(tid, payment="1", view=[self.home]), self.ask("DELETE", f"/api/transactions/{tid}", None, self.home, [self.home]),
+                      self.ask("DELETE", f"/api/transactions/{before[1][0]['id']}", None, self.biz, [self.biz])):
+            self.assertEqual((st, r["error"]), (403, self.VIEW))
+        # Tati shares Household, not Business: she sees where it went and can't change it, whatever is in view.
+        for view in ([self.home], None):
+            t = self.listed(self.home, self.h_chk, view, self.tati)[0]
+            self.assertEqual((t["category_label"], t["x_account_name"], t["x_block"]), ("Transfer to Shop Checking (Business)", "Shop Checking", "access"))
+            for st, r in (self.entry(tid, payment="1", view=view, who=self.tati),
+                          self.entry(tid, transfer_env_id=None, transfer_account_id=None, view=view, who=self.tati),
+                          self.ask("DELETE", f"/api/transactions/{tid}", None, self.home, view, self.tati)):
+                self.assertEqual((st, r["error"]), (403, self.ACCESS))
+        self.assertEqual((self.tx(self.home), self.tx(self.biz)), before)
+        # A receipt isn't a change to the entry.
+        png = base64.b64encode(b"%PDF-1 receipt").decode()
+        self.assertEqual(self.ask("POST", f"/api/transactions/{tid}/attachments", {"name": "r.pdf", "data": png}, self.home, [self.home], self.tati)[0], 200)
+        # Both in view: as any entry.
+        both = [self.home, self.biz]
+        self.assertIsNone(self.listed(self.home, self.h_chk, both)[0]["x_block"])
+        self.assertEqual(self.entry(tid, payment="55", view=both)[0], 200)
+        self.assertEqual(self.ask("DELETE", f"/api/transactions/{tid}", None, self.home, both)[0], 200)
+        self.assertEqual((self.tx(self.home), self.tx(self.biz)), ([], []))
+
+    def test_the_transfer_form(self):
+        _node_and_chrome(self)
+        self.world()
+        self.system.store(1).save_account({"name": "Euro Savings", "type": "Savings", "currency": "EUR", "opening_date": self.day(-60)})
+        x = self.entry(env=1, acct=self.p_chk, number="1042")[1]["id"]
+        s = self.entry(env=1, acct=self.p_chk, number="77", payee="Old note", transfer_env_id=None, transfer_account_id=self.p_sav, payment="12")[1]["id"]
+        r = _run_check(self, "cross_env_check.js", "alex", "correct-horse", "form", json.dumps(
+            {"home": self.home, "biz": self.biz, "h_chk": self.h_chk, "b_chk": self.b_chk, "p_chk": self.p_chk, "p_sav": self.p_sav, "x": x, "s": s}))
+        self.assertEqual(r["pill"], [["Withdrawal", "true"], ["Deposit", "false"], ["Transfer", "false"]])
+        self.assertEqual(r["group"], "Kind of entry")
+        self.assertEqual(r["categoriesOnly"], [0, 0])             # (no account or connection in the category picker)
+        self.assertEqual(r["fields"], ["Date", "From", "To", "Memo", "Amount", "Status"])
+        self.assertEqual(r["compactFields"], ["Date", "From", "To", "Amount"])
+        self.assertEqual(r["kept"], {"date": self.day(-4), "amt": "18.25", "memo": "Kept", "st": "C"})
+        # Pinning: one side is always this register's account.
+        self.assertEqual(r["start"], ["My Checking", "(choose the account)"])
+        self.assertEqual(r["pickTo"], ["My Checking", "My Savings"])
+        self.assertEqual(r["pickFrom"], ["Joint Checking", "My Checking"])
+        self.assertEqual(r["pickBoth"], ["My Checking", "Joint Checking"])
+        self.assertEqual(r["pickToAgain"], ["My Checking", "Shop Checking"])
+        self.assertEqual(r["one"], ["Euro Savings", "My Checking", "My Savings"])
+        self.assertEqual(r["arrives"], [False, "Amount that arrives (EUR)"])
+        # The layout: Add a receipt ends under Enter; the other two forms are at the bottom, on the left.
+        lay = r["layout"]
+        self.assertLessEqual(abs(lay["attach"]["right"] - lay["enter"]["right"]), 1)
+        self.assertGreaterEqual(lay["attach"]["top"], lay["enter"]["bottom"])
+        self.assertGreaterEqual(lay["cp"]["top"], lay["attach"]["bottom"] - 1)
+        self.assertEqual(lay["other"], ["Balance checkpoint", "Paycheck…"])
+        for w, m in r["phone"].items():
+            self.assertLessEqual(abs(m["attach"] - m["enter"]), 1, w)
+            self.assertFalse(m["overflow"], w)
+        self.assertEqual(r["checkpoint"], {"pills": ["Withdrawal", "Deposit", "Transfer"], "pressed": 0, "back": "Transfer"})
+        # Saved from the form, two currencies: what arrives as typed.
+        self.assertEqual(sorted(t["amount"] for t in self.tx(1) if t["memo"] == "Euros"), [-2000, 1800])
+        # An entry between environments, Business not in view: read whole, not changed.
+        self.assertEqual(r["blocked"], {"pressed": "Transfer", "from": "My Checking", "to": "Shop Checking (Business)", "note": self.VIEW, "open": 0,
+                                        "edit": False, "del": False, "receipts": True})
+        self.assertEqual((r["free"]["edit"], r["free"]["to"]), (True, "Shop Checking"))
+        nums = {t["id"]: t for t in self.tx(1)}
+        self.assertEqual((nums[x]["number"], nums[x]["amount"]), ("1042", -4100))
+        self.assertEqual((nums[s]["number"], nums[s]["payee"], nums[s]["amount"]), ("77", "Old note", -1300))
+        self.assertEqual(self.tx(self.biz)[0]["amount"], 4100)
+        # Quick add: its accounts follow the view too, and an entry is made where its account is.
+        self.assertEqual(r["quickAll"], ["Personal", "Household", "Business"])
+        self.assertEqual(r["quickOne"], ["Euro Savings", "My Checking", "My Savings"])
+        self.assertEqual([t["amount"] for t in self.tx(self.home)], [-900])
+        self.assertEqual(sorted(t["amount"] for t in self.tx(self.biz)), [900, 4100])
 
     def test_the_scheduled_item_editor(self):
         _node_and_chrome(self)

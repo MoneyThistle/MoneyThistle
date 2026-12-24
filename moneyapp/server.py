@@ -470,6 +470,11 @@ class App:
         if r and r["x_link_id"]:
             self._cross_ok(r["x_link_id"])
 
+    def _cross_tx_ok(self, tid):
+        r = self.store.q1("SELECT xlink_id FROM transactions WHERE id=?", (tid,))
+        if r and r["xlink_id"]:
+            self._cross_ok(r["xlink_id"])
+
     def save_bill(self, b, bid=None):
         """{"id", "env_id"}: a scheduled item is kept in the environment its account is in."""
         if bid:
@@ -2241,6 +2246,7 @@ class App:
                 if key and key in fl:
                     r["pay_flag"] = fl[key]
         rows = self.system.decorate(self.env_id, rows)
+        self.system.mark_cross(self.uid, self.env_id, rows, self._view())
         # The register's column filters (Payee, Category, Memo, Status, Date, Amount): every one
         # must pass, as must the search.
         if q.get("filters"):
@@ -2280,6 +2286,14 @@ class App:
                 raise ApiError("Transfers from a shared account are made in its own environment", 403)
             if tid:
                 self._share_tx_ok(tid)
+        if tid:
+            self._cross_tx_ok(tid)
+        there = int(b.get("transfer_env_id") or 0)
+        if there and b.get("transfer_account_id"):   # (an account in another environment)
+            b = {k: v for k, v in b.items() if k != "transfer_env_id"}
+            if there != self.env_id:
+                b["xlink_id"] = self.system.transfer_link(self.uid, self.env_id, int(b.get("account_id") or 0),
+                                                          there, int(b.pop("transfer_account_id")))
         if tid:   # (the entry lock, checked before a transfer's other side is touched)
             self.system.guard_cross(self.env_id, tid, b)
         if b.get("xlink_id"):
@@ -2369,6 +2383,7 @@ class App:
 
     def delete_tx(self, q, b, i):
         self._share_tx_ok(int(i))
+        self._cross_tx_ok(int(i))
         self.system.guard_cross(self.env_id, int(i), None)   # (locked: refused before anything goes)
         self.store.assert_unlocked([int(i)])
         self.system.detach_cross(self.env_id, int(i))

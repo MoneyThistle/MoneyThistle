@@ -54,8 +54,9 @@ I18N.helpText({
         <li><b>Recibos de nómina y pagos divididos</b> se ven en una línea; <i>▸ partes</i> muestra cada parte (impuestos,
           deducciones, capital e intereses), y hacer clic en la línea lo abre. Cierra cualquier ventana con ✕, Esc o un clic
           al lado: si algo cambió, pregunta si guardar antes.</li>
-        <li><b>Transferencias:</b> como categoría, elige "Transferencia a …" otra cuenta. El movimiento correspondiente se agrega
-          solo a la otra cuenta.</li>
+        <li><b>Transferencias:</b> elige <b>Transferencia</b> en la línea bajo el registro y luego la cuenta de la que sale el dinero y
+          la cuenta a la que va. Una de las dos es siempre la cuenta en la que estás. El movimiento correspondiente se agrega solo a la
+          otra cuenta. Entre dos monedas, escribe también el monto que llega. Las cuentas que se ofrecen son las de la vista elegida arriba.</li>
         <li><b>Movimientos divididos</b> (un pago de préstamo, un recibo de nómina) aparecen como una línea con sus partes abajo.</li>
         <li><b>Monto y colores:</b> una sola columna Monto: <b>+</b> es dinero que entra a esta cuenta, <b>-</b> dinero
           que sale (una transferencia es + en la cuenta a la que llega y - en la que deja). El signo y las barras a ambos
@@ -480,7 +481,8 @@ I18N.helpText({
           primero, y uno de otra persona dice de quién es, como "Personal (de Mike)".</li>
         <li><b>Cuentas compartidas:</b> muestra una cuenta también en otro entorno (tu cuenta corriente en el entorno de tu pareja):
           un registro, un saldo, visto en ambos, opcionalmente con sus facturas y depósitos.</li>
-        <li><b>Conexiones</b> te dejan mover dinero entre entornos: "Transferencia a …" llena el otro lado.</li>
+        <li><b>Conexiones</b> te dejan mover dinero entre entornos: una transferencia a la cuenta conectada llena el otro lado. Entre
+          dos entornos de los que eres propietario no hace falta conexión: ten los dos a la vista.</li>
         <li><b>Mover cuentas:</b> para darles un nuevo hogar a unas cuentas (por ejemplo, de tu entorno Personal a uno del hogar que
           comparten), abre la cuenta, elige <b>Detalles de la cuenta → Mover a otro entorno…</b>, marca todas las cuentas que se van
           juntas y revisa qué pasará antes. Todo se va con ellas: movimientos, elementos programados, categorías y beneficiarios.

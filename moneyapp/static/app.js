@@ -4506,6 +4506,7 @@ async function regMenuAction(id, acc, t, g, row, rows, rerender, filt, startSel,
       const n = q(`#reg tr[data-id="${r.id}"]`); if (n) n.click();
     } else if (id === "recurring") await makeRecurring(acc, t);
     else if (id === "move") await moveEntryDialog(acc, t, g, rerender);
+    else if (id === "delete" && CROSS_NOTE[t.x_block]) toast(tr(CROSS_NOTE[t.x_block]), true);
     else if (id === "delete" && t.checkpoint) await deleteCheckpoint(acc, t, rerender);
     else if (id === "delete") {
       if (!(await confirmBox(t.group_id ? "Delete this whole payment (all its parts)?" : "Delete this transaction?"))) return;
@@ -5611,24 +5612,25 @@ function checkpointForm(acc, tx, done, keep) {
   const el = q("#entry");
   let editing = !tx;
   const toEntry = k => {
-    el.classList.remove("checkpointing"); entryForm(acc, null, done);
-    const d = k === "deposit" && q('[data-k="deposit"]', el); if (d) d.click();
+    const back = !tx && k ? { ...keep, kind: k, date: q("#cp_date", el).value, memo: q("#cp_memo", el).value } : null;
+    if (back && k !== (keep || {}).kind) Object.assign(back, k === "deposit" ? { from: "", to: String(acc.id) } : { from: String(acc.id), to: "" });
+    el.classList.remove("checkpointing"); entryForm(acc, null, done, back);
   };
   const draw = () => {
-    el.classList.add("checkpointing"); el.classList.remove("compact"); el.classList.toggle("viewing", !editing);
-    el.innerHTML = `<div class="kind">${!tx ? `<button type="button" class="small" data-back="payment">Withdrawal</button><button type="button" class="small" data-back="deposit">Deposit</button>` : ""}<button type="button" class="small on" aria-pressed="true">Balance checkpoint</button>
+    el.classList.add("checkpointing"); el.classList.remove("compact", "xfer"); el.classList.toggle("viewing", !editing);
+    el.innerHTML = `<div class="kind">${!tx ? kindPills("") : `<b class="small" style="align-self:center">Balance checkpoint</b>`}
       <span class="small ${tx && editing ? "" : "muted"}" style="margin-left:8px;align-self:center">${!tx ? "The balance your bank shows. From here on, the balance starts from it."
         : editing ? "<b>Editing</b> this balance checkpoint" : "Viewing a balance checkpoint: choose <b>Edit checkpoint</b> to change it"}</span></div>
       <div class="row">
         <div><label for="cp_date">Date</label><input type="date" id="cp_date" max="${todayISO()}" value="${tx ? tx.date : ((keep && keep.date) || todayISO())}"></div>
         <div><label for="cp_bal">Balance the bank shows</label><input id="cp_bal" class="num" inputmode="decimal" data-signed value="${tx ? dollars(tx.value) : ""}" placeholder="0.00" autocomplete="off"></div>
         <div class="cpmemo"><label for="cp_memo">Memo</label><input id="cp_memo" value="${esc(tx ? tx.memo : ((keep && keep.memo) || ""))}"></div>
-        <div style="display:flex;gap:6px">${!tx ? `<button class="primary" id="cp_save">Enter</button>` : ""}</div>
+        <div class="esave">${!tx ? `<button class="primary" id="cp_save">Enter</button>` : ""}</div>
       </div>${tx ? `<div class="entry-actions">${!editing
         ? `<button id="cp_hist" title="Who entered and changed it, and when">History</button><button class="primary" id="cp_edit">✎ Edit checkpoint</button><button id="cp_close" title="Close it and start a new transaction">Close</button>`
-        : `<button class="primary" id="cp_save">Save changes</button><button id="cp_cancel" title="Leave it as it was (Esc)">Cancel</button><button class="danger trash" id="cp_del" title="Delete this balance checkpoint" aria-label="Delete this balance checkpoint">${TRASH_ICON} Delete</button>`}</div>` : ""}`;
+        : `<button class="primary" id="cp_save">Save changes</button><button id="cp_cancel" title="Leave it as it was (Esc)">Cancel</button><button class="danger trash" id="cp_del" title="Delete this balance checkpoint" aria-label="Delete this balance checkpoint">${TRASH_ICON} Delete</button>`}</div>` : `<div class="entry-other"><button type="button" class="small on" aria-pressed="true">Balance checkpoint</button></div>`}`;
     if (!editing) qa(".row input", el).forEach(x => { x.disabled = true; });
-    qa("[data-back]", el).forEach(b => b.onclick = () => toEntry(b.dataset.back));
+    qa("[data-k]", el).forEach(b => b.onclick = () => toEntry(b.dataset.k));
     if (q("#cp_edit", el)) q("#cp_edit", el).onclick = () => { editing = true; draw(); q("#cp_bal", el).focus(); };
     if (q("#cp_cancel", el)) q("#cp_cancel", el).onclick = () => { editing = false; draw(); };
     if (q("#cp_close", el)) q("#cp_close", el).onclick = () => { qa("tr.sel").forEach(x => x.classList.remove("sel")); toEntry(); };
@@ -5663,60 +5665,122 @@ async function deleteCheckpoint(acc, tx, done) {
 
 // The entry line under a register. A transaction picked in the register is shown
 // first, unchangeable, until "Edit transaction" is chosen: changes are on purpose.
-function entryForm(acc, tx, done) {
+// The entry form's kinds, one pressed at a time (the checkpoint form has the same pill, none pressed).
+const ENTRY_KINDS = [["payment", "Withdrawal"], ["deposit", "Deposit"], ["transfer", "Transfer"]];
+function kindPills(kind, noTransfer) {
+  return `<span class="seg" role="group" aria-label="Kind of entry">${ENTRY_KINDS.map(([k, l]) => `<button type="button" data-k="${k}" class="small ${kind === k ? "on" : ""}" aria-pressed="${kind === k}"${
+    k === "transfer" && noTransfer ? ` disabled title="Transfers from a shared account are made in its own environment"` : ""}>${l}</button>`).join("")}</span>`;
+}
+// What the Transfer form's From and To offer for this register: the environment's accounts, those of the
+// other environments in view, the connections to someone else's environment, and accounts shared for
+// entering. (A connection into an environment of the person's own is offered by having it in view.)
+async function transferScope(acc) {
+  if (acc._shared || S.shareCtx) return null;
+  const scope = await pickScope(), mine = new Set(S.me.envs.map(e => e.id));
+  if (!scope.some(g => g.env === S.env)) scope.unshift({ env: S.env, name: (S.me.envs.find(e => e.id === S.env) || {}).name, list: S.accounts });
+  const ok = await pickPairs(scope, String(acc.id), {});
+  const inScope = (e, a) => scope.some(g => g.env === e && g.list.some(x => x.id === a));
+  const xl = (S.xlinks || []).filter(l => !mine.has(l.env_id));
+  const sx = (S.sharedXfer || []).filter(a => !inScope(a.env_id, a.id) && !xl.some(l => l.env_id === a.env_id && l.account_id === a.id));
+  const others = new Map();   // (value: the account it stands for)
+  for (const g of scope) for (const a of g.list) if (a.id === acc.id && g.env === S.env || ok(a, g)) others.set(pickVal(g.env, a.id), { ...a, env: g.env, env_name: g.env === S.env ? "" : g.name });
+  for (const l of xl) others.set("l:" + l.link_id, { id: l.account_id, env: l.env_id, name: l.account_name, env_name: l.env_name, currency: l.currency });
+  for (const a of sx) others.set("sh:" + a.share_id, { id: a.id, env: a.env_id, name: a.name, env_name: a.env_name, currency: a.currency });
+  return { others, options: sel => pickOptions(scope, sel, (a, g) => others.has(pickVal(g.env, a.id)))
+    + (xl.length ? `<optgroup label="Transfer to another environment">${xl.map(l => `<option value="l:${l.link_id}" ${sel === "l:" + l.link_id ? "selected" : ""} translate="no">${esc(l.account_name)} (${esc(l.env_name)})</option>`).join("")}</optgroup>` : "")
+    + (sx.length ? `<optgroup label="Transfer with a shared account">${sx.map(a => `<option value="sh:${a.share_id}" ${sel === "sh:" + a.share_id ? "selected" : ""}>${esc(a.name)} (shared by ${esc(a.shared_by)})</option>`).join("")}</optgroup>` : "") };
+}
+
+// What the form shows for an entry (null: a new one): its kind and every field, hidden ones included.
+// A transfer's amount is what leaves its From account, `recv` what arrives in its To account.
+function entryValues(acc, tx) {
+  if (!tx) return { kind: "payment", date: todayISO(), num: "", payee: "", cat: "", memo: "", amt: "", recv: "", st: "", from: String(acc.id), to: "" };
+  const val = tx.value != null, own = Math.abs(val ? tx.value : tx.amount), moved = tx.transfer_id || tx.xlink_id;
+  const there = tx.xlink_id ? tx.x_amount : tx.transfer_amount, cur = tx.xlink_id ? tx.x_currency : tx.transfer_currency;
+  const far = there != null && cur && cur !== (tx.currency || acc.currency) ? Math.abs(there) : own, out = tx.amount < 0;
+  const other = !moved ? "" : tx.transfer_id ? String(tx.transfer_account_id) : tx.x_env_id && S.me.envs.some(e => e.id === tx.x_env_id) ? pickVal(tx.x_env_id, tx.x_account_id) : "l:" + tx.xlink_id;
+  return { kind: moved ? "transfer" : tx.amount > 0 ? "deposit" : "payment", date: tx.date, num: tx.number || "", payee: tx.payee || "",
+    cat: moved ? "" : String(tx.category_id || ""), memo: tx.memo || "", amt: val ? dollars(tx.value) : dollars(out || !moved ? own : far), recv: moved ? dollars(out ? far : own) : "",
+    st: tx.status || "", from: !moved || out ? String(acc.id) : other, to: moved ? (out ? other : String(acc.id)) : "" };
+}
+
+async function entryForm(acc, tx, done, keep) {
   if (tx && tx.checkpoint) return checkpointForm(acc, tx, done);
-  const el = q("#entry");
+  const el = q("#entry"), me = String(acc.id);
   let editing = !tx;
-  let kind = tx ? (tx.amount > 0 ? "deposit" : "payment") : "payment";
-  let catVal = tx ? (tx.xlink_id ? "l:" + tx.xlink_id : (tx.transfer_id ? "x:" + tx.transfer_account_id : String(tx.category_id || ""))) : "";
+  const v = Object.assign(entryValues(acc, tx), keep || {});
+  // The Transfer form's accounts are looked up behind the form (they may be another environment's).
+  let scope = null;
+  // (this entry's other account is always named, offered by the view or not)
+  const farVal = tx && v.kind === "transfer" ? (v.from === me ? v.to : v.from) : "";
+  const farAcc = farVal ? { id: tx.xlink_id ? tx.x_account_id : tx.transfer_account_id, name: tx.xlink_id ? tx.x_account_name : tx.transfer_account_name,
+    env_name: tx.xlink_id ? tx.x_env_name : "", currency: tx.xlink_id ? tx.x_currency : tx.transfer_currency } : null;
+  const label = a => a.env_name ? `${a.name} (${a.env_name})` : a.name;
+  const accOf = val => val === me ? acc : (scope && scope.others.get(val)) || (val && val === farVal ? farAcc : S.accounts.find(a => String(a.id) === val)) || null;
+  const accOptions = sel => {
+    const h = scope ? scope.options(sel) : `<option value="${me}" ${sel === me ? "selected" : ""} translate="no">${esc(acc.name)}</option>`;
+    const own = sel && !(scope ? scope.others.has(sel) : sel === me) && accOf(sel);
+    return `${sel ? "" : `<option value="" selected>(choose the account)</option>`}${own ? `<option value="${esc(sel)}" selected translate="no">${esc(label(own))}</option>` : ""}${h}`;
+  };
+  const twoCur = () => {
+    const f = accOf(v.from), t = accOf(v.to);
+    return v.kind === "transfer" && f && t && f.currency && t.currency && f.currency !== t.currency ? [f, t] : null;
+  };
   // Receipts picked for a new entry are sent once it's entered.
   let pending = [];
   const pendingText = () => pending.length
     ? `${pending.length} file${pending.length === 1 ? "" : "s"} to attach when entered (${pending.map(f => esc(f.name || "photo")).join(", ")}) · <a href="#" id="e_unpend">clear</a>` : "";
+  const FIELDS = { date: "e_date", num: "e_num", payee: "e_payee", cat: "e_cat", memo: "e_memo", amt: "e_amt", recv: "e_recv", st: "e_st", from: "e_from", to: "e_to" };
+  // What's in the boxes now, into v (a field this kind doesn't show keeps what it had).
+  const read = () => { for (const k in FIELDS) { const x = q("#" + FIELDS[k], el); if (x) v[k] = x.value; } return v; };
   const draw = () => {
     // A value entry (Package I) states what the account was worth that day: its box is the value.
-    const isVal = !!(tx && tx.value != null);
-    const amt = tx ? (isVal ? tx.value : Math.abs(tx.amount)) : "";
+    const isVal = !!(tx && tx.value != null), xfer = v.kind === "transfer";
     // (cleared or reconciled: only its status can change until it's marked Uncleared)
     const locked = !!(tx && (tx.status === "C" || tx.status === "R"));
-    el.innerHTML = `<div class="kind">${isVal ? `<span class="small" style="align-self:center"><b>${esc(tr("Value entry"))}</b></span>` : [["payment", "Withdrawal"], ["deposit", "Deposit"]].map(([k, l]) =>
-      `<button type="button" data-k="${k}" class="small ${kind === k ? "on" : ""}">${l}</button>`).join("")}
-      ${!tx && CHECKPOINT_TYPES.includes(acc.type) && !acc._shared && !S.shareCtx ? `<button type="button" class="small" id="e_cp" title="The balance your bank shows: from here on the balance starts from it">Balance checkpoint</button>` : ""}
-      ${!tx && !acc.liability && !acc._shared ? `<button type="button" class="small" id="e_stub" title="A paycheck in full: gross pay, each tax and deduction, and the take-home pay that reached this account">Paycheck…</button>` : ""}
-      <span class="small ${tx && editing ? "" : "muted"}" style="margin-left:8px;align-self:center">${!tx ? "New transaction"
+    // (a transfer with another environment that can't be changed from here: looked at only)
+    const blocked = tx && CROSS_NOTE[tx.x_block] || "";
+    const gone = tx && tx.gone_transfer && !tx.category_id && !tx.transfer_id && !tx.xlink_id ? tx.category_label : null;
+    const cp = !tx && CHECKPOINT_TYPES.includes(acc.type) && !acc._shared && !S.shareCtx, stub = !tx && !acc.liability && !acc._shared;
+    const statusOpts = `<option value="">—</option>` + [["C", "Cleared"], ["R", "Reconciled"]].map(([k, l]) => `<option value="${k}" ${v.st === k ? "selected" : ""}>${l}</option>`).join("");
+    el.innerHTML = `<div class="kind">${isVal ? `<span class="small" style="align-self:center"><b>${esc(tr("Value entry"))}</b></span>` : kindPills(v.kind, acc._shared || S.shareCtx)}
+      <span class="small ${tx && editing || blocked ? "" : "muted"}" id="e_state" style="margin-left:8px;align-self:center">${!tx ? "New transaction" : blocked ? esc(tr(blocked))
         : editing && locked ? `<b>Locked</b>: ${tx.status === "R" ? "this entry is reconciled" : "this entry is cleared"}, so only its status can change. Mark it Uncleared to change anything else.`
         : editing ? "<b>Editing</b> this transaction" : "Viewing a transaction: choose <b>Edit transaction</b> to change it"}</span>
-      <button type="button" class="small linkbtn" id="e_more" title="Number, memo and status"></button>
+      <button type="button" class="small linkbtn" id="e_more" title="${xfer ? "Memo and status" : "Number, memo and status"}"></button>
       <span class="small" id="e_hint" style="margin-left:12px;align-self:center;color:var(--teal)"></span>
       <span id="e_stmt" style="margin-left:10px;align-self:center"></span></div>
       <div class="row">
-        <div><label for="e_date">Date</label><input type="date" id="e_date" value="${tx ? tx.date : todayISO()}"></div>
-        <div class="xtra"><label for="e_num">Number</label><input id="e_num" value="${tx ? esc(tx.number) : ""}"></div>
-        <div><label for="e_payee">${kind === "deposit" ? "From (payer)" : "Pay to"}</label><input id="e_payee" list="payeeList" value="${tx ? esc(tx.payee) : ""}" autocomplete="off"></div>
-        <div><div class="lblrow"><label for="e_cat">Category or transfer</label>${canEdit() && !acc._shared ? ` <a href="#/settings/categories" class="small catedit" title="Add or change categories (Settings › Categories)">edit</a>` : ""}</div><select id="e_cat">${registerCatOptions(acc, kind, catVal,
-          tx && tx.gone_transfer && !tx.category_id && !tx.transfer_id && !tx.xlink_id ? tx.category_label : null)}</select></div>
-        <div class="xtra"><label for="e_memo">Memo</label><input id="e_memo" value="${tx ? esc(tx.memo) : ""}"></div>
-        <div><label for="e_amt">${isVal ? "Value on that date" : "Amount"}</label><input id="e_amt" class="num" inputmode="decimal" value="${amt === "" ? "" : dollars(amt)}" placeholder="0.00"></div>
-        <div id="e_recvbox" style="display:none"><label id="e_recvlbl" for="e_recv">Amount received</label><input id="e_recv" class="num" inputmode="decimal" placeholder="0.00"
-          value="${tx && tx.transfer_currency && tx.transfer_currency !== tx.currency && tx.transfer_amount != null ? dollars(Math.abs(tx.transfer_amount)) : ""}"></div>
-        <div class="${locked ? "" : "xtra"}"><label for="e_st">Status</label><select id="e_st"><option value="">—</option><option value="C" ${tx && tx.status === "C" ? "selected" : ""}>Cleared</option><option value="R" ${tx && tx.status === "R" ? "selected" : ""}>Reconciled</option></select></div>
-        <div style="display:flex;gap:6px">${!tx ? `<button class="primary" id="e_save">Enter</button>` : ""}</div>
-      </div>${!tx ? `<div class="entry-attach small">${attachPickers("ea")}<span id="e_pending" class="muted">${pendingText()}</span></div>` : `<div class="entry-actions">${!editing
+        <div><label for="e_date">Date</label><input type="date" id="e_date" value="${esc(v.date)}"></div>
+        ${xfer ? `<div><label for="e_from">From</label><select id="e_from">${accOptions(v.from)}</select></div>
+        <div><label for="e_to">To</label><select id="e_to">${accOptions(v.to)}</select></div>`
+        : `<div class="xtra"><label for="e_num">Number</label><input id="e_num" value="${esc(v.num)}"></div>
+        <div><label for="e_payee">${v.kind === "deposit" ? "From (payer)" : "Pay to"}</label><input id="e_payee" list="payeeList" value="${esc(v.payee)}" autocomplete="off"></div>
+        <div><div class="lblrow"><label for="e_cat">Category</label>${canEdit() && !acc._shared ? ` <a href="#/settings/categories" class="small catedit" title="Add or change categories (Settings › Categories)">edit</a>` : ""}</div><select id="e_cat">${catOptions(v.cat, { full: true, blank: gone && esc(gone) })}</select></div>`}
+        <div class="xtra"><label for="e_memo">Memo</label><input id="e_memo" value="${esc(v.memo)}"></div>
+        <div><label for="e_amt">${isVal ? "Value on that date" : "Amount"}</label><input id="e_amt" class="num" inputmode="decimal" value="${esc(v.amt)}" placeholder="0.00"></div>
+        ${xfer ? `<div id="e_recvbox" style="display:none"><label id="e_recvlbl" for="e_recv">Amount that arrives</label><input id="e_recv" class="num" inputmode="decimal" placeholder="0.00" value="${esc(v.recv)}"></div>` : ""}
+        <div class="${locked ? "" : "xtra"}"><label for="e_st">Status</label><select id="e_st">${statusOpts}</select></div>
+        <div class="esave">${!tx ? `<button class="primary" id="e_save">Enter</button>` : ""}</div>
+      </div>${!tx ? `<div class="entry-attach small"><span id="e_pending" class="muted">${pendingText()}</span>${attachPickers("ea")}</div>${cp || stub ? `<div class="entry-other">
+        ${cp ? `<button type="button" class="small" id="e_cp" title="The balance your bank shows: from here on the balance starts from it">Balance checkpoint</button>` : ""}
+        ${stub ? `<button type="button" class="small" id="e_stub" title="A paycheck in full: gross pay, each tax and deduction, and the take-home pay that reached this account">Paycheck…</button>` : ""}</div>` : ""}` : `<div class="entry-actions">${!editing
           ? `${tx.paycheck != null && canEdit() ? `<button id="e_paydet" title="Gross pay, taxes and deductions from the pay slip">Add paystub details</button>${tx.pay_flag
               ? `<button id="e_paydone" title="This paycheck won't get more detail: stop flagging it">Complete as is</button>`
               : (tx.paycheck === 2 ? `<button id="e_paydone" data-undo="1" title="Marked complete as is: flag it again if it's missing what's usual">Flag if incomplete</button>` : "")}` : ""}<button id="e_att" title="Photos of the receipt, PDFs">${CLIP_ICON} Receipts${tx.attachments ? ` (${tx.attachments})` : ""}</button>${canEdit() && !acc._shared && !S.shareCtx
             ? `<button id="e_sched" title="Make a scheduled bill, deposit or transfer from this entry (Bills &amp; Deposits)">Schedule…</button>` : ""}${
             // Split entry (Package H): by category, or (a deposit) a paystub. Never a transfer; locked: shown, unavailable.
             canEdit() && !acc._shared && !S.shareCtx && !tx.transfer_id && !tx.xlink_id
-              ? `<button id="e_split" ${locked ? `disabled title="${esc(tr(SPLIT_WHY.locked))}"` : 'title="Split it by category, or (a deposit) give it a paystub"'}>Split entry</button>` : ""}<button id="e_hist" title="Who entered and changed it, and when">History</button><button class="primary" id="e_edit" title="Change this transaction">✎ Edit transaction</button><button id="e_new" title="Close it and start a new transaction">Close</button>`
+              ? `<button id="e_split" ${locked ? `disabled title="${esc(tr(SPLIT_WHY.locked))}"` : 'title="Split it by category, or (a deposit) give it a paystub"'}>Split entry</button>` : ""}<button id="e_hist" title="Who entered and changed it, and when">History</button>${blocked ? "" : `<button class="primary" id="e_edit" title="Change this transaction">✎ Edit transaction</button>`}<button id="e_new" title="Close it and start a new transaction">Close</button>`
           : `<button class="primary" id="e_save">Save changes</button><button id="e_cancel" title="Leave it as it was (Esc)">Cancel</button>
              ${locked ? "" : `<button class="danger trash" id="e_del" title="Delete this transaction" aria-label="Delete this transaction">${TRASH_ICON} Delete</button>`}`}</div>`}<datalist id="payeeList">${S.payees.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>`;
-    const cat = q("#e_cat", el), payee = q("#e_payee", el), amtEl = q("#e_amt", el);
+    const cat = q("#e_cat", el), payee = q("#e_payee", el), amtEl = q("#e_amt", el), recvEl = q("#e_recv", el);
+    el.classList.toggle("xfer", xfer);
     // Number, memo and status: folded away in Simple until asked for (remembered).
     const more = () => {
       const open = foldOpen("entry");
       el.classList.toggle("compact", !open);
-      const filled = tx && (tx.number || tx.memo || tx.status);
+      const filled = tx && (!xfer && tx.number || tx.memo || tx.status);
       q("#e_more", el).textContent = open ? "Fewer fields" : `More fields${filled ? " ●" : ""}`;
     };
     q("#e_more", el).onclick = () => { rememberFold("entry", !foldOpen("entry")); more(); };
@@ -5725,67 +5789,79 @@ function entryForm(acc, tx, done) {
     el.classList.toggle("viewing", !editing);
     if (!editing) qa(".row input, .row select, [data-k]", el).forEach(x => { x.disabled = true; });
     else if (locked) qa(".row input, .row select, [data-k], .catedit", el).forEach(x => { if (x.id !== "e_st") x.disabled = true; });
-    if (isVal) q("#e_cat", el).disabled = true;   // (a value entry stays one)
+    if (isVal) cat.disabled = true;   // (a value entry stays one)
     const hint = () => {
-      const v = cat.value;
-      const xl = v.startsWith("l:") ? (S.xlinks || []).find(l => l.link_id == v.slice(2)) : null;
-      const other = v.startsWith("x:") ? S.accounts.find(a => a.id == v.slice(2))
-        : (xl ? { name: `${xl.account_name} (${xl.env_name})` } : null);
-      q("#e_hint", el).textContent = other && editing ? `A matching ${kind === "deposit" ? "withdrawal" : "deposit"} is added to ${other.name}'s register automatically.` : "";
-      // Another currency on the other side: ask what arrived there (or left it).
-      const twoCur = other && other.currency && acc.currency && other.currency !== acc.currency;
-      q("#e_recvbox", el).style.display = twoCur ? "" : "none";
-      if (twoCur) {
-        q("#e_recvlbl", el).textContent = `${kind === "deposit" ? tr("Amount that left") : tr("Amount received")} (${other.currency})`;
-        q("#e_hint", el).textContent = tr(`${acc.name} and ${other.name} are in different currencies: enter how much ${kind === "deposit" ? "left" : "arrived in"} ${other.name}.`);
+      const other = xfer ? accOf(v.from === me ? v.to : v.from) : null, out = v.from === me, two = twoCur();
+      q("#e_hint", el).textContent = other && editing ? `A matching ${out ? "deposit" : "withdrawal"} is added to ${label(other)}'s register automatically.` : "";
+      // Two currencies: what leaves and what arrives aren't the same figure.
+      if (recvEl) q("#e_recvbox", el).style.display = two ? "" : "none";
+      if (two) {
+        q("#e_recvlbl", el).textContent = `${tr("Amount that arrives")} (${two[1].currency})`;
+        if (editing) q("#e_hint", el).textContent = tr(`${label(two[0])} and ${label(two[1])} are in different currencies: enter how much arrived in ${label(two[1])}.`);
         // Empty: a guess from the last rate used between these two (or the rough rate).
-        q("#e_recv", el).onfocus = () => {
-          const r = q("#e_recv", el), c = Math.round((parseAmount(amtEl.value) || 0) * 100);
-          if (!r.value && c) r.value = guessReceived(acc.currency, other.currency, c);
+        recvEl.onfocus = () => {
+          const c = Math.round((parseAmount(amtEl.value) || 0) * 100);
+          if (!recvEl.value && c) recvEl.value = guessReceived(two[0].currency, two[1].currency, c);
         };
       }
       // A payment to a card (from here, or into this card from another account).
-      const card = !tx && v.startsWith("x:") ? (kind === "payment" ? v.slice(2) : (CARD_TYPES.includes(acc.type) ? acc.id : null)) : null;
+      const to = xfer && !tx && v.from ? accOf(v.to) : null;
+      const card = to && (to === acc ? CARD_TYPES.includes(acc.type) : /^\d+$/.test(v.to)) ? to.id : null;
       statementButton(card, q("#e_stmt", el), left => { amtEl.value = dollars(left); amtEl.focus(); });
     };
-    cat.onchange = () => { catVal = cat.value; hint(); };
     hint();
-    if (q("#e_cp", el)) q("#e_cp", el).onclick = () => checkpointForm(acc, null, done, { date: q("#e_date", el).value, memo: q("#e_memo", el).value });
-    if (q("#e_stub", el)) q("#e_stub", el).onclick = () => paystubDialog(acc, null, done, { employer: payee.value.trim(), date: q("#e_date", el).value });
+    // One side of a transfer is always this register's account: picking two others sets the other side
+    // back to it, and picking it on both sides moves the other account across.
+    if (xfer) [["from", "to"], ["to", "from"]].forEach(([side, far]) => {
+      q("#e_" + side, el).onchange = e => {
+        const was = v[side];
+        read(); v[side] = e.target.value;
+        if (v[side] !== me && v[far] !== me) v[far] = me;
+        else if (v[side] === me && v[far] === me) v[far] = was === me ? "" : was;
+        for (const k of ["from", "to"]) q("#e_" + k, el).innerHTML = accOptions(v[k]);
+        hint();
+      };
+    });
+    if (q("#e_cp", el)) q("#e_cp", el).onclick = () => { read(); checkpointForm(acc, null, done, v); };
+    if (q("#e_stub", el)) q("#e_stub", el).onclick = () => { read(); paystubDialog(acc, null, done, { employer: v.payee.trim(), date: v.date }); };
     // Changing the kind draws the form again: what's been entered so far is kept across it (the one way,
     // for the kind buttons and for a payee's fill-in, which used to lose the date, number and memo).
     const redrawAs = (k, amt) => {
-      const keep = { payee: payee.value, amt, memo: q("#e_memo", el).value, num: q("#e_num", el).value, date: q("#e_date", el).value };
-      catVal = cat.value; kind = k; draw();
-      q("#e_payee", el).value = keep.payee; q("#e_amt", el).value = keep.amt; q("#e_memo", el).value = keep.memo;
-      q("#e_num", el).value = keep.num; q("#e_date", el).value = keep.date;
+      const two = twoCur(), was = v.kind;
+      read();
+      if (amt != null) v.amt = amt;
+      // (this account's own figure stays the amount when the two sides had different ones)
+      else if (was === "transfer" && k !== was && two && v.to === me && v.recv) v.amt = v.recv;
+      if (k === "transfer" && was !== k && !farVal) Object.assign(v, was === "deposit" ? { from: v.from === me ? "" : v.from, to: me } : { from: me, to: v.to === me ? "" : v.to });
+      v.kind = k; draw();
     };
-    qa("[data-k]", el).forEach(b => b.onclick = () => redrawAs(b.dataset.k, amtEl.value));
-    payee.onchange = () => {
+    qa("[data-k]", el).forEach(b => b.onclick = () => { if (b.dataset.k !== v.kind) redrawAs(b.dataset.k); q(`[data-k="${b.dataset.k}"]`, el).focus(); });
+    if (payee) payee.onchange = () => {
       // Fill in what was used last time for this payee (like the original's automatic fill-in).
       const p = S.payees.find(x => x.name.toLowerCase() === payee.value.trim().toLowerCase());
       if (!p || tx) return;
-      if (!cat.value && p.category_id) { cat.value = p.category_id; catVal = cat.value; }
+      if (!cat.value && p.category_id) cat.value = p.category_id;
       if (!amtEl.value && p.last_amount) redrawAs(p.last_amount > 0 ? "deposit" : "payment", dollars(Math.abs(p.last_amount)));
     };
     if (q("#e_save", el)) q("#e_save", el).onclick = async () => {
       // What was typed goes as typed, under its kind (findings 66 and 76): the server reads it strictly and
       // refuses a sign that contradicts the kind (-45.67 as a withdrawal is fine; as a deposit it isn't).
-      const typed = q("#e_amt", el).value.trim(), raw = parseAmount(typed);
+      read();
+      const two = twoCur(), out = xfer ? v.from === me : v.kind === "payment", typed = v.amt.trim(), arrived = two ? v.recv.trim() : typed;
+      if (xfer && !(accOf(v.from) && accOf(v.to))) { toast("Choose the account the money comes from and the one it goes to", true); return; }
       if (!typed && !isVal) { toast("Enter an amount", true); return; }
-      const signed = Math.abs(raw || 0) * (kind === "deposit" ? 1 : -1);
-      const body = { account_id: acc.id, date: q("#e_date", el).value, number: q("#e_num", el).value, payee: q("#e_payee", el).value,
-        memo: q("#e_memo", el).value, [kind === "deposit" ? "deposit" : "payment"]: typed, status: q("#e_st", el).value };
+      if (two && !arrived) { toast("Enter the amount that arrives", true); return; }
+      const body = { account_id: acc.id, date: v.date, memo: v.memo, status: v.st, [out ? "payment" : "deposit"]: out ? typed : arrived,
+        // (a transfer shows no payee or number: the ones an entry already has stay with it)
+        number: xfer ? (tx ? tx.number : "") : v.num, payee: xfer ? (tx ? tx.payee : "") : v.payee };
       if (isVal) { delete body.deposit; delete body.payment; body.value = typed; }
-      const v = q("#e_cat", el).value;
-      if (v.startsWith("l:")) body.xlink_id = +v.slice(2);
-      else if (v.startsWith("x:")) {
-        body.transfer_account_id = +v.slice(2);
-        // Between two currencies: what arrived (or left) on the other side.
-        if (q("#e_recvbox", el).style.display !== "none") body.received = q("#e_recv", el).value;
-      }
-      else if (v.startsWith("sh:")) body.share_xfer = +v.slice(3);
-      else body.category_id = v || null;
+      const far = out ? v.to : v.from, other = xfer ? accOf(far) : null;
+      if (!xfer) body.category_id = v.cat || null;
+      else if (far === farVal && tx.xlink_id) body.xlink_id = tx.xlink_id;
+      else if (far.startsWith("l:")) body.xlink_id = +far.slice(2);
+      else if (far.startsWith("sh:")) body.share_xfer = +far.slice(3);
+      else Object.assign(body, { transfer_account_id: other.id }, other.env && other.env !== S.env ? { transfer_env_id: other.env } : {});
+      if (two) body.received = out ? arrived : typed;
       // Marking a cleared or reconciled entry Uncleared: confirmed first (it unlocks it).
       if (locked && body.status === "" && UNCLEAR_Q[tx.status]) {
         if (!(await confirmBox(UNCLEAR_Q[tx.status]))) return;
@@ -5794,14 +5870,8 @@ function entryForm(acc, tx, done) {
       let made = null;
       try {
         if (tx) await api("PUT", "/api/transactions/" + tx.id, body); else made = await api("POST", "/api/transactions", body);
-        if (body.received) {
-          const o = S.accounts.find(a => a.id == body.transfer_account_id);
-          if (o) keepRate(acc.currency, o.currency, Math.round(Math.abs(signed) * 100), body.received);
-        }
-        const xl = body.xlink_id ? (S.xlinks || []).find(l => l.link_id == body.xlink_id) : null;
-        const other = body.transfer_account_id ? S.accounts.find(a => a.id == body.transfer_account_id)
-          : (xl ? { name: `${xl.account_name} (${xl.env_name})` } : null);
-        let note = other ? `Entered here and in ${other.name}` : (tx ? "Saved" : "Entered");
+        if (two) keepRate(two[0].currency, two[1].currency, Math.round((parseAmount(typed) || 0) * 100), arrived);
+        let note = other ? `Entered here and in ${label(other)}` : (tx ? "Saved" : "Entered");
         if (made && made.id && pending.length) {
           const files = pending; pending = [];
           q("#e_pending", el) && (q("#e_pending", el).textContent = "Sending receipts…");
@@ -5823,30 +5893,29 @@ function entryForm(acc, tx, done) {
       try { await api("POST", "/api/paychecks/complete", { kind: "tx", id: tx.id, complete: !undo }); toast(undo ? "It's flagged again when something's missing" : "Marked complete as is"); done(); }
       catch (err) { toast(err.message, true); }
     };
-    if (q("#e_edit", el)) q("#e_edit", el).onclick = () => { editing = true; draw(); q("#e_payee", el).focus(); };
+    if (q("#e_edit", el)) q("#e_edit", el).onclick = () => { editing = true; draw(); (q("#e_payee", el) || q("#e_from", el)).focus(); };
     if (q("#e_hist", el)) q("#e_hist", el).onclick = () => entryHistoryDialog("transaction", tx.id, done);
     if (q("#e_sched", el)) q("#e_sched", el).onclick = () => scheduleFromEntry(acc, tx);
     if (q("#e_split", el)) q("#e_split", el).onclick = () => splitEntryEditor(acc, tx, done);
-    if (q("#e_new", el)) q("#e_new", el).onclick = () => {
-      tx = null; editing = true; kind = "payment"; catVal = ""; qa("tr.sel").forEach(x => x.classList.remove("sel")); draw();
-    };
+    if (q("#e_new", el)) q("#e_new", el).onclick = () => { qa("tr.sel").forEach(x => x.classList.remove("sel")); entryForm(acc, null, done); };
     // Cancel: back to the transaction as saved, locked again.
-    if (q("#e_cancel", el)) q("#e_cancel", el).onclick = () => {
-      editing = false; kind = tx.amount > 0 ? "deposit" : "payment";
-      catVal = tx.xlink_id ? "l:" + tx.xlink_id : (tx.transfer_id ? "x:" + tx.transfer_account_id : String(tx.category_id || ""));
-      draw();
-    };
+    if (q("#e_cancel", el)) q("#e_cancel", el).onclick = () => { editing = false; Object.assign(v, entryValues(acc, tx)); draw(); };
     if (q("#e_del", el)) q("#e_del", el).onclick = async () => {
-      if (await confirmBox(tx.transfer_id ? "Delete this transfer? The matching entry in the other account is deleted too." : "Delete this transaction?")) {
-        await api("DELETE", "/api/transactions/" + tx.id); done();
+      if (await confirmBox(v.kind === "transfer" && (tx.transfer_id || tx.xlink_id) ? "Delete this transfer? The matching entry in the other account is deleted too." : "Delete this transaction?")) {
+        try { await api("DELETE", "/api/transactions/" + tx.id); done(); } catch (e) { toast(e.message, true); }
       }
     };
     el.onkeydown = e => {
       if (e.key === "Enter" && e.target.tagName === "INPUT" && q("#e_save", el)) { e.preventDefault(); q("#e_save", el).click(); }
       if (e.key === "Escape" && q("#e_cancel", el)) { e.preventDefault(); q("#e_cancel", el).click(); }
     };
+    el._accounts = () => { read(); for (const k of ["from", "to"]) if (q("#e_" + k, el)) q("#e_" + k, el).innerHTML = accOptions(v[k]); hint(); };
   };
   draw();
+  const got = await transferScope(acc).catch(() => null);
+  if (!got || !el.isConnected) return;
+  scope = got;
+  if (q("#e_from", el) && el._accounts) el._accounts();
 }
 
 async function reconcile(acc) {
@@ -6088,10 +6157,9 @@ async function scheduleFromEntry(acc, tx) {
     // A transfer with another environment: scheduled between the same two accounts, monthly
     // from a month later (change it before saving).
     const next = addMonths(tx.date, 1);
-    const other = (S.xlinks || []).find(l => l.link_id == tx.xlink_id);
     return editBill(null, "transfer", { kind: "transfer", payee: tx.payee || "Transfer", account_id: acc.id, x_link_id: tx.xlink_id,
-      x_dir: tx.amount < 0 ? "out" : "in", to_account_name: other ? `${other.account_name} (${other.env_name})` : "", amount: Math.abs(tx.amount),
-      x_env_id: other && other.env_id, x_account_id: other && other.account_id,
+      x_dir: tx.amount < 0 ? "out" : "in", to_account_name: tx.x_account_name || "", amount: Math.abs(tx.amount), received: tx.x_amount != null && tx.x_currency !== acc.currency ? Math.abs(tx.x_amount) : null,
+      x_env_id: tx.x_env_id, x_account_id: tx.x_account_id, x_currency: tx.x_currency,
       estimate: Math.abs(tx.amount), frequency: "Monthly", next_date: next, memo: tx.memo || "" });
   }
   const g = await GET(`/api/transactions/${tx.id}/schedule-guess`);
@@ -8681,11 +8749,13 @@ async function renderQuick() {
   const today = todayISO();
   const dueNow = (due.upcoming || []).filter(u => u.first && u.date <= today)
     .map(u => ({ ...u, _env: u.env_id && u.env_id !== S.env ? { id: u.env_id, name: u.env_name } : null }));
-  const own = S.accounts.filter(a => !a.closed);
+  // The accounts of the environments in view (another environment's entry is made there).
+  const scope = await pickScope(), pairs = {};
+  const own = scope.flatMap(g => g.list.filter(a => !a.closed).map(a => ({ ...a, val: pickVal(g.env, a.id) })));
   const saved = localStorage.getItem("hl-quick-acct-" + S.env);
-  const acctVal = saved && (own.some(a => String(a.id) === saved) || shares.some(s => "sh:" + s.share_id === saved))
-    ? saved : String((own.find(a => a.type === "Checking") || own[0] || {}).id || "");
-  const k = quick.kind;
+  const acctVal = saved && (own.some(a => a.val === saved) || shares.some(s => "sh:" + s.share_id === saved))
+    ? saved : (own.find(a => a.type === "Checking") || own[0] || {}).val || "";
+  const k = quick.kind, canGo = k === "move" ? await pickPairs(scope, acctVal, pairs) : null;
   view().innerHTML = `<div class="quick">
     <h1 style="margin-bottom:10px">Quick add</h1>
     <div class="qkinds" role="group" aria-label="What kind">
@@ -8695,9 +8765,9 @@ async function renderQuick() {
     <label class="qlabel" for="qAmount">Amount</label>
     <div class="qamount"><span>${esc(moneyFormat(homeCur()).formatToParts(0).find(p => p.type === "currency")?.value || "$")}</span><input id="qAmount" inputmode="decimal" autocomplete="off" placeholder="0.00" enterkeyhint="next"></div>
     <label class="qlabel" for="qAcct">${k === "in" ? "Into" : "From"} account</label>
-    <select id="qAcct" class="qbig">${own.map(a => `<option value="${a.id}" ${String(a.id) === acctVal ? "selected" : ""}>${esc(a.name)}</option>`).join("")}
+    <select id="qAcct" class="qbig">${pickOptions(scope, acctVal, a => !a.closed)}
       ${shares.length && k !== "move" ? `<optgroup label="Shared with you">${shares.map(s => `<option value="sh:${s.share_id}" ${"sh:" + s.share_id === acctVal ? "selected" : ""}>${esc(s.name)} (${esc(s.shared_by)})</option>`).join("")}</optgroup>` : ""}</select>
-    ${k === "move" ? `<label class="qlabel" for="qTo">To account</label><select id="qTo" class="qbig">${own.filter(a => String(a.id) !== acctVal).map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join("")}</select><div id="qStmt" style="margin-top:8px"></div>`
+    ${k === "move" ? `<label class="qlabel" for="qTo">To account</label><select id="qTo" class="qbig">${pickOptions(scope, "", (a, g) => !a.closed && canGo(a, g))}</select><div id="qStmt" style="margin-top:8px"></div>`
       : `<label class="qlabel" for="qPayee">${k === "in" ? "From" : "Paid to"}</label>
          <input id="qPayee" class="qbig" list="qPayees" autocomplete="off" placeholder="${k === "in" ? "Who paid you" : "Store, person, bill…"}">
          <datalist id="qPayees">${S.payees.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>
@@ -8713,9 +8783,10 @@ async function renderQuick() {
   // Categories: this environment's, or the shared account's own when one is chosen.
   let catsFor = S.cats;
   const shareOf = v => String(v).startsWith("sh:") ? shares.find(s => "sh:" + s.share_id === v) : null;
+  const elsewhereOf = v => { const p = pickOf(scope, v); return p && p.env !== S.env ? { env_id: p.env } : null; };
   const fillCats = async () => {
     const sel = q("#qCat"); if (!sel) return;
-    const sh = shareOf(q("#qAcct").value);
+    const sh = shareOf(q("#qAcct").value) || elsewhereOf(q("#qAcct").value);
     catsFor = sh ? await api("GET", "/api/categories", undefined, sh).catch(() => []) : S.cats;
     const want = k === "in" ? "income" : "expense";
     sel.innerHTML = `<option value="">(no category)</option>` + catsFor.filter(c => c.kind === want)
@@ -8726,32 +8797,34 @@ async function renderQuick() {
   // A known payee brings its usual category (only from this environment's list).
   if (q("#qPayee")) q("#qPayee").addEventListener("change", () => {
     const p = S.payees.find(x => x.name.toLowerCase() === q("#qPayee").value.trim().toLowerCase());
-    if (p && p.category_id && !shareOf(q("#qAcct").value) && q(`#qCat option[value="${p.category_id}"]`)) q("#qCat").value = String(p.category_id);
+    if (p && p.category_id && !shareOf(q("#qAcct").value) && !elsewhereOf(q("#qAcct").value) && q(`#qCat option[value="${p.category_id}"]`)) q("#qCat").value = String(p.category_id);
   });
   qa("[data-qk]").forEach(b => b.onclick = () => { quick.kind = b.dataset.qk; renderQuick(); });
   // Paying a card: one tap for its last statement's balance.
   if (q("#qTo")) {
-    const pick = () => statementButton(q("#qTo").value, q("#qStmt"), left => { q("#qAmount").value = (left / 100).toFixed(2); });
+    const pick = () => statementButton(elsewhereOf(q("#qTo").value) ? null : q("#qTo").value, q("#qStmt"), left => { q("#qAmount").value = (left / 100).toFixed(2); });
     q("#qTo").addEventListener("change", pick); pick();
   }
   q("#qAmount").focus();
   q("#qSave").onclick = async () => {
     const amt = parseAmount(q("#qAmount").value);
     if (!(amt > 0)) { toast("Enter an amount", true); q("#qAmount").focus(); return; }
-    const acct = q("#qAcct").value, sh = shareOf(acct);
+    const acct = q("#qAcct").value, sh = shareOf(acct) || elsewhereOf(acct), from = pickOf(scope, acct);
     const body = { date: q("#qDate").value || today, memo: q("#qMemo").value.trim(),
-      amount: (k === "in" ? "" : "-") + amt.toFixed(2), account_id: sh ? sh.id : +acct };
+      amount: (k === "in" ? "" : "-") + amt.toFixed(2), account_id: from ? from.id : sh.id };
     let text;
     if (k === "move") {
-      body.transfer_account_id = +q("#qTo").value;
-      const from = S.accounts.find(a => a.id == body.account_id) || {}, to = S.accounts.find(a => a.id == body.transfer_account_id) || {};
-      if (from.currency && to.currency && from.currency !== to.currency) {
+      const there = pickOf(scope, q("#qTo").value);
+      if (!from || !there) { toast("Choose the account the money comes from and the one it goes to", true); return; }
+      Object.assign(body, { transfer_account_id: there.id }, there.env !== from.env ? { transfer_env_id: there.env } : {});
+      const a = from.a || {}, to = there.a || {};
+      if (a.currency && to.currency && a.currency !== to.currency) {
         // Two currencies: what arrived on the other side.
-        const got = await askReceived(from, to, Math.round(amt * 100));
+        const got = await askReceived(a, to, Math.round(amt * 100));
         if (got == null) return;
         body.received = got;
       }
-      text = `${fmt(Math.round(amt * 100), true, from)} to ${to.name || ""}`;
+      text = `${fmt(Math.round(amt * 100), true, a)} to ${to.name || ""}`;
     } else {
       body.payee = q("#qPayee").value.trim();
       if (q("#qCat").value) body.category_id = +q("#qCat").value;

@@ -53,8 +53,9 @@ I18N.helpText({
         <li><b>Holerites e pagamentos divididos</b> aparecem em uma linha; <i>▸ partes</i> mostra cada parte (impostos,
           descontos, principal e juros), e clicar na linha o abre. Feche qualquer janela com ✕, Esc ou um clique ao lado:
           se algo mudou, ela pergunta se deve salvar antes.</li>
-        <li><b>Transferências:</b> como categoria, escolha "Transferência para …" outra conta. O lançamento correspondente é
-          adicionado sozinho à outra conta.</li>
+        <li><b>Transferências:</b> escolha <b>Transferência</b> na linha abaixo do extrato e depois a conta de onde o dinheiro sai e a
+          conta para onde ele vai. Uma das duas é sempre a conta em que você está. O lançamento correspondente é adicionado sozinho à
+          outra conta. Entre duas moedas, digite também o valor que chega. As contas oferecidas são as da visão escolhida no alto da página.</li>
         <li><b>Lançamentos divididos</b> (um pagamento de empréstimo, um holerite) aparecem como uma linha com as partes embaixo.</li>
         <li><b>Valor e cores:</b> uma só coluna Valor: <b>+</b> é dinheiro que entra nesta conta, <b>-</b> dinheiro que
           sai (uma transferência é + na conta em que chega e - na que deixa). O sinal e as barras dos dois lados de cada
@@ -479,7 +480,8 @@ I18N.helpText({
           primeiro, e um de outra pessoa diz de quem é, como "Personal (de Mike)".</li>
         <li><b>Contas compartilhadas:</b> mostre uma conta também em outro ambiente (sua conta corrente no ambiente do seu
           cônjuge): um extrato, um saldo, visto nos dois, opcionalmente com as contas e depósitos dela.</li>
-        <li><b>Conexões</b> permitem mover dinheiro entre ambientes: "Transferência para …" preenche o outro lado.</li>
+        <li><b>Conexões</b> permitem mover dinheiro entre ambientes: uma transferência para a conta conectada preenche o outro lado.
+          Entre dois ambientes dos quais você é proprietário não é preciso conexão: tenha os dois à vista.</li>
         <li><b>Mover contas:</b> para dar um novo lar às contas (por exemplo, do seu ambiente Pessoal para um da casa que vocês
           dois têm), abra a conta, escolha <b>Detalhes da conta → Mover para outro ambiente…</b>, marque todas as contas que vão
           juntas e confira o que vai acontecer antes. Tudo vai junto: lançamentos, itens agendados, categorias e favorecidos.

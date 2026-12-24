@@ -55,8 +55,9 @@ const HELP = {
         <li><b>Paystubs and split payments</b> show as one line; <i>▸ parts</i> on it shows each part (taxes,
           deductions, principal and interest), and clicking the line opens it. Close any window with ✕, Escape or a click
           beside it: when something was changed, it asks whether to save first.</li>
-        <li><b>Transfers:</b> as the category, pick "Transfer to …" another account. The matching entry is
-          added to the other account by itself.</li>
+        <li><b>Transfers:</b> choose <b>Transfer</b> in the line under the register, then the account it comes from and the one it
+          goes to. One of the two is always the account you're in. The matching entry is added to the other account by itself. Between
+          two currencies, also type the amount that arrives. The accounts offered are those in the view chosen at the top of the page.</li>
         <li><b>Split entries</b> (a loan payment, a paystub) show as one line with their parts beneath.</li>
         <li><b>Amount and colors:</b> one Amount column: <b>+</b> is money into this account, <b>-</b> money out of it
           (a transfer is + in the account it arrives in and - in the one it leaves). The sign and the bars on both
@@ -473,7 +474,8 @@ const HELP = {
           yours come first, and one someone else owns shows whose it is, like "Personal (Mike's)".</li>
         <li><b>Shared accounts:</b> show one account in another environment too (your checking in your spouse's
           environment): one register, one balance, seen in both, optionally with its bills and deposits.</li>
-        <li><b>Connections</b> let you move money between environments: "Transfer to …" fills in the other side.</li>
+        <li><b>Connections</b> let you move money between environments: a transfer to the connected account fills in the other
+          side. Between two environments you own, no connection is needed: have both in view.</li>
         <li><b>Moving accounts:</b> to give accounts a new home (say, from your Personal environment to a Household one you
           both own), open the account, choose <b>Account details → Move to another environment…</b>, tick every account to
           move together, and check what will happen before it does. Everything comes along: transactions, scheduled items,

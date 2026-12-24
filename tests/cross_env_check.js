@@ -18,7 +18,7 @@ async function ev(expr) {
   if (r.exceptionDetails) throw new Error(expr.slice(0, 120) + " :: " + JSON.stringify(r.exceptionDetails).slice(0, 400));
   return r.result.value;
 }
-const { watch, rest, shown, settled, go, dialogOpen, dialogShut, signInForm, signedIn } = pageWaits(send, ev);
+const { watch, rest, shown, settled, go, dialogOpen, dialogShut, resized, signInForm, signedIn } = pageWaits(send, ev);
 const J = JSON.stringify;
 const click = async sel => { await ev(`document.querySelector(${J(sel)}).click(); 1`); await rest(); };
 const clickBtn = label => ev(`(() => { [...document.querySelectorAll("#dlgFoot button")].find(x => x.textContent.trim() === ${J(label)}).click(); return 1; })()`);
@@ -76,7 +76,71 @@ async function bills(res) {
   res.cards = { Personal: await count(1), Household: await count(W.home), Business: await count(W.biz) };
 }
 
-const PARTS = { bills };
+async function form(res) {
+  const reg = async (acct, view_) => { if (view_) await view(view_); await go("#/home"); await go("#/accounts/" + acct); await shown("#entry #e_date", "the entry line"); };
+  const kind = async k => { await click(`#entry [data-k="${k}"]`); await shown(`#entry [data-k="${k}"].on`, "the kind chosen"); };
+  const unfold = async on => { if (await ev(`document.querySelector("#entry").classList.contains("compact")`) === on) await click("#e_more"); };
+  const labels = () => ev(`[...document.querySelectorAll("#entry .row label")].filter(l => l.offsetWidth).map(l => l.textContent.trim())`);
+  const ends = async () => [await picked("#e_from"), await picked("#e_to")];
+  await reg(W.p_chk, "all"); await unfold(true);
+  res.pill = await ev(`[...document.querySelectorAll("#entry .seg button")].map(b => [b.textContent.trim(), b.getAttribute("aria-pressed")])`);
+  res.group = await ev(`document.querySelector("#entry .seg").getAttribute("aria-label")`);
+  const extra = () => ev(`[...document.querySelectorAll("#e_cat option")].filter(o => /^(x|l|sh|e):/.test(o.value)).length`);
+  res.categoriesOnly = [await extra()]; await kind("deposit"); res.categoriesOnly.push(await extra()); await kind("payment");
+  // Typed as a withdrawal, then a transfer: what both have stays.
+  await set("#e_date", await ev(`(() => { const d = new Date(todayISO() + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 4); return d.toISOString().slice(0, 10); })()`));
+  await set("#e_amt", "18.25"); await set("#e_memo", "Kept"); await set("#e_st", "C");
+  await kind("transfer");
+  res.fields = await labels();
+  res.kept = await ev(`({ date: document.querySelector("#e_date").value, amt: document.querySelector("#e_amt").value, memo: document.querySelector("#e_memo").value, st: document.querySelector("#e_st").value })`);
+  const by = name => ev(`[...document.querySelectorAll("#e_to option")].find(o => o.textContent.trim() === ${J(name)}).value`);
+  res.start = await ends();
+  await set("#e_to", W.p_sav); res.pickTo = await ends();
+  await set("#e_from", await by("Joint Checking")); res.pickFrom = await ends();
+  await set("#e_from", W.p_chk); res.pickBoth = await ends();
+  await set("#e_to", await by("Shop Checking")); res.pickToAgain = await ends();
+  const box = () => ev(`(() => { const b = document.querySelector("#e_recvbox"); return b.offsetWidth ? document.querySelector("#e_recvlbl").textContent : false; })()`);
+  res.arrives = [await box()];
+  await set("#e_to", await by("Euro Savings")); res.arrives.push(await box());
+  const rect = `(s => { const r = document.querySelector(s).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })`;
+  res.layout = await ev(`({ enter: ${rect}("#e_save"), attach: ${rect}("#entry .entry-attach .filepick:last-child"), cp: ${rect}("#e_cp"), other: [...document.querySelectorAll(".entry-other button")].map(b => b.textContent.trim()) })`);
+  await set("#e_amt", "20"); await set("#e_recv", "18"); await set("#e_memo", "Euros"); await set("#e_st", "");
+  await click("#e_save"); await settled(`[...document.querySelectorAll("#reg tr[data-id]")].some(r => r.textContent.includes("Euros"))`, "the transfer in the register");
+  await kind("transfer"); await unfold(false);
+  res.compactFields = await labels();
+  await click("#e_cp"); await shown("#cp_bal", "the checkpoint form");
+  res.checkpoint = await ev(`({ pills: [...document.querySelectorAll("#entry .seg button")].map(b => b.textContent.trim()), pressed: document.querySelectorAll('#entry .seg [aria-pressed="true"]').length })`);
+  await click('#entry [data-k="transfer"]'); await shown("#e_from", "the Transfer form");
+  res.checkpoint.back = await ev(`document.querySelector('#entry .seg [aria-pressed="true"]').textContent.trim()`);
+  // Phones: Add a receipt still ends under Enter, and nothing sticks out.
+  res.phone = {};
+  for (const w of [390, 360]) {
+    await send("Emulation.setDeviceMetricsOverride", { width: w, height: 800, deviceScaleFactor: 1, mobile: false }); await resized(w);
+    res.phone[w] = await ev(`({ enter: ${rect}("#e_save").right, attach: ${rect}("#entry .entry-attach .filepick:last-child").right, overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth || document.querySelector("#entry").scrollWidth > document.querySelector("#entry").clientWidth + 1 })`);
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1300, height: 1000, deviceScaleFactor: 1, mobile: false }); await resized(1300);
+  // An entry whose other account isn't in view: looked at, whole; then with everything in view, changed.
+  const row = async tid => { await ev(`document.querySelector('#reg tr[data-id="${tid}"]').cells[4].click(); 1`); await shown("#e_hist", "the entry, looked at"); };
+  const seen = async () => ({ pressed: await ev(`document.querySelector('#entry .seg [aria-pressed="true"]').textContent.trim()`), from: await picked("#e_from"), to: await picked("#e_to"),
+    note: await ev(`document.querySelector("#e_state").textContent.trim()`), open: await ev(`[...document.querySelectorAll("#entry .row input, #entry .row select")].filter(x => !x.disabled).length`),
+    edit: await ev(`!!document.querySelector("#e_edit")`), del: await ev(`!!document.querySelector("#e_del")`), receipts: await ev(`!!document.querySelector("#e_att")`) });
+  await reg(W.p_chk, "e:1"); await unfold(true); await kind("transfer"); res.one = (await names("#e_from")).sort();
+  await row(W.x); res.blocked = await seen();
+  await reg(W.p_chk, "all"); await row(W.x); res.free = await seen();
+  for (const [tid, amt] of [[W.x, "41"], [W.s, "13"]]) {
+    await row(tid); await click("#e_edit"); await shown("#e_cancel", "the entry, being edited"); await set("#e_amt", amt);
+    await click("#e_save"); await settled(`!document.querySelector("#e_cancel") && !!document.querySelector("#e_save")`, "the change saved");
+  }
+  // Quick add.
+  const quick = async v => { await view(v); await go("#/home"); await go("#/quick"); await click('[data-qk="move"]'); await shown("#qTo", "Quick add's transfer"); };
+  await quick("e:1"); res.quickOne = (await names("#qAcct")).sort();
+  await quick("all"); res.quickAll = await ev(`[...document.querySelectorAll("#qAcct optgroup")].map(g => g.label)`);
+  await set("#qAcct", `e:${W.home}:${W.h_chk}`); await shown("#qTo", "its To list");
+  await set("#qTo", `e:${W.biz}:${W.b_chk}`); await set("#qAmount", "9"); await click("#qSave");
+  await settled(`document.querySelector("#qLast").textContent.includes("Shop Checking")`, "saved just now");
+}
+
+const PARTS = { bills, form };
 (async () => {
   const res = {};
   try {

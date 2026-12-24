@@ -895,7 +895,8 @@ class System:
         out = []
         for l in rows:
             other_env, other_acct = (l["env_b"], l["account_b"]) if l["env_a"] == env_id else (l["env_a"], l["account_a"])
-            out.append({"link_id": l["id"], "env_id": other_env, "env_name": self.env_name(other_env),
+            cur = self.store(other_env).q1("SELECT currency FROM accounts WHERE id=?", (other_acct,)) or {}
+            out.append({"link_id": l["id"], "env_id": other_env, "env_name": self.env_name(other_env), "currency": cur.get("currency"),
                         "account_id": other_acct, "account_name": self.account_name(other_env, other_acct)})
         return out
 

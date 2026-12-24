@@ -379,9 +379,17 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   edited, unticking the environment or shared account of the account page being looked at returns
   to the accounts list.
 - The view decides what a picker offers (Mike's ruling, 2026-12-23): an account picker for a scheduled
-  item offers the accounts of the environments in view that the person may change, under
+  item, a register transfer or Quick add offers the accounts of the environments in view that the person may change, under
   each environment's name when there are several. Between two environments an account is offered when
   the person owns both or the two accounts are connected. The server checks the same rights again.
+  A register's transfers also offer, as before, connections to environments the person isn't in and
+  accounts shared with them for entering: no view could cover those.
+- The register's entry form (NEW, Mike's design, 2026-12-23) has three kinds, Withdrawal, Deposit and
+  Transfer. A transfer has Date, From, To, Memo, Amount and Status only; the category picker holds
+  categories only. One side is always the register's own account: picking two others sets the side not
+  just picked back to it. Amount is what leaves the From account; between two currencies "Amount that
+  arrives" is what reaches the To account (between environments too). A number or payee an entry already
+  has stays with it through a transfer's edit. Changing the kind keeps date, amount, memo and status.
 - A scheduled item's account picks its environment (Mike's ruling, 2026-12-23): a bill is kept where the
   account it's paid from is, a deposit where the receiving account is, a transfer where its "from"
   account is. It's never asked, and changing that account to one in another environment moves the item
@@ -396,6 +404,7 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   accounts. Changing or deleting it needs both in the current view and the right to change both
   (System.cross_block); otherwise it opens read-only, with one line saying which is missing. The server
   refuses the same. Recording or skipping what's due isn't changing it: that stays open in any view.
+  Neither is adding a receipt, or marking one's own side cleared in the register's C column.
 - Directly shared accounts in view (finding 58, idea 16 Item 2 as written): one that's the selection
   or in the selected view counts in Home figures and net worth, the Accounts list, Bills & Deposits,
   Budget and Reports wherever it was accepted into. When that environment isn't in view it counts with

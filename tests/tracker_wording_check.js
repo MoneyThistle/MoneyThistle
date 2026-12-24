@@ -59,8 +59,8 @@ const foot = label => ev(`(() => { [...document.querySelectorAll("#dlgFoot butto
     res.editLink = await ev(`!!document.querySelector("#entry .lblrow a.catedit") && !document.querySelector("#entry label a")`);
     await click('#entry [data-k="deposit"]'); await shown('#entry [data-k="deposit"].on', "Deposit chosen");
     res.names.deposit = await names();
-    await click('#entry [data-k="payment"]'); await shown('#entry [data-k="payment"].on', "Withdrawal chosen");
-    await ev(`(() => { const c = document.querySelector("#e_cat"); c.value = "x:" + S.accounts.find(a => a.name === "Euros").id; c.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
+    await click('#entry [data-k="transfer"]'); await shown('#entry [data-k="transfer"].on', "Transfer chosen");
+    await ev(`(() => { const c = document.querySelector("#e_to"); c.value = S.accounts.find(a => a.name === "Euros").id; c.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
     await settled(`document.querySelector("#e_recvbox").offsetWidth > 0`, "the amount received");
     res.names.transfer = await names();
     await click("#e_cp"); await shown("#cp_bal", "the balance checkpoint form");
