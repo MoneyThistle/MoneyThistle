@@ -1149,6 +1149,7 @@ class Store:
                 r["details"] = json.loads(r.get("details") or "{}")
             except ValueError:
                 r["details"] = {}
+            r["no_money"] = self.holds_no_money(r["type"], r["details"])   # (the pickers leave these out)
             if r["id"] in snap:   # (snapshots or balance checkpoints: the balance walk, worked out now)
                 r["balance"] = self.balance_walk(r["id"], None, opening=r)
                 r["cleared_balance"] = self.balance_walk(r["id"], t, cleared=True, opening=r)
@@ -1204,6 +1205,26 @@ class Store:
     # Informational only: the equity shown beside the asset; no total changes.
     ASSET_KINDS = ("property", "vehicle", "physical", "financial")
     LINKABLE = ("Loan", "Line of Credit")
+    # A physical asset holds no money (Mike's ruling, 2026-12-24): value entries only, never an amount
+    # entry and never either side of a transfer. A financial asset, or one whose kind was never
+    # chosen, isn't one of these; nor are investment and retirement accounts.
+    PHYSICAL_KINDS = ("property", "vehicle", "physical")
+
+    @classmethod
+    def holds_no_money(cls, typ, details):
+        return typ == "Asset" and details.get("asset_kind") in cls.PHYSICAL_KINDS
+
+    def physical_assets(self, aids):
+        """The names of those of these accounts that hold no money (empty ids are ignored)."""
+        ids = sorted({int(a) for a in aids if a})
+        return [r["name"] for r in self.q(f"SELECT name, type, details FROM accounts WHERE id IN ({','.join('?' * len(ids))})", ids)
+                if self.holds_no_money(r["type"], json.loads(r["details"] or "{}"))]
+
+    def refuse_physical(self, aids, field=None):
+        """Refuse money going in, out or through a physical asset."""
+        for name in self.physical_assets(aids):
+            raise ApiError(f"{name} is a physical asset, so it holds no money. Use Update value to record what it's worth.",
+                           field=field)
 
     def _asset_target(self, asset_id):
         """The asset a loan or line of credit is linked to: an Asset account here."""
@@ -1344,6 +1365,8 @@ class Store:
                 xenv = int(d.get("pay_from_env_id") or 0)
                 if not src or (not xenv and not self.q1("SELECT 1 FROM accounts WHERE id=?", (src,))):
                     raise ApiError("Choose the account the card payment comes from", field="pay_from_account_id")
+                if not xenv:
+                    self.refuse_physical([src], "pay_from_account_id")
                 out["pay_from_account_id"] = src
                 if xenv:
                     out["pay_from_env_id"] = xenv
@@ -2069,7 +2092,12 @@ class Store:
             if not self.q1("SELECT id FROM accounts WHERE id=?", (xfer,)):
                 raise ApiError("Unknown transfer account")
             cat = None
-        elif not tid and not cat and amount < 0 and not data.get("xlink_id"):
+        # (an entry from before this rule can still have its status changed, so it can be unlocked and
+        # deleted; anything else about it is refused below)
+        physical = self.physical_assets([aid, xfer])
+        if physical and not tid:
+            self.refuse_physical([aid, xfer])
+        if not xfer and not tid and not cat and amount < 0 and not data.get("xlink_id"):
             # A new charge on a card kept for one kind of spending, with no category chosen.
             row = self.q1("SELECT type, details FROM accounts WHERE id=?", (aid,))
             if row["type"] in self.CARD_TYPES:
@@ -2092,6 +2120,11 @@ class Store:
             # What arrives on the other side (checked before anything is written).
             other = self._received(aid, xfer, amount, data.get("received"), old["transfer_id"] if old else None) \
                 if xfer else None
+            if physical and (any(old[k] != v for k, v in (
+                    ("account_id", aid), ("date", date), ("number", number), ("payee", payee), ("memo", memo), ("amount", amount),
+                    ("category_id", int(cat) if cat else None))) or (xfer, other) != (
+                    (old_partner["account_id"], old_partner["amount"]) if old_partner else (None, None))):
+                self.refuse_physical([aid, xfer])
             if old:   # (a cleared or reconciled entry can only move between C and R: checked before writing)
                 self._check_lock(old, old_partner, {"account_id": aid, "date": date, "number": number, "payee": payee,
                                                     "category_id": int(cat) if cat else None, "memo": memo,
@@ -2354,6 +2387,7 @@ class Store:
                 raise ApiError("No such payment", 404)
             old = dt.date.fromisoformat(rows[0]["date"])
             ids = [r["id"] for r in rows] + [r["transfer_id"] for r in rows if r["transfer_id"]]
+            self.refuse_physical(self._accounts_of(ids))
             # Which loan this pays, if any, and whether it's that loan's latest payment.
             loan = self.q1(f"SELECT l.account_id FROM transactions q JOIN loans l ON l.account_id=q.account_id "
                            f"WHERE q.id IN ({','.join('?' * len(ids))}) LIMIT 1", ids)
@@ -2695,7 +2729,7 @@ class Store:
     BULK_FIELDS = ("category_id", "memo", "number")
     BULK_REASONS = {"locked": "cleared or reconciled (locked)", "transfer": "transfers",
                     "split": "split payments", "paycheck": "paychecks", "kind": "the other kind (money in or out)",
-                    "checkpoint": "balance checkpoints"}
+                    "checkpoint": "balance checkpoints", "physical": "money entries of physical assets"}
 
     def _units(self, ids):
         """Register entries as units: one line, or every line of a split payment."""
@@ -2711,6 +2745,12 @@ class Store:
             lines = self.q("SELECT * FROM transactions WHERE group_id=? ORDER BY id", (r["group_id"],)) if r["group_id"] else [r]
             units.append(lines)
         return units
+
+    def _accounts_of(self, ids):
+        """The accounts these entries are in, and those of their transfers' other sides here."""
+        marks = ",".join("?" * len(ids))
+        return [r["account_id"] for r in self.q(
+            f"SELECT account_id FROM transactions WHERE id IN ({marks}) OR transfer_id IN ({marks})", list(ids) * 2)]
 
     def bulk_edit(self, ids, changes, apply=False):
         """What a mass edit changes (and, with `apply`, changes it): {changed, skipped: {reason:
@@ -2752,6 +2792,7 @@ class Store:
                 continue
             locked = any(x["status"] in self.LOCKED for x in lines)
             transfer = any(x["transfer_id"] or x.get("xlink_id") for x in lines)
+            physical = top["value_cents"] is None and self.physical_assets(self._accounts_of(ids_))
             partner_locked = any(x["transfer_id"] and (self.q1("SELECT status FROM transactions WHERE id=?",
                                  (x["transfer_id"],)) or {}).get("status") in self.LOCKED for x in lines)
             split = bool(top["group_id"])
@@ -2761,6 +2802,8 @@ class Store:
             for k, v in fields.items():
                 if locked:
                     why = "locked"
+                elif physical:
+                    why = "physical"
                 elif k == "category_id" and transfer:
                     why = "transfer"
                 elif k == "category_id" and split:
@@ -2832,6 +2875,7 @@ class Store:
             raise ApiError("It's already in that account")
         if dest["closed"]:
             raise ApiError("That account is closed")
+        self.refuse_physical([dest["id"]])
         if dest["currency"] != src["currency"]:
             raise ApiError(f"Only to an account in the same currency ({src['currency']})")
         with self.lock:
@@ -2965,6 +3009,7 @@ class Store:
             raise ApiError("This is a paystub: change it in the paystub", 409)
         total, sign = info["total"], info["sign"]
         old = self._entry_lines(tid)
+        self.refuse_physical([old[0]["account_id"]])
         if remove:
             cat = info["remainder_category_id"] if info["remainder"] else max(old, key=lambda x: abs(x["amount"]))["category_id"]
             new = [(cat, total)]
@@ -3055,6 +3100,7 @@ class Store:
                            f"{'still to place' if left >= 0 else 'too much'}", field="split")
         sign = info["sign"]
         old = self._entry_lines(tid)
+        self.refuse_physical([old[0]["account_id"]])
         before = {x["id"]: self._snap("transactions", x["id"]) for x in old}
         top = old[0]
         ids = [x["id"] for x in old]
@@ -3146,6 +3192,7 @@ class Store:
         lines = [ln for ln in (data.get("lines") or []) if isinstance(ln, dict)]
         if len(lines) < 2:
             raise ApiError("A split payment has at least two parts")
+        self.refuse_physical([aid] + [ln.get("transfer_account_id") for ln in lines])   # (before any part is written)
         date = parse_date(data.get("date") or today().isoformat(), "Date").isoformat()
         with self.lock:
             gid = self.q1("SELECT COALESCE(MAX(group_id),0)+1 AS g FROM transactions")["g"]
@@ -3445,6 +3492,7 @@ class Store:
                 raise ApiError("x_dir must be in or out")
         elif kind == "transfer" and (not to_aid or to_aid == aid):
             raise ApiError("A transfer needs a different 'to' account")
+        self.refuse_physical([aid, to_aid if kind == "transfer" else None])
         amount = typed_amount(data.get("amount"), "Amount", *KIND_SIGN.get(kind, (None, None)))
         mode = data.get("amount_mode") or "fixed"
         if mode not in ("fixed", "average"):
@@ -3524,6 +3572,7 @@ class Store:
                     raise ApiError("Choose the other account for each amount", field=f"split_{n}_account")
                 if to in seen:
                     raise ApiError("Each account can be listed once", field=f"split_{n}_account")
+                self.refuse_physical([to], f"split_{n}_account")
                 seen.add(to)
                 mode = sp.get("amount_mode") or "fixed"
                 if mode not in ("fixed", "average"):

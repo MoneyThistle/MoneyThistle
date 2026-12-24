@@ -69,6 +69,7 @@ def _clean(store, data):
     acc = store.q1("SELECT id, type FROM accounts WHERE id=?", (aid,))
     if not acc:
         raise ApiError("Choose the account the pay went into", field="account_id")
+    store.refuse_physical([aid], "account_id")
     with about("date"):
         date = parse_date(data.get("date"), "Pay date").isoformat()
     employer = (data.get("employer") or "").strip()
@@ -93,6 +94,7 @@ def _clean(store, data):
             continue   # empty lines (a blank row, a tax that was 0 this time) are left out
         cid = int(ln.get("category_id") or 0) or None
         to = int(ln.get("account_id") or 0) or None
+        store.refuse_physical([to], f"line_{i}_to")
         if side == "deduct" and ln.get("other"):
             lines.append({"side": "deduct", "label": OTHER_LABEL, "amount": amount, "category_id": _other_category(store),
                           "account_id": None, "other": True})
@@ -319,6 +321,7 @@ def save_net(store, data):
     aid = int(data.get("account_id") or 0)
     if not store.q1("SELECT 1 FROM accounts WHERE id=?", (aid,)):
         raise ApiError("Choose the account the pay went into", field="account_id")
+    store.refuse_physical([aid], "account_id")
     employer = (data.get("employer") or "").strip()
     if not employer:
         raise ApiError("Enter who paid you (the employer)", field="employer")
@@ -340,6 +343,7 @@ def save_net(store, data):
         to = int(sp.get("account_id") or 0)
         if not to or to == aid or not store.q1("SELECT 1 FROM accounts WHERE id=?", (to,)):
             raise ApiError("Choose the other account that amount went into", field=f"{field}_to")
+        store.refuse_physical([to], f"{field}_to")
         splits.append((to, amount))
     memo = (data.get("memo") or "").strip()
     with store.lock:

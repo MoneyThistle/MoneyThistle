@@ -1398,7 +1398,7 @@ class App:
 
     def env_accounts(self, q, b, i):
         self.system.require(self.uid, int(i), "viewer")
-        return [{"id": a["id"], "name": a["name"], "type": a["type"]}
+        return [{"id": a["id"], "name": a["name"], "type": a["type"], "no_money": a["no_money"]}
                 for a in self.system.store(int(i)).accounts(include_closed=False)]
 
     def request_link(self, q, b):
@@ -2460,6 +2460,7 @@ class App:
                                    "environments", 403, field="pay_from_account_id")
             if not self.system.account_name(xenv, int(det.get("pay_from_account_id") or 0)):
                 raise ApiError("Choose the account the card payment comes from", field="pay_from_account_id")
+            self.system.store(xenv).refuse_physical([det.get("pay_from_account_id")], "pay_from_account_id")
         before = self.store.account(aid)["details"] if aid else {}
         if aid and det and det.get("auto_pay"):
             # A payment left behind by a move becomes the card's own again (not a second one).

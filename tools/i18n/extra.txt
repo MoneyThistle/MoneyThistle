@@ -1142,3 +1142,6 @@
 @Stays a transfer, as in the original payment.|Reste un transfert, comme dans le paiement d'origine.|Sigue siendo una transferencia, como en el pago original.|Continua sendo uma transferência, como no pagamento original.
 @'{}' must be a date like 2026-01-31|« {} » doit être une date comme 2026-01-31|'{}' debe ser una fecha como 2026-01-31|'{}' precisa ser uma data como 2026-01-31
 @Balance date|Date du solde|Fecha del saldo|Data do saldo
+@{} is a physical asset, so it holds no money. Use Update value to record what it's worth.|{} est un bien physique : il ne contient pas d'argent. Utilisez « Mettre la valeur à jour » pour noter ce qu'il vaut.|{} es un bien físico, así que no contiene dinero. Usa Actualizar valor para anotar lo que vale.|{} é um bem físico, por isso não guarda dinheiro. Use Atualizar valor para registrar quanto vale.
+@money entries of physical assets|opérations d'argent de biens physiques|movimientos de dinero de bienes físicos|lançamentos de dinheiro de bens físicos
+@Its value is updated in the environment it belongs to.|Sa valeur est mise à jour dans l'environnement auquel il appartient.|Su valor se actualiza en el entorno al que pertenece.|O valor dele é atualizado no ambiente a que pertence.

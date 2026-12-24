@@ -240,6 +240,8 @@ def _terms(store, data):
     def opt_int(k):
         v = data.get(k)
         return int(v) if v not in (None, "", 0, "0") else None
+    for k in ("escrow_account_id", "pay_from_account_id"):
+        store.refuse_physical([opt_int(k)], "escrow_to" if k == "escrow_account_id" else k)
     return {"original_amount": original, "apr": apr, "payments_per_year": ppy, "num_payments": n,
             "first_payment": first.isoformat(), "payment_mode": mode, "payment": payment,
             "escrow": typed_amount(data.get("escrow") or 0, "Escrow per payment", "+", "Escrow can't be negative."),
@@ -453,6 +455,7 @@ def pay(store, aid, data=None):
     src = int(data.get("account_id") or loan["pay_from_account_id"] or 0)
     if not src or src == aid:
         raise ApiError("Choose the account the payment comes from")
+    store.refuse_physical([src])
     def amount(key, default):
         v = data.get(key)
         return typed_amount(v, key.capitalize(), "+", "Payment amounts can't be negative.") if v not in (None, "") else default
@@ -463,6 +466,8 @@ def pay(store, aid, data=None):
     escrow = amount("escrow", info["next"]["escrow"])
     if principal + interest + escrow == 0:
         raise ApiError("Nothing to pay")
+    if escrow:   # (before any part is written)
+        store.refuse_physical([loan["escrow_account_id"]])
     date = data.get("date") or info["next"]["date"]
     payee = (data.get("payee") or loan["payee"] or info["account"]["name"]).strip()
     memo = (data.get("memo") or "").strip()

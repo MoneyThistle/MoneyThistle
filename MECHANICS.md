@@ -760,6 +760,14 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   over grouping). The link is informational: no total changes (net worth sums every account as
   before), paying off a loan never touches the asset, deleting either side leaves the other intact
   and the link goes with the deleted one; moving accounts keeps a link only when both move.
+- A physical asset holds no money (Mike's ruling, 2026-12-24): an Asset whose kind is property,
+  vehicle or other physical takes value entries only. No picker offers it for a money entry or as
+  either side of a transfer (register, scheduled items, Quick add, paychecks, loan and card payments,
+  Move to another account), and its own register's new-entry line has only the date and the value. The
+  store refuses it too, whichever way the request comes. A money entry already in one from before this
+  rule can have its status changed (so it can be unlocked) and be deleted, nothing else. A financial
+  asset, an asset whose kind was never chosen, and Investment and Retirement accounts are not
+  physical: they take money and transfers as before.
 - The Environment dropdown (finding 38, built in Package G): an environment the person doesn't own
   shows whose it is beside its name ("Personal (Mike's)"); one they own, alone or with others, shows
   its plain name; their own come first, then the shared ones. Ownership decides, not the role.

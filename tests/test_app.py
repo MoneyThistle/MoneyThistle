@@ -11884,6 +11884,167 @@ class LeftoversPackageTests(unittest.TestCase):
                     self.assertNotEqual(name, label, lang)
 
 
+class PhysicalAssetTests(unittest.TestCase):
+    """A physical asset (property, vehicle, other physical) holds no money (Mike's ruling, 2026-12-24):
+    value entries only. Investment, Retirement and financial assets take money as before."""
+    setUp, tearDown, day, cat = (OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day,
+                                 OvernightFixTests.cat)
+    serve = RegisterActionTests.serve
+
+    def world(self):
+        EnvBarTests.world(self)
+        st = self.st1 = self.system.store(1)
+        new = lambda s, name, typ, bal="0", **det: s.save_account(   # noqa: E731
+            {"name": name, "type": typ, "opening_balance": bal, "opening_date": self.day(-60), "details": det})
+        self.sav = new(st, "Savings", "Savings")
+        self.k401 = new(st, "My 401k", "Retirement", "1000")
+        self.car = new(st, "Car", "Asset", "20000", asset_kind="vehicle")
+        self.house = new(st, "House", "Asset", "300000", asset_kind="property")
+        self.ring = new(st, "Ring", "Asset", "900", asset_kind="physical")
+        self.bond = new(st, "Bond", "Asset", "500", asset_kind="financial")
+        self.plain = new(st, "Unsorted", "Asset", "70")   # (its kind was never chosen)
+        self.van = new(self.system.store(self.biz), "Biz Van", "Asset", "9000", asset_kind="vehicle")
+
+    def ask(self, method, path, body=None, env=1):
+        return CrossEnvironmentTests.ask(self, method, path, body, env=env)
+
+    def counts(self):
+        return [[s.q1(f"SELECT COUNT(*) n FROM {t}")["n"] for t in ("transactions", "bills", "loans")]
+                for s in (self.st1, self.system.store(self.biz))] + [self.system.q1("SELECT COUNT(*) n FROM links")["n"]]
+
+    def old_entry(self, other=None, **k):
+        """A money entry in the car from before the rule."""
+        self.st1.refuse_physical, self.st1.physical_assets = lambda *a, **k: None, lambda aids: []
+        try:
+            return self.st1.save_transaction(dict({"account_id": self.car, "date": self.day(-5), "payee": "Old", "amount": "50",
+                                                   "transfer_account_id": other}, **k))
+        finally:
+            del self.st1.refuse_physical, self.st1.physical_assets
+
+    def test_every_way_in_is_refused(self):
+        self.world()
+        chk, d = self.p_chk, self.day(-1)
+        gross = next(c["id"] for c in self.st1.categories() if c["full_name"] == "Wages & Salary : Gross Pay")
+        entry = {"account_id": chk, "date": d, "payee": "X", "payment": "5"}
+        bill = {"kind": "bill", "payee": "B", "account_id": chk, "amount": "5", "frequency": "Monthly", "next_date": d}
+        loan = {"name": "L", "original_amount": "1000", "apr": "5", "payments_per_year": 12, "num_payments": 12,
+                "first_payment": self.day(5), "pay_from_account_id": chk}
+        stub = {"account_id": chk, "date": d, "employer": "W", "lines": [
+            {"side": "earn", "label": "Gross", "amount": "100", "category_id": gross}]}
+        tid = self.st1.save_transaction({"account_id": chk, "date": d, "payee": "Shop", "amount": "-20"})
+        bid = self.st1.save_bill(dict(bill))
+        for phys in (self.car, self.house, self.ring):
+            before = self.counts()
+            for method, path, body in (
+                    ("POST", "/api/transactions", dict(entry, account_id=phys)),
+                    ("POST", "/api/transactions", {"account_id": phys, "date": d, "payee": "X", "deposit": "5"}),
+                    ("POST", "/api/transactions", dict(entry, transfer_account_id=phys)),
+                    ("POST", "/api/transactions", dict(entry, account_id=phys, transfer_account_id=chk)),
+                    ("PUT", f"/api/transactions/{tid}", dict(entry, transfer_account_id=phys)),
+                    ("POST", f"/api/transactions/{tid}/account", {"account_id": phys}),
+                    ("POST", "/api/transactions/split", {"account_id": chk, "date": d, "lines": [
+                        {"amount": "-1"}, {"amount": "-2", "transfer_account_id": phys}]}),
+                    ("POST", "/api/bills", dict(bill, account_id=phys)),
+                    ("POST", "/api/bills", dict(bill, kind="transfer", to_account_id=phys)),
+                    ("POST", "/api/bills", dict(bill, kind="transfer", account_id=phys, to_account_id=chk)),
+                    ("POST", "/api/bills", dict(bill, kind="deposit", splits=[{"account_id": phys, "amount": "1"}])),
+                    ("POST", f"/api/bills/{bid}/enter", {"account_id": phys, "amount": "5"}),
+                    ("POST", "/api/loans", dict(loan, pay_from_account_id=phys)),
+                    ("POST", "/api/loans", dict(loan, escrow="5", escrow_account_id=phys)),
+                    ("POST", "/api/accounts", {"name": "Visa", "type": "Credit Card", "details": {
+                        "due_day": 20, "auto_pay": True, "pay_mode": "varies", "pay_from_account_id": phys}}),
+                    ("POST", "/api/paystubs", dict(stub, account_id=phys)),
+                    ("POST", "/api/paystubs", dict(stub, lines=stub["lines"] + [
+                        {"side": "deduct", "label": "To it", "amount": "5", "account_id": phys}]))):
+                code, r = self.ask(method, path, body)
+                self.assertEqual(code, 400, (method, path, body, r))
+                self.assertIn("is a physical asset, so it holds no money", r["error"], (method, path, body))
+            self.assertEqual(self.counts(), before)   # (nothing written, not even a part)
+        # Between environments, either way round and scheduled: nor is a connection left behind.
+        before = self.counts()
+        for path, body in (("/api/transactions", dict(entry, transfer_account_id=self.van, transfer_env_id=self.biz)),
+                           ("/api/transactions", dict(entry, account_id=self.car, transfer_account_id=self.b_chk, transfer_env_id=self.biz)),
+                           ("/api/bills", dict(bill, kind="transfer", account_env_id=1, to_env_id=self.biz, to_account_id=self.van))):
+            code, r = self.ask("POST", path, body)
+            self.assertEqual(code, 400, r)
+            self.assertIn("holds no money", r["error"])
+        self.assertEqual(self.counts(), before)
+
+    def test_what_takes_money_still_does(self):
+        self.world()
+        st, chk, d = self.st1, self.p_chk, self.day(-1)
+        for acct in (self.k401, self.bond, self.plain):
+            was = st.account(acct)["balance"]
+            self.assertFalse(st.account(acct)["no_money"])
+            self.c.call("POST", "/api/transactions", {"account_id": chk, "date": d, "payment": "25", "transfer_account_id": acct}, env=1)
+            self.assertEqual(st.account(acct)["balance"], was + 2500)
+            self.c.call("POST", "/api/transactions", {"account_id": acct, "date": d, "payment": "10", "transfer_account_id": chk}, env=1)   # a withdrawal
+            self.c.call("POST", "/api/transactions", {"account_id": acct, "date": d, "deposit": "1", "payee": "Interest"}, env=1)
+            self.assertEqual(st.account(acct)["balance"], was + 1600)
+            self.c.call("POST", "/api/bills", {"kind": "transfer", "payee": "Monthly", "account_id": chk, "to_account_id": acct,
+                                               "amount": "5", "frequency": "Monthly", "next_date": self.day(9)}, env=1)
+
+    def test_a_value_entry_is_unaffected(self):
+        self.world()
+        st = self.st1
+        tid = self.c.call("POST", f"/api/accounts/{self.car}/value", {"date": self.day(-3), "value": "18000"}, env=1)["id"]
+        self.assertEqual(st.account(self.car)["balance"], 1800000)
+        self.c.call("PUT", f"/api/transactions/{tid}", {"account_id": self.car, "date": self.day(-2), "value": "17500", "status": ""}, env=1)
+        self.assertEqual(st.account(self.car)["balance"], 1750000)
+        self.c.call("DELETE", f"/api/transactions/{tid}", env=1)
+        self.assertEqual(st.account(self.car)["balance"], 2000000)
+
+    def test_an_entry_from_before_can_be_deleted_not_changed(self):
+        self.world()
+        st, chk = self.st1, self.p_chk
+        t1, t2 = self.old_entry(), self.old_entry(chk)
+        body = {"account_id": self.car, "date": self.day(-5), "payee": "Old", "deposit": "50"}
+        for change in ({"deposit": "60"}, {"payee": "New"}, {"memo": "m"}, {"date": self.day(-4)}, {"transfer_account_id": self.sav}):
+            code, r = self.ask("PUT", f"/api/transactions/{t1}", dict(body, **change))
+            self.assertEqual(code, 400, change)
+            self.assertIn("holds no money", r["error"])
+        self.assertEqual(self.ask("POST", f"/api/transactions/{t1}/duplicate")[0], 400)
+        plan = st.bulk_edit([t1], {"memo": "all"}, apply=True)
+        self.assertEqual((plan["changed"], plan["skipped"]), (0, {"physical": 1}))
+        # Cleared, it's locked: its status can still change, so it can be unlocked and deleted.
+        self.c.call("PUT", f"/api/transactions/{t1}", dict(body, status="C"), env=1)
+        self.assertNotEqual(self.ask("DELETE", f"/api/transactions/{t1}")[0], 200)
+        self.c.call("PUT", f"/api/transactions/{t1}", dict(body, status="", confirm=True), env=1)
+        self.c.call("DELETE", f"/api/transactions/{t1}", env=1)
+        # A transfer, from its other side: deleting takes both halves; or it's pointed somewhere that takes money.
+        other = st.q1("SELECT transfer_id t FROM transactions WHERE id=?", (t2,))["t"]
+        self.c.call("PUT", f"/api/transactions/{other}", {"account_id": chk, "date": self.day(-5), "payee": "Old", "payment": "50",
+                                                          "transfer_account_id": self.sav}, env=1)
+        self.assertEqual(st.account(self.sav)["balance"], 5000)
+        t3 = self.old_entry(chk)
+        self.c.call("DELETE", f"/api/transactions/{t3}", env=1)
+        self.assertEqual(st.q("SELECT id FROM transactions WHERE account_id=?", (self.car,)), [])
+
+    def test_the_screens_in_a_browser(self):
+        _node_and_chrome(self)
+        self.world()
+        val = self.st1.update_value(self.car, self.day(-3), "18000")["id"]
+        r = _run_check(self, "physical_asset_check.js", "alex", "correct-horse", json.dumps(
+            {"chk": self.p_chk, "car": self.car, "val": val, "day": self.day(-1)}))
+        no, yes = {"Car", "House", "Ring", "Biz Van"}, {"My 401k", "Bond", "Unsorted", "Savings"}
+        self.assertEqual(set(r["pickers"]), {"entry from", "entry to", "bill account", "bill from", "bill to", "quick out", "quick in",
+                                             "quick from", "quick to", "move", "paycheck into"})
+        for where, names in r["pickers"].items():
+            self.assertEqual(no & set(names), set(), where)
+            self.assertLessEqual(yes, set(names), where)
+        self.assertEqual([n for n in r["category"] if n in no | yes], [])
+        # The vehicle's register: date and value only.
+        self.assertEqual(r["form"], {"labels": ["Date", "Value on that date"], "inputs": ["e_date", "e_value"], "buttons": ["Enter"], "kinds": 0})
+        self.assertEqual(r["dialog"], ["Date", "Value on that date"])
+        self.assertTrue(r["leave"])      # (typed and not saved: asked before leaving)
+        self.assertEqual(r["carried"], [self.day(-1), "17500"])
+        got = self.st1.q("SELECT date, value_cents, amount FROM transactions WHERE account_id=? ORDER BY date", (self.car,))
+        self.assertEqual([tuple(x.values()) for x in got], [(self.day(-3), 1800000, 0), (self.day(-1), 1750000, 0)])
+        # An existing value entry opens, and edits, as before.
+        self.assertEqual(r["existing"], {"kinds": 0, "value": "18000.00", "edit": True, "saved": True})
+        self.assertEqual(r["financial"], {"kinds": 3, "stub": True})
+
+
 class _WatchedLock:
     """The system's own lock, watched: who holds it, and who is waiting for it."""
 

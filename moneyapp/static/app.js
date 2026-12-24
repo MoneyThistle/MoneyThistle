@@ -1274,20 +1274,22 @@ function catFull(c) {
   return p ? catName(p) + " : " + catName(c) : catName(c);
 }
 function acctOptions(selected, exclude, includeClosed) {
-  return S.accounts.filter(a => a.id != exclude && (includeClosed || !a.closed || a.id == selected))
+  return S.accounts.filter(a => a.id != exclude && (!a.no_money && (includeClosed || !a.closed) || a.id == selected))
     .map(a => `<option value="${a.id}" ${a.id == selected ? "selected" : ""}>${esc(a.name)}</option>`).join("");
 }
 // ---------- the accounts a picker offers ----------
 // The environment bar's selection decides (MECHANICS.md): the accounts in the environments in view that
 // the person may change, the environment worked in first. An account's value in a picker is its id, or
 // "e:<environment>:<id>" for one in another environment. Working in a shared account: its own only.
+// A physical asset (a house, a car) holds no money, so it's never one of them (`no_money`, from the server).
 async function pickScope() {
-  if (S.shareCtx) return [{ env: S.shareCtx.env_id, list: S.accounts }];
+  const money = list => list.filter(a => !a.no_money);
+  if (S.shareCtx) return [{ env: S.shareCtx.env_id, list: money(S.accounts) }];
   const role = id => ((S.me.envs || []).find(e => e.id === id) || {}).role;
   return Promise.all(scopeEnvs().filter(id => ["owner", "editor"].includes(role(id))).map(async id => {
     const e = S.me.envs.find(x => x.id === id);
     return { env: id, name: e.name, owner: e.role === "owner",
-      list: id === S.env ? S.accounts : await api("GET", "/api/accounts", undefined, { env_id: id }).catch(() => []) };
+      list: money(id === S.env ? S.accounts : await api("GET", "/api/accounts", undefined, { env_id: id }).catch(() => [])) };
   }));
 }
 const pickVal = (env, id) => !id ? "" : (+env === S.env || S.shareCtx ? String(id) : `e:${env}:${id}`);
@@ -2047,7 +2049,7 @@ async function editAccount(acc, newType, opts) {
   // A card can be paid from an account in another environment you own (both yours: the
   // connection is made by itself).
   const xsrc = envRole() === "owner" && !S.shareCtx ? await Promise.all((S.me.envs || []).filter(e => e.role === "owner" && e.id !== S.env)
-    .map(e => GET(`/api/envs/${e.id}/accounts`).then(list => ({ e, list: list.filter(x => !isLiab(x.type)) })).catch(() => ({ e, list: [] }))))
+    .map(e => GET(`/api/envs/${e.id}/accounts`).then(list => ({ e, list: list.filter(x => !isLiab(x.type) && (!x.no_money || x.id == (a.details || {}).pay_from_account_id)) })).catch(() => ({ e, list: [] }))))
     .then(r => r.filter(x => x.list.length)) : [];
   const body = `<div class="form">
     <div class="wide"><label class="req">Account name</label><input name="name" value="${esc(a.name)}" required${acc ? "" : ` placeholder="${esc(tr("State Bank Checking - 1234"))}"`}></div>
@@ -2216,7 +2218,7 @@ function accountDetailsForm(a, xsrc) {
   const has = Object.keys(d).some(k => d[k] !== "" && d[k] !== false && d[k] != null);
   const payFrom = d.pay_from_account_id || (S.accounts.find(x => x.type === "Checking") || {}).id;
   const mode = d.pay_mode || "varies";
-  const sources = S.accounts.filter(x => x.id !== a.id && !x.liability && !x.closed);
+  const sources = S.accounts.filter(x => x.id !== a.id && !x.liability && !x.closed && (!x.no_money || !d.pay_from_env_id && x.id == payFrom));
   // Folded in Simple (remembered per person); a hint says when something in it is filled in.
   return `<details class="acct-more more-fold" data-fold="account" ${foldOpen("account") ? "open" : ""}><summary>More details <span class="small muted">(optional)</span>${has ? ' <span class="fold-hint" title="Something in here is filled in">● filled in</span>' : ""}</summary>
     <div class="form" style="margin-top:8px">
@@ -2438,12 +2440,15 @@ function valueDialog(acc) {
     <div><label class="req">Value on that date</label><input name="value" class="num" inputmode="decimal" placeholder="0.00"></div></div>
     <p class="small muted">${esc(tr("Balance now"))}: <b>${fmt(nowBal(acc), true, acc)}</b>${last ? ` · ${esc(tr("last updated"))} ${niceDate(last)}` : ""}</p>`,
     [{ label: "Cancel" }, { label: "Update value", cls: "primary", action: async root => {
-      const f = formData(root);
-      if (!(parseAmount(f.value) >= 0)) { const e = new Error("Enter the value on that date"); e.field = "value"; throw e; }
-      const r = await api("POST", `/api/accounts/${acc.id}/value`, f);
-      toast(r.change ? `${tr("Value updated")}: ${fmt(r.change, true, acc)}` : tr("Value updated: no change"));
+      await saveValue(acc, formData(root));
       await loadBasics(); render();
     } }]);
+}
+// Records a value ({ date, value }), from the dialog or a physical asset's entry line.
+async function saveValue(acc, f) {
+  if (!(parseAmount(f.value) >= 0)) { const e = new Error("Enter the value on that date"); e.field = "value"; throw e; }
+  const r = await api("POST", `/api/accounts/${acc.id}/value`, f);
+  toast(r.change ? `${tr("Value updated")}: ${fmt(r.change, true, acc)}` : tr("Value updated: no change"));
 }
 // ---------- linked assets (Package G) ----------
 // An Asset has its own form: "Current value", and a kind (property, vehicle, another physical thing,
@@ -2620,7 +2625,7 @@ async function editLoan(acc, presetName, preset) {
   const catId = full => (S.cats.find(c => c.full_name === full) || {}).id;
   const intCat = L.interest_category_id || (/mortgage|home|house/i.test(name) ? catId("Loan : Mortgage Interest") : catId("Loan : Loan Interest"));
   const escrowVal = L.escrow_account_id ? "a:" + L.escrow_account_id : (L.escrow_category_id ? "c:" + L.escrow_category_id : "");
-  const others = S.accounts.filter(a => !acc || a.id !== acc.id);
+  const others = S.accounts.filter(a => (!acc || a.id !== acc.id) && (!a.no_money || [L.escrow_account_id, L.pay_from_account_id].includes(a.id)));
   const body = `<div class="form">
     <div class="wide"><label>Loan name</label><input name="name" value="${esc(name)}" placeholder="Home mortgage"></div>
     <div class="wide"><label>Lender (payee on payments)</label><input name="payee" value="${esc(L.payee)}" placeholder="Name of the bank"></div>
@@ -2640,7 +2645,7 @@ async function editLoan(acc, presetName, preset) {
       <label class="check"><input type="radio" name="payment_mode" value="calc" ${L.payment_mode !== "fixed" ? "checked" : ""}> Calculate it: <b id="calcPay" style="margin-left:4px">–</b></label>
       <label class="check"><input type="radio" name="payment_mode" value="fixed" ${L.payment_mode === "fixed" ? "checked" : ""}> Use this amount: <input name="payment" class="num" value="${L.payment ? dollars(L.payment) : ""}" style="margin-left:4px"></label></div>
     <div class="wide"><label>Pay from</label><select name="pay_from_account_id"><option value="">(I'll record payments myself)</option>
-      ${S.accounts.filter(a => !acc || a.id !== acc.id).map(a => `<option value="${a.id}" ${a.id == L.pay_from_account_id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
+      ${others.map(a => `<option value="${a.id}" ${a.id == L.pay_from_account_id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
     <div><label>Balance owed now</label><input name="balance_now" class="num" placeholder="(calculated)"></div>
     <div><label>Start date</label><input type="date" name="start_date" value="${esc(acc && acc.opening_date ? acc.opening_date : "")}"
       title="The day the loan starts counting in balances, net worth and equity"></div>
@@ -3673,7 +3678,7 @@ function paystubTargets(side, selected, payAcct) {
     return `<option value="">${side === "add" ? "(no category)" : "(choose)"}</option>` + S.cats.filter(c => c.kind === "income")
       .map(c => `<option value="c:${c.id}" ${sel("c:" + c.id)}>${esc(catFull(c))}</option>`).join("");
   }
-  const accs = S.accounts.filter(a => a.id != payAcct && (!a.closed || "a:" + a.id === selected));
+  const accs = S.accounts.filter(a => a.id != payAcct && (!a.closed && !a.no_money || "a:" + a.id === selected));
   // Part of the take-home pay deposited into another account: only my accounts.
   if (side === "split") return `<option value="">(choose the account)</option>` +
     accs.filter(a => !a.liability || "a:" + a.id === selected).map(a => `<option value="a:${a.id}" ${sel("a:" + a.id)}>${esc(a.name)}</option>`).join("");
@@ -4291,7 +4296,7 @@ async function renderAccounts(id, sub) {
   const xlinks = await GET("/api/links/usable?account=" + id).catch(() => []);
   if (!on()) return;
   S.xlinks = xlinks;
-  S.sharedXfer = shared.filter(a => a.can_edit && !a.closed);
+  S.sharedXfer = shared.filter(a => a.can_edit && !a.closed && !a.no_money);
   const sig = "acc" + id + "|" + search + "|" + (filtering ? JSON.stringify(filt) : "");
   regPlace(sig);
   // Selection mode belongs to this register as it is: another account, a filter or a search ends it.
@@ -4737,7 +4742,7 @@ async function makeRecurring(acc, t) {
 // whole). Not offered on transfers; refused on a cleared or reconciled entry; same currency only.
 async function moveEntryDialog(acc, t, g, rerender) {
   const net = g.reduce((s, x) => s + x.amount, 0);
-  const opts = S.accounts.filter(a => a.id !== acc.id && !a.closed && (a.currency || "USD") === (acc.currency || "USD"));
+  const opts = S.accounts.filter(a => a.id !== acc.id && !a.closed && !a.no_money && (a.currency || "USD") === (acc.currency || "USD"));
   if (!opts.length) { toast(tr("There's no other open account in this currency"), true); return; }
   const say = dest => `<span translate="no">${esc(t.payee || "")}</span> (${signedAmount(net, acc)}): <b translate="no">${esc(acc.name)}</b> → <b translate="no">${esc(dest.name)}</b>`;
   const p = dialog("Move to another account", `<div class="form"><div class="wide"><label>Move to</label><select name="dest">${opts.map(a =>
@@ -5786,7 +5791,7 @@ function kindPills(kind, noTransfer) {
 async function transferScope(acc) {
   if (acc._shared || S.shareCtx) return null;
   const scope = await pickScope(), mine = new Set(S.me.envs.map(e => e.id));
-  if (!scope.some(g => g.env === S.env)) scope.unshift({ env: S.env, name: (S.me.envs.find(e => e.id === S.env) || {}).name, list: S.accounts });
+  if (!scope.some(g => g.env === S.env)) scope.unshift({ env: S.env, name: (S.me.envs.find(e => e.id === S.env) || {}).name, list: S.accounts.filter(a => !a.no_money) });
   const ok = await pickPairs(scope, String(acc.id), {});
   const inScope = (e, a) => scope.some(g => g.env === e && g.list.some(x => x.id === a));
   const xl = (S.xlinks || []).filter(l => !mine.has(l.env_id));
@@ -5873,10 +5878,38 @@ document.addEventListener("click", async e => {
   if (await entryLeave()) a.click();
 }, true);
 
+// A physical asset's new-entry line: what it's worth on a date, and nothing else (it holds no money).
+// (tx is always null here: an entry already there opens in the usual form.)
+function valueForm(acc, tx, done, keep) {
+  const el = q("#entry"), start = { date: todayISO(), value: "" }, v = { ...start, ...(keep || {}) };
+  el.classList.remove("compact", "xfer", "viewing", "checkpointing");
+  el.onkeydown = null;
+  if (acc._shared || S.shareCtx) {   // (values are recorded where the account lives)
+    ENTRY = null;
+    el.innerHTML = `<div class="small muted">Its value is updated in the environment it belongs to.</div>`;
+    return;
+  }
+  el.innerHTML = `<div class="kind"><span class="small" style="align-self:center"><b>${esc(tr("Value entry"))}</b></span></div>
+    <div class="row">
+      <div><label for="e_date">Date</label><input type="date" id="e_date" max="${todayISO()}" value="${esc(v.date)}"></div>
+      <div><label for="e_value">Value on that date</label><input id="e_value" class="num" inputmode="decimal" value="${esc(v.value)}" placeholder="0.00" autocomplete="off"></div>
+      <div class="esave"><button class="primary" id="e_save">Enter</button></div>
+    </div>`;
+  const take = () => ({ kind: "payment", date: q("#e_date", el).value, value: q("#e_value", el).value });
+  ENTRY = { el, tx: null, key: entryKey(acc), form: valueForm, take, clear: () => valueForm(acc, null, done),
+    dirty: () => { const n = take(); return n.date !== start.date || n.value !== ""; } };
+  q("#e_save", el).onclick = async () => {
+    const { date, value } = take();
+    try { await saveValue(acc, { date, value }); ENTRY = null; done(); } catch (e) { toast(e.message, true); }
+  };
+  el.onkeydown = e => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); q("#e_save", el).click(); } };
+}
+
 // keep: what the form starts with (from the checkpoint form, or carried across a change of view, which
 // also brings the receipts picked, `files`).
 async function entryForm(acc, tx, done, keep, files) {
   if (tx && tx.checkpoint) return checkpointForm(acc, tx, done);
+  if (!tx && acc.no_money) return valueForm(acc, null, done, keep);
   const el = q("#entry"), me = String(acc.id);
   let editing = !tx || !!keep;
   const v = Object.assign(entryValues(acc, tx), keep || {});
@@ -6357,7 +6390,7 @@ async function editBill(bill, kind, start) {
   await loadBasics();
   // Accounts shared into this environment for entering, with their bills: they can be
   // scheduled from here too (the item is kept with the shared account).
-  const sharedOpts = S.shareCtx ? [] : (await GET("/api/shares/incoming").catch(() => [])).filter(a => a.can_edit && a.include_bills && !a.closed);
+  const sharedOpts = S.shareCtx ? [] : (await GET("/api/shares/incoming").catch(() => [])).filter(a => a.can_edit && a.include_bills && !a.closed && !a.no_money);
   const shOptions = sel => sharedOpts.length ? `<optgroup label="Shared with this environment">${sharedOpts.map(a =>
     `<option value="sh:${a.share_id}" ${sel === "sh:" + a.share_id ? "selected" : ""}>${esc(a.name)} (shared by ${esc(a.shared_by)})</option>`).join("")}</optgroup>` : "";
   // (start: a new item already filled in, e.g. from a register entry)
@@ -6492,7 +6525,7 @@ async function editBill(bill, kind, start) {
     });
   }
   function drawSplits() {
-    const main = pickOf(scope, (q("#dlgBody [name=account_id]") || {}).value) || {}, list = main.g ? main.g.list : S.accounts;
+    const main = pickOf(scope, (q("#dlgBody [name=account_id]") || {}).value) || {}, list = main.g ? main.g.list : S.accounts.filter(a => !a.no_money);
     q("#billSplits").innerHTML = splits.length ? `<div class="destline desthead4"><label>Also deposited into</label><label class="num">Amount</label><label>Each time</label><span></span></div>` +
       splits.map((x, i) => `<div class="destline4" data-si="${i}">
         <select class="sp-acct" name="split_${i}_account" aria-label="Also deposited into"><option value="">(choose the account)</option>${list.filter(a => a.id !== main.id && !a.liability && (!a.closed || a.id == x.account_id))
@@ -6680,7 +6713,7 @@ function billAmount(b, signed) {
 // in the item's Edit card, and it's what Looking ahead projects). Not for transfers.
 function occAccountPicker(occ) {
   if (!["bill", "deposit"].includes(occ.kind) || occ.x_link_id || occ._sh) return "";
-  const list = S.accounts.filter(a => !a.closed || a.id == occ.account_id);
+  const list = S.accounts.filter(a => !a.closed && !a.no_money || a.id == occ.account_id);
   return `<div><label>Account</label><select name="account_id">${list.map(a =>
     `<option value="${a.id}" ${a.id == occ.account_id ? "selected" : ""} translate="no">${esc(a.name)}</option>`).join("")}</select></div>`;
 }
@@ -8957,7 +8990,7 @@ const quick = { kind: "out", last: [] };
 async function renderQuick() {
   const on = drawing("quick");
   await loadBasics();
-  const shares = (await GET("/api/shares/incoming").catch(() => [])).filter(a => a.can_edit && !a.closed);
+  const shares = (await GET("/api/shares/incoming").catch(() => [])).filter(a => a.can_edit && !a.closed && !a.no_money);
   const due = await GET("/api/bills?days=0").catch(() => ({ upcoming: [] }));
   const today = todayISO();
   const dueNow = (due.upcoming || []).filter(u => u.first && u.date <= today)

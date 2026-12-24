@@ -906,6 +906,8 @@ class System:
         for l in rows:
             other_env, other_acct = (l["env_b"], l["account_b"]) if l["env_a"] == env_id else (l["env_a"], l["account_a"])
             cur = self.store(other_env).q1("SELECT currency FROM accounts WHERE id=?", (other_acct,)) or {}
+            if self.store(other_env).physical_assets([other_acct]):
+                continue   # (it holds no money)
             out.append({"link_id": l["id"], "env_id": other_env, "env_name": self.env_name(other_env), "currency": cur.get("currency"),
                         "account_id": other_acct, "account_name": self.account_name(other_env, other_acct)})
         return out
@@ -915,6 +917,8 @@ class System:
         """The active connection between two accounts in different environments; made on the
         spot when this person owns both (no request: they would only approve it themselves)."""
         env_a, acct_a, env_b, acct_b = int(env_a), int(acct_a), int(env_b), int(acct_b)
+        self.store(env_a).refuse_physical([acct_a])   # (before a connection is made for it)
+        self.store(env_b).refuse_physical([acct_b])
         l = self.q1("SELECT id FROM links WHERE status='active' AND ((env_a=? AND account_a=? AND env_b=? AND account_b=?) "
                     "OR (env_a=? AND account_a=? AND env_b=? AND account_b=?))",
                     (env_a, acct_a, env_b, acct_b, env_b, acct_b, env_a, acct_a))
@@ -1431,6 +1435,8 @@ class System:
         other_account = int(other_account)
         if not self.account_name(s["env_b"], other_account):
             raise ApiError("Choose one of the accounts in your environment")
+        self.store(s["env_a"]).refuse_physical([s["account_a"]])
+        self.store(s["env_b"]).refuse_physical([other_account])
         l = self.q1("SELECT id FROM links WHERE status='active' AND ((env_a=? AND account_a=? AND env_b=? AND account_b=?) "
                     "OR (env_a=? AND account_a=? AND env_b=? AND account_b=?))",
                     (s["env_a"], s["account_a"], s["env_b"], other_account,
@@ -1573,7 +1579,7 @@ class System:
                         "direct": s["target_user_id"] == uid,
                         "id": acc["id"], "name": acc["name"], "type": acc["type"], "balance": acc["balance"],
                         "cleared_balance": acc["cleared_balance"], "balance_today": acc["balance_today"],
-                        "liability": acc["liability"],
+                        "liability": acc["liability"], "no_money": acc["no_money"],
                         "closed": acc["closed"], "access": s["access"], "include_bills": bool(s["include_bills"]),
                         "can_edit": s["access"] == "edit" and ROLES[role] >= ROLES["editor"]})
         return out

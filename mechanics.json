@@ -73,6 +73,7 @@
     {"name": "statement split default category", "group": "cards", "value": "the card's own category (What is this card used for?), else none", "source": "person's design (Package E)"},
     {"name": "loan payment linked to its schedule", "group": "loans", "value": true, "source": "person's decision 2026-12-07 (Package E)"},
     {"name": "assets a loan can be linked to", "group": "accounts", "value": 1, "source": "person's ruling 2026-12-07 (Package G)"},
+    {"name": "what a physical asset (property, vehicle, other physical) takes", "group": "accounts", "value": "value entries only; no money entries, no transfers", "source": "person's ruling 2026-12-24"},
     {"name": "loans that can share one asset", "group": "accounts", "value": "any number", "source": "person's ruling 2026-12-07 (Package G)"},
     {"name": "equity", "group": "accounts", "value": "asset value less linked balances, today, same currency only; never stored", "source": "person's design (Package G)"},
     {"name": "environment dropdown", "group": "environments", "value": "own first; others' labelled with their owner", "source": "person's ruling 2026-12-07"},
