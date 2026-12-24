@@ -3,6 +3,23 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.40 (2026-12-24)
+
+- Bills & Deposits can now schedule a transfer between environments. The account you pick decides
+  which environment the item belongs to, and each side sees the transfer in its own list and
+  forecast.
+- The register entry form has a Transfer kind beside Withdrawal and Deposit, with From and To
+  account pickers. One side is always the account whose register is open.
+- Account pickers offer the accounts in the current view, so switching the view to All reaches every
+  environment you control.
+- A transfer between environments shows in full from either side, but it can be changed or deleted
+  only when both accounts are in view and yours to change.
+- An entry you are typing survives switching the view while you stay on the same register. Leaving
+  the page warns that the unfinished entry will not be saved.
+- Quick add offers the accounts in the current view, and mass edit chooses from categories only.
+- Fixed a slow page load sometimes drawing over a newer one, which could bring back an environment
+  you had just taken out of the view.
+
 ## 1.0.39 (2026-12-23)
 
 - Looking ahead now credits a transfer between two currencies at the amount that usually arrives,
