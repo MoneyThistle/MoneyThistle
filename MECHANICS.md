@@ -390,6 +390,13 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   just picked back to it. Amount is what leaves the From account; between two currencies "Amount that
   arrives" is what reaches the To account (between environments too). A number or payee an entry already
   has stays with it through a transfer's edit. Changing the kind keeps date, amount, memo and status.
+- An entry in progress (NEW, Mike's ruling, 2026-12-23), new or an edit: when the environment bar's selection
+  changes and still covers the register's account, the form stays open with everything typed; its account
+  pickers follow the new view, and a pick the view doesn't offer is cleared, said in one line in the form.
+  An edit of a transfer between environments stays only while both its accounts are covered. Leaving any
+  other way (another page, a selection without the account, signing out, closing the tab) warns first, and
+  the entry is cleared when the person goes ahead: it's never kept out of sight. Choosing a kind alone, or
+  opening an entry to edit and changing nothing, isn't warned about.
 - A scheduled item's account picks its environment (Mike's ruling, 2026-12-23): a bill is kept where the
   account it's paid from is, a deposit where the receiving account is, a transfer where its "from"
   account is. It's never asked, and changing that account to one in another environment moves the item

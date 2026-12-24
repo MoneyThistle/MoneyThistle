@@ -19,7 +19,7 @@ async function ev(expr) {
   if (r.exceptionDetails) throw new Error(expr.slice(0, 120) + " :: " + JSON.stringify(r.exceptionDetails).slice(0, 400));
   return r.result.value;
 }
-const { watch, rest, shown, settled, go, signInForm, signedIn } = pageWaits(send, ev);
+const { watch, rest, shown, settled, go, leave, signInForm, signedIn } = pageWaits(send, ev);
 const key = async (k, code) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: k, code: k, windowsVirtualKeyCode: code }); };
 const form = () => ev(`({ date: document.querySelector("#e_date").value, num: document.querySelector("#e_num").value, payee: document.querySelector("#e_payee").value,
   memo: document.querySelector("#e_memo").value, amt: document.querySelector("#e_amt").value, cat: document.querySelector("#e_cat").value,
@@ -31,7 +31,7 @@ const type = async (sel, text) => {
 };
 const pickDate = v => ev(`(() => { const d = document.querySelector("#e_date"); d.value = ${JSON.stringify(v)}; for (const t of ["input", "change"]) d.dispatchEvent(new Event(t, { bubbles: true })); return 1; })()`);
 // A new entry with everything but the payee and the category; the payee typed last, then on to the category.
-const fresh = async () => { await go("#/home"); await go("#/accounts/" + ACCT); await shown("#entry #e_payee", "the entry line"); };
+const fresh = async () => { await leave("#/home"); await go("#/accounts/" + ACCT); await shown("#entry #e_payee", "the entry line"); };
 const start = async (date, amount) => {
   await fresh(); await pickDate(date); await type("#e_num", "1042"); await type("#e_memo", "Backfilled"); if (amount) await type("#e_amt", amount);
 };

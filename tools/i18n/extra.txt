@@ -1137,3 +1137,7 @@
 @Memo and status|Mémo et statut|Nota y estado|Memorando e status
 @Choose the account the money comes from and the one it goes to|Choisissez le compte d'où part l'argent et celui où il va|Elige la cuenta de la que sale el dinero y la cuenta a la que va|Escolha a conta de onde o dinheiro sai e a conta para onde ele vai
 @Transfers from a shared account are made in its own environment|Les transferts depuis un compte partagé se font dans son propre environnement|Las transferencias desde una cuenta compartida se hacen en su propio entorno|As transferências de uma conta compartilhada são feitas no próprio ambiente dela
+@Leave without saving?|Quitter sans enregistrer?|¿Salir sin guardar?|Sair sem salvar?
+@Leave without saving|Quitter sans enregistrer|Salir sin guardar|Sair sem salvar
+@This entry isn't saved. If you leave, what you typed is cleared.|Cette opération n'est pas enregistrée. Si vous quittez, ce que vous avez saisi est effacé.|Este movimiento no está guardado. Si sales, se borra lo que escribiste.|Este lançamento não foi salvo. Se você sair, o que digitou será apagado.
+@The account you picked isn't in this view, so it was cleared.|Le compte que vous aviez choisi n'est pas dans cette vue : il a été retiré.|La cuenta que elegiste no está en esta vista, así que se quitó.|A conta que você escolheu não está nesta visão, por isso foi retirada.

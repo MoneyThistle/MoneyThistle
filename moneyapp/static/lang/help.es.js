@@ -57,6 +57,8 @@ I18N.helpText({
         <li><b>Transferencias:</b> elige <b>Transferencia</b> en la línea bajo el registro y luego la cuenta de la que sale el dinero y
           la cuenta a la que va. Una de las dos es siempre la cuenta en la que estás. El movimiento correspondiente se agrega solo a la
           otra cuenta. Entre dos monedas, escribe también el monto que llega. Las cuentas que se ofrecen son las de la vista elegida arriba.</li>
+        <li><b>Un movimiento sin terminar</b> sigue abierto cuando cambias la vista de arriba, mientras la vista tenga su cuenta. Una cuenta
+          elegida que no está en la vista nueva se quita, y el formulario lo dice. Ir a otro lugar pregunta primero y luego lo borra.</li>
         <li><b>Movimientos divididos</b> (un pago de préstamo, un recibo de nómina) aparecen como una línea con sus partes abajo.</li>
         <li><b>Monto y colores:</b> una sola columna Monto: <b>+</b> es dinero que entra a esta cuenta, <b>-</b> dinero
           que sale (una transferencia es + en la cuenta a la que llega y - en la que deja). El signo y las barras a ambos

@@ -19,7 +19,7 @@ async function ev(expr) {
   if (r.exceptionDetails) throw new Error(expr.slice(0, 120) + " :: " + JSON.stringify(r.exceptionDetails).slice(0, 400));
   return r.result.value;
 }
-const { watch, rest, shown, settled, go, dialogOpen, dialogShut, signInForm, signedIn } = pageWaits(send, ev);
+const { watch, rest, shown, settled, go, leave, dialogOpen, dialogShut, signInForm, signedIn } = pageWaits(send, ev);
 const click = sel => ev(`document.querySelector(${JSON.stringify(sel)}).click(); 1`);
 
 // Each visible control of the entry line: its name as a screen reader gets it (Chrome's own accessibility
@@ -65,7 +65,7 @@ const foot = label => ev(`(() => { [...document.querySelectorAll("#dlgFoot butto
     res.names.transfer = await names();
     await click("#e_cp"); await shown("#cp_bal", "the balance checkpoint form");
     res.names.checkpoint = await names();
-    await go("#/accounts/" + INV); await shown(`#reg tr[data-id="${VALUE}"]`, "the value entry");
+    await leave("#/accounts/" + INV); await shown(`#reg tr[data-id="${VALUE}"]`, "the value entry");
     await ev(`document.querySelector('#reg tr[data-id="${VALUE}"]').cells[4].click(); 1`); await shown("#e_edit", "the value entry, looked at");
     await click("#e_edit"); await shown("#e_cancel", "the value entry, being edited");
     res.names.value = await names();

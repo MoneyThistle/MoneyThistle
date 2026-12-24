@@ -58,6 +58,8 @@ const HELP = {
         <li><b>Transfers:</b> choose <b>Transfer</b> in the line under the register, then the account it comes from and the one it
           goes to. One of the two is always the account you're in. The matching entry is added to the other account by itself. Between
           two currencies, also type the amount that arrives. The accounts offered are those in the view chosen at the top of the page.</li>
+        <li><b>An entry you haven't finished</b> stays open when you change the view at the top, as long as the view still has its account.
+          An account you'd picked that isn't in the new view is cleared, and the form says so. Going anywhere else asks first, then clears it.</li>
         <li><b>Split entries</b> (a loan payment, a paystub) show as one line with their parts beneath.</li>
         <li><b>Amount and colors:</b> one Amount column: <b>+</b> is money into this account, <b>-</b> money out of it
           (a transfer is + in the account it arrives in and - in the one it leaves). The sign and the bars on both

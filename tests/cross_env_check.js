@@ -140,7 +140,82 @@ async function form(res) {
   await settled(`document.querySelector("#qLast").textContent.includes("Shop Checking")`, "saved just now");
 }
 
-const PARTS = { bills, form };
+// An entry in progress, the environment bar and leaving the page.
+async function progress(res) {
+  const line = () => shown("#entry #e_date", "the entry line");
+  const reg = async () => { await go("#/home"); await ev(`goEnv(1).then(() => 1)`); await go("#/accounts/" + W.p_chk); await line(); };
+  const vals = () => ev(`(() => { const g = i => { const x = document.querySelector("#" + i); return x ? x.value : null; };
+    return { kind: document.querySelector('#entry .seg [aria-pressed="true"]').dataset.k, date: g("e_date"), payee: g("e_payee"), memo: g("e_memo"), amt: g("e_amt"),
+      editing: !!document.querySelector("#e_cancel"), note: (document.querySelector("#e_cleared") || {}).textContent }; })()`);
+  const asking = () => ev(`(() => { const a = document.querySelector("#dlgAsk"); return a && a.open ? [...a.querySelectorAll(".dhead span, .dbody, button")].map(x => x.textContent.trim()) : null; })()`);
+  const answer = async k => { await ev(`document.querySelector('#dlgAsk [data-pick="${k}"]').click(); 1`); await rest(); };
+  // (not waited for: it may stop to ask)
+  const start = async expr => { await ev(`${expr}; 1`); await rest(); };
+  const sel = () => ev(`S.bar.state.sel`), hash = () => ev(`location.hash`);
+  const by = name => ev(`[...document.querySelectorAll("#e_to option")].find(o => o.textContent.trim() === ${J(name)}).value`);
+  const kind = async k => { await click(`#entry [data-k="${k}"]`); await shown(`#entry [data-k="${k}"].on`, "the kind chosen"); };
+  const ends = async () => [await picked("#e_from"), await picked("#e_to")];
+  const unload = () => ev(`(() => { const e = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; })()`);
+  await view("all"); await reg();
+  if (await ev(`document.querySelector("#entry").classList.contains("compact")`)) await click("#e_more");
+  const D = await ev(`(() => { const d = new Date(todayISO() + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 4); return d.toISOString().slice(0, 10); })()`);
+  // A withdrawal, half typed, with a receipt picked: a view that still has the account keeps all of it.
+  await set("#e_date", D); await set("#e_payee", "Half"); await set("#e_memo", "Note"); await set("#e_amt", "12.34");
+  await ev(`(() => { const i = document.querySelector("#entry .entry-attach input[type=file]"), d = new DataTransfer(); d.items.add(new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0])], "r.png", { type: "image/png" })); i.files = d.files; i.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
+  await settled(`document.querySelector("#e_pending").textContent.includes("r.png")`, "the receipt picked");
+  await start(`barPick("e:1")`); await line();
+  res.kept = { ask: await asking(), sel: await sel(), ...await vals(), receipt: await ev(`document.querySelector("#e_pending").textContent.includes("r.png")`) };
+  // A transfer to an account the new view doesn't have: that pick goes, and the form says so.
+  await start(`barPick("all")`); await line(); await kind("transfer"); await set("#e_to", await by("Shop Checking"));
+  await start(`barPick("e:1")`); await line(); await settled(`!!document.querySelector("#e_cleared").textContent`, "the line about the pick");
+  res.cleared = { ask: await asking(), ends: await ends(), ...await vals() };
+  // One it does have stays.
+  await set("#e_to", W.p_sav); res.noteGone = await ev(`document.querySelector("#e_cleared").textContent`);
+  await start(`barPick("all")`); await line();
+  res.stays = { ends: await ends(), ...await vals() };
+  // A selection without the account: asked; staying changes nothing, leaving clears it.
+  await start(`barPick("e:${W.home}")`);
+  res.asked = await asking(); await answer("keep");
+  res.keep = { sel: await sel(), ends: await ends(), ...await vals() };
+  await start(`barPick("e:${W.home}")`); await answer("discard");
+  res.left = { sel: await sel(), open: await ev(`!!entryOpen() || !!HELD`) };
+  await view("all"); await reg(); res.after = await vals();
+  // Another page, a link into another environment, and closing the tab.
+  res.unload = [await unload()]; await set("#e_amt", "5"); res.unload.push(await unload());
+  await start(`location.hash = "#/bills"`); res.page = [await asking(), await hash()]; await answer("keep");
+  res.page.push(await hash(), (await vals()).amt);
+  await ev(`(() => { const a = document.createElement("a"); a.id = "tEnv"; a.href = "#/accounts/${W.b_chk}"; a.dataset.goenv = ${W.biz}; a.dataset.goacct = ${W.b_chk}; view().append(a); return 1; })()`);
+  await start(`document.querySelector("#tEnv").click()`); res.link = [!!await asking(), await ev(`S.env`)]; await answer("keep"); res.link.push(await ev(`S.env`));
+  await start(`location.hash = "#/bills"`); await answer("discard"); await settled(`location.hash === "#/bills"`, "the other page");
+  await reg(); res.cleanAmt = (await vals()).amt;
+  // Nothing typed: the bar and the tabs as always (a kind alone isn't an entry to lose).
+  await kind("deposit"); await start(`barPick("e:1")`); await line(); res.kindOnly = [await asking(), (await vals()).kind];
+  await start(`location.hash = "#/bills"`); res.kindOnly.push(await asking(), await hash());
+  // A view with Personal and Business, by its ticks: an edit of a transfer between them.
+  await start(`barCreate("Two")`); await start(`barMember("e:${W.biz}", true)`); await start(`barClose()`);
+  const two = await sel();
+  const edit = async (tid, amt) => { await ev(`document.querySelector('#reg tr[data-id="${tid}"]').cells[4].click(); 1`); await shown("#e_edit", "the entry"); await click("#e_edit"); await shown("#e_cancel", "the edit"); if (amt) await set("#e_amt", amt); };
+  await view("all"); await reg(); await edit(W.x, "55");
+  await start(`barPick("${two}")`); await shown("#e_cancel", "the edit, carried"); res.both = { ask: await asking(), ends: await ends(), ...await vals() };
+  await start(`barMember("e:${W.biz}", false)`); res.oneGone = !!await asking(); await answer("keep");
+  res.member = [await ev(`barRes().envs.length`), (await vals()).amt];
+  await start(`barPick("e:1")`); await answer("discard"); await line(); res.editLeft = { sel: await sel(), ...await vals() };
+  // An edit inside the environment needs only this account.
+  await view("all"); await reg(); await edit(W.s, "66"); await start(`barPick("e:1")`); await shown("#e_cancel", "the edit, carried");
+  res.edit = { ask: await asking(), ...await vals() };
+  await click("#e_save"); await settled(`!document.querySelector("#e_cancel") && !!document.querySelector("#e_save")`, "the change saved");
+  res.saved = await unload();
+  // An edit moved to an account the new view doesn't have: the new pick goes, not the entry's own account.
+  await view("all"); await reg(); await edit(W.s); await set("#e_to", await by("Shop Checking"));
+  await start(`barPick("e:1")`); await settled(`!!document.querySelector("#e_cleared").textContent`, "the line about the pick");
+  res.moved = { ends: await ends(), ...await vals() };
+  await click("#e_cancel"); res.back = await ends(); await click("#e_new"); await line();
+  // The balance checkpoint form too.
+  await click("#e_cp"); await shown("#cp_bal", "the checkpoint form"); await set("#cp_bal", "812.50");
+  await start(`barPick("all")`); await shown("#cp_bal", "the checkpoint form, carried"); res.checkpoint = await ev(`document.querySelector("#cp_bal").value`);
+}
+
+const PARTS = { bills, form, progress };
 (async () => {
   const res = {};
   try {

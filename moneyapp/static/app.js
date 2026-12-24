@@ -516,6 +516,7 @@ function drawTopBar() {
 }
 const canShutDown = () => !!(S.me && S.me.user.is_admin && S.meta && S.meta.can_shutdown);
 async function signOutNow() {
+  if (!await entryLeave()) return;
   undoClearAll(); await api("POST", "/api/logout"); S.me = null; S.env = null; S.bar = null; drawCoffeeNote(); drawMenuActions();
   // (this tab's memory of where it was goes with the sign-in: the navigation memory, each strip's last
   // tab and the bar's selection; the next sign-in here starts from the defaults, like a new tab)
@@ -721,20 +722,33 @@ function barSet(r) {
 }
 // After what's in view changed: the environment worked in follows, and the page shows the new set.
 async function barReload() {
+  const held = HELD;
   S.navEnv = null;
   if (S.shareCtx) S.shareCtx = null;
   await loadBasics();
   await render();
+  if (HELD === held) HELD = null;   // (an entry carried across is back in its form by now)
 }
 async function barPick(key) {
   barClose();
   if (key === S.bar.state.sel) return;
+  if (entryOpen()) {
+    let next;
+    try { next = await GET("/api/envbar?sel=" + encodeURIComponent(key)); } catch (e) { toast(e.message, true); return; }
+    if (!await entryStays(next.resolved)) return;
+  }
   try { await barPut("select", { key }); } catch (e) { toast(e.message, true); }
   await barReload();
 }
 async function barMember(key, on, box) {
   const v = barViewSel();
   if (!v) return;
+  if (entryOpen()) {
+    const next = (barRes().members || []).filter(m => m !== key).concat(on ? [key] : []);
+    const ids = k => next.filter(m => m.startsWith(k)).map(m => +m.slice(2));
+    // (the last one unticked: nothing changes, unless the view is deleted, which shows everything)
+    if (!await entryStays(next.length ? { envs: ids("e:"), shares: ids("s:") } : null)) { if (box) box.checked = !on; return; }
+  }
   try { await barPut("members", { view: v.id, key, on }); }
   catch (e) {
     if (box) box.checked = !on;
@@ -743,8 +757,10 @@ async function barMember(key, on, box) {
         <p>Every view keeps at least one environment or shared account. To stop using this view, delete it.</p>`,
         [{ label: "Keep it", value: false }, { label: "Delete the view", cls: "danger", value: true }]);
       if (del) { await barPut("delete", { view: v.id }).catch(err => toast(err.message, true)); barClose(); await barReload(); }
+      HELD = null;
       return;
     }
+    HELD = null;
     toast(e.message, true); return;
   }
   // Item 4: the page being looked at left the view: back to the accounts list.
@@ -764,6 +780,7 @@ async function barCreate(name) {
   try { await barPut("create", { name }); }
   catch (e) { BAR.err = e.message; barRedraw("#barNewName"); const i = q("#barNewName"); if (i) i.value = name; return; }
   BAR.newing = false; BAR.err = "";
+  await entryStays(null);   // (a new view starts with what's in view now)
   await barReload();
   barRedraw();
 }
@@ -782,7 +799,7 @@ async function barDelete(id) {
     [{ label: "Cancel", value: false }, { label: "Delete", cls: "danger", value: true }])) return;
   try { await barPut("delete", { view: id }); } catch (e) { toast(e.message, true); return; }
   toast("View deleted");
-  if (wasSel) await barReload(); else drawTopBar();
+  if (wasSel) { await entryStays(null); await barReload(); } else drawTopBar();   // (back to All, which has everything)
 }
 function barMove(key, by) {
   const g = barGroupOf(key);
@@ -924,7 +941,10 @@ document.addEventListener("keydown", async e => {
 async function pickCreateEnv(what) {
   const can = (S.me.envs || []).filter(e => ["owner", "editor"].includes(e.role));
   const vis = barShareOnly() ? can : can.filter(e => scopeEnvs().includes(e.id));
-  if (vis.length <= 1) { if (vis.length === 1 && vis[0].id !== S.env) await goEnv(vis[0].id); return true; }
+  if (vis.length <= 1) {
+    if (vis.length === 1 && vis[0].id !== S.env) { if (!await entryLeave()) return false; await goEnv(vis[0].id); }
+    return true;
+  }
   const uid = S.me.user.id;
   const pick = await dialog(what, `<div class="form"><div class="wide"><label class="req" for="newEnvPick">Which environment it goes in</label>
       <select id="newEnvPick" name="env"><option value="" selected disabled>Choose one</option>${envOrder(vis).map(e =>
@@ -935,6 +955,7 @@ async function pickCreateEnv(what) {
       return v; } }]);
   if (!pick) return false;
   await new Promise(r => setTimeout(r, 60));   // (this dialog's closing mustn't answer the next one)
+  if (pick !== S.env && !await entryLeave()) return false;
   await goEnv(pick);
   S.newWhere = (vis.find(e => e.id === pick) || {}).name || "";
   return true;
@@ -1376,7 +1397,8 @@ function averageCard(title, history) {
   a.showModal();
 }
 // "Save your changes?" over a dialog that's being closed: save, don't save, or keep editing.
-function askSaveChanges(text) {
+// (leaveOnly: nothing to save from here, so it's leave it or keep editing)
+function askSaveChanges(text, leaveOnly) {
   return new Promise(resolve => {
     let a = document.getElementById("dlgAsk");
     if (!a) {
@@ -1384,18 +1406,19 @@ function askSaveChanges(text) {
       a.id = "dlgAsk"; a.className = "ask";
       document.body.appendChild(a);
     }
-    a.innerHTML = `<div class="dhead"><span>${esc(tr("Save your changes?"))}</span></div>
+    a.innerHTML = `<div class="dhead"><span>${esc(tr(leaveOnly ? "Leave without saving?" : "Save your changes?"))}</span></div>
       <div class="dbody">${esc(tr(text || "You changed something here. Save it before closing?"))}</div>
       <div class="dfoot"><button type="button" data-pick="keep">${esc(tr("Keep editing"))}</button>
-        <button type="button" data-pick="discard">${esc(tr("Don't save"))}</button>
-        <button type="button" class="primary" data-pick="save">${esc(tr("Save"))}</button></div>`;
+        ${leaveOnly ? `<button type="button" class="primary" data-pick="discard">${esc(tr("Leave without saving"))}</button>`
+          : `<button type="button" data-pick="discard">${esc(tr("Don't save"))}</button>
+        <button type="button" class="primary" data-pick="save">${esc(tr("Save"))}</button>`}</div>`;
     let done = false;
     const finish = v => { if (done) return; done = true; a.close(); resolve(v); };
     qa("[data-pick]", a).forEach(b => b.onclick = () => finish(b.dataset.pick));
     a.oncancel = e => { e.preventDefault(); finish("keep"); };
     a.onclose = () => finish("keep");
     a.showModal();
-    q("button.primary", a).focus();
+    q(leaveOnly ? "[data-pick=keep]" : "button.primary", a).focus();
   });
 }
 function formData(root) {
@@ -4109,7 +4132,7 @@ async function renderShared(sid) {
       try { await setEntryStatus(t.id, t.status, next); } catch (e) { toast(e.message, true); }
       again();
     });
-    entryForm(acc, null, again);
+    openEntryLine(acc, rows, again);
   } else {
     q("#entry").innerHTML = `<div class="small muted">Shared with this environment to view. Changes are made in ${esc(sh.env_name)}.</div>`;
   }
@@ -4294,7 +4317,7 @@ async function renderAccounts(id, sub) {
   if (canEdit() && !acc._shared) wireRegisterActions(acc, rows, sig, rerender, filt);
   // The entry line: in selection mode, the mass-edit form (always blank: never one entry's values).
   if (SEL) massEditForm(acc, rows, rerender);
-  else if (canEdit() && !regUnlocked) entryForm(acc, null, () => renderAccounts(id, { q: search }));
+  else if (canEdit() && !regUnlocked) openEntryLine(acc, rows, () => renderAccounts(id, { q: search }));
 }
 
 // ---------- acting on entries (Package D) ----------
@@ -5610,7 +5633,13 @@ function splitEntryView(acc, g, openIt, back, close) {
 // category or status (it's always cleared). A new one goes last on its day.
 function checkpointForm(acc, tx, done, keep) {
   const el = q("#entry");
-  let editing = !tx;
+  let editing = !tx || !!(keep && keep.bal != null);
+  const now = () => ({ date: q("#cp_date", el).value, bal: q("#cp_bal", el).value, memo: q("#cp_memo", el).value });
+  const track = () => {
+    ENTRY = editing ? { el, tx, key: entryKey(acc), form: checkpointForm, clear: () => toEntry(), take: () => ({ ...keep, ...now() }),
+      dirty: () => { const n = now(); return tx ? n.date !== tx.date || n.memo !== (tx.memo || "") || n.bal !== dollars(tx.value)
+        : !!n.bal || entryTouched(acc, null, entryValues(acc, null), { ...entryValues(acc, null), ...keep, date: n.date, memo: n.memo }); } } : null;
+  };
   const toEntry = k => {
     const back = !tx && k ? { ...keep, kind: k, date: q("#cp_date", el).value, memo: q("#cp_memo", el).value } : null;
     if (back && k !== (keep || {}).kind) Object.assign(back, k === "deposit" ? { from: "", to: String(acc.id) } : { from: String(acc.id), to: "" });
@@ -5622,17 +5651,18 @@ function checkpointForm(acc, tx, done, keep) {
       <span class="small ${tx && editing ? "" : "muted"}" style="margin-left:8px;align-self:center">${!tx ? "The balance your bank shows. From here on, the balance starts from it."
         : editing ? "<b>Editing</b> this balance checkpoint" : "Viewing a balance checkpoint: choose <b>Edit checkpoint</b> to change it"}</span></div>
       <div class="row">
-        <div><label for="cp_date">Date</label><input type="date" id="cp_date" max="${todayISO()}" value="${tx ? tx.date : ((keep && keep.date) || todayISO())}"></div>
-        <div><label for="cp_bal">Balance the bank shows</label><input id="cp_bal" class="num" inputmode="decimal" data-signed value="${tx ? dollars(tx.value) : ""}" placeholder="0.00" autocomplete="off"></div>
-        <div class="cpmemo"><label for="cp_memo">Memo</label><input id="cp_memo" value="${esc(tx ? tx.memo : ((keep && keep.memo) || ""))}"></div>
+        <div><label for="cp_date">Date</label><input type="date" id="cp_date" max="${todayISO()}" value="${keep && keep.date || (tx ? tx.date : todayISO())}"></div>
+        <div><label for="cp_bal">Balance the bank shows</label><input id="cp_bal" class="num" inputmode="decimal" data-signed value="${keep && keep.bal != null ? esc(keep.bal) : tx ? dollars(tx.value) : ""}" placeholder="0.00" autocomplete="off"></div>
+        <div class="cpmemo"><label for="cp_memo">Memo</label><input id="cp_memo" value="${esc(keep && keep.memo != null ? keep.memo : tx ? tx.memo : "")}"></div>
         <div class="esave">${!tx ? `<button class="primary" id="cp_save">Enter</button>` : ""}</div>
       </div>${tx ? `<div class="entry-actions">${!editing
         ? `<button id="cp_hist" title="Who entered and changed it, and when">History</button><button class="primary" id="cp_edit">✎ Edit checkpoint</button><button id="cp_close" title="Close it and start a new transaction">Close</button>`
         : `<button class="primary" id="cp_save">Save changes</button><button id="cp_cancel" title="Leave it as it was (Esc)">Cancel</button><button class="danger trash" id="cp_del" title="Delete this balance checkpoint" aria-label="Delete this balance checkpoint">${TRASH_ICON} Delete</button>`}</div>` : `<div class="entry-other"><button type="button" class="small on" aria-pressed="true">Balance checkpoint</button></div>`}`;
     if (!editing) qa(".row input", el).forEach(x => { x.disabled = true; });
+    track();
     qa("[data-k]", el).forEach(b => b.onclick = () => toEntry(b.dataset.k));
     if (q("#cp_edit", el)) q("#cp_edit", el).onclick = () => { editing = true; draw(); q("#cp_bal", el).focus(); };
-    if (q("#cp_cancel", el)) q("#cp_cancel", el).onclick = () => { editing = false; draw(); };
+    if (q("#cp_cancel", el)) q("#cp_cancel", el).onclick = () => { editing = false; keep = null; draw(); };
     if (q("#cp_close", el)) q("#cp_close", el).onclick = () => { qa("tr.sel").forEach(x => x.classList.remove("sel")); toEntry(); };
     if (q("#cp_hist", el)) q("#cp_hist", el).onclick = () => entryHistoryDialog("transaction", tx.id, done);
     if (q("#cp_save", el)) q("#cp_save", el).onclick = async () => {
@@ -5640,7 +5670,7 @@ function checkpointForm(acc, tx, done, keep) {
         memo: q("#cp_memo", el).value };
       try {
         if (tx) await api("PUT", "/api/transactions/" + tx.id, body); else await api("POST", "/api/transactions", body);
-        toast(tx ? "Saved" : "Entered"); el.classList.remove("checkpointing"); done();
+        toast(tx ? "Saved" : "Entered"); ENTRY = null; el.classList.remove("checkpointing"); done();
       } catch (e) { toast(e.message, true); }
     };
     if (q("#cp_del", el)) q("#cp_del", el).onclick = () => deleteCheckpoint(acc, tx, () => { el.classList.remove("checkpointing"); done(); });
@@ -5704,17 +5734,80 @@ function entryValues(acc, tx) {
     st: tx.status || "", from: !moved || out ? String(acc.id) : other, to: moved ? (out ? other : String(acc.id)) : "" };
 }
 
-async function entryForm(acc, tx, done, keep) {
+// ---------- an entry in progress ----------
+// The entry line being typed in, new or an edit (null: none): it stays open when the environment bar
+// changes and still covers its account; leaving it any other way asks first, then clears it.
+let ENTRY = null, HELD = null;
+const entryKey = acc => S.shareCtx ? "s" + S.shareCtx.share_id : `e${S.env}:${acc.id}`;
+function entryOpen() {
+  if (ENTRY && !(ENTRY.el.isConnected && q("#e_save, #cp_save", ENTRY.el))) ENTRY = null;   // (another form took its place)
+  return ENTRY && (ENTRY.tx || ENTRY.dirty() || ENTRY.take().kind !== "payment") ? ENTRY : null;
+}
+const entryDirty = () => { const e = entryOpen(); return !!(e && e.dirty()); };
+// Was anything typed or picked since the form showed `was`? (Choosing Deposit or Transfer alone isn't, for
+// a new entry.)
+function entryTouched(acc, tx, was, v) {
+  const moves = x => x.kind === "transfer" ? [x.from, x.to, x.recv] : [x.cat, x.num, x.payee];
+  if (["date", "memo", "amt", "st"].some(k => v[k] !== was[k])) return true;
+  if (tx) return v.kind !== was.kind || String(moves(v)) !== String(moves(was));
+  return !!(v.cat || v.num || v.payee || v.recv) || [v.from, v.to].some(x => x && x !== String(acc.id));
+}
+// Before leaving: true to go ahead (nothing in progress, or the person said so and it's cleared).
+async function entryLeave() {
+  if (!entryDirty()) return true;
+  const e = ENTRY;
+  if (await askSaveChanges("This entry isn't saved. If you leave, what you typed is cleared.", true) !== "discard") return false;
+  ENTRY = null;
+  if (e.el.isConnected) { qa("tr.sel").forEach(x => x.classList.remove("sel")); e.clear(); }
+  return true;
+}
+// The bar is about to show other environments and shared accounts (null: at least the same ones): the
+// entry is carried across when its account is still there (for a transfer with another environment being
+// edited, both of its accounts); otherwise it's left, asking first. False: stay as it is.
+async function entryStays(next) {
+  const e = entryOpen();
+  if (!e) return true;
+  const t = e.tx, direct = id => S.bar.shares.some(s => s.share_id === id);
+  // (an account shared with the person is in view by itself, or with the environment it was put in)
+  const share = id => direct(id) ? next.shares.includes(id) : next.envs.includes(S.env);
+  const here = !next || (S.shareCtx ? share(S.shareCtx.share_id) : next.envs.includes(S.env));
+  const there = !next || !(t && t.xlink_id) || next.envs.includes(t.x_env_id)
+    || (S.sharedXfer || []).some(a => a.env_id === t.x_env_id && a.id === t.x_account_id && share(a.share_id))
+    || S.bar.shares.some(s => s.env_id === t.x_env_id && s.account_id === t.x_account_id && share(s.share_id));
+  if (!here || !there) return entryLeave();
+  HELD = { key: e.key, tx: t, form: e.form, v: e.take(), files: e.files ? e.files() : [] };
+  return true;
+}
+// A register's entry line: the entry carried across a change of view, or a new one.
+function openEntryLine(acc, rows, done) {
+  const h = HELD; HELD = null;
+  if (!h || h.key !== entryKey(acc)) return entryForm(acc, null, done);
+  const tx = h.tx && (rows.find(t => t.id === h.tx.id) || h.tx), r = tx && q(`#reg tr[data-id="${tx.id}"]`);
+  if (r) r.classList.add("sel");
+  return h.form(acc, tx, done, h.v, h.files);
+}
+// Something that opens another environment changes where the page works before it goes: asked first.
+document.addEventListener("click", async e => {
+  const a = e.target.closest && e.target.closest("[data-goenv]");
+  if (!a || e.target.closest("button") && e.target.closest("button") !== a || !entryDirty()) return;
+  e.preventDefault(); e.stopPropagation();
+  if (await entryLeave()) a.click();
+}, true);
+
+// keep: what the form starts with (from the checkpoint form, or carried across a change of view, which
+// also brings the receipts picked, `files`).
+async function entryForm(acc, tx, done, keep, files) {
   if (tx && tx.checkpoint) return checkpointForm(acc, tx, done);
   const el = q("#entry"), me = String(acc.id);
-  let editing = !tx;
+  let editing = !tx || !!keep;
   const v = Object.assign(entryValues(acc, tx), keep || {});
   // The Transfer form's accounts are looked up behind the form (they may be another environment's).
   let scope = null;
   // (this entry's other account is always named, offered by the view or not)
-  const farVal = tx && v.kind === "transfer" ? (v.from === me ? v.to : v.from) : "";
+  const saved = entryValues(acc, tx), farVal = tx && saved.kind === "transfer" ? (saved.from === me ? saved.to : saved.from) : "";
   const farAcc = farVal ? { id: tx.xlink_id ? tx.x_account_id : tx.transfer_account_id, name: tx.xlink_id ? tx.x_account_name : tx.transfer_account_name,
     env_name: tx.xlink_id ? tx.x_env_name : "", currency: tx.xlink_id ? tx.x_currency : tx.transfer_currency } : null;
+  let was = keep ? saved : null;   // (what it started with: anything different is unsaved)
   const label = a => a.env_name ? `${a.name} (${a.env_name})` : a.name;
   const accOf = val => val === me ? acc : (scope && scope.others.get(val)) || (val && val === farVal ? farAcc : S.accounts.find(a => String(a.id) === val)) || null;
   const accOptions = sel => {
@@ -5727,12 +5820,13 @@ async function entryForm(acc, tx, done, keep) {
     return v.kind === "transfer" && f && t && f.currency && t.currency && f.currency !== t.currency ? [f, t] : null;
   };
   // Receipts picked for a new entry are sent once it's entered.
-  let pending = [];
+  let pending = files || [];
   const pendingText = () => pending.length
     ? `${pending.length} file${pending.length === 1 ? "" : "s"} to attach when entered (${pending.map(f => esc(f.name || "photo")).join(", ")}) · <a href="#" id="e_unpend">clear</a>` : "";
   const FIELDS = { date: "e_date", num: "e_num", payee: "e_payee", cat: "e_cat", memo: "e_memo", amt: "e_amt", recv: "e_recv", st: "e_st", from: "e_from", to: "e_to" };
-  // What's in the boxes now, into v (a field this kind doesn't show keeps what it had).
-  const read = () => { for (const k in FIELDS) { const x = q("#" + FIELDS[k], el); if (x) v[k] = x.value; } return v; };
+  // What's in the boxes now, into v (a field this kind doesn't show keeps what it had; From and To go
+  // there as they're picked, so an account not looked up yet isn't lost).
+  const read = () => { for (const k in FIELDS) { const x = k !== "from" && k !== "to" && q("#" + FIELDS[k], el); if (x) v[k] = x.value; } return v; };
   const draw = () => {
     // A value entry (Package I) states what the account was worth that day: its box is the value.
     const isVal = !!(tx && tx.value != null), xfer = v.kind === "transfer";
@@ -5750,6 +5844,7 @@ async function entryForm(acc, tx, done, keep) {
       <button type="button" class="small linkbtn" id="e_more" title="${xfer ? "Memo and status" : "Number, memo and status"}"></button>
       <span class="small" id="e_hint" style="margin-left:12px;align-self:center;color:var(--teal)"></span>
       <span id="e_stmt" style="margin-left:10px;align-self:center"></span></div>
+      <div class="small" id="e_cleared" role="status"></div>
       <div class="row">
         <div><label for="e_date">Date</label><input type="date" id="e_date" value="${esc(v.date)}"></div>
         ${xfer ? `<div><label for="e_from">From</label><select id="e_from">${accOptions(v.from)}</select></div>
@@ -5776,6 +5871,9 @@ async function entryForm(acc, tx, done, keep) {
              ${locked ? "" : `<button class="danger trash" id="e_del" title="Delete this transaction" aria-label="Delete this transaction">${TRASH_ICON} Delete</button>`}`}</div>`}<datalist id="payeeList">${S.payees.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>`;
     const cat = q("#e_cat", el), payee = q("#e_payee", el), amtEl = q("#e_amt", el), recvEl = q("#e_recv", el);
     el.classList.toggle("xfer", xfer);
+    if (!was) was = { ...read() };
+    ENTRY = editing ? { el, tx, key: entryKey(acc), form: entryForm, take: () => ({ ...read() }), files: () => pending, clear: () => entryForm(acc, null, done),
+      dirty: () => !!pending.length || entryTouched(acc, tx, was, read()) } : null;
     // Number, memo and status: folded away in Simple until asked for (remembered).
     const more = () => {
       const open = foldOpen("entry");
@@ -5819,6 +5917,7 @@ async function entryForm(acc, tx, done, keep) {
         if (v[side] !== me && v[far] !== me) v[far] = me;
         else if (v[side] === me && v[far] === me) v[far] = was === me ? "" : was;
         for (const k of ["from", "to"]) q("#e_" + k, el).innerHTML = accOptions(v[k]);
+        q("#e_cleared", el).textContent = "";
         hint();
       };
     });
@@ -5870,6 +5969,7 @@ async function entryForm(acc, tx, done, keep) {
       let made = null;
       try {
         if (tx) await api("PUT", "/api/transactions/" + tx.id, body); else made = await api("POST", "/api/transactions", body);
+        ENTRY = null;   // (saved: nothing is in progress)
         if (two) keepRate(two[0].currency, two[1].currency, Math.round((parseAmount(typed) || 0) * 100), arrived);
         let note = other ? `Entered here and in ${label(other)}` : (tx ? "Saved" : "Entered");
         if (made && made.id && pending.length) {
@@ -5902,7 +6002,7 @@ async function entryForm(acc, tx, done, keep) {
     if (q("#e_cancel", el)) q("#e_cancel", el).onclick = () => { editing = false; Object.assign(v, entryValues(acc, tx)); draw(); };
     if (q("#e_del", el)) q("#e_del", el).onclick = async () => {
       if (await confirmBox(v.kind === "transfer" && (tx.transfer_id || tx.xlink_id) ? "Delete this transfer? The matching entry in the other account is deleted too." : "Delete this transaction?")) {
-        try { await api("DELETE", "/api/transactions/" + tx.id); done(); } catch (e) { toast(e.message, true); }
+        try { await api("DELETE", "/api/transactions/" + tx.id); ENTRY = null; done(); } catch (e) { toast(e.message, true); }
       }
     };
     el.onkeydown = e => {
@@ -5915,7 +6015,13 @@ async function entryForm(acc, tx, done, keep) {
   const got = await transferScope(acc).catch(() => null);
   if (!got || !el.isConnected) return;
   scope = got;
-  if (q("#e_from", el) && el._accounts) el._accounts();
+  // Carried into a view that doesn't offer an account picked before: that pick goes, and the form says so.
+  const gone = keep ? ["from", "to"].filter(k => v[k] && v[k] !== me && v[k] !== farVal && !scope.others.has(v[k])) : [];
+  gone.forEach(k => { v[k] = ""; });
+  if (q("#e_from", el) && el._accounts) {
+    el._accounts();
+    if (gone.length) q("#e_cleared", el).textContent = tr("The account you picked isn't in this view, so it was cleared.");
+  }
 }
 
 async function reconcile(acc) {
@@ -8215,7 +8321,7 @@ async function shutDownApp() {
   const back = st.menu ? `MoneyThistle in the ${st.platform === "windows" ? "Start menu" : "applications menu"}${st.desktop ? " or on the desktop" : ""}` : "Start MoneyThistle in its folder";
   const ok = await confirmBox(`Shut down MoneyThistle? It saves and makes its backup first. Until it's started again, nobody can open it, on this computer or any other device. ` +
     `To start it again, use ${back}${st.always ? ", or restart the computer" : st.login ? ", or sign in to the computer again" : ""}.`);
-  if (!ok) return;
+  if (!ok || !await entryLeave()) return;
   try { await api("POST", "/api/admin/shutdown"); } catch (e) { toast(e.message, true); return; }
   q("#envbar").innerHTML = ""; q("#backupState").innerHTML = "";
   view().innerHTML = `<div class="card" style="max-width:560px;margin:40px auto;text-align:center">
@@ -8949,7 +9055,7 @@ document.addEventListener("click", e => {
 document.addEventListener("submit", e => {
   for (const sel of [...UNSAVED]) if (e.target.querySelector(sel)) UNSAVED.delete(sel);
 }, true);
-window.addEventListener("beforeunload", e => { if (UNSAVED.size) { e.preventDefault(); e.returnValue = ""; } });
+window.addEventListener("beforeunload", e => { if (UNSAVED.size || entryDirty()) { e.preventDefault(); e.returnValue = ""; } });
 // Saving on the way out: each unsaved card's Save button, then a moment for the answers; a
 // save that failed (its error shows) keeps the page open.
 async function saveUnsaved() {
@@ -8984,6 +9090,15 @@ window.addEventListener("hashchange", async () => {
       return;
     }
     dlg.close();
+  }
+  if (entryDirty()) {   // (an entry in progress: warned that it won't be saved, then it's cleared)
+    const to = location.hash;
+    history.replaceState(null, "", shownHash || "#/");   // stay here while asking (no hashchange)
+    routeBusy = true;
+    const go = await entryLeave();
+    routeBusy = false;
+    if (go) location.hash = to;
+    return;
   }
   if (UNSAVED.size) {
     const to = location.hash;

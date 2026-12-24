@@ -108,6 +108,11 @@ function pageWaits(send, ev) {
     // (back to this tab: Chrome doesn't draw one behind another, and rest() waits for it to be drawn)
     front: async () => { await send("Page.bringToFront"); await rest(); },
     go: async hash => { await ev(`location.hash = ${JSON.stringify(hash)}; 1`); await rest(); },
+    // (the same, leaving an unfinished entry: the app asks first, and it's told to go ahead)
+    leave: async hash => {
+      await ev(`location.hash = ${JSON.stringify(hash)}; 1`); await rest();
+      if (await ev(`!!document.querySelector("#dlgAsk[open]")`)) { await ev(`document.querySelector('#dlgAsk [data-pick="discard"]').click(); 1`); await rest(); }
+    },
     resized: width => and(`matchMedia("(width: ${width}px)").matches`, `the page ${width} pixels wide`),
     dialogOpen: title => and(`document.getElementById("dlg").open && document.querySelector("#dlgTitle").textContent.trim().startsWith(${JSON.stringify(title || "")})`,
       `the dialog${title ? ` "${title}"` : ""} open`),

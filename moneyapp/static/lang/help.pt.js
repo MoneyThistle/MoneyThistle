@@ -56,6 +56,8 @@ I18N.helpText({
         <li><b>Transferências:</b> escolha <b>Transferência</b> na linha abaixo do extrato e depois a conta de onde o dinheiro sai e a
           conta para onde ele vai. Uma das duas é sempre a conta em que você está. O lançamento correspondente é adicionado sozinho à
           outra conta. Entre duas moedas, digite também o valor que chega. As contas oferecidas são as da visão escolhida no alto da página.</li>
+        <li><b>Um lançamento não terminado</b> continua aberto quando você muda a visão no alto, enquanto a visão tiver a conta dele. Uma conta
+          escolhida que não está na nova visão é retirada, e o formulário avisa. Ir para outro lugar pergunta antes e depois o apaga.</li>
         <li><b>Lançamentos divididos</b> (um pagamento de empréstimo, um holerite) aparecem como uma linha com as partes embaixo.</li>
         <li><b>Valor e cores:</b> uma só coluna Valor: <b>+</b> é dinheiro que entra nesta conta, <b>-</b> dinheiro que
           sai (uma transferência é + na conta em que chega e - na que deixa). O sinal e as barras dos dois lados de cada

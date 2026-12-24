@@ -5051,8 +5051,7 @@ class RegisterActionScreenTests(unittest.TestCase):
         self.assertIn('v.tabs[tab] = undoPush(v.tabs[tab], { op, label: undoLabel(method, url, body) });', js)
         self.assertIn("return v && v.env === S.env && v.tabs ? v : { env: S.env, tabs: {} };", js)
         self.assertIn('q("#signOut").onclick = signOutNow;', js)   # (the bar's and the Menu's Sign out share it)
-        self.assertIn("async function signOutNow() {\n  undoClearAll();" if "async function signOutNow() {\n  undoClearAll();" in js
-                      else "async function signOutNow() {\r\n  undoClearAll();", js)
+        self.assertRegex(js, r"async function signOutNow\(\) \{\r?\n  if \(!await entryLeave\(\)\) return;\r?\n  undoClearAll\(\);")   # (an entry in progress: asked first)
         self.assertIn('await dialog("Undo", `<p><span>Undo</span> <span>${esc(tr(top.label))}</span>?</p>`', js)
         self.assertIn('if (method === "DELETE" && /^\\/api\\/accounts\\/\\d+/.test(url)) setTimeout(undoPurge, 0);', js)
         # The memory: explicit destinations win, a fresh session has none, a vanished account falls back.
@@ -11496,6 +11495,46 @@ class CrossEnvironmentTests(unittest.TestCase):
         self.assertEqual(self.entry(tid, payment="55", view=both)[0], 200)
         self.assertEqual(self.ask("DELETE", f"/api/transactions/{tid}", None, self.home, both)[0], 200)
         self.assertEqual((self.tx(self.home), self.tx(self.biz)), ([], []))
+
+    def test_an_entry_in_progress(self):
+        _node_and_chrome(self)
+        self.world()
+        x = self.entry(env=1, acct=self.p_chk)[1]["id"]
+        s = self.entry(env=1, acct=self.p_chk, transfer_env_id=None, transfer_account_id=self.p_sav, payment="12")[1]["id"]
+        before = len(self.tx(1))
+        r = _run_check(self, "cross_env_check.js", "alex", "correct-horse", "progress", json.dumps(
+            {"home": self.home, "biz": self.biz, "h_chk": self.h_chk, "b_chk": self.b_chk, "p_chk": self.p_chk, "p_sav": self.p_sav, "x": x, "s": s}))
+        typed = {"date": self.day(-4), "memo": "Note", "amt": "12.34", "editing": False}
+        has = lambda got, want: self.assertEqual({k: got[k] for k in want}, want)
+        # The view changed and still has the account: everything typed stays, nothing's asked.
+        has(r["kept"], {**typed, "ask": None, "sel": "e:1", "kind": "payment", "payee": "Half", "receipt": True, "note": ""})
+        has(r["cleared"], {**typed, "ask": None, "kind": "transfer", "ends": ["My Checking", "(choose the account)"],
+                           "note": "The account you picked isn't in this view, so it was cleared."})
+        self.assertEqual(r["noteGone"], "")
+        has(r["stays"], {**typed, "kind": "transfer", "ends": ["My Checking", "My Savings"], "note": ""})
+        # Leaving: warned; staying keeps it, going ahead clears it.
+        self.assertEqual(r["asked"], ["Leave without saving?", "This entry isn't saved. If you leave, what you typed is cleared.",
+                                      "Keep editing", "Leave without saving"])
+        has(r["keep"], {**typed, "sel": "all", "kind": "transfer", "ends": ["My Checking", "My Savings"]})
+        self.assertEqual(r["left"], {"sel": f"e:{self.home}", "open": False})
+        has(r["after"], {"kind": "payment", "date": self.day(0), "payee": "", "memo": "", "amt": ""})
+        self.assertEqual(r["unload"], [False, True])
+        self.assertEqual((r["page"][0][0], r["page"][1:]), ("Leave without saving?", [f"#/accounts/{self.p_chk}", f"#/accounts/{self.p_chk}", "5"]))
+        self.assertEqual(r["link"], [True, 1, 1])
+        self.assertEqual(r["cleanAmt"], "")
+        self.assertEqual(r["kindOnly"], [None, "deposit", None, "#/bills"])
+        # An edit of a transfer between environments: only while both of its accounts are in view.
+        has(r["both"], {"ask": None, "amt": "55", "editing": True, "kind": "transfer"})
+        self.assertEqual((r["oneGone"], r["member"]), (True, [2, "55"]))
+        has(r["editLeft"], {"sel": "e:1", "amt": "", "editing": False})
+        has(r["edit"], {"ask": None, "amt": "66", "editing": True})
+        self.assertFalse(r["saved"])
+        has(r["moved"], {"editing": True, "ends": ["My Checking", "(choose the account)"]})
+        self.assertTrue(r["moved"]["note"])
+        self.assertEqual(r["back"], ["My Checking", "My Savings"])
+        self.assertEqual(r["checkpoint"], "812.50")
+        now = {t["id"]: t["amount"] for t in self.tx(1)}
+        self.assertEqual((len(now), now[x], now[s]), (before, -4000, -6600))   # (only the saved change was kept)
 
     def test_the_transfer_form(self):
         _node_and_chrome(self)

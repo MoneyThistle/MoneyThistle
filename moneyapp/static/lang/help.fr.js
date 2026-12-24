@@ -58,6 +58,8 @@ I18N.helpText({
         <li><b>Transferts :</b> choisissez <b>Transfert</b> dans la ligne sous le registre, puis le compte d'où part l'argent et celui
           où il va. L'un des deux est toujours le compte où vous êtes. L'opération correspondante s'ajoute toute seule à l'autre compte.
           Entre deux devises, saisissez aussi le montant qui arrive. Les comptes proposés sont ceux de la vue choisie en haut de la page.</li>
+        <li><b>Une opération pas encore terminée</b> reste ouverte quand vous changez la vue en haut, tant que la vue contient son compte.
+          Un compte choisi qui n'est pas dans la nouvelle vue est retiré, et le formulaire le dit. Aller ailleurs demande d'abord, puis l'efface.</li>
         <li><b>Écritures ventilées</b> (un paiement de prêt, un talon de paie) s'affichent comme une ligne avec leurs parties dessous.</li>
         <li><b>Montant et couleurs :</b> une seule colonne Montant : <b>+</b> est l'argent qui entre dans ce compte, <b>-</b>
           celui qui en sort (un transfert est + dans le compte où il arrive et - dans celui qu'il quitte). Le signe et les
