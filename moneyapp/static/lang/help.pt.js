@@ -433,8 +433,11 @@ I18N.helpText({
           navegador guarda a sua escolha: mudá-la numa não muda a outra.</li>
         <li>Tudo é somado no que está à vista; cada item mostra em qual ambiente está, e totais em moedas diferentes mostram cada
           um o seu. Uma conta compartilhada entre dois ambientes à vista conta uma vez.</li>
-        <li>Abrir algo de outro ambiente não muda o que está à vista. Para algo novo, com vários ambientes à vista, pergunta-se em
-          qual vai, sem nada escolhido de antemão.</li>
+        <li>Abrir algo de outro ambiente não muda o que está à vista. Uma conta nova, com vários ambientes à vista, pergunta
+          em qual ela vai, sem nada escolhido antes. Uma conta a pagar, um depósito ou uma transferência vai para onde está a sua conta: a
+          que paga ou, num depósito, a que recebe.</li>
+        <li>Uma transferência entre dois ambientes mostra as duas contas em qualquer um deles. Para alterá-la ou excluí-la, tenha
+          as duas à vista (Tudo tem tudo) e permissão para alterar as duas.</li>
         <li>O orçamento combinado é para olhar: linhas com a mesma categoria se somam. Os valores do orçamento são definidos em
           cada ambiente.</li>
       </ul>` },

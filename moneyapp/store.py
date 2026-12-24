@@ -765,6 +765,12 @@ class Store:
         if "x_card" not in cols("bills"):
             # A card in another environment paid from here: "<its environment>:<its account>".
             self.db.execute("ALTER TABLE bills ADD COLUMN x_card TEXT")
+        if "x_pair" not in cols("bills"):
+            # A scheduled transfer between environments kept as two halves, one in each: the money
+            # leaving ('out') and arriving ('in'). Both carry the same x_link_id and this same mark.
+            # Empty: kept on one side only (a card's own payment, one kept with a shared account,
+            # one from before halves).
+            self.db.execute("ALTER TABLE bills ADD COLUMN x_pair TEXT")
         if "gone_transfer" not in cols("transactions"):
             # The other half of a transfer whose partner is gone (its account deleted, or the
             # connection between environments ended): where the money went, so the entry still
@@ -2204,29 +2210,36 @@ class Store:
         arrived (`received`, in the other account's currency; kept as it was when an entry
         is changed without it)."""
         c = {r["id"]: r for r in self.q("SELECT id, name, currency FROM accounts WHERE id IN (?,?)", (aid, xfer))}
-        if c[aid]["currency"] == c[xfer]["currency"]:
+        prev = self.q1("SELECT amount FROM transactions WHERE id=?", (partner,)) if partner else None
+        return self.other_amount(c[aid], c[xfer], amount, received, prev and prev["amount"])
+
+    @staticmethod
+    def other_amount(here, there, amount, received, prev=None):
+        """What the other side of a transfer moves (`here` and `there`: each account's name and
+        currency; `prev`: what it moves already). The one rule for transfers inside an environment
+        and between two."""
+        if here["currency"] == there["currency"]:
             return -amount
         sign = 1 if amount < 0 else -1
         if received not in (None, ""):
             with about("received"):
                 got = abs(to_cents(received, "Amount received" if amount < 0 else "Amount that left"))
             if not got:
-                raise ApiError(f"Enter what arrived in {c[xfer]['name']}", field="received")
+                raise ApiError(f"Enter what arrived in {there['name']}", field="received")
             return sign * got
-        if partner:
-            prev = self.q1("SELECT amount FROM transactions WHERE id=?", (partner,))
-            if prev:
-                return sign * abs(prev["amount"])
+        if prev:
+            return sign * abs(prev)
         side = "arrived in" if amount < 0 else "left"
-        raise ApiError(f"{c[aid]['name']} is in {c[aid]['currency']} and {c[xfer]['name']} in {c[xfer]['currency']}: "
-                       f"enter how much {side} {c[xfer]['name']} ({c[xfer]['currency']})", field="received")
+        raise ApiError(f"{here['name']} is in {here['currency']} and {there['name']} in {there['currency']}: "
+                       f"enter how much {side} {there['name']} ({there['currency']})", field="received")
 
     # ----- change history --------------------------------------------------------------
     audit = None   # set by the System: records a change (kind, id, action, before, after, summary)
     LOG_FIELDS = {"transaction": ("account_id", "date", "number", "payee", "category_id", "memo", "amount", "status",
                                   "value_cents"),
                   "bill": ("kind", "payee", "account_id", "to_account_id", "category_id", "amount", "frequency",
-                           "next_date", "anchor_day", "memo", "active", "auto", "auto_enter"),
+                           "next_date", "anchor_day", "memo", "active", "auto", "auto_enter", "received",
+                           "x_link_id", "x_dir", "x_pair"),
                   "account": ("name", "type", "opening_balance", "opening_date", "closed", "favorite", "notes", "details",
                               "currency"),
                   "category": ("name", "parent_id", "kind", "tax_related", "in_budget")}
@@ -3405,7 +3418,7 @@ class Store:
             nd = nd.replace(day=calendar.monthrange(nd.year, nd.month)[1])
             anchor = 31
         received = None
-        if kind == "transfer" and to_aid and data.get("received") not in (None, ""):
+        if kind == "transfer" and (to_aid or x_link) and data.get("received") not in (None, ""):
             with about("received"):
                 received = abs(to_cents(data.get("received"), "Usually arrives")) or None
         pay_url = web_address(data.get("pay_url"), "pay_url") if "pay_url" in data else None
@@ -3426,8 +3439,10 @@ class Store:
             if x_link and kind == "transfer":
                 self.db.execute("UPDATE bills SET x_link_id=?, x_dir=?, x_label=? WHERE id=?",
                                 (x_link, data["x_dir"], (data.get("x_label") or "")[:200], bid))
-            elif kind == "transfer" and to_aid:
-                self.db.execute("UPDATE bills SET x_link_id=NULL, x_dir=NULL, x_label=NULL WHERE id=?", (bid,))
+                if "x_pair" in data:
+                    self.db.execute("UPDATE bills SET x_pair=? WHERE id=?", (data["x_pair"], bid))
+            else:
+                self.db.execute("UPDATE bills SET x_link_id=NULL, x_dir=NULL, x_label=NULL, x_pair=NULL WHERE id=?", (bid,))
             if "auto" in data:
                 auto = bool(data.get("auto"))
                 self.db.execute("UPDATE bills SET auto=?, auto_enter=? WHERE id=?",
@@ -4030,7 +4045,7 @@ class Store:
                         "auto": bool(b.get("auto")), "auto_enter": bool(b.get("auto_enter")),
                         "amount_mode": b.get("amount_mode"),
                         "expected": expected, "actual": actual, "entered": entered, "to_come": upcoming,
-                        "x_dir": b.get("x_dir")})
+                        "x_dir": b.get("x_dir"), "x_pair": b.get("x_pair")})
         out.sort(key=lambda r: (r["side"], -r["expected"], r["payee"].lower()))
         return out
 

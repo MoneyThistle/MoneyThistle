@@ -527,6 +527,8 @@ class Notifier:
         parts = []
         env_ids = self._env_ids(who)
         seen = set()      # (environment, item, date): each item once, however it's reached
+        both = {b["x_pair"] for e in env_ids for b in self.system.store(e).q(
+            "SELECT x_pair FROM bills WHERE x_pair IS NOT NULL AND x_dir='out' AND active=1")}
         for eid in env_ids:
             name = (self.system.q1("SELECT name FROM environments WHERE id=?", (eid,)) or {}).get("name", "?")
             st = self.system.store(eid)
@@ -546,7 +548,9 @@ class Notifier:
                                            account_name=f"{u['account_name']}, shared"))
                 except Exception:
                     pass
-            up = [u for u in up if (u.get("_env", eid), u["id"], u["date"]) not in seen]
+            # (a transfer between two of these environments once: the half the money leaves)
+            up = [u for u in up if (u.get("_env", eid), u["id"], u["date"]) not in seen
+                  and not (u.get("x_dir") == "in" and u.get("x_pair") in both)]
             seen.update((u.get("_env", eid), u["id"], u["date"]) for u in up)
             up.sort(key=lambda u: (u["date"], u.get("payee") or ""))
             if s["overdue"]:

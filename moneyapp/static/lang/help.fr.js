@@ -442,8 +442,11 @@ I18N.helpText({
           groupe. Chaque onglet du navigateur garde son propre choix : le changer dans l'un ne change pas l'autre.</li>
         <li>Tout s'additionne dans ce qui est affiché; chaque élément indique son environnement, et les totaux en devises différentes
           montrent chacun le sien. Un compte partagé entre deux environnements affichés compte une fois.</li>
-        <li>Ouvrir quelque chose d'un autre environnement ne change pas ce qui est affiché. Pour quelque chose de nouveau, quand plusieurs
-          environnements sont affichés, on vous demande où le mettre, sans choix fait d'avance.</li>
+        <li>Ouvrir quelque chose d'un autre environnement ne change pas ce qui est affiché. Un nouveau compte, avec plusieurs environnements affichés, vous demande
+          dans lequel il va, sans rien choisir d'avance. Une facture, un dépôt ou un virement va là où est son compte : celui qui
+          paie ou, pour un dépôt, celui qui le reçoit.</li>
+        <li>Un virement entre deux environnements montre ses deux comptes dans l'un comme dans l'autre. Pour le modifier ou le
+          supprimer, affichez les deux (Tout contient tout) et ayez le droit de modifier les deux.</li>
         <li>Le budget combiné est pour consulter : les lignes de même catégorie s'additionnent. Les montants du budget se fixent dans
           chaque environnement.</li>
       </ul>` },

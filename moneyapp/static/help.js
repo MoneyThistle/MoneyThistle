@@ -427,8 +427,11 @@ const HELP = {
           its own choice: changing it in one doesn't change another.</li>
         <li>Everything adds up across what's in view; each item shows which environment it's in, and totals in different
           currencies show each currency's own. An account shared between two environments in view counts once.</li>
-        <li>Opening something from another environment doesn't change what's in view. Something new asks which environment
-          it goes in when several are in view, with none chosen for you.</li>
+        <li>Opening something from another environment doesn't change what's in view. A new account asks which environment
+          it goes in when several are in view, with none chosen for you. A bill, deposit or transfer goes where its account is:
+          the one it's paid from, or for a deposit the one receiving it.</li>
+        <li>A transfer between two environments shows both of its accounts in either one. To change or delete it, have both in view
+          (All has everything) and be allowed to change both.</li>
         <li>The combined budget is for looking: lines with the same category add up. Budget amounts are set in each environment.</li>
       </ul>` },
     { id: "signin", title: "Signing in and forgotten passwords", tab: "settings/people", body: `

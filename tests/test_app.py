@@ -2022,8 +2022,10 @@ DATA:OFXSGML
         pb = c.call("GET", "/api/bills", env=1)
         mine = {b["payee"]: b for b in pb["bills"]}
         self.assertEqual((mine["Card"]["to_card"], mine["Card"]["pay_url"]), (True, "https://cards.example.com/pay"))
-        rel = {b["payee"]: b for b in pb["related"]["bills"]}
-        self.assertEqual(rel["Store card"]["pay_url"], "https://cards.example.com/pay")
+        # (it's here too, as this environment's own half: what arrives on the card)
+        self.assertEqual((mine["Store card"]["x_dir"], mine["Store card"]["to_card"], mine["Store card"]["pay_url"]),
+                         ("in", True, "https://cards.example.com/pay"))
+        self.assertNotIn("Store card", [b["payee"] for b in pb["related"]["bills"]])
         # A transfer to an account that isn't a card stays a transfer ("View account").
         sav = c.call("POST", "/api/accounts", {"name": "Savings", "type": "Savings"}, env=1)["id"]
         c.call("POST", "/api/bills", {"kind": "transfer", "payee": "Save", "account_id": pchk, "to_account_id": sav,
@@ -11211,6 +11213,228 @@ class TrackerWordingSiteTests(unittest.TestCase):
         self.assertIn("is kept in MoneyThistle's data folder", full["text"])
         self.assertTrue(full["asks"])
         self.assertEqual((r["fresh"]["wrong"], r["fresh"]["left"]), ("Type the environment's name to confirm", 0))
+
+
+class CrossEnvironmentTests(unittest.TestCase):
+    """The view decides what a picker offers, a scheduled item's account picks its environment, and a
+    transfer between environments is only changed with both of its accounts in view and in reach."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    serve = RegisterActionTests.serve
+    ACCESS = "This transfer can't be changed or deleted here: its other account isn't yours to change"
+    VIEW = "This transfer's other account isn't in the current view. Switch the view to All to change or delete it"
+
+    def world(self):
+        """Alex owns Personal (1), Household and Business; Tati is an editor in Household only. Household has
+        a euro account too."""
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        sysm = self.system
+        self.me = self.c.call("GET", "/api/me")["user"]["id"]
+        self.home, self.biz = sysm.create_env(self.me, "Household"), sysm.create_env(self.me, "Business")
+        acct = lambda env, name, **k: sysm.store(env).save_account(dict(   # noqa: E731
+            {"name": name, "type": "Checking", "opening_balance": "1000", "opening_date": self.day(-60)}, **k))
+        self.p_chk, self.p_sav = acct(1, "My Checking"), acct(1, "My Savings", type="Savings")
+        self.h_chk, self.h_eur = acct(self.home, "Joint Checking"), acct(self.home, "Euro Account", currency="EUR")
+        self.b_chk = acct(self.biz, "Shop Checking")
+        self.tati = self.person("tati", "editor")
+
+    def person(self, name, role):
+        self.system.create_user(name, name + "-pass-123")
+        self.system.set_member(self.home, name, role)
+        c = Client(self.c.base)
+        c.call("POST", "/api/login", {"username": name, "password": name + "-pass-123"})
+        return c
+
+    def ask(self, method, path, body=None, env=1, view=None, who=None):
+        """(status, answer) with the environments in view, as the screens send them."""
+        c = who or self.c
+        req = c._req(method, path, body, env)
+        if view is not None:
+            req.add_header("X-HomeLedger-View", ",".join(map(str, view)) or "-")
+            req.add_header("X-HomeLedger-Shares", "-")
+        try:
+            with c.opener.open(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def schedule(self, bid=None, env=1, who=None, view=None, **k):
+        body = dict({"kind": "transfer", "payee": "Move", "account_env_id": self.home, "account_id": self.h_chk,
+                     "to_env_id": self.biz, "to_account_id": self.b_chk, "amount": "50", "frequency": "Monthly",
+                     "next_date": self.day(3)}, **k)
+        return self.ask("PUT" if bid else "POST", "/api/bills" + (f"/{bid}" if bid else ""), body, env, view, who)
+
+    def rows(self, env):
+        return self.system.store(env).q("SELECT * FROM bills ORDER BY id")
+
+    def bills(self, env, view=None, who=None):
+        return self.ask("GET", "/api/bills?days=31", None, env, view, who)[1]
+
+    # ----- scheduled items -----
+    def test_a_scheduled_transfer_between_environments_is_one_half_in_each(self):
+        self.world()
+        st, r = self.schedule()   # (from Personal's page, between two others: nothing filed in Personal)
+        self.assertEqual((st, r["env_id"]), (200, self.home))
+        self.assertEqual(self.rows(1), [])
+        (h,), (b,) = self.rows(self.home), self.rows(self.biz)
+        self.assertEqual((h["account_id"], h["x_dir"], b["account_id"], b["x_dir"]), (self.h_chk, "out", self.b_chk, "in"))
+        self.assertTrue(h["x_link_id"] == b["x_link_id"] and h["x_pair"] and h["x_pair"] == b["x_pair"])
+        # Each shows in its own environment, once, and in its forecast; the two together are one item to come.
+        for env, other in ((self.home, "Shop Checking"), (self.biz, "Joint Checking")):
+            d = self.bills(env)
+            self.assertEqual([(x["payee"], x["x_account_name"], x["amount"]) for x in d["bills"]], [("Move", other, 5000)])
+            self.assertEqual(d["related"]["bills"], [])
+        ends = lambda env: [a["end"] for a in self.c.call("GET", "/api/forecast?days=20", env=env)["accounts"] if a["id"] in (self.h_chk, self.b_chk) and "Checking" in a["name"]]   # noqa: E731
+        self.assertEqual((ends(self.home), ends(self.biz)), ([95000], [105000]))
+        s = self.c.call("GET", f"/api/summary?scope=all&envs={self.home},{self.biz}", env=self.home)
+        self.assertEqual([u["x_dir"] for u in s["upcoming"]], ["out"])
+        # Changed from the receiving side: both halves follow.
+        st, r = self.schedule(b["id"], self.biz, amount="70", next_date=self.day(5), payee="Rent share")
+        self.assertEqual((st, r), (200, {"id": b["id"], "env_id": self.biz}))
+        for env in (self.home, self.biz):
+            self.assertEqual([(x["payee"], x["amount"], x["next_date"]) for x in self.rows(env)], [("Rent share", 7000, self.day(5))])
+        # Recorded from either side: one transfer, both schedules move on together.
+        self.assertEqual(self.ask("POST", f"/api/bills/{b['id']}/enter", {"amount": "70", "date": self.day(0)}, self.biz)[0], 200)
+        self.assertEqual([self.system.store(e).q("SELECT amount FROM transactions") for e in (self.home, self.biz)],
+                         [[{"amount": -7000}], [{"amount": 7000}]])
+        (h,), (b,) = self.rows(self.home), self.rows(self.biz)
+        self.assertEqual(h["next_date"], b["next_date"])
+        self.assertGreater(h["next_date"], self.day(20))
+        self.assertEqual([len(self.system.store(e).q("SELECT * FROM bill_history")) for e in (self.home, self.biz)], [1, 1])
+        # Skipped or deleted from either side: both.
+        self.ask("POST", f"/api/bills/{h['id']}/skip", {}, self.home)
+        self.assertEqual(self.rows(self.home)[0]["next_date"], self.rows(self.biz)[0]["next_date"])
+        self.assertEqual(self.ask("DELETE", f"/api/bills/{b['id']}", None, self.biz)[0], 200)
+        self.assertEqual((self.rows(self.home), self.rows(self.biz)), ([], []))
+
+    def test_a_scheduled_transfer_between_environments_is_undone_whole(self):
+        self.world()
+        body = {"kind": "transfer", "payee": "Move", "account_env_id": self.home, "account_id": self.h_chk, "to_env_id": self.biz,
+                "to_account_id": self.b_chk, "amount": "50", "frequency": "Monthly", "next_date": "2030-02-10", "last_day": True}
+        dates = lambda: [[x["next_date"] for x in self.rows(e)] for e in (self.home, self.biz)]   # noqa: E731
+        r, op = RegisterActionTests.req(self, "POST", "/api/bills", body)
+        self.assertEqual(dates(), [["2030-02-28"], ["2030-02-28"]])
+        self.c.call("POST", "/api/history/undo", {"op": op})
+        self.assertEqual(dates(), [[], []])
+        r, op = RegisterActionTests.req(self, "POST", "/api/bills", body)
+        self.c.call("POST", f"/api/bills/{r['id']}/enter", {"amount": "50"}, env=self.home)
+        self.assertEqual(dates(), [["2030-03-31"], ["2030-03-31"]])
+        # Its entry deleted: due again on both sides.
+        tid = self.system.store(self.home).q1("SELECT id FROM transactions")["id"]
+        self.c.call("DELETE", f"/api/transactions/{tid}", env=self.home)
+        self.assertEqual(dates(), [["2030-02-28"], ["2030-02-28"]])
+
+    def test_scheduled_halves_in_two_currencies_keep_their_own_amounts(self):
+        self.world()
+        st, r = self.schedule(account_env_id=1, account_id=self.p_chk, to_env_id=self.home, to_account_id=self.h_eur, received="45")
+        self.assertEqual(st, 200)
+        (p,), (h,) = self.rows(1), self.rows(self.home)
+        self.assertEqual((p["amount"], p["received"], h["amount"], h["received"]), (5000, 4500, 4500, 5000))
+        # Recorded where it arrives: what was scheduled to leave leaves the other side.
+        self.assertEqual(self.ask("POST", f"/api/bills/{h['id']}/enter", {"amount": "46"}, self.home)[0], 200)
+        self.assertEqual([self.system.store(e).q1("SELECT amount FROM transactions")["amount"] for e in (1, self.home)], [-5000, 4600])
+
+    def test_changing_the_paid_from_account_refiles_a_bill(self):
+        self.world()
+        cat = lambda env, name: next(c["id"] for c in self.system.store(env).categories() if c["full_name"] == name)   # noqa: E731
+        bid = self.schedule(kind="bill", payee="Power", account_env_id=1, account_id=self.p_chk, to_env_id=None,
+                            to_account_id=None, category_id=cat(1, "Groceries"))[1]["id"]
+        self.ask("POST", f"/api/bills/{bid}/enter", {"amount": "50", "date": self.day(0)}, 1)
+        st, r = self.schedule(bid, 1, kind="bill", payee="Power", account_env_id=self.home, account_id=self.h_chk, to_env_id=None,
+                              to_account_id=None, category_id=cat(self.home, "Groceries"), next_date=self.day(9))
+        self.assertEqual((st, r["env_id"]), (200, self.home))
+        self.assertEqual(self.rows(1), [])
+        (h,) = self.rows(self.home)
+        self.assertEqual((h["id"], h["payee"], h["account_id"], h["next_date"], h["category_id"]),
+                         (r["id"], "Power", self.h_chk, self.day(9), cat(self.home, "Groceries")))
+        self.assertEqual([x["amount"] for x in self.system.store(self.home).q("SELECT * FROM bill_history")], [5000])
+        # A bill made a transfer to another environment, then a transfer's "from" changed: it follows its account.
+        self.assertEqual(self.schedule(h["id"], self.home)[0], 200)
+        self.assertEqual([len(self.rows(e)) for e in (1, self.home, self.biz)], [0, 1, 1])
+        st, r = self.schedule(self.rows(self.home)[0]["id"], self.home, account_env_id=1, account_id=self.p_chk)
+        self.assertEqual((st, r["env_id"]), (200, 1))
+        self.assertEqual([[x["x_dir"] for x in self.rows(e)] for e in (1, self.home, self.biz)], [["out"], [], ["in"]])
+
+    def test_a_scheduled_pick_the_person_cannot_use_is_refused(self):
+        self.world()
+        ann = self.person("ann", "viewer")
+        mine = self.system.create_env(self.system.q1("SELECT id FROM users WHERE username='ann'")["id"], "Ann's")
+        own = self.system.store(mine).save_account({"name": "Ann Checking", "type": "Checking", "opening_date": self.day(-9)})
+        bid = self.schedule(env=mine, who=ann, kind="bill", payee="Phone", account_env_id=mine, account_id=own)[1]["id"]
+        before = self.rows(mine)
+        # Household she can only look at; Business she isn't in at all; and an account that isn't there.
+        for env, acct, status, words in ((self.home, self.h_chk, 403, "You can look at Joint Checking but not use it here"),
+                                         (self.biz, self.b_chk, 403, "You don't have access to that environment"),
+                                         (mine, 9999, 400, "Choose one of your accounts")):
+            for k in ({"kind": "bill"}, {"kind": "deposit"}, {"to_env_id": mine, "to_account_id": own}):
+                for target in (bid, None):
+                    st, r = self.schedule(target, mine, ann, **dict({"account_env_id": env, "account_id": acct}, **k))
+                    self.assertEqual(st, status, (env, k, r))
+                    self.assertIn(words, r["error"])
+        self.assertEqual(self.rows(mine), before)   # (nothing moved, nothing made)
+        self.assertEqual((self.rows(self.home), self.rows(self.biz)), ([], []))
+        # Two environments that aren't connected, one only edited: refused in its own words.
+        tid = self.system.create_env(self.system.q1("SELECT id FROM users WHERE username='tati'")["id"], "Tati's")
+        hers = self.system.store(tid).save_account({"name": "Tati Checking", "type": "Checking", "opening_date": self.day(-9)})
+        st, r = self.schedule(env=tid, who=self.tati, to_env_id=tid, to_account_id=hers)
+        self.assertEqual((st, r["error"].split(".")[0]), (403, "These two accounts aren't connected"))
+
+    def test_a_scheduled_transfer_needs_both_accounts_to_be_changed(self):
+        self.world()
+        self.schedule()
+        (h,), (b,) = self.rows(self.home), self.rows(self.biz)
+        # Seen whole from one environment, not changed or deleted there; recorded in any view.
+        for env, row in ((self.home, h), (self.biz, b)):
+            x = self.bills(env, [env])["bills"][0]
+            self.assertEqual((x["x_block"], bool(x["x_account_name"])), ("view", True))
+            for st, r in (self.schedule(row["id"], env, view=[env], amount="1"), self.ask("DELETE", f"/api/bills/{row['id']}", None, env, [env]),
+                          self.ask("PUT", f"/api/bills/{row['id']}/auto", {"auto": True}, env, [env])):
+                self.assertEqual((st, r["error"]), (403, self.VIEW))
+        self.assertEqual((self.rows(self.home), self.rows(self.biz)), ([h], [b]))
+        # Tati, with Household only: her view covers everything she has, and it still isn't hers to change.
+        x = self.bills(self.home, [self.home], self.tati)["bills"][0]
+        self.assertEqual((x["x_account_name"], x["x_block"]), ("Shop Checking", "access"))
+        for st, r in (self.schedule(h["id"], self.home, self.tati, amount="1"), self.ask("DELETE", f"/api/bills/{h['id']}", None, self.home, None, self.tati)):
+            self.assertEqual((st, r["error"]), (403, self.ACCESS))
+        self.assertEqual(self.ask("POST", f"/api/bills/{h['id']}/enter", {"amount": "50"}, self.home, [self.home], self.tati)[0], 200)
+        # Both in view: changed and deleted normally.
+        both = [self.home, self.biz]
+        self.assertIsNone(self.bills(self.home, both)["bills"][0]["x_block"])
+        self.assertEqual(self.schedule(h["id"], self.home, view=both, amount="60")[0], 200)
+        self.assertEqual(self.ask("DELETE", f"/api/bills/{h['id']}", None, self.home, both)[0], 200)
+        self.assertEqual((self.rows(self.home), self.rows(self.biz)), ([], []))
+
+    def test_a_card_payment_paid_from_another_environment_moves_there(self):
+        self.world()
+        card = self.system.store(1).save_account({"name": "Visa", "type": "Credit Card", "opening_date": self.day(-60), "details": {
+            "due_day": 20, "auto_pay": True, "pay_mode": "fixed", "pay_amount": "200", "pay_from_account_id": self.p_chk}})
+        (p,) = self.rows(1)
+        st, r = self.schedule(p["id"], 1, payee="Visa payment", account_env_id=self.home, account_id=self.h_chk, amount="250")
+        self.assertEqual((st, r["env_id"]), (200, self.home))
+        (h,) = [x for x in self.rows(self.home) if x["active"]]
+        self.assertEqual((h["x_card"], h["account_id"], h["amount"]), (f"1:{card}", self.h_chk, 25000))
+        self.assertEqual([x for x in self.rows(1) if x["active"]], [])
+        self.assertEqual(self.system.store(1).account(card)["details"]["pay_from_env_id"], self.home)
+        # And back.
+        self.assertEqual(self.schedule(h["id"], self.home, payee="Visa payment", account_env_id=1, account_id=self.p_chk)[1]["env_id"], 1)
+        self.assertEqual([x for x in self.rows(self.home) if x["active"]], [])
+        self.assertEqual([x["card_account_id"] for x in self.rows(1) if x["active"]], [card])
+
+    def test_the_scheduled_item_editor(self):
+        _node_and_chrome(self)
+        self.world()
+        self.schedule(payee="Shared cost")
+        r = _run_check(self, "cross_env_check.js", "alex", "correct-horse", "bills", json.dumps(
+            {"home": self.home, "biz": self.biz, "h_chk": self.h_chk, "b_chk": self.b_chk, "p_chk": self.p_chk}))
+        self.assertFalse(r["asked"])   # (no question about the environment)
+        self.assertEqual(r["all"], ["Personal: My Checking, My Savings", "Household: Euro Account, Joint Checking", "Business: Shop Checking"])
+        self.assertEqual(r["one"], ["My Checking", "My Savings"])   # (one environment in view: its own)
+        self.assertEqual(r["arrives"], [False, "Usually arrives (EUR)"])
+        self.assertEqual(r["cards"], {"Personal": 0, "Household": 2, "Business": 1})   # (each half where it belongs)
+        self.assertEqual((r["locked"]["note"], r["locked"]["buttons"], r["locked"]["open"]), (self.VIEW, ["Close"], 0))
+        self.assertEqual(r["locked"]["picks"], ["Joint Checking", "Shop Checking"])
+        self.assertEqual((r["open"]["note"], r["open"]["buttons"]), ("", ["Delete", "Cancel", "Save"]))
+        self.assertEqual(r["moved"], self.home)
 
 
 if __name__ == "__main__":

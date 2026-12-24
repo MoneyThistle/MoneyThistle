@@ -1182,6 +1182,51 @@ function acctOptions(selected, exclude, includeClosed) {
   return S.accounts.filter(a => a.id != exclude && (includeClosed || !a.closed || a.id == selected))
     .map(a => `<option value="${a.id}" ${a.id == selected ? "selected" : ""}>${esc(a.name)}</option>`).join("");
 }
+// ---------- the accounts a picker offers ----------
+// The environment bar's selection decides (MECHANICS.md): the accounts in the environments in view that
+// the person may change, the environment worked in first. An account's value in a picker is its id, or
+// "e:<environment>:<id>" for one in another environment. Working in a shared account: its own only.
+async function pickScope() {
+  if (S.shareCtx) return [{ env: S.shareCtx.env_id, list: S.accounts }];
+  const role = id => ((S.me.envs || []).find(e => e.id === id) || {}).role;
+  return Promise.all(scopeEnvs().filter(id => ["owner", "editor"].includes(role(id))).map(async id => {
+    const e = S.me.envs.find(x => x.id === id);
+    return { env: id, name: e.name, owner: e.role === "owner",
+      list: id === S.env ? S.accounts : await api("GET", "/api/accounts", undefined, { env_id: id }).catch(() => []) };
+  }));
+}
+const pickVal = (env, id) => !id ? "" : (+env === S.env || S.shareCtx ? String(id) : `e:${env}:${id}`);
+// What a picker's value stands for: { env, id, a (the account, when it's offered) }, or null.
+function pickOf(scope, val) {
+  const m = /^(?:e:(\d+):)?(\d+)$/.exec(String(val || ""));
+  if (!m) return null;
+  const env = m[1] ? +m[1] : (S.shareCtx ? S.shareCtx.env_id : S.env), id = +m[2], g = scope.find(x => x.env === env);
+  return { env, id, g, a: g && g.list.find(a => a.id === id) };
+}
+// The options, under each environment's name when several are offered. ok(account, group): leave some out.
+function pickOptions(scope, selected, ok) {
+  const groups = scope.map(g => ({ g, list: g.list.filter(a => (!a.closed || pickVal(g.env, a.id) === selected) && (!ok || ok(a, g))) })).filter(x => x.list.length);
+  const opts = ({ g, list }) => list.map(a => { const v = pickVal(g.env, a.id);
+    return `<option value="${v}" ${v === selected ? "selected" : ""} translate="no">${esc(a.name)}</option>`; }).join("");
+  return scope.length > 1 ? groups.map(x => `<optgroup label="${esc(x.g.name)}" translate="no">${opts(x)}</optgroup>`).join("") : groups.map(opts).join("");
+}
+// Which accounts money can move to from this one: any in its environment; in another, when the person
+// owns both environments or the two accounts are connected. (Asked once per account, then remembered.)
+async function pickPairs(scope, val, seen) {
+  const from = pickOf(scope, val);
+  if (!from) return () => true;
+  if (!seen[val]) {
+    const ask = !S.shareCtx && scope.some(g => g.env !== from.env && !(g.owner && from.g && from.g.owner));
+    seen[val] = ask ? await api("GET", "/api/links/usable?account=" + from.id, undefined, { env_id: from.env }).catch(() => []) : [];
+  }
+  return (a, g) => g.env === from.env ? a.id !== from.id
+    : !!(g.owner && from.g && from.g.owner) || seen[val].some(l => l.env_id === g.env && l.account_id === a.id);
+}
+// Why a transfer with another environment can only be looked at from here (the server says which).
+const CROSS_NOTE = {
+  access: "This transfer can't be changed or deleted here: its other account isn't yours to change",
+  view: "This transfer's other account isn't in the current view. Switch the view to All to change or delete it",
+};
 function groupAccounts(list) {
   const g = [["Banking", ["Checking", "Savings", "Cash"]], ["Credit cards & loans", ["Credit Card", "Line of Credit", "Loan", "Liability"]],
     ["Investments & property", ["Investment", "Retirement", "Asset", "Other"]]];
@@ -6046,6 +6091,7 @@ async function scheduleFromEntry(acc, tx) {
     const other = (S.xlinks || []).find(l => l.link_id == tx.xlink_id);
     return editBill(null, "transfer", { kind: "transfer", payee: tx.payee || "Transfer", account_id: acc.id, x_link_id: tx.xlink_id,
       x_dir: tx.amount < 0 ? "out" : "in", to_account_name: other ? `${other.account_name} (${other.env_name})` : "", amount: Math.abs(tx.amount),
+      x_env_id: other && other.env_id, x_account_id: other && other.account_id,
       estimate: Math.abs(tx.amount), frequency: "Monthly", next_date: next, memo: tx.memo || "" });
   }
   const g = await GET(`/api/transactions/${tx.id}/schedule-guess`);
@@ -6064,14 +6110,42 @@ async function editBill(bill, kind, start) {
   // (start: a new item already filled in, e.g. from a register entry)
   const b = bill || Object.assign({ kind: kind || "bill", payee: "", amount: 0, estimate: 0, amount_mode: "fixed", average_count: 12,
     frequency: "Monthly", next_date: todayISO(), account_id: (S.accounts[0] || {}).id }, start || {});
+  // What the pickers offer, and the item's own accounts (always shown, offered or not). A transfer with
+  // another environment is shown from the side the money leaves, whichever of its halves was opened.
+  const scope = await pickScope(), pairs = {};
   // A card's monthly payment (kept by the card's details): where it comes from can be changed
   // here too, and the card's details follow. It always goes to the card.
   const card = !!(bill && (bill.card_account_id || bill.x_card));
   const cardName = card ? (bill.card_account_id ? (S.accounts.find(a => a.id === bill.card_account_id) || {}).name : bill.to_account_name) || "" : "";
-  const xb = !!b.x_link_id && !card;   // transfer with another environment: its ends stay as they are
+  const xb = !!b.x_link_id && !card && !!S.shareCtx;   // (through a shared account: its ends stay as they are)
+  const cross = !!b.x_link_id && !card && !S.shareCtx, arriving = cross && b.x_dir === "in";
+  const locked = bill && CROSS_NOTE[b.x_block] || "";
   const varies = b.amount_mode === "average";
-  const est = b.estimate != null ? b.estimate : b.amount;
+  const here = b.estimate != null ? b.estimate : b.amount;
+  const est = arriving && b.received ? b.received : here, arrives = arriving ? (b.received ? here : 0) : b.received;
   const hist = b.history || [];
+  const mineV = pickVal(S.shareCtx ? S.shareCtx.env_id : S.env, b.account_id), otherV = cross ? pickVal(b.x_env_id, b.x_account_id) : pickVal(S.shareCtx ? S.shareCtx.env_id : S.env, b.to_account_id);
+  let fromV = arriving ? otherV : mineV;
+  const toV = arriving ? mineV : otherV;
+  const names = { [mineV]: b.account_name || (S.accounts.find(a => a.id === b.account_id) || {}).name, [otherV]: cross ? b.x_account_name || b.to_account_name : b.to_account_name };
+  if (!bill && !start && !(pickOf(scope, fromV) || {}).a) {
+    const g = scope.find(x => x.list.some(a => !a.closed));
+    fromV = g ? pickVal(g.env, g.list.find(a => !a.closed).id) : "";
+  }
+  // (one of the item's own accounts the view doesn't offer still shows)
+  const own = v => v && names[v] && !((pickOf(scope, v) || {}).a) ? `<option value="${v}" selected translate="no">${esc(names[v])}</option>` : "";
+  const fromOpts = v => own(v) + pickOptions(scope, v);
+  const toOpts = async (from, v) => {
+    const ok = String(from).startsWith("sh:") ? (a, g) => g.env === S.env : await pickPairs(scope, from, pairs);
+    const f = pickOf(scope, from), kept = own(v), opts = pickOptions(scope, v, ok);
+    return `${/ selected /.test(kept + opts) ? "" : '<option value="" selected>(choose the account)</option>'}${kept}${opts}${!f || f.env === S.env ? shOptions("") : ""}`;
+  };
+  const firstTo = await toOpts(fromV, toV);
+  // Categories are each environment's own: the ones offered are those of the account's environment.
+  let cats = S.cats, catEnv = (pickOf(scope, fromV) || {}).env || S.env;
+  const catsOf = async env => env === S.env || S.shareCtx ? S.cats : api("GET", "/api/categories", undefined, { env_id: env });
+  if (!S.shareCtx && catEnv !== S.env) cats = await catsOf(catEnv);
+  const withCats = fn => { const k = S.cats; S.cats = cats; try { return fn(); } finally { S.cats = k; } };
   const body = `<div class="form">
     <div><label>Type</label><select name="kind" ${card ? "disabled" : ""}>${BILL_KINDS.map(([k, l]) => `<option value="${k}" ${b.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div class="wide"><label>Pay to / receive from</label><input name="payee" value="${esc(b.payee)}" list="pl"></div>
@@ -6080,20 +6154,20 @@ async function editBill(bill, kind, start) {
     <div class="top"><label id="amtLabel">${varies ? "Starting estimate (optional)" : "Amount"}</label>
       <input name="amount" class="num" value="${est ? dollars(est) : ""}" placeholder="${varies ? "none yet" : "0.00"}">
       <div class="small muted" id="avgNote" style="margin-top:3px">${varies && hist.length ? `Average of the last ${hist.length}: <a href="#" class="avglink" id="avgOpen">${fmt(b.amount, true)}</a>` :(varies ? "Used until the first payment is recorded; after that the average takes over." : "")}</div></div>
-    ${card ? `<div class="top"><label>Pay from</label><select name="account_id">${acctOptions(b.account_id)}</select></div>
+    ${card ? `<div class="top"><label>Pay from</label><select name="account_id">${fromOpts(fromV)}</select></div>
       <div class="top"><label>To the card</label><div style="padding:6px 0"><b>${esc(cardName)}</b></div></div>
       <div class="wide small muted" style="grid-column:1/-1;margin-bottom:4px">The card's monthly payment: what you change here (where it comes from, the amount, the day) changes the card's details too.</div>`
     : xb ? `<div class="wide" style="grid-column:1/-1"><label>Between</label><div style="padding:6px 0"><b>${esc(S.accounts.find(a => a.id === b.account_id)?.name || "")}</b>
         ${b.x_dir === "out" ? "→" : "←"} <b>${esc(b.to_account_name || "")}</b> <span class="small muted">(the accounts of a transfer with another environment can't be changed; delete it and schedule a new one instead)</span></div></div>`
-      : `<div class="top"><label>Account</label><select name="account_id">${acctOptions(b.account_id)}${shOptions("")}</select></div>
-    <div class="xfer top"><label>To account</label><select name="to_account_id">${acctOptions(b.to_account_id, null)}${shOptions("")}</select></div>
-    <div class="xcur top" style="display:none"><label id="xcurLabel">Usually arrives</label><input name="received" class="num" placeholder="optional" value="${b.received ? dollars(b.received) : ""}">
+      : `<div class="top"><label>Account</label><select name="account_id">${fromOpts(fromV)}${shOptions("")}</select></div>
+    <div class="xfer top"><label>To account</label><select name="to_account_id">${firstTo}</select></div>
+    <div class="xcur top" style="display:none"><label id="xcurLabel">Usually arrives</label><input name="received" class="num" placeholder="optional" value="${arrives ? dollars(arrives) : ""}">
       <div class="small muted">The two accounts are in different currencies: what usually arrives (you can change it each time).</div></div>
     <div class="splitf wide" style="grid-column:1/-1">
       <div id="billSplits"></div>
       <div class="destfoot"><button type="button" class="small" id="addSplit" title="Paid into more than one account (direct deposit split between accounts)">+ Add an account</button>
         <span id="splitTotal"></span></div></div>`}
-    <div class="catf wide"><label>Category</label><select name="category_id">${catOptions(b.category_id, { full: true })}</select>
+    <div class="catf wide"><label>Category</label><select name="category_id">${withCats(() => catOptions(b.category_id, { full: true }))}</select>
       <div class="small muted" id="budgetHint" style="margin-top:3px"></div></div>
     <div><label>How often</label><select name="frequency">${S.meta.frequencies.map(f => `<option ${f === b.frequency ? "selected" : ""}>${f}</option>`).join("")}</select></div>
     <div><label>Next date</label><input type="date" name="next_date" value="${b.next_date}"></div>
@@ -6108,9 +6182,9 @@ async function editBill(bill, kind, start) {
       ${card ? "" : `<div class="payurlf" style="margin-bottom:8px"><label>Website to pay it</label><input name="pay_url" type="url" inputmode="url" style="width:100%" placeholder="https://www.example.com" value="${esc(b.kind === "bill" ? b.pay_url || "" : "")}"></div>`}
       ${autoFields(b)}`, varies || b.last_day || b.memo || b.auto || (!card && b.kind === "bill" && b.pay_url))}</div>
   </div><datalist id="pl">${S.payees.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>`;
-  const btns = [{ label: "Cancel" }];
-  if (bill) btns.unshift({ label: "Delete", cls: "danger", action: async () => { if (!(await confirmBox("Delete this scheduled item?"))) return false; await api("DELETE", "/api/bills/" + b.id); render(); } });
-  btns.push({ label: "Save", cls: "primary", action: async root => {
+  const btns = [{ label: locked ? "Close" : "Cancel" }];
+  if (bill && !locked) btns.unshift({ label: "Delete", cls: "danger", action: async () => { if (!(await confirmBox("Delete this scheduled item?"))) return false; await api("DELETE", "/api/bills/" + b.id); render(); } });
+  if (!locked) btns.push({ label: "Save", cls: "primary", action: async root => {
     const f = formData(root);
     // The other accounts a deposit goes into, each with its amount: set, or the average.
     readSplits();
@@ -6137,10 +6211,20 @@ async function editBill(bill, kind, start) {
       delete body.splits;   // (one account only, there)
       await api("POST", "/api/bills", body, sh);
       if (bill && !bill._sh) await api("DELETE", "/api/bills/" + b.id);   // moved to the shared account
-    } else if (bill) await api("PUT", "/api/bills/" + b.id, f); else await api("POST", "/api/bills", f);
+      toast("Saved"); render();
+      return;
+    }
+    // The item is kept in the environment of its account (the server moves it there when that changed).
+    if (!S.shareCtx && !xb) {
+      const a = pickOf(scope, from), t = f.kind === "transfer" && !card ? pickOf(scope, to) : null;
+      Object.assign(f, { account_env_id: a ? a.env : S.env, account_id: a ? a.id : null });
+      if (!card) Object.assign(f, { to_env_id: t ? t.env : null, to_account_id: t ? t.id : null });
+    }
+    if (bill) await api("PUT", "/api/bills/" + b.id, f); else await api("POST", "/api/bills", f);
     toast("Saved"); render();
   } });
-  const p = dialog(bill ? "Change scheduled item" : "Schedule a bill or deposit", body, btns);
+  const p = dialog(locked ? "Scheduled item" : bill ? "Change scheduled item" : "Schedule a bill or deposit",
+    (locked ? `<p class="notice" id="crossNote">${esc(tr(locked))}</p>` : "") + body, btns);
   if (q("#avgOpen")) q("#avgOpen").onclick = e => { e.preventDefault(); averageCard(b.payee || "", hist); };
   const ks = q("#dlgBody [name=kind]");
   // Paid into more than one account: one line per other account, with its amount, set or
@@ -6155,10 +6239,10 @@ async function editBill(bill, kind, start) {
     });
   }
   function drawSplits() {
-    const main = (q("#dlgBody [name=account_id]") || {}).value;
+    const main = pickOf(scope, (q("#dlgBody [name=account_id]") || {}).value) || {}, list = main.g ? main.g.list : S.accounts;
     q("#billSplits").innerHTML = splits.length ? `<div class="destline desthead4"><label>Also deposited into</label><label class="num">Amount</label><label>Each time</label><span></span></div>` +
       splits.map((x, i) => `<div class="destline4" data-si="${i}">
-        <select class="sp-acct" name="split_${i}_account" aria-label="Also deposited into"><option value="">(choose the account)</option>${S.accounts.filter(a => a.id != main && !a.liability && (!a.closed || a.id == x.account_id))
+        <select class="sp-acct" name="split_${i}_account" aria-label="Also deposited into"><option value="">(choose the account)</option>${list.filter(a => a.id !== main.id && !a.liability && (!a.closed || a.id == x.account_id))
           .map(a => `<option value="${a.id}" ${a.id == x.account_id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>
         <input class="sp-amt num" name="split_${i}_amount" inputmode="decimal" value="${esc(x.amount || "")}" placeholder="${x.amount_mode === "average" ? "estimate" : "0.00"}" aria-label="Amount"
           title="${x.amount_mode === "average" ? (x.avg != null ? tr("Average so far") + ": " + fmt(x.avg, true) : "Starting estimate, until the first one is recorded") : ""}">
@@ -6195,8 +6279,9 @@ async function editBill(bill, kind, start) {
     // A transfer between two currencies: what usually arrives.
     const xc = q("#dlgBody .xcur");
     if (xc) {
-      const fa = S.accounts.find(a => a.id == q("#dlgBody [name=account_id]").value);
-      const ta = S.accounts.find(a => a.id == q("#dlgBody [name=to_account_id]").value);
+      const cur = name => { const v = q(`#dlgBody [name=${name}]`).value, x = pickOf(scope, v);
+        return x && x.a ? x.a : (cross && v === otherV && b.x_currency ? { currency: b.x_currency } : null); };
+      const fa = cur("account_id"), ta = cur("to_account_id");
       const two = ks.value === "transfer" && fa && ta && fa.currency !== ta.currency;
       xc.style.display = two ? "" : "none";
       if (two) q("#xcurLabel").textContent = `${tr("Usually arrives")} (${ta.currency})`;
@@ -6205,8 +6290,23 @@ async function editBill(bill, kind, start) {
     payLabel();
   };
   ["account_id", "to_account_id"].forEach(n => { const s = q(`#dlgBody [name=${n}]`); if (s) s.addEventListener("change", () => upd()); });
-  const mainSel = q("#dlgBody [name=account_id]");
-  if (mainSel && q("#billSplits")) mainSel.addEventListener("change", () => { readSplits(); drawSplits(); });
+  const mainSel = q("#dlgBody [name=account_id]"), toSel = q("#dlgBody [name=to_account_id]"), catSel = q("#dlgBody [name=category_id]");
+  if (mainSel) mainSel.addEventListener("change", async () => {
+    const v = mainSel.value, env = (pickOf(scope, v) || {}).env || S.env, moved = !S.shareCtx && env !== catEnv;
+    if (moved) {   // (another environment: its own categories, the same one by name; its own accounts)
+      const was = withCats(() => { const c = cats.find(x => x.id === +catSel.value); return c && catFull(c); });
+      const next = await catsOf(env).catch(() => []);
+      if (mainSel.value !== v) return;
+      cats = next; catEnv = env;
+      catSel.innerHTML = withCats(() => catOptions((cats.find(c => catFull(c) === was) || {}).id, { full: true }));
+      hint();
+    }
+    if (q("#billSplits")) { readSplits(); if (moved) splits.forEach(x => { x.id = null; x.account_id = ""; }); drawSplits(); }
+    if (toSel) {
+      const html = await toOpts(v, toSel.value);
+      if (mainSel.value === v) { toSel.innerHTML = html; upd(); }
+    }
+  });
   // A paycheck's amount is its take-home pay (also as the average, when it varies).
   const payLabel = () => {
     const pc = q("#dlgBody [name=paycheck]").checked && ks.value === "deposit";
@@ -6219,7 +6319,7 @@ async function editBill(bill, kind, start) {
   const hint = () => {
     const h = q("#budgetHint"); if (!h) return;
     const k = ks.value, cid = +q("#dlgBody [name=category_id]").value;
-    const c = S.cats.find(x => x.id === cid);
+    const c = cats.find(x => x.id === cid);
     const want = k === "deposit" ? "income" : "expense";
     const varies = (q("#dlgBody [name=amount_mode]:checked") || {}).value === "average";
     const noEst = varies && !(parseAmount(q("#dlgBody [name=amount]").value) > 0) && !hist.length;
@@ -6260,6 +6360,7 @@ async function editBill(bill, kind, start) {
     hint();
   });
   hint();
+  if (locked) qa("#dlgBody input, #dlgBody select, #dlgBody textarea, #dlgBody button").forEach(x => { x.disabled = true; });
   return p;
 }
 
@@ -6340,7 +6441,10 @@ async function enterBill(id, occ) {
   // into it, or one from another environment): its statement can go in with the payment.
   const stmt = occ.card_mode === "statement";
   // A transfer between accounts in two currencies: what arrived this time.
-  const toAcc = occ.kind === "transfer" ? S.accounts.find(a => a.id == occ.to_account_id) : null;
+  // (with another environment, the other account's: what left it, when the money arrives here)
+  const toAcc = occ.kind !== "transfer" ? null : occ.x_link_id ? (occ.x_currency ? { name: occ.x_account_name, currency: occ.x_currency } : null)
+    : S.accounts.find(a => a.id == occ.to_account_id);
+  const arriving = !!occ.x_link_id && occ.x_dir === "in";
   const twoCur = toAcc && payAcc && toAcc.currency !== payAcc.currency;
   // Split by category this time (Package E): bills and deposits only (a payment to a creditor that
   // isn't an account here is a bill like any other). Never a transfer (a card payment is one: the
@@ -6354,9 +6458,10 @@ async function enterBill(id, occ) {
   const stmtCard = stmt && payTo && !occ.x_link_id ? S.accounts.find(a => a.id == payTo) : null;
   const p = dialog("Record " + (occ.payee || "this item"), `<p>${picker ? "This adds the transaction to the account chosen below and moves the schedule to the next date."
       : `This adds the transaction to <b>${esc(occ.account_name)}</b> and moves the schedule to the next date.`}</p>
-    ${twoCur ? `<div class="notice" style="margin:0 0 10px"><div class="form"><div><label class="req">${esc(tr("Amount received"))} (${toAcc.currency})</label>
+    ${twoCur ? `<div class="notice" style="margin:0 0 10px"><div class="form"><div><label class="req">${esc(tr(arriving ? "Amount that left" : "Amount received"))} (${toAcc.currency})</label>
       <input name="received" class="num" placeholder="0.00" value="${occ.received ? dollars(occ.received) : guessReceived(payAcc.currency, toAcc.currency, occ.amount || 0)}"></div></div>
-      <div class="small muted" style="margin-top:4px">${esc(tr(`${payAcc.name} and ${toAcc.name} are in different currencies: enter what actually arrived in ${toAcc.name}.`))}</div></div>` : ""}
+      <div class="small muted" style="margin-top:4px">${esc(tr(arriving ? `${payAcc.name} and ${toAcc.name} are in different currencies: enter what actually left ${toAcc.name}.`
+        : `${payAcc.name} and ${toAcc.name} are in different currencies: enter what actually arrived in ${toAcc.name}.`))}</div></div>` : ""}
     ${stmt ? `<div class="notice" style="margin:0 0 10px"><div class="form">
       <div><label>Statement balance <span class="muted">(from this statement)</span></label><input name="statement_balance" class="num" placeholder="${occ.card_owed ? dollars(occ.card_owed) : "0.00"}"></div>
       <div><label>Statement closing date</label><input type="date" name="statement_date" value=""></div></div>
@@ -6373,7 +6478,7 @@ async function enterBill(id, occ) {
     ${heldFilesHtml("ba")}`, [...bankButton(occ), { label: "Cancel" }, ...skipButton(occ), {
     label: "Record", cls: "primary", action: async root => {
       const f = formData(root);
-      if (twoCur && !(parseAmount(f.received) > 0)) { const e = new Error(tr("Enter the amount received")); e.field = "received"; throw e; }
+      if (twoCur && !(parseAmount(f.received) > 0)) { const e = new Error(tr(arriving ? "Enter the amount that left" : "Enter the amount received")); e.field = "received"; throw e; }
       takeSplits(f);
       if (billEd) { const sp = billEd.read(); if (sp.length) f.split = sp; }
       if (stmtEd && stmtTotal != null) { const sp = stmtEd.read(); if (sp.length) f.statement_split = sp; }
@@ -6622,18 +6727,14 @@ function billWhat(b) {
 // The kinds of scheduled item, as the schedule dialog's Type names them; the page's New ▾ menu
 // opens that dialog with the kind picked.
 const BILL_KINDS = [["bill", "Bill (money out)"], ["deposit", "Deposit (money in)"], ["transfer", "Transfer"]];
-NEW_PICK.newBill = async kind => {
-  if (!await pickCreateEnv({ bill: "New bill", deposit: "New deposit", transfer: "New transfer" }[kind] || "New item")) return;
-  const done = editBill(null, kind);
-  markNewWhere();
-  return done;
-};
+// (never asked which environment: the item goes where its account is)
+NEW_PICK.newBill = kind => editBill(null, kind);
 
 async function renderBills(sub) {
   await loadBasics();
   const tab = sub === "all" ? "all" : "upcoming";
   const data = await loadBillData(tab === "all" ? 31 : billView.days);
-  const canNew = canEdit();
+  const canNew = S.me.envs.some(e => scopeEnvs().includes(e.id) && ["owner", "editor"].includes(e.role));
   view().innerHTML = `<div class="pagehead"><h1>Bills &amp; Deposits</h1></div>
   <div class="toolbar" style="justify-content:flex-end">
     <div class="subtabs"><a href="#/bills" class="${tab === "upcoming" ? "on" : ""}">Coming up</a><a href="#/bills/all" class="${tab === "all" ? "on" : ""}">All scheduled items <span class="pill">${data.bills.length}</span></a></div>

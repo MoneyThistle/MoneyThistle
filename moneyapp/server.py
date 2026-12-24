@@ -335,13 +335,17 @@ class App:
         r("PUT", r"/api/categories/(\d+)", lambda q, b, i: {"id": self.store.save_category(b, int(i))})
         r("DELETE", r"/api/categories/(\d+)", lambda q, b, i: self.store.delete_category(int(i)))
         r("GET", r"/api/bills", self.list_bills, share="read")
-        r("POST", r"/api/bills", lambda q, b: {"id": self.save_bill(b)}, share="bills")
-        r("PUT", r"/api/bills/(\d+)", lambda q, b, i: {"id": self.save_bill(b, int(i))}, share="bills")
-        r("DELETE", r"/api/bills/(\d+)", lambda q, b, i: self._shared_bill_ok(int(i)) or self.store.delete_bill(int(i)), share="bills")
+        r("POST", r"/api/bills", lambda q, b: self.save_bill(b), share="bills")
+        r("PUT", r"/api/bills/(\d+)", lambda q, b, i: self.save_bill(b, int(i)), share="bills")
+        r("DELETE", r"/api/bills/(\d+)", lambda q, b, i: self._shared_bill_ok(int(i)) or self._cross_bill_ok(int(i)) or
+          self.system.both_halves(self.env_id, int(i), lambda st, n: st.delete_bill(n)), share="bills")
         r("POST", r"/api/bills/(\d+)/enter", lambda q, b, i: {"id": self.enter_bill(int(i), b)}, share="bills")
-        r("PUT", r"/api/bills/(\d+)/auto", lambda q, b, i: self._shared_bill_ok(int(i)) or
-          self.store.set_bill_auto(int(i), b.get("auto"), b.get("auto_enter")), share="bills")
-        r("POST", r"/api/bills/(\d+)/skip", lambda q, b, i: self._shared_bill_ok(int(i)) or self.store.skip_bill(int(i)), share="bills")
+        r("PUT", r"/api/bills/(\d+)/auto", lambda q, b, i: self._shared_bill_ok(int(i)) or self._cross_bill_ok(int(i)) or
+          self.system.both_halves(self.env_id, int(i), lambda st, n: st.set_bill_auto(n, b.get("auto"), b.get("auto_enter"))),
+          share="bills")
+        # (skipping a date is part of recording what's due, not editing: open wherever it shows as due)
+        r("POST", r"/api/bills/(\d+)/skip", lambda q, b, i: self._shared_bill_ok(int(i)) or
+          self.system.both_halves(self.env_id, int(i), lambda st, n: st.skip_bill(n)), share="bills")
         r("GET", r"/api/shares/bills", lambda q, b: self.system.incoming_bills(self.uid, self.env_id, int(q.get("days", 31))))
         r("GET", r"/api/budget", lambda q, b: self.all_envs_budget(q.get("month"), q.get("mode")) if q.get("scope") == "all"
           else self.budget(q.get("month"), q.get("mode")))
@@ -445,14 +449,47 @@ class App:
                            "for entering", 403)
         return None
 
+    def _view(self):
+        """What the environment bar has in view: (environments, accounts shared directly), as the
+        screens send it, or None when the request doesn't say (the API)."""
+        view = getattr(self.ctx, "req_view", None)
+        if view is None:
+            return None
+        ids = lambda v: {int(x) for x in str(v or "").split(",") if x.strip().isdigit()}   # noqa: E731
+        return ids(view), ids(getattr(self.ctx, "req_shares", None))
+
+    def _cross_ok(self, lid):
+        """Changing or deleting a transfer between environments needs both of its accounts in view and
+        the right to change both. Refused before anything is touched."""
+        why = self.system.cross_block(self.uid, lid, self._view())
+        if why:
+            raise ApiError(self.system.CROSS_WHY[why], 403)
+
+    def _cross_bill_ok(self, bid):
+        r = self.store.q1("SELECT x_link_id FROM bills WHERE id=?", (bid,))
+        if r and r["x_link_id"]:
+            self._cross_ok(r["x_link_id"])
+
     def save_bill(self, b, bid=None):
-        b = dict(b)
-        if bid and not self.share:
-            old = self.store.q1("SELECT * FROM bills WHERE id=?", (bid,))
-            if old and (old.get("card_account_id") or old.get("x_card")):
-                return self._save_card_payment(old, b)
+        """{"id", "env_id"}: a scheduled item is kept in the environment its account is in."""
         if bid:
             self._shared_bill_ok(bid)
+            self._cross_bill_ok(bid)
+        if self.share:
+            bid = self._save_shared_bill(b, bid)
+            self.system.keep_halves(self.env_id, bid)
+            return {"id": bid, "env_id": self.env_id}
+        old = self.store.q1("SELECT * FROM bills WHERE id=?", (bid,)) if bid else None
+        if old and (old.get("card_account_id") or old.get("x_card")):
+            return self._save_card_payment(old, dict(b))
+        if b.get("x_account_id") and (b.get("kind") or "bill") == "transfer":
+            raise ApiError("Schedule this from the shared account's side", 400)
+        return self.system.save_scheduled(self.uid, self.env_id, b, bid)
+
+    def _save_shared_bill(self, b, bid=None):
+        """An item scheduled through an account shared with this environment."""
+        b = dict(b)
+        if bid:
             old = self.store.q1("SELECT * FROM bills WHERE id=?", (bid,))
             if old and old.get("x_link_id") and not b.get("x_account_id") and not b.get("to_account_id"):
                 # A transfer with another environment keeps where it goes.
@@ -460,8 +497,6 @@ class App:
                          x_label=old["x_label"], kind="transfer")
         if b.get("x_account_id") and (b.get("kind") or "bill") == "transfer":
             # Shared account <-> an account in the environment it's shared into.
-            if not self.share:
-                raise ApiError("Schedule this from the shared account's side", 400)
             if int(b.get("account_id") or 0) != self.share[1]:
                 raise ApiError("Only the shared account", 403)
             if b.get("x_dir") not in ("in", "out"):
@@ -501,6 +536,11 @@ class App:
         terms["pay_mode"] = "fixed" if mode == "fixed" else ("full" if det.get("pay_mode") == "full" else "varies")
         terms["pay_amount"] = amt
         new_from = int(b.get("account_id") or old["account_id"])
+        new_env = int(b.pop("account_env_id", 0) or self.env_id)
+        for k in ("to_env_id", "splits"):
+            b.pop(k, None)
+        if new_env != self.env_id:
+            return self._move_card_payment(old, b, cst, card_env, card_id, terms, new_env, new_from)
         if old.get("card_account_id"):
             # The card is here: an ordinary transfer to it, from any account here.
             b["to_account_id"] = card_id
@@ -509,7 +549,7 @@ class App:
             bid = self.store.save_bill(b, old["id"])
             terms.update(pay_from_account_id=new_from)
             cst.set_details(card_id, terms, remove=("pay_from_env_id",))
-            return bid
+            return {"id": bid, "env_id": self.env_id}
         # The card is in another environment, paid from here: another account here makes a new
         # connection (made by itself, both environments being yours).
         if new_from != old["account_id"]:
@@ -521,7 +561,34 @@ class App:
         bid = self.store.save_bill(b, old["id"])
         terms.update(pay_from_account_id=new_from, pay_from_env_id=self.env_id)
         cst.set_details(card_id, terms)
-        return bid
+        return {"id": bid, "env_id": self.env_id}
+
+    def _move_card_payment(self, old, b, cst, card_env, card_id, terms, env, acct):
+        """A card's scheduled payment now paid from an account in another environment: it's kept
+        there from now on, the way the card's own details do it."""
+        sy = self.system
+        sy.require_account(self.uid, env, acct)
+        if env != card_env:
+            sy.transfer_link(self.uid, env, acct, card_env, card_id)   # (refused here, before anything changes)
+        terms.update(auto_pay=True, pay_from_account_id=acct)
+        if env != card_env:
+            terms["pay_from_env_id"] = env
+        with sy.together(self.env_id, card_env, env):
+            cst.set_details(card_id, terms, remove=("pay_from_env_id",) if env == card_env else ())
+            card = cst.account(card_id)
+            if old.get("x_card"):
+                sy.stop_card_payment(self.env_id, card_env, card_id)
+            cst._sync_card_bill(card_id, card["name"], card["details"])   # (kept with the card, or stopped there)
+            st = sy.store(env)
+            if env == card_env:
+                row = st.q1("SELECT * FROM bills WHERE card_account_id=? AND active=1", (card_id,))
+                b.update(to_account_id=card_id)
+            else:
+                sy.set_card_payment(self.uid, env, acct, card_env, card_id, card["name"], card["details"])
+                row = st.q1("SELECT * FROM bills WHERE x_card=? AND active=1", (f"{card_env}:{card_id}",))
+                b.update(to_account_id=None, x_link_id=row["x_link_id"], x_dir="out", x_label=row["x_label"])
+            b.update(account_id=acct)
+            return {"id": st.save_bill(b, row["id"]), "env_id": env}
 
     def enter_bill(self, bid, b):
         self._shared_bill_ok(bid)
@@ -551,12 +618,16 @@ class App:
         bills, upcoming = [x for x in bills if not x.get("split_of")], [x for x in upcoming if not x.get("split_of")]
         self.system.mark_card_payments(self.env_id, bills)
         self.system.mark_card_payments(self.env_id, upcoming)
+        self.system.mark_cross(self.uid, self.env_id, bills + upcoming, self._view())
         if self.share:
             # Items that involve the shared account (bills, deposits, transfers, loan
             # payments), and only if its bills are shared; each says if it may be changed.
             seen, edit = self._share_sets()
             acct = self.share[1]
-            keep = lambda x: self.share[3] and acct in self.system.bill_accounts(x)
+            home = (self.system.q1("SELECT env_b FROM shares WHERE id=?", (self.share[0],)) or {}).get("env_b")
+            # (one whose other half is in the environment it's shared into is that one's own item)
+            keep = lambda x: self.share[3] and acct in self.system.bill_accounts(x) and \
+                (self.system.other_half(self.env_id, x) or (None,))[0] != home
             bills, upcoming = [x for x in bills if keep(x)], [x for x in upcoming if keep(x)]
             for x in bills + upcoming:
                 x["share_editable"] = self.system.bill_accounts(x) <= edit
@@ -565,6 +636,8 @@ class App:
         # Items kept in another of this person's environments that pay into (or take from) an
         # account here, like a card here paid from Household's checking: shown here too.
         rb, ru = self.system.related_bills(self.uid, self.env_id, days)
+        for x in rb + ru:
+            self.system.mark_cross(self.uid, x["from_env"]["id"], [x], self._view())
         return {"bills": bills, "upcoming": upcoming, "related": {"bills": rb, "upcoming": ru}}
 
     def get_loan(self, i):
@@ -1721,7 +1794,9 @@ class App:
         out = {"today": res[0][1]["today"], "backup": res[0][1]["backup"], "all_envs": [names[e] for e, _ in res]}
         out["accounts"] = [tag(e, a) for e, s in res for a in s["accounts"]]
         out["shared_accounts"] = [tag(e, a) for e, s in res for a in s["shared_accounts"]]
-        out["upcoming"] = sorted([tag(e, u) for e, s in res for u in s["upcoming"]], key=lambda u: (u["date"], u["payee"]))
+        # (a scheduled transfer between two of them is one item too: the half the money leaves)
+        out["upcoming"] = sorted(self.system.one_per_transfer([tag(e, u) for e, s in res for u in s["upcoming"]]),
+                                 key=lambda u: (u["date"], u["payee"]))
         out["shared_upcoming"] = [tag(e, u) for e, s in res for u in s["shared_upcoming"]]
         out["statements_due"] = [tag(e, x) for e, s in res for x in s["statements_due"]]
         # A transfer between two environments is one transaction: the side the money leaves.
@@ -1782,7 +1857,11 @@ class App:
         out["entered_ahead"] = [dict(x, account_name=f"{x.get('account_name') or ''} · {names[e]}", shared=True)
                                 for e, r in res for x in r.get("entered_ahead", [])]
         if out["mode"] == "schedule":
-            out["rows"] = [dict(x, account_name=f"{x['account_name']} · {names[e]}") for e, r in res for x in r["rows"]]
+            every = [dict(x, account_name=f"{x['account_name']} · {names[e]}") for e, r in res for x in r["rows"]]
+            out["rows"] = self.system.one_per_transfer(every)   # (both halves here: one move)
+            for k, f in (("moved_budget", "budget"), ("moved_actual", "actual")):
+                if k in out:
+                    out[k] -= sum(x[f] for x in every) - sum(x[f] for x in out["rows"])
             out["card_charges"] = [dict(c, name=f"{c['name']} · {names[e]}", shared=True) for e, r in res
                                    for c in r.get("card_charges", [])]
             return out
@@ -1868,8 +1947,8 @@ class App:
         start = dt.date.fromisoformat(f["start"])
         for e in envs:
             for o in self.system.store(e).upcoming(f["days"]):
-                if not o.get("x_link_id"):
-                    continue
+                if not o.get("x_link_id") or self.system.other_half(e, o):
+                    continue   # (kept as two halves: the other side has its own)
                 try:
                     oe, oa = self.system.link_other_side(o["x_link_id"], e, o["account_id"])
                 except ApiError:
@@ -2082,7 +2161,8 @@ class App:
             if not a["include_bills"]:
                 continue
             for o in self.system.store(a["env_id"]).upcoming(f["days"]):
-                if not o.get("x_link_id") or (a["env_id"], o["id"], o["date"]) in done:
+                if not o.get("x_link_id") or (a["env_id"], o["id"], o["date"]) in done or \
+                        self.system.other_half(a["env_id"], o):
                     continue
                 try:
                     oe, oa = self.system.link_other_side(o["x_link_id"], a["env_id"], o["account_id"])
@@ -2115,6 +2195,7 @@ class App:
         s = self.store.summary(int(q.get("days", 14)), recent)
         self.system.decorate(self.env_id, s["recent"])
         self.system.mark_card_payments(self.env_id, s["upcoming"])   # (a card in another environment)
+        self.system.mark_cross(self.uid, self.env_id, s["upcoming"], self._view())
         s["backup"] = self.system.backup_status()
         # Accounts shared into this environment count in its totals too.
         shared = self._shared_in()
@@ -2129,6 +2210,8 @@ class App:
             # Items kept in another of this person's environments that pay an account here
             # (a card here paid from Household's checking) are due here too.
             _, ru = self.system.related_bills(self.uid, self.env_id, int(q.get("days", 14)))
+            for u in ru:
+                self.system.mark_cross(self.uid, u["from_env"]["id"], [u], self._view())
             if ru:
                 s["upcoming"] = sorted(s["upcoming"] + [dict(u, env_id=u["from_env"]["id"], env_name=u["from_env"]["name"])
                                                         for u in ru], key=lambda u: (u["date"], u.get("payee") or ""))

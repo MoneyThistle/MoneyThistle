@@ -14,6 +14,7 @@ the original money file (money.db), so existing data simply becomes "Personal".
 """
 
 import base64
+import contextlib
 import datetime as dt
 import hashlib
 import hmac
@@ -26,6 +27,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+import uuid
 import zipfile
 
 from . import passwords
@@ -898,7 +900,7 @@ class System:
         return out
 
     # ----- a card paid from an account in another environment ---------------------------
-    def owned_link(self, uid, env_a, acct_a, env_b, acct_b):
+    def owned_link(self, uid, env_a, acct_a, env_b, acct_b, refusal=None):
         """The active connection between two accounts in different environments; made on the
         spot when this person owns both (no request: they would only approve it themselves)."""
         env_a, acct_a, env_b, acct_b = int(env_a), int(acct_a), int(env_b), int(acct_b)
@@ -911,12 +913,259 @@ class System:
             raise ApiError("Both accounts are in the same environment")
         for e in (env_a, env_b):
             if self.role(uid, e) != "owner":
-                raise ApiError("A card can be paid from another environment's account when you own both environments", 403)
+                raise ApiError(refusal or "A card can be paid from another environment's account when you own both environments", 403)
         if not self.account_name(env_a, acct_a) or not self.account_name(env_b, acct_b):
             raise ApiError("Choose one of your accounts")
         return self.exec("INSERT INTO links(env_a,account_a,env_b,account_b,status,created_by,created,approved_a_by,"
                          "approved_b_by,approved,note) VALUES(?,?,?,?,'active',?,?,?,?,?,?)",
-                         (env_a, acct_a, env_b, acct_b, uid, _now(), uid, uid, _now(), "made for a card payment"))
+                         (env_a, acct_a, env_b, acct_b, uid, _now(), uid, uid, _now(),
+                          "made for a transfer" if refusal else "made for a card payment"))
+
+    # ----- transfers between environments: who may use which account, and change which transfer --------
+    TRANSFER_REFUSAL = ("These two accounts aren't connected. An owner of both environments can transfer between them, "
+                        "or connect them in Settings")
+    CROSS_WHY = {"access": "This transfer can't be changed or deleted here: its other account isn't yours to change",
+                 "view": "This transfer's other account isn't in the current view. Switch the view to All to change "
+                         "or delete it"}
+
+    def require_account(self, uid, env_id, account_id):
+        """An account picked for a scheduled item or a transfer: real, and in an environment this
+        person may change (one they can only look at is refused, saying so)."""
+        role = self.role(uid, env_id)
+        if not role:
+            raise ApiError("You don't have access to that environment", 403)
+        name = self.account_name(env_id, account_id)
+        if not name:
+            raise ApiError("Choose one of your accounts")
+        if ROLES[role] < ROLES["editor"]:
+            raise ApiError(f"You can look at {name} but not use it here: you can only view {self.env_name(env_id)}", 403)
+
+    def transfer_link(self, uid, env_a, acct_a, env_b, acct_b):
+        """The connection a transfer between two environments goes through: the one there is, or
+        one made on the spot when this person owns both."""
+        self.require_account(uid, env_a, acct_a)
+        self.require_account(uid, env_b, acct_b)
+        return self.owned_link(uid, env_a, acct_a, env_b, acct_b, self.TRANSFER_REFUSAL)
+
+    def cross_block(self, uid, lid, view=None):
+        """Why this person can't change or delete a transfer made through this connection: "access"
+        (one of its accounts isn't theirs to change), "view" (one of them isn't in the current
+        view), or None. `view`: (environments, accounts shared with them directly) in view, or None
+        when the request doesn't say (the API). Looking at it, and recording a due one, are never
+        blocked by this."""
+        l = self.q1("SELECT * FROM links WHERE id=?", (lid,))
+        if not l:
+            return None
+        ends = [(l["env_a"], l["account_a"]), (l["env_b"], l["account_b"])]
+        mine = self.tracker_scope(uid)   # (what this person may change: whole environments, accounts shared with entering)
+        if any(e not in mine or (mine[e] is not None and a not in mine[e]) for e, a in ends):
+            return "access"
+        if view is None:
+            return None
+        envs, shares = view
+        for e, a in ends:
+            if e in envs:
+                continue
+            if not any(s["id"] in shares if s["target_user_id"] == uid else s["env_b"] in envs for s in self.q(
+                    "SELECT id, env_b, target_user_id FROM shares WHERE status='active' AND env_a=? AND account_a=?", (e, a))):
+                return "view"
+        return None
+
+    def mark_cross(self, uid, env_id, rows, view=None):
+        """Entries and scheduled items that are transfers with another environment say which account
+        is at the other end, and why they can't be changed from here, if they can't."""
+        ends, why = {}, {}
+        for r in rows:
+            lid = r.get("xlink_id") or r.get("x_link_id")
+            if not lid:
+                continue
+            key = (lid, r["account_id"])
+            if key not in ends:
+                ends[key] = None
+                l = self.q1("SELECT * FROM links WHERE id=?", (lid,))
+                if l:
+                    oe, oa = (l["env_b"], l["account_b"]) if (l["env_a"], l["account_a"]) == (env_id, r["account_id"]) \
+                        else (l["env_a"], l["account_a"])
+                    a = self.store(oe).q1("SELECT name, currency FROM accounts WHERE id=?", (oa,)) or {}
+                    ends[key] = {"x_env_id": oe, "x_env_name": self.env_name(oe), "x_account_id": oa,
+                                 "x_account_name": a.get("name"), "x_currency": a.get("currency")}
+            if lid not in why:
+                why[lid] = self.cross_block(uid, lid, view)
+            if ends[key]:
+                r.update(ends[key], x_block=why[lid])
+                if r.get("xtx_id"):   # (what the other side moves: not the same figure between two currencies)
+                    o = self.store(r["x_env_id"]).q1("SELECT amount FROM transactions WHERE id=?", (r["xtx_id"],))
+                    r["x_amount"] = o["amount"] if o else None
+        return rows
+
+    @contextlib.contextmanager
+    def together(self, *envs):
+        """One change to several money files: all of it, or (when anything is refused) none. Always
+        taken in the same order, so two of these at once can't wait for each other."""
+        with contextlib.ExitStack() as stack:
+            for e in sorted(set(envs)):
+                stack.enter_context(self.store(e).atomic())
+            yield
+
+    # ----- scheduled items: the account picks the environment --------------------------------------------
+    # A bill is kept in the environment of the account it's paid from, a deposit in that of the account
+    # receiving it, a transfer in that of its "from" account; changing that account to one in another
+    # environment moves the item there. A transfer between two environments is two halves (see x_pair).
+    def other_half(self, env_id, bill):
+        """(environment, row) of a scheduled transfer's other half, or None when it has none."""
+        if not bill or not bill.get("x_pair"):
+            return None
+        l = self.q1("SELECT * FROM links WHERE id=?", (bill["x_link_id"],))
+        if not l:
+            return None
+        env = l["env_b"] if l["env_a"] == env_id else l["env_a"]
+        try:
+            row = self.store(env).q1("SELECT * FROM bills WHERE x_pair=?", (bill["x_pair"],))
+        except ApiError:
+            return None
+        return (env, row) if row else None
+
+    def same_ends(self, lid, one, two):
+        l = self.q1("SELECT * FROM links WHERE id=? AND status='active'", (lid,))
+        return bool(l) and {(l["env_a"], l["account_a"]), (l["env_b"], l["account_b"])} == {one, two}
+
+    def _write_half(self, env_id, bid, to_env, to_acct, to_bid=None):
+        """Write the other half of a scheduled transfer from the half saved in env_id: the same
+        dates, name and memo, the amount that moves at that end."""
+        st, ost = self.store(env_id), self.store(to_env)
+        b = st.q1("SELECT * FROM bills WHERE id=?", (bid,))
+        two = b["received"] and st.account(b["account_id"])["currency"] != ost.account(to_acct)["currency"]
+        money = lambda c: f"{c / 100:.2f}" if c else ""
+        there = ost.save_bill({
+            "kind": "transfer", "payee": b["payee"], "memo": b["memo"], "account_id": to_acct,
+            "amount": money(b["received"] if two else b["amount"]), "received": money(b["amount"]) if two else "",
+            "amount_mode": b["amount_mode"], "average_count": b["average_count"], "frequency": b["frequency"],
+            "next_date": b["next_date"], "last_day": b["anchor_day"] == 31, "auto": b["auto"], "auto_enter": b["auto_enter"], "x_link_id": b["x_link_id"],
+            "x_dir": "in" if b["x_dir"] == "out" else "out", "x_pair": b["x_pair"],
+            "x_label": f"{self.account_name(env_id, b['account_id']) or '?'} ({self.env_name(env_id)})"}, to_bid)
+        ost.db.execute("UPDATE bills SET active=? WHERE id=?", (b["active"], there))
+        return there
+
+    def _copy_bill_history(self, env_id, bill, to_env, to_bid):
+        """What was recorded for a scheduled item, for its place in another environment (so an average
+        keeps its past). Not between accounts in two currencies: the figures aren't comparable."""
+        st, ost = self.store(env_id), self.store(to_env)
+        new = ost.q1("SELECT account_id FROM bills WHERE id=?", (to_bid,))
+        if st.account(bill["account_id"])["currency"] != ost.account(new["account_id"])["currency"]:
+            return
+        for h in st.q("SELECT * FROM bill_history WHERE bill_id=? ORDER BY id", (bill["id"],)):
+            t = st.q1("SELECT xtx_id FROM transactions WHERE id=? AND xlink_id=?",
+                      (h["transaction_id"], bill.get("x_link_id") or 0))
+            tid = t["xtx_id"] if t and ost.q1("SELECT 1 FROM transactions WHERE id=? AND xlink_id=?",
+                                              (t["xtx_id"], bill["x_link_id"])) else None
+            ost.db.execute("INSERT INTO bill_history(bill_id,date,amount,transaction_id,occurrence) VALUES(?,?,?,?,?)",
+                           (to_bid, h["date"], h["amount"], tid, h["occurrence"] or h["date"]))
+
+    def save_scheduled(self, uid, env_id, b, bid=None):
+        """Save a scheduled item where its account says it belongs: {"id", "env_id"}. The screens send
+        account_env_id (and to_env_id for a transfer) with the accounts; without them the accounts
+        are in this environment, and a transfer with another one names its connection
+        (x_link_id, x_dir) or, when changed, keeps the one it has."""
+        b = dict(b)
+        st = self.store(env_id)
+        old = st.q1("SELECT * FROM bills WHERE id=?", (bid,)) if bid else None
+        if bid and not old:
+            raise ApiError("No such scheduled item", 404)
+        placed = bool(b.get("account_env_id"))
+        kind = b.get("kind") or "bill"
+        env_from, acct_from = int(b.pop("account_env_id", 0) or env_id), int(b.get("account_id") or 0)
+        env_to, acct_to = int(b.pop("to_env_id", 0) or env_from), int(b.get("to_account_id") or 0)
+        lid = None
+        keeps = old and old.get("x_link_id") and not acct_to and int(b.get("x_link_id") or 0) in (0, old["x_link_id"])
+        if not placed and (keeps or b.get("x_link_id")):
+            src = old if keeps else b
+            lid, way, acct = int(src["x_link_id"]), src.get("x_dir"), int(src.get("account_id") or 0)
+            if way not in ("in", "out"):
+                raise ApiError("Say which way the money goes")
+            other = self.link_other_side(lid, env_id, acct)
+            (env_from, acct_from), (env_to, acct_to) = \
+                ((env_id, acct), other) if way == "out" else (other, (env_id, acct))
+            if way == "in" and b.get("received") not in (None, ""):   # (typed from the receiving side)
+                b["amount"], b["received"] = b["received"], b.get("amount")
+            kind = "transfer"
+        elif placed and old and old.get("x_link_id") and kind == "transfer" and self.same_ends(
+                old["x_link_id"], (env_from, acct_from), (env_to, acct_to)):
+            lid = old["x_link_id"]   # (its two accounts as they were, or the other way round)
+        elif placed:
+            for e, a in [(env_from, acct_from)] + ([(env_to, acct_to)] if kind == "transfer" else []):
+                if a:
+                    self.require_account(uid, e, a)
+        cross = kind == "transfer" and env_to != env_from
+        if cross and not acct_to:
+            raise ApiError("A transfer needs a different 'to' account")
+        if cross and not lid:
+            lid = self.transfer_link(uid, env_from, acct_from, env_to, acct_to)
+        halves = {env_id: old} if old else {}
+        there = self.other_half(env_id, old)
+        if there:
+            halves[there[0]] = there[1]
+        fst = self.store(env_from)
+        if kind != "transfer" and b.get("category_id") and not fst.q1("SELECT 1 FROM categories WHERE id=?", (b["category_id"],)):
+            raise ApiError("That category doesn't exist", field="category_id")
+        if old and env_from not in halves:   # (moving to another environment: what wasn't sent goes with it)
+            for k in ("auto", "auto_enter", "paycheck", "pay_url", "received"):
+                if k not in b and old.get(k) is not None:
+                    b[k] = f"{old[k] / 100:.2f}" if k == "received" else old[k]
+            if kind == "deposit" and "splits" not in b and st.q1("SELECT 1 FROM bills WHERE split_of=?", (bid,)):
+                raise ApiError("Choose the other account for each amount", field="split_0_account")
+        for k in ("x_link_id", "x_dir", "x_label", "x_pair", "x_account_id"):
+            b.pop(k, None)
+        b.update(kind=kind, account_id=acct_from, to_account_id=None if cross else (acct_to or None))
+        want = [env_from] + ([env_to] if cross else [])
+        with self.together(*want, *halves):
+            if cross:
+                if fst.account(acct_from)["currency"] == self.store(env_to).account(acct_to)["currency"]:
+                    b["received"] = ""
+                b.update(x_link_id=lid, x_dir="out", x_pair=(old or {}).get("x_pair") or uuid.uuid4().hex,
+                         x_label=f"{self.account_name(env_to, acct_to)} ({self.env_name(env_to)})")
+            ids = {env_from: fst.save_bill(b, (halves.get(env_from) or {}).get("id"))}
+            if cross:
+                ids[env_to] = self._write_half(env_from, ids[env_from], env_to, acct_to, (halves.get(env_to) or {}).get("id"))
+            for e in want:
+                if old and e not in halves:
+                    self._copy_bill_history(env_id, old, e, ids[e])
+            for e, row in halves.items():
+                if e not in want:
+                    self.store(e).delete_bill(row["id"])
+        at = env_id if env_id in ids else env_from
+        return {"id": ids[at], "env_id": at}
+
+    def keep_halves(self, env_id, bid):
+        """After one half was changed on its own (through a shared account): the other follows."""
+        b = self.store(env_id).q1("SELECT * FROM bills WHERE id=?", (bid,))
+        there = self.other_half(env_id, b)
+        if there:
+            with self.together(there[0]):
+                self._write_half(env_id, bid, there[0], there[1]["account_id"], there[1]["id"])
+
+    def both_halves(self, env_id, bid, fn):
+        """Do the same thing (delete, skip, mark automatic) to a scheduled item and, for a transfer
+        between environments, its other half."""
+        there = self.other_half(env_id, self.store(env_id).q1("SELECT * FROM bills WHERE id=?", (bid,)))
+        with self.together(env_id, *([there[0]] if there else [])):
+            out = fn(self.store(env_id), bid)
+            if there:
+                fn(self.store(there[0]), there[1]["id"])
+        return out
+
+    def drop_other_half(self, env_id, bill):
+        """This half stands alone from now on (a card's details keep the payment)."""
+        there = self.other_half(env_id, bill)
+        if there:
+            self.store(there[0]).delete_bill(there[1]["id"])
+        self.store(env_id).db.execute("UPDATE bills SET x_pair=NULL WHERE id=?", (bill["id"],))
+
+    @staticmethod
+    def one_per_transfer(rows, when="date"):
+        """Several environments together: a transfer between two of them, there with both halves, is
+        one item, the side the money leaves."""
+        outs = {(r["x_pair"], r.get(when)) for r in rows if r.get("x_pair") and r.get("x_dir") == "out"}
+        return [r for r in rows if not (r.get("x_pair") and r.get("x_dir") == "in" and (r["x_pair"], r.get(when)) in outs)]
 
     def set_card_payment(self, uid, pay_env, pay_acct, card_env, card_id, card_name, det):
         """A card's scheduled payment from an account in another environment: kept in the
@@ -990,6 +1239,8 @@ class System:
         for env, b in self.card_orphans(card_env, card_id, names):
             st = self.store(env)
             with st.lock:
+                if b.get("x_pair"):
+                    self.drop_other_half(env, b)
                 if env == pay_env and not managed and not taken:
                     if env == card_env:
                         st.db.execute("UPDATE bills SET card_account_id=? WHERE id=?", (card_id, b["id"]))
@@ -1021,6 +1272,12 @@ class System:
         links, cards = {}, {}
         for r in rows:
             lid = r.get("x_link_id")
+            if lid and r.get("x_dir") == "in":
+                # (the arriving half of a payment into a card here: its statement can go in with it)
+                a = next((x for x in self.store(env_id).accounts() if x["id"] == r["account_id"]), None)
+                if a and a["type"] in Store.CARD_TYPES:
+                    more = dict(Store.card_statement_fields(a), to_card=True, pay_url=site_of(a["details"]))
+                    r.update({k: v for k, v in more.items() if not r.get(k)})
             if not lid or (r.get("x_dir") or "out") != "out":
                 continue
             if lid not in links:
@@ -1061,8 +1318,10 @@ class System:
                 continue
             st = self.store(other)
             tag = {"id": other, "name": self.env_name(other)}
-            bills += self.mark_card_payments(other, [dict(b, from_env=tag) for b in st.bills() if b.get("x_link_id") == l["id"]])
-            upcoming += self.mark_card_payments(other, [dict(u, from_env=tag) for u in st.upcoming(days) if u.get("x_link_id") == l["id"]])
+            # (one kept as two halves has its own half here already)
+            mine = lambda b: b.get("x_link_id") == l["id"] and not self.other_half(other, b)   # noqa: B023,E731
+            bills += self.mark_card_payments(other, [dict(b, from_env=tag) for b in st.bills() if mine(b)])
+            upcoming += self.mark_card_payments(other, [dict(u, from_env=tag) for u in st.upcoming(days) if mine(u)])
         return bills, upcoming
 
     def clear_ended(self, uid):
@@ -1254,6 +1513,8 @@ class System:
                 key = (a["env_id"], o["id"], o["date"])
                 if key in seen_keys or not self.bill_visible(o, a["id"]):
                     continue
+                if (self.other_half(a["env_id"], o) or (None,))[0] == env_id:
+                    continue   # (its other half is this environment's own item)
                 seen_keys.add(key)
                 out.append({**o, "share_id": a["share_id"], "share_env_id": a["env_id"],
                             "env_name": a["env_name"], "can_edit": self.bill_accounts(o) <= edit})
@@ -1373,8 +1634,8 @@ class System:
                 dict(a, balance=0))["card_mode"] == "statement"
 
         if bill.get("x_link_id"):
-            if (bill.get("x_dir") or "out") != "out":
-                return None
+            if (bill.get("x_dir") or "out") != "out":   # (arriving here: into a card here, from its own half)
+                return (st, bill["account_id"]) if kept_by_statement(st, bill["account_id"]) else None
             l = self.q1("SELECT * FROM links WHERE id=?", (bill["x_link_id"],))
             if not l:
                 return None
@@ -1412,7 +1673,8 @@ class System:
                 data["amount"] = data["statement_balance"]
         if not bill or not bill.get("x_link_id"):
             return st.enter_bill(bid, data)
-        with st.lock:
+        there = self.other_half(env_id, bill)
+        with self.together(env_id, self.link_other_side(bill["x_link_id"], env_id, bill["account_id"])[0]):
             amount = typed_amount(data["amount"], "Amount", *({"in": KIND_SIGN["deposit"], "out": KIND_SIGN["bill"]}.get(bill.get("x_dir"), (None, None)))) \
                 if data.get("amount") not in (None, "") else st.expected_amount(bill)
             if not amount:
@@ -1421,12 +1683,22 @@ class System:
             tid = self.cross_transfer(env_id, {
                 "account_id": bill["account_id"], "date": date, "payee": bill["payee"], "memo": bill["memo"],
                 "number": data.get("number") or "", "xlink_id": bill["x_link_id"],
+                "received": data.get("received") if data.get("received") not in (None, "") else
+                (f"{bill['received'] / 100:.2f}" if bill.get("received") else None),
                 "amount_cents": -amount if bill["x_dir"] == "out" else amount})
             st.db.execute("INSERT INTO bill_history(bill_id,date,amount,transaction_id) VALUES(?,?,?,?)",
                           (bid, date, amount, tid))
             st._advance_bill(bill)
-            st.db.commit()
             st.changed()
+            if there:   # (recorded on both sides at once: the other half is recorded and moves on too)
+                ost, half = self.store(there[0]), there[1]
+                x = ost.q1("SELECT id, date, amount FROM transactions WHERE id=(?)",
+                           (st.q1("SELECT xtx_id FROM transactions WHERE id=?", (tid,))["xtx_id"],))
+                ost.db.execute("INSERT INTO bill_history(bill_id,date,amount,transaction_id) VALUES(?,?,?,?)",
+                               (half["id"], x["date"], abs(x["amount"]), x["id"]))
+                now = st.q1("SELECT next_date, active FROM bills WHERE id=?", (bid,))
+                ost.db.execute("UPDATE bills SET next_date=?, active=? WHERE id=?", (now["next_date"], now["active"], half["id"]))
+                ost.changed()
         return tid
 
     def enter_automatic(self, env_id=None, min_gap=60):
@@ -1472,7 +1744,7 @@ class System:
         mine = dict(data)
         for k in ("xlink_id", "transfer_account_id", "category_id"):
             mine.pop(k, None)
-        with self.lock, st.lock, other.lock:
+        with self.together(env_id, other_env):
             old = st.q1("SELECT * FROM transactions WHERE id=?", (tid,)) if tid else None
             # The other side's opening date, checked before either side is written (audit card 14):
             # this side would otherwise be saved alone when the mirror is refused.
@@ -1483,20 +1755,21 @@ class System:
             # (An old same-environment transfer partner is removed by save_transaction.)
             tid = st.save_transaction(mine, tid)
             row = st.q1("SELECT * FROM transactions WHERE id=?", (tid,))
-            partner = {"account_id": other_acct, "date": row["date"], "payee": row["payee"], "memo": row["memo"],
-                       "amount_cents": -row["amount"]}
+            partner = {"account_id": other_acct, "date": row["date"], "payee": row["payee"], "memo": row["memo"]}
             ptid = row["xtx_id"] if row["xlink_id"] == lid else None
             if old and old["xlink_id"] and old["xlink_id"] != lid and old["xtx_id"]:
                 self._delete_partner(env_id, old)
             if ptid and not other.q1("SELECT 1 FROM transactions WHERE id=?", (ptid,)):
                 ptid = None
-            if ptid:   # (the mirror keeps its own cleared/reconciled mark)
-                partner["status"] = other.q1("SELECT status FROM transactions WHERE id=?", (ptid,))["status"]
+            was = other.q1("SELECT status, amount FROM transactions WHERE id=?", (ptid,)) if ptid else None
+            if was:   # (the mirror keeps its own cleared/reconciled mark)
+                partner["status"] = was["status"]
+            # (between two currencies: what arrived there, or left it, as inside one environment)
+            partner["amount_cents"] = Store.other_amount(st.account(aid), other.account(other_acct), row["amount"],
+                                                         data.get("received"), was and was["amount"])
             ptid = other.save_transaction(partner, ptid)
             other.db.execute("UPDATE transactions SET xlink_id=?, xtx_id=? WHERE id=?", (lid, tid, ptid))
             st.db.execute("UPDATE transactions SET xlink_id=?, xtx_id=?, category_id=NULL WHERE id=?", (lid, ptid, tid))
-            other.db.commit()
-            st.db.commit()
         return tid
 
     def _delete_partner(self, env_id, row):
@@ -1538,9 +1811,10 @@ class System:
             amount = int(data["amount_cents"]) if data.get("amount_cents") is not None else (
                 to_cents(data.get("amount")) if data.get("amount") not in (None, "")
                 else to_cents(data.get("deposit")) - to_cents(data.get("payment")))
+            got = abs(to_cents(data["received"])) if data.get("received") not in (None, "") else None
         except (ApiError, ValueError, TypeError):
-            amount = None
-        same = (int(data.get("account_id") or 0) == row["account_id"] and str(data.get("date") or "")[:10] == row["date"]
+            amount = got = None
+        same = (got in (None, abs(mirror["amount"]) if mirror else None) and int(data.get("account_id") or 0) == row["account_id"] and str(data.get("date") or "")[:10] == row["date"]
                 and (data.get("payee") or "").strip() == row["payee"] and (data.get("memo") or "").strip() == row["memo"]
                 and str(data.get("number") or "").strip() == (row["number"] or "") and amount == row["amount"]
                 and int(data.get("xlink_id") or 0) == row["xlink_id"])

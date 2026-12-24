@@ -433,8 +433,11 @@ I18N.helpText({
           pestaña del navegador guarda su propia elección: cambiarla en una no cambia otra.</li>
         <li>Todo se suma en lo que está a la vista; cada elemento muestra en qué entorno está, y los totales en monedas distintas muestran
           cada uno el suyo. Una cuenta compartida entre dos entornos a la vista cuenta una vez.</li>
-        <li>Abrir algo de otro entorno no cambia lo que está a la vista. Para algo nuevo, con varios entornos a la vista, se te pregunta
-          en cuál va, sin nada elegido de antemano.</li>
+        <li>Abrir algo de otro entorno no cambia lo que está a la vista. Una cuenta nueva, con varios entornos a la vista, te pregunta
+          en cuál va, sin nada elegido de antemano. Una factura, un depósito o una transferencia va donde está su cuenta: la que
+          paga o, en un depósito, la que lo recibe.</li>
+        <li>Una transferencia entre dos entornos muestra sus dos cuentas en cualquiera de ellos. Para cambiarla o eliminarla, ten
+          las dos a la vista (Todo lo tiene todo) y permiso para cambiar las dos.</li>
         <li>El presupuesto combinado es para ver: las líneas con la misma categoría se suman. Los montos del presupuesto se definen
           en cada entorno.</li>
       </ul>` },

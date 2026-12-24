@@ -277,6 +277,14 @@ def move(system, uid, src, dst, account_ids, drop_escrow=False):
             s.db.execute("UPDATE bills SET to_account_id=NULL, card_account_id=NULL, x_link_id=?, x_dir='out', x_label=? "
                          "WHERE id=?", (lid, f"{d.q1('SELECT name FROM accounts WHERE id=?', (amap[b['to_account_id']],))['name']} "
                                              f"({system.env_name(dst)})", b["id"]))
+        # A scheduled transfer kept as two halves, both of them here now: one plain transfer again.
+        for b, _ in move_bills:
+            n = d.q1("SELECT * FROM bills WHERE id=? AND x_pair IS NOT NULL", (bmap[b["id"]],))
+            pair = d.q("SELECT * FROM bills WHERE x_pair=? ORDER BY x_dir DESC", (n["x_pair"],)) if n else []
+            if len(pair) == 2:   # (out, in)
+                d.db.execute("UPDATE bills SET to_account_id=?, x_link_id=NULL, x_dir=NULL, x_label=NULL, x_pair=NULL "
+                             "WHERE id=?", (pair[1]["account_id"], pair[0]["id"]))
+                d.db.execute("DELETE FROM bills WHERE id=?", (pair[1]["id"],))
         # Paystubs (their lines name categories and accounts).
         for p in s.q(f"SELECT * FROM paystubs WHERE account_id IN ({marks})", list(ids)):
             body = json.loads(p["lines"] or "{}")

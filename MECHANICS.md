@@ -372,12 +372,30 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   With one environment in view everything behaves as before. Only a shared account in view: Home and
   Accounts list it; pages that add up environments say how to choose one.
 - Where something new goes (Mike's rulings 2026-12-10): with one environment in view it goes there,
-  unasked; with several (or only shared accounts) in view, "New account" and "New bill/deposit/
-  transfer" first ask which environment, nothing chosen in advance (only existing environments the
+  unasked; with several (or only shared accounts) in view, "New account" and "New loan"
+  first ask which environment, nothing chosen in advance (only existing environments the
   person can edit; with only shared accounts in view, every one of theirs), and the form then says
   where it's going. A shared account is never where something new goes. While a view is being
   edited, unticking the environment or shared account of the account page being looked at returns
   to the accounts list.
+- The view decides what a picker offers (Mike's ruling, 2026-12-23): an account picker for a scheduled
+  item offers the accounts of the environments in view that the person may change, under
+  each environment's name when there are several. Between two environments an account is offered when
+  the person owns both or the two accounts are connected. The server checks the same rights again.
+- A scheduled item's account picks its environment (Mike's ruling, 2026-12-23): a bill is kept where the
+  account it's paid from is, a deposit where the receiving account is, a transfer where its "from"
+  account is. It's never asked, and changing that account to one in another environment moves the item
+  there (its past amounts with it; its category by name). A refused change moves nothing.
+- A scheduled transfer between two environments is two halves (System.save_scheduled): "out" in the
+  environment the money leaves, "in" in the one it reaches, with the same connection (x_link_id) and
+  the same mark (x_pair). Changing, recording, skipping or deleting either does both. Each half shows in its own
+  environment's Bills & Deposits and forecast at the amount that leaves or arrives there; Home and
+  notifications covering both show the leaving half only. A card's own payment kept by its details, and an item kept with a
+  shared account, stay one row; one made before halves becomes two the next time it's saved.
+- Looking is not changing (Mike's ruling, 2026-12-23): a transfer between environments always shows both
+  accounts. Changing or deleting it needs both in the current view and the right to change both
+  (System.cross_block); otherwise it opens read-only, with one line saying which is missing. The server
+  refuses the same. Recording or skipping what's due isn't changing it: that stays open in any view.
 - Directly shared accounts in view (finding 58, idea 16 Item 2 as written): one that's the selection
   or in the selected view counts in Home figures and net worth, the Accounts list, Bills & Deposits,
   Budget and Reports wherever it was accepted into. When that environment isn't in view it counts with
