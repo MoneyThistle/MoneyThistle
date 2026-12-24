@@ -1544,6 +1544,12 @@ class Store:
                 st = next((r["status"] for r in old if r["status"] in self.LOCKED), "")
                 if st:   # (a validated statement entry isn't silently replaced)
                     raise self._locked_error(st, f"The statement entry already entered for {d}")
+            # (its later statements are worked out again below: a locked one refuses this too)
+            after = [] if self.before_opening(aid, d) else self._later_statements(aid, last, d)
+            for on, _, lines in after:
+                st = next((x["status"] for x in lines if x["status"] in self.LOCKED), "")
+                if st:
+                    raise self._locked_error(st, f"The statement entry already entered for {on}")
             # Checked before anything is written (audit card 13): the entry it will be, without the
             # one it replaces (as the preview works it out), and its split.
             was = sum(r["amount"] for r in self.q(f"SELECT amount FROM transactions WHERE id IN "
@@ -1569,8 +1575,52 @@ class Store:
                 det["last_statement"] = {"date": d, "balance": owed, "tid": tid, "split": kept,
                                          "category_id": int(category_id) if category_id else None}
                 self.db.execute("UPDATE accounts SET details=? WHERE id=?", (json.dumps(det), aid))
+            for on, stated, lines in after:
+                self._restate(aid, last, on, stated, lines)
             self.changed()
         return tid
+
+    def _later_statements(self, aid, last, d):
+        """The card's statement entries dated after `d`, oldest first: (date, what the card owed, its
+        lines). The current one is known by the card's details, an earlier one by what
+        enter_statement wrote in it; one given another date isn't a statement any more."""
+        out = []
+        for r in self.q("SELECT MIN(id) id, date FROM transactions WHERE account_id=? AND date>? AND transfer_id IS NULL "
+                        "AND (id=? OR (payee LIKE '% statement' AND memo LIKE 'Statement balance%')) "
+                        "GROUP BY COALESCE(group_id, -id) ORDER BY date, 1", (aid, d, last.get("tid") or 0)):
+            lines = self._entry_lines(r["id"])
+            if last.get("tid") in [x["id"] for x in lines]:
+                if r["date"] == last.get("date"):
+                    out.append((r["date"], last["balance"], lines))
+                continue
+            m = re.match(r"Statement balance ([\d,]+\.\d\d)( in my favor)?$", lines[0]["memo"] or "")
+            if m:
+                owed = int(re.sub(r"\D", "", m[1]))
+                out.append((r["date"], -owed if m[2] else owed, lines))
+        return out
+
+    def _restate(self, aid, last, d, stated, lines):
+        """An earlier statement went in before this one: its entry's amount is worked out again, so
+        the card still owes what it states on its date. A split one takes the difference on its
+        remainder line (its parts stay as they were typed)."""
+        diff = -stated - self.balance_on(aid, d)
+        if not diff:
+            return
+        current = last.get("tid") in [x["id"] for x in lines]
+        cat = last.get("category_id") if current else (self.account(aid)["details"] or {}).get("purpose_category_id")
+        rest = next((x for x in lines if x["category_id"] == cat), None)
+        if not rest and not (current and last.get("split")):
+            rest = lines[0]   # (the remainder line is written first: see carve)
+        if rest:
+            self._rewrite_line(rest["id"], amount=rest["amount"] + diff)
+            return
+        # (its parts took the whole entry: the difference is what's left over for the remainder line)
+        top = lines[0]
+        gid = top["group_id"] or self.q1("SELECT COALESCE(MAX(group_id),0)+1 AS g FROM transactions")["g"]
+        nid = self.save_transaction({"account_id": aid, "date": d, "payee": top["payee"], "number": top["number"],
+                                     "memo": top["memo"], "category_id": cat, "amount_cents": diff})
+        for i in [nid] + ([] if top["group_id"] else [top["id"]]):
+            self._rewrite_line(i, group_id=gid)
 
     def _value_category(self):
         """Where changes in an investment's value go: "Change in Value", neither income nor

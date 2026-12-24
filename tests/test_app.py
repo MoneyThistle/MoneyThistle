@@ -11033,11 +11033,11 @@ class TrackerWordingSiteTests(unittest.TestCase):
         st.enter_statement(card, old, "300")
         self.assertEqual(figures(), (new, 45000, 35000))
         self.assertEqual(st.statement_due(card)["date"], new)
-        self.assertEqual(entries(), [(old, -30000), (new, -45000)])
+        self.assertEqual(entries(), [(old, -30000), (new, -15000)])   # (the later one still states 450)
         # The earlier one entered again for its date still replaces its entry.
         self.assertEqual(st.statement_preview(card, old, "310")["entry"], -31000)
         st.enter_statement(card, old, "310")
-        self.assertEqual(entries(), [(old, -31000), (new, -45000)])
+        self.assertEqual(entries(), [(old, -31000), (new, -14000)])
         # A later date moves it on; the same date replaces it; one whose entry is deleted gives way.
         later = self.day(-2)
         tid = st.enter_statement(card, later, "900")
@@ -11045,6 +11045,72 @@ class TrackerWordingSiteTests(unittest.TestCase):
         st.delete_transaction(tid)
         st.enter_statement(card, self.day(-3), "800")
         self.assertEqual(figures()[:2], (self.day(-3), 80000))
+
+    # ----- the leftovers package: an earlier statement leaves the later ones true -----
+    def test_an_earlier_statement_keeps_the_later_ones_true(self):
+        st = self.st
+        groc, fun = self.cat("Groceries"), self.cat("Dining Out")
+        d1, d2, d3 = self.day(-70), self.day(-40), self.day(-10)
+
+        def new_card(name):
+            return st.save_account({"name": name, "type": "Credit Card", "opening_balance": "-50", "opening_date": self.day(-90),
+                                    "details": {"card_mode": "statement", "purpose_category_id": groc}})
+        # Month 2, then month 1: month 2 still shows what it states, and so does the card.
+        card = new_card("Visa")
+        tid = st.enter_statement(card, d2, "450")
+        st.enter_statement(card, d1, "300")
+        self.assertEqual((st.balance_on(card, d1), st.balance_on(card, d2)), (-30000, -45000))
+        self.assertEqual(st.account(card)["balance"], -45000)
+        self.assertEqual(st.q1("SELECT amount FROM transactions WHERE id=?", (tid,))["amount"], -15000)
+        self.assertEqual(st.account(card)["details"]["last_statement"]["balance"], 45000)
+        # Several later ones, one of them a credit: each stays true, in order; month 1 entered again too.
+        st.enter_statement(card, d3, "20", in_favor=True)
+        for owed in ("310", "600", "300"):
+            st.enter_statement(card, d1, owed)
+            self.assertEqual([st.balance_on(card, d) for d in (d1, d2, d3)], [-int(owed) * 100, -45000, 2000])
+        # A credit that isn't the latest statement is still read as one.
+        fav = new_card("Favor")
+        st.enter_statement(fav, d2, "20", in_favor=True)
+        st.enter_statement(fav, d3, "80")
+        st.enter_statement(fav, d1, "300")
+        self.assertEqual([st.balance_on(fav, d) for d in (d1, d2, d3)], [-30000, 2000, -8000])
+        # The same with a split one: the difference is on its remainder line, the parts as typed.
+        split = new_card("Split")
+        tid = st.enter_statement(split, d2, "450", split=[{"category_id": fun, "amount": "120"}])
+        st.enter_statement(split, d1, "300")
+        lines = lambda: {r["category_id"]: r["amount"] for r in st.q("SELECT category_id, amount FROM transactions WHERE group_id="
+                         "(SELECT group_id FROM transactions WHERE id=?)", (tid,))}
+        self.assertEqual(lines(), {groc: -3000, fun: -12000})
+        self.assertEqual(st.balance_on(split, d2), -45000)
+        self.assertEqual(st.split_info(tid)["total"], 15000)
+        # Parts that took the whole entry: the difference makes the remainder line.
+        whole = new_card("Whole")
+        tid = st.enter_statement(whole, d2, "450", split=[{"category_id": fun, "amount": "400"}])
+        st.enter_statement(whole, d1, "300")
+        self.assertEqual(lines(), {groc: 25000, fun: -40000})
+        self.assertEqual(st.balance_on(whole, d2), -45000)
+
+    def test_an_earlier_statement_is_refused_when_a_later_one_is_locked(self):
+        st = self.st
+        fun = self.cat("Dining Out")
+        d1, d2, d3 = self.day(-70), self.day(-40), self.day(-10)
+        for i, split in enumerate((None, [{"category_id": fun, "amount": "120"}])):
+            card = st.save_account({"name": f"Visa {i}", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-90),
+                                    "details": {"card_mode": "statement"}})
+            tid = st.enter_statement(card, d2, "450", split=split)
+            st.enter_statement(card, d3, "500")
+            st.set_status(tid, "R")
+            before = st.q("SELECT * FROM transactions ORDER BY id"), st.account(card)["details"]
+            hist = self.system.q1("SELECT COUNT(*) n FROM changes")["n"]
+            with self.assertRaises(ApiError) as e:
+                st.enter_statement(card, d1, "300")
+            self.assertEqual(str(e.exception), f"The statement entry already entered for {d2} is reconciled, so it can't be changed "
+                                               "or deleted. Mark it Uncleared first.")
+            self.assertEqual((st.q("SELECT * FROM transactions ORDER BY id"), st.account(card)["details"]), before)
+            self.assertEqual(self.system.q1("SELECT COUNT(*) n FROM changes")["n"], hist)
+            # (one dated before the card opened adds no entry, so it touches nothing and goes in)
+            st.enter_statement(card, self.day(-95), "10")
+            self.assertEqual(st.q("SELECT * FROM transactions ORDER BY id"), before[0])
 
     # ----- card 33 -----
     def test_start_fresh_on_sample_data(self):

@@ -806,7 +806,10 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   that day). "Update value" (investments, assets) follows the same rule. The latest-dated statement is
   the card's current one, whatever order they're entered in (audit card 28, Mike's decision 2026-12-23):
   the tracker, what's left to pay and the reminders read it. An earlier one entered after it records its
-  own entry only. A later statement whose entry was deleted, or given another date, gives way.
+  own entry, and the entries of the statements dated after it are worked out again, in date order, so
+  the card still owes on each of their dates what they state (a split one takes the difference on its
+  remainder line; a locked one refuses the earlier statement). A later statement whose entry was
+  deleted, or given another date, gives way.
 - A scheduled payment into a card kept by statement balance can carry the statement, whatever kind it
   is: the card's own payment, a plain transfer into the card, or a payment from another environment
   (through a connection). It's decided by the card the money goes into, and the statement goes in
