@@ -2304,7 +2304,7 @@ function splitEditorHtml(id, defaultName, lines, open) {
 function wireSplitEditor(id, getTotal, cur) {
   const box = q("#" + id);
   if (!box) return null;
-  const cents = v => Math.round((parseAmount(v) || 0) * 100);
+  const cents = v => amountCents(v) || 0;
   const parts = () => qa(".rs-line", box).map(l => ({ category_id: q("[data-rs-cat]", l).value, amount: q("[data-rs-amt]", l).value }));
   const refresh = () => {
     const total = getTotal();
@@ -2746,7 +2746,7 @@ async function payLoan(loanId, occ) {
   const held = holdFiles("lp", root);
   dateHint(q("[name=date]", root));
   const total = () => {
-    const sum = qa(".lp", root).reduce((s, i) => s + Math.round((parseAmount(i.value) || 0) * 100), 0);
+    const sum = qa(".lp", root).reduce((s, i) => s + (amountCents(i.value) || 0), 0);
     q("#lpTotal").textContent = fmt(sum, true, top);
   };
   qa(".lp", root).forEach(i => i.oninput = total); total();
@@ -3618,9 +3618,8 @@ async function groupDialog(rows, gid, done, acc) {
      { label: info ? "Save" : "Save date", cls: "primary", action: async root => {
       const d = q("[name=date]", root).value;
       if (info) {
-        const v = parseAmount(q("[name=amount]", root).value);
-        if (!(v > 0)) { const e = new Error(tr("Enter the amount")); e.field = "amount"; throw e; }
-        const cents = Math.round(v * 100);
+        const cents = amountCents(q("[name=amount]", root).value);
+        if (!(cents > 0)) { const e = new Error(tr("Enter the amount")); e.field = "amount"; throw e; }
         // A new amount: nothing saves yet; the split editor opens to make the parts add up to it.
         if (cents !== Math.abs(total)) return { rebalance: true, cents, date: d };
       }
@@ -3646,7 +3645,7 @@ function rebalanceSplitEditor(acc, g, info, cents, date, done) {
     [{ label: "Cancel" },
      { label: "Save", cls: "primary", action: async () => {
        const parts = ed.read();
-       const left = carveLeft(cents, parts.map(x => Math.round((parseAmount(x.amount) || 0) * 100)));
+       const left = carveLeft(cents, parts.map(x => amountCents(x.amount) || 0));
        if (left) { const e = new Error(`${tr("The parts must add up to the new amount")}: ${fmt(Math.abs(left), true, acc)} ${tr(left > 0 ? "still to place" : "too much")}`); e.field = "split"; throw e; }
        await api("POST", `/api/transactions/${top.id}/amount`, { amount: (cents / 100).toFixed(2), lines: parts });
        if (date && date !== top.date) await api("PUT", "/api/transactions/group/" + top.group_id, { date });
@@ -3657,7 +3656,7 @@ function rebalanceSplitEditor(acc, g, info, cents, date, done) {
   const m = q(".rs-default .muted", box); if (m) m.remove();   // (no "(the rest)": the line only counts)
   // The counting line's name follows its sign: what's still to place, or what's over.
   const name = () => {
-    const parts = qa(".rs-line [data-rs-amt]", box).map(i => Math.round((parseAmount(i.value) || 0) * 100));
+    const parts = qa(".rs-line [data-rs-amt]", box).map(i => amountCents(i.value) || 0);
     q(".rs-dname", box).textContent = tr(carveLeft(cents, parts) < 0 ? "Over" : "Still to place");
   };
   box.addEventListener("input", name); box.addEventListener("click", () => setTimeout(name, 0)); name();
@@ -3829,7 +3828,7 @@ async function paystubDialog(acc, gid, done, start) {
   if (!q("#payeeList")) root.insertAdjacentHTML("beforeend", `<datalist id="payeeList">${S.payees.map(x => `<option value="${esc(x.name)}">`).join("")}</datalist>`);
   const held = holdFiles("ps", root, start.files);
   const num = v => parseAmount(v) || 0;
-  const cents = v => Math.round(Math.abs(num(v)) * 100);
+  const cents = v => Math.abs(amountCents(v) || 0);
   // Lines are drawn in order (earnings, deductions, additions); field names match what is
   // sent, so a refused line is pointed at.
   function read() {
@@ -4679,7 +4678,7 @@ async function splitEntryEditor(acc, tx, done, startMode) {
      { label: "Save", cls: "primary", action: async () => {
        const parts = ed.read();
        if (!info.remainder) {
-         const left = carveLeft(info.total, parts.map(x => Math.round((parseAmount(x.amount) || 0) * 100)));
+         const left = carveLeft(info.total, parts.map(x => amountCents(x.amount) || 0));
          if (left) { const e = new Error(`${tr("The parts must add up to the amount")}: ${fmt(Math.abs(left), true, acc)} ${tr(left > 0 ? "still to place" : "too much")}`); e.field = "split"; throw e; }
        }
        await api("POST", `/api/transactions/${tx.id}/split`, { lines: parts });
@@ -4701,10 +4700,13 @@ async function splitEntryEditor(acc, tx, done, startMode) {
 async function copyGroupDialog(acc, t, rerender) {
   const p = await GET(`/api/transactions/${t.id}/copy`);
   if (p.kind === "paystub") return paystubDialog(acc, null, rerender, { copyOf: p.group_id });
+  // Splits are by category. A part that was a transfer (a loan payment's principal) stays the transfer it
+  // was: it says so, with nothing to pick.
   const part = (l, i) => {
-    const sel = l.transfer_account_id ? "x:" + l.transfer_account_id : String(l.category_id || "");
+    const to = l.transfer_account_id && (S.accounts.find(a => a.id === l.transfer_account_id) || {}).name || "";
     return `<div class="copyline"><input name="memo_${i}" value="${esc(l.memo)}" placeholder="${esc(tr("Part"))}" aria-label="${esc(tr("Part"))}">
-      <select name="cat_${i}" aria-label="${esc(tr("Category or transfer"))}">${registerCatOptions(acc, l.amount > 0 ? "deposit" : "payment", sel)}</select>
+      ${l.transfer_account_id ? `<span class="small">${esc(tr((l.amount > 0 ? "Transfer from " : "Transfer to ") + to))}<br><span class="muted">${esc(tr("Stays a transfer, as in the original payment."))}</span></span>`
+        : `<select name="cat_${i}" aria-label="${esc(tr("Category"))}">${catOptions(l.category_id, { full: true })}</select>`}
       <span class="small muted">${l.amount < 0 ? tr("out") : tr("in")}</span>
       <input name="amt_${i}" class="num" inputmode="decimal" value="${dollars(Math.abs(l.amount))}" aria-label="${esc(tr("Amount"))}"></div>`;
   };
@@ -4716,12 +4718,8 @@ async function copyGroupDialog(acc, t, rerender) {
     <p class="small muted">A new payment with these parts, Uncleared. The one it's copied from doesn't change.</p>`,
     [{ label: "Cancel" }, { label: "Save", cls: "primary", action: async root => {
       const f = formData(root);
-      const lines = p.lines.map((l, i) => {
-        const c = String(f["cat_" + i] || "");
-        if (c.startsWith("l:") || c.startsWith("sh:")) throw new Error(tr("Choose a category or one of your accounts for each part"));
-        return { memo: f["memo_" + i], amount: (l.amount < 0 ? "-" : "") + String(f["amt_" + i] || "").replace(/^-/, ""),
-          category_id: c && !c.startsWith("x:") ? +c : null, transfer_account_id: c.startsWith("x:") ? +c.slice(2) : null };
-      });
+      const lines = p.lines.map((l, i) => ({ memo: f["memo_" + i], amount: (l.amount < 0 ? "-" : "") + String(f["amt_" + i] || "").replace(/^-/, ""),
+        category_id: +f["cat_" + i] || null, transfer_account_id: l.transfer_account_id }));
       await api("POST", "/api/transactions/split", { account_id: acc.id, date: f.date, payee: f.payee, number: f.number, lines });
       toast(tr("Copied")); setTimeout(rerender, 0);
     } }]);
@@ -4940,31 +4938,6 @@ document.addEventListener("click", e => {
   e.preventDefault();
   location.hash = to;
 }, true);
-
-// Category list for the register: transfers between your own accounts come first
-// ("Transfer to Savings" / "Transfer from Savings"), then the normal categories.
-function registerCatOptions(acc, kind, selected, noneLabel) {
-  const others = S.accounts.filter(a => a.id !== acc.id && (!a.closed || ("x:" + a.id) === selected));
-  // (an entry whose transfer's other account was deleted keeps saying where the money went)
-  let h = `<option value="">${noneLabel ? esc(noneLabel) : "(no category)"}</option>`;
-  if (others.length) {
-    h += `<optgroup label="Transfer between my accounts">` + others.map(a =>
-      `<option value="x:${a.id}" ${("x:" + a.id) === selected ? "selected" : ""}>${kind === "deposit" ? "Transfer from " : "Transfer to "}${esc(a.name)}</option>`).join("") + `</optgroup>`;
-  }
-  // Approved connections to accounts in other environments.
-  const xl = S.xlinks || [];
-  if (xl.length) {
-    h += `<optgroup label="Transfer to another environment">` + xl.map(l =>
-      `<option value="l:${l.link_id}" ${("l:" + l.link_id) === selected ? "selected" : ""}>${kind === "deposit" ? "Transfer from " : "Transfer to "}${esc(l.account_name)} (${esc(l.env_name)})</option>`).join("") + `</optgroup>`;
-  }
-  // Accounts shared into this environment with entering allowed (not yet connected).
-  const sx = (S.sharedXfer || []).filter(a => !xl.some(l => l.env_id === a.env_id && l.account_id === a.id));
-  if (sx.length) {
-    h += `<optgroup label="Transfer with a shared account">` + sx.map(a =>
-      `<option value="sh:${a.share_id}">${kind === "deposit" ? "Transfer from " : "Transfer to "}${esc(a.name)} (shared by ${esc(a.shared_by)})</option>`).join("") + `</optgroup>`;
-  }
-  return h + catOptions(selected, { full: true }).replace(/^<option value="">[^<]*<\/option>/, "");
-}
 
 // Paying a card: one tap fills in what's left on its last entered statement (the
 // statement balance less payments made since it closed).
@@ -5300,7 +5273,7 @@ function promoTyped(typed) {
   const s = String(typed == null ? "" : typed).trim();
   const v = s === "" ? NaN : parseAmount(s);
   if (!(v >= 0) || !isFinite(v)) return { kind: "revert" };
-  const cents = Math.round(v * 100);
+  const cents = amountCents(s);
   return cents === 0 ? { kind: "zero" } : { kind: "save", cents };
 }
 const promoDirty = (saved, typed) => { const t = promoTyped(typed); return !(t.kind === "save" && t.cents === saved); };
@@ -5541,7 +5514,7 @@ async function promoDialog(d, p, done, preset) {
       const w = promoWhereBody(f.where);
       const chosenEnv = envChoice ? +f.env : envNow;
       if (w === null && !String(f.section_name || "").trim()) { const e = new Error(tr("Enter the account's name")); e.field = "section_name"; throw e; }
-      if (p && p.balance === Math.round((parseAmount(f.balance) || 0) * 100)) delete body.balance;   // (unchanged: its date stays)
+      if (p && p.balance === (amountCents(f.balance) || 0)) delete body.balance;   // (unchanged: its date stays)
       if (p && promoTyped(f.balance).kind === "zero") return { zero: true, body };
       // (a past end date is the server's to refuse, with its message; a far one is asked about here)
       if (f.end_date && f.end_date >= todayISO() && !(p && f.end_date === p.end_date) && !(await promoConfirmed(body, f.end_date))) return false;
@@ -6004,7 +5977,7 @@ async function entryForm(acc, tx, done, keep, files) {
         if (editing) q("#e_hint", el).textContent = tr(`${label(two[0])} and ${label(two[1])} are in different currencies: enter how much arrived in ${label(two[1])}.`);
         // Empty: a guess from the last rate used between these two (or the rough rate).
         recvEl.onfocus = () => {
-          const c = Math.round((parseAmount(amtEl.value) || 0) * 100);
+          const c = amountCents(amtEl.value) || 0;
           if (!recvEl.value && c) recvEl.value = guessReceived(two[0].currency, two[1].currency, c);
         };
       }
@@ -6076,7 +6049,7 @@ async function entryForm(acc, tx, done, keep, files) {
       try {
         if (tx) await api("PUT", "/api/transactions/" + tx.id, body); else made = await api("POST", "/api/transactions", body);
         ENTRY = null;   // (saved: nothing is in progress)
-        if (two) keepRate(two[0].currency, two[1].currency, Math.round((parseAmount(typed) || 0) * 100), arrived);
+        if (two) keepRate(two[0].currency, two[1].currency, amountCents(typed) || 0, arrived);
         let note = other ? `Entered here and in ${label(other)}` : (tx ? "Saved" : "Entered");
         if (made && made.id && pending.length) {
           const files = pending; pending = [];
@@ -6160,7 +6133,7 @@ async function reconcile(acc) {
   }]);
   const recalc = () => {
     const root = q("#dlgBody");
-    const target = Math.round(parseAmount(q("[name=statement_balance]", root).value || "0") * 100) || 0;
+    const target = amountCents(q("[name=statement_balance]", root).value) || 0;
     const reconciledSum = scope.start; // reconciled transactions are part of the starting balance
     const chosen = qa("[data-r]", root).filter(c => c.checked).reduce((s, c) => s + (+c.dataset.a), 0);
     const diff = target - (reconciledSum + chosen);
@@ -6536,9 +6509,9 @@ async function editBill(bill, kind, start) {
   function splitTotal() {
     const box = q("#splitTotal"); if (!box) return;
     if (!splits.length) { box.textContent = ""; return; }
-    let tot = Math.round((parseAmount(q("#dlgBody [name=amount]").value) || 0) * 100);
+    let tot = amountCents(q("#dlgBody [name=amount]").value) || 0;
     qa("#billSplits [data-si]").forEach(r => {
-      const x = splits[+r.dataset.si], v = Math.round((parseAmount(q("input.sp-amt", r).value) || 0) * 100);
+      const x = splits[+r.dataset.si], v = amountCents(q("input.sp-amt", r).value) || 0;
       tot += v || (x.avg || 0);
     });
     box.innerHTML = `${esc(tr("Total"))} <b>${fmt(tot, true)}</b>`;
@@ -6763,7 +6736,7 @@ async function enterBill(id, occ) {
       if (billEd) { const sp = billEd.read(); if (sp.length) f.split = sp; }
       if (stmtEd && stmtTotal != null) { const sp = stmtEd.read(); if (sp.length) f.statement_split = sp; }
       const r = await api("POST", `/api/bills/${id}/enter`, f);
-      if (twoCur) keepRate(payAcc.currency, toAcc.currency, Math.round((parseAmount(f.amount) || 0) * 100), f.received);
+      if (twoCur) keepRate(payAcc.currency, toAcc.currency, amountCents(f.amount) || 0, f.received);
       const n = await held.send(r && r.id);
       toast("Recorded" + filesNote(n)); render();
     }
@@ -6771,7 +6744,7 @@ async function enterBill(id, occ) {
   const held = holdFiles("ba", q("#dlgBody"));
   dateHint(q("#dlgBody [name=date]"));
   // The category split: the amount being split is this occurrence's amount.
-  const amtCents = () => { const v = (q("#dlgBody [name=amount]") || {}).value; return v ? Math.round((parseAmount(v) || 0) * 100) : null; };
+  const amtCents = () => { const v = (q("#dlgBody [name=amount]") || {}).value; return v ? amountCents(v) || 0 : null; };
   const billEd = catSplit ? wireSplitEditor("billSplit", amtCents, payAcc) : null;
   if (billEd) q("#dlgBody [name=amount]").addEventListener("input", billEd.refresh);
   // The statement's split: its entry's amount, worked out from the statement balance (new charges only).
@@ -6841,10 +6814,10 @@ function enterPaycheck(id, occ, acc) {
     [...bankButton(occ), { label: "Cancel" }, ...skipButton(occ),
      { label: "Fill in the paystub…", action: async root => {
        const f = formData(root);
-       const cents = Math.round((parseAmount(f.amount) || 0) * 100);
+       const cents = amountCents(f.amount) || 0;
        const files = held.take();
        const parts = takeSplits(f);
-       const splits = (occ.splits || []).map(x => ({ account_id: x.account_id, amount: Math.round((parseAmount(parts[x.id]) || 0) * 100) })).filter(x => x.amount);
+       const splits = (occ.splits || []).map(x => ({ account_id: x.account_id, amount: amountCents(parts[x.id]) || 0 })).filter(x => x.amount);
        const where = into(f);
        setTimeout(() => paystubDialog(where, null, () => render(), { bill_id: id, employer: occ.payee, date: f.date, net: cents || null, files,
          splits: (occ.splits || []).length ? splits : null }), 0);
@@ -9048,11 +9021,11 @@ async function renderQuick() {
   }
   q("#qAmount").focus();
   q("#qSave").onclick = async () => {
-    const amt = parseAmount(q("#qAmount").value);
+    const amt = amountCents(q("#qAmount").value);   // (in cents: what's shown is what's sent)
     if (!(amt > 0)) { toast("Enter an amount", true); q("#qAmount").focus(); return; }
     const acct = q("#qAcct").value, sh = shareOf(acct) || elsewhereOf(acct), from = pickOf(scope, acct);
     const body = { date: q("#qDate").value || today, memo: q("#qMemo").value.trim(),
-      amount: (k === "in" ? "" : "-") + amt.toFixed(2), account_id: from ? from.id : sh.id };
+      amount: (k === "in" ? "" : "-") + dollars(amt), account_id: from ? from.id : sh.id };
     let text;
     if (k === "move") {
       const there = pickOf(scope, q("#qTo").value);
@@ -9061,15 +9034,15 @@ async function renderQuick() {
       const a = from.a || {}, to = there.a || {};
       if (a.currency && to.currency && a.currency !== to.currency) {
         // Two currencies: what arrived on the other side.
-        const got = await askReceived(a, to, Math.round(amt * 100));
+        const got = await askReceived(a, to, amt);
         if (got == null) return;
         body.received = got;
       }
-      text = `${fmt(Math.round(amt * 100), true, a)} to ${to.name || ""}`;
+      text = `${fmt(amt, true, a)} to ${to.name || ""}`;
     } else {
       body.payee = q("#qPayee").value.trim();
       if (q("#qCat").value) body.category_id = +q("#qCat").value;
-      text = `${k === "in" ? "+" : "−"}${fmt(Math.round(amt * 100), true)} ${body.payee}`;
+      text = `${k === "in" ? "+" : "−"}${fmt(amt, true)} ${body.payee}`;
     }
     q("#qSave").disabled = true;
     try {

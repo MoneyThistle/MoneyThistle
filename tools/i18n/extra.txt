@@ -74,7 +74,6 @@
 @People & access|Personnes et accès|Personas y acceso|Pessoas e acesso
 @Set by the container (environment variable)|Défini par le conteneur (variable d'environnement)|Lo define el contenedor (variable de entorno)|Definido pelo contêiner (variável de ambiente)
 @Password|Mot de passe|Contraseña|Senha
-@Category or transfer|Catégorie ou transfert|Categoría o transferencia|Categoria ou transferência
 @edit|modifier|editar|editar
 @later|plus tard|más tarde|depois
 @earlier|plus tôt|antes|antes
@@ -702,7 +701,6 @@
 @out|sortie|salida|saída
 @in|entrée|entrada|entrada
 @A new payment with these parts, Uncleared. The one it's copied from doesn't change.|Un nouveau paiement avec ces parties, non compensé. Celui qui est copié ne change pas.|Un pago nuevo con estas partes, no compensado. El que se copia no cambia.|Um pagamento novo com estas partes, não compensado. O que foi copiado não muda.
-@Choose a category or one of your accounts for each part|Choisissez une catégorie ou un de vos comptes pour chaque partie|Elige una categoría o una de tus cuentas para cada parte|Escolha uma categoria ou uma das suas contas para cada parte
 @Only a split payment or paystub is copied through its form|Seul un paiement réparti ou un talon de paie se copie par son formulaire|Solo un pago dividido o un recibo de nómina se copia con su formulario|Só um pagamento dividido ou holerite se copia pelo formulário
 @A payment with a part in another environment can't be copied|Un paiement dont une partie est dans un autre environnement ne peut pas être copié|Un pago con una parte en otro entorno no se puede copiar|Um pagamento com uma parte em outro ambiente não pode ser copiado
 @A split payment has at least two parts|Un paiement réparti a au moins deux parties|Un pago dividido tiene al menos dos partes|Um pagamento dividido tem pelo menos duas partes
@@ -1141,3 +1139,4 @@
 @Leave without saving|Quitter sans enregistrer|Salir sin guardar|Sair sem salvar
 @This entry isn't saved. If you leave, what you typed is cleared.|Cette opération n'est pas enregistrée. Si vous quittez, ce que vous avez saisi est effacé.|Este movimiento no está guardado. Si sales, se borra lo que escribiste.|Este lançamento não foi salvo. Se você sair, o que digitou será apagado.
 @The account you picked isn't in this view, so it was cleared.|Le compte que vous aviez choisi n'est pas dans cette vue : il a été retiré.|La cuenta que elegiste no está en esta vista, así que se quitó.|A conta que você escolheu não está nesta visão, por isso foi retirada.
+@Stays a transfer, as in the original payment.|Reste un transfert, comme dans le paiement d'origine.|Sigue siendo una transferencia, como en el pago original.|Continua sendo uma transferência, como no pagamento original.

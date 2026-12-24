@@ -475,7 +475,8 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   may be at most one trillion currency units (10^14 cents; finding 84), typed or imported: over that is
   refused with "Amount is too large."
   RULES ADDED (audit cards 37 and 39, Mike's decisions 2026-12-23): half a cent rounds up, away from
-  zero, in the one conversion typed fields and bank files share (0.125 is 13 cents, 0.135 is 14, a
+  zero, in the one conversion typed fields and bank files share, and in the screens' own (amountCents in
+  i18n.js, worked out on the digits typed), so a total or difference shown is the one saved (0.125 is 13 cents, 0.135 is 14, a
   file's -0.125 is -13). For that a file's "0.125" and ".125" are decimals, as typed ones already were
   (they used to be read as grouped thousands, 125.00). An amount that can't be read is refused naming
   the box by its label on the screen ("Withdrawal", "Deposit", "Statement balance"...), in the person's
@@ -623,8 +624,9 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   selection mode a right-click on an unselected row does nothing. Move and Delete are unavailable on
   a cleared or reconciled entry. Touch has no menu: everything is reachable without it.
 - Duplicate: a new entry copied from one, dated today and Uncleared; the source is untouched, locked
-  or not. A split payment opens its copy form filled in from that payment (every part: category or
-  transfer, memo, amount; Store.copy_prefill, saved by Store.save_split); a paystub opens the paystub
+  or not. A split payment opens its copy form filled in from that payment (every part: its category,
+  memo and amount; a part that was a transfer stays that transfer and says so, with nothing to pick, since
+  splits are by category; Store.copy_prefill, saved by Store.save_split); a paystub opens the paystub
   form filled in from that paystub (not the most recent).
 - A deletion's change record keeps the whole entry (Store._side_of): its scheduled item's record of
   it (bill_history, with the occurrence and account) and the schedule's place, and a paystub's own

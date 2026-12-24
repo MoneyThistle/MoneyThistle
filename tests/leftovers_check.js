@@ -141,6 +141,52 @@ async function create(res) {
   res.saved = await state();
 }
 
+// What the screens work out from a typed amount, and the Copy split payment dialog.
+async function cents(res) {
+  const readout = sel => ev(`document.querySelector(${J(sel)}).textContent.trim()`);
+  await ev(`barPick("e:1").then(() => 1)`);
+  res.cents = await ev(`${J(W.typed)}.map(x => { const c = amountCents(x); return Number.isNaN(c) ? null : c; })`);
+  // A deposit with a part in another account: its Total.
+  await go("#/bills"); await ev(`NEW_PICK.newBill("deposit"); 1`); await dialogOpen();
+  res.total = {};
+  for (const [amount, part] of [["0.145", "0.125"], ["1.0050", ""]]) {
+    await set("#dlgBody [name=amount]", amount);
+    if (part) { await click("#addSplit"); await set("#billSplits .sp-amt", part); } else await click("#billSplits [data-delsplit]");
+    if (!part) { await click("#addSplit"); await set("#billSplits .sp-amt", "0.145"); }
+    res.total[amount] = await readout("#splitTotal");
+  }
+  await clickBtn("Cancel"); await dialogShut();
+  // The split editor: 0.15 in two parts typed with half cents counts down to zero, and saves.
+  const register = "#/accounts/" + W.chk;
+  await go(register); await shown(`#reg tr[data-group="${W.smallGroup}"] [data-splittag]`, "the small split");
+  await click(`#reg tr[data-group="${W.smallGroup}"] [data-splittag]`); await dialogOpen("Edit split");
+  await set("#editSplit .rs-line:nth-child(1) [data-rs-amt]", "0.145"); await set("#editSplit .rs-line:nth-child(2) [data-rs-amt]", "0.05"); res.left = await readout("#editSplit .rs-left");
+  await set("#editSplit .rs-line:nth-child(2) [data-rs-amt]", "0.125"); res.leftZero = await readout("#editSplit .rs-left");
+  await clickBtn("Save"); await dialogShut();
+  // The rebalance: its new amount and its counting line.
+  await shown(`#reg tr[data-group="${W.smallGroup}"] [data-splittag]`, "the small split"); await click(`#reg tr[data-group="${W.smallGroup}"] td:nth-child(5)`);
+  await click("#e_opensplit"); await dialogOpen("Split payment"); await set("#dlgBody [name=amount]", "0.345"); await clickBtn("Save"); await dialogOpen("Edit split");
+  res.rebalance = [await readout("#rebalWhy b"), await readout("#editSplit .rs-left")];
+  await set("#editSplit .rs-line:nth-child(1) [data-rs-amt]", "0.215"); res.rebalance.push(await readout("#editSplit .rs-left"));
+  await clickBtn("Save"); await dialogShut();
+  // Balancing: the Difference, for a statement balance typed with half a cent, either sign.
+  await click("#recon"); await dialogOpen("Balance"); await ev(`document.querySelectorAll("#dlgBody [data-r]").forEach(c => { c.checked = false; }); 1`);
+  res.start = await readout("#rstart span"); res.diff = [];
+  for (const v of ["0.145", "-0.145", "1.0050"]) { await set("#dlgBody [name=statement_balance]", v); res.diff.push(await readout("#rdiff")); }
+  await clickBtn("Cancel"); await dialogShut();
+  // Quick add says what it saved.
+  await go("#/quick"); await shown("#qAmount", "Quick add"); await set("#qAmount", "1.0050"); await set("#qPayee", "Quick"); await click("#qSave");
+  await settled(`document.querySelector("#qLast").textContent.includes("Quick")`, "saved just now"); res.quick = await readout("#qLast");
+  // Copying a payment with a part that's a transfer.
+  await go(register); await shown(`#reg tr[data-group="${W.mixed}"]`, "the mixed payment");
+  await ev(`GET("/api/transactions?account=${W.chk}").then(l => copyGroupDialog(S.accounts.find(a => a.id === ${W.chk}), l.find(t => t.group_id === ${W.mixed}), () => render())); 1`);
+  await dialogOpen("Copy split payment");
+  res.copy = await ev(`[...document.querySelectorAll("#dlgBody .copyline")].map(l => { const s = l.querySelector("select");
+    return { groups: s && [...s.querySelectorAll("optgroup")].map(g => g.label), values: s && [...s.options].map(o => o.value).filter(v => v && !/^\\d+$/.test(v)), picked: s && s.selectedOptions[0].textContent.trim(),
+      note: s ? null : l.querySelector("span.small").innerText.trim() }; })`);
+  await set("#dlgBody [name=cat_0]", W.other); await clickBtn("Save"); await dialogShut();
+}
+
 (async () => {
   const res = {};
   try {
@@ -151,7 +197,7 @@ async function create(res) {
     await send("Page.navigate", { url: BASE + "/" }); await signInForm();
     await ev(`(() => { const f = document.querySelector("#signForm"); f.querySelector("[name=username]").value = ${J(USER)}; f.querySelector("[name=password]").value = ${J(PASS)}; f.querySelector("button.primary").click(); return 1; })()`);
     await signedIn();
-    await { drafts, filters: drafts, create }[PART](res, PART);
+    await { drafts, filters: drafts, create, cents }[PART](res, PART);
   } catch (e) { res.error = String(e && e.stack || e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }

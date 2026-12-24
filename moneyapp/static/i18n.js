@@ -342,8 +342,9 @@ async function setLang(choice) {
 // negative), and spaces ("1 234,56"). Letters and currency symbols, a sign inside the number ("12-3")
 // and separators that don't make a well-formed reading ("1.2.3", "1,2.3.4") give NaN, as does an empty
 // box or one over a trillion (finding 84). "0.125" is always a decimal; "3.459" groups thousands
-// (3459); "1,234.56" and "1.234,56" are 1234.56.
-function parseAmount(v) {
+// (3459); "1,234.56" and "1.234,56" are 1234.56. asDigits: the plain digits it read instead of the
+// number ("-1234.565"), for amountCents.
+function parseAmount(v, asDigits) {
   const AMOUNT_MAX = 1e12;   // (one trillion: the same ceiling as the server's)
   const s = String(v == null ? "" : v).replace(/[  ]/g, " ").trim();
   if (!s || !/^[\d,.\-+() ]+$/.test(s)) return NaN;
@@ -372,5 +373,16 @@ function parseAmount(v) {
     else return NaN;
   } else num = body;
   const n = parseFloat(num) * (neg ? -1 : 1);
-  return Math.abs(Math.round(n * 100)) > AMOUNT_MAX * 100 ? NaN : n;
+  if (Math.abs(Math.round(n * 100)) > AMOUNT_MAX * 100) return NaN;
+  return asDigits ? (neg ? "-" : "") + num : n;
+}
+// A typed amount as whole cents, exactly as the server's half_up_cents saves it: worked out on its digits,
+// never on the number (0.145 is 15 cents, but 0.145 * 100 is 14.499...); half a cent rounds up, away from
+// zero for a negative. NaN when it can't be read.
+function amountCents(v) {
+  const s = parseAmount(v, true);
+  if (typeof s !== "string") return NaN;
+  const [whole, frac = ""] = s.replace("-", "").split(".");
+  const c = +whole * 100 + +(frac + "00").slice(0, 2) + (frac[2] >= "5" ? 1 : 0);
+  return s[0] === "-" && c ? -c : c;
 }

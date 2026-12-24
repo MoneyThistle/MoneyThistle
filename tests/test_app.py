@@ -5061,7 +5061,7 @@ class RegisterActionScreenTests(unittest.TestCase):
         self.assertEqual(self.rules("navTarget({}, 'reports')"), None)   # (Reports, Settings, Tools: the tab strips' own rules)
         self.assertEqual(self.rules("navRemember({}, 'home', 'x')"), {})
         self.assertIn("const navKey = () => S.me && S.env ? `mt-nav-${S.me.user.id}-${S.env}` : null;", js)   # per person, per environment
-        nav = js[js.index("// ---------- the navigation memory (Package D)"):js.index("// Category list for the register")]
+        nav = js[js.index("// ---------- the navigation memory (Package D)"):js.index("// Paying a card: one tap fills in")]
         self.assertNotIn("api(", nav)                                        # never written to settings
         self.assertNotIn("localStorage", nav)
         self.assertIn('const a = e.target.closest && e.target.closest("#tabs a[data-tab]");', nav)   # only a tab tapped
@@ -6325,7 +6325,7 @@ class PromoInlineTests(unittest.TestCase):
         with open(os.path.join(static, "i18n.js"), encoding="utf-8") as f:
             i18n = f.read()
         parse = i18n[i18n.index("function parseAmount("):]
-        parse = parse[:parse.index("\n}\n") + 3]
+        parse = parse[:parse.index("\n}\n", parse.index("function amountCents(")) + 3]   # (and the cents worked out from it)
         part = js[js.index("const PROMO_PENDING"):js.index("// ---------- end of the inline balance rules")]
         expr = ("[promoTyped(''), promoTyped('  '), promoTyped('abc'), promoTyped('0'), promoTyped('0.00'), promoTyped('1,234.56'),"
                 " promoDirty(120000, '1200'), promoDirty(120000, '1200.00'), promoDirty(120000, '1199'), promoDirty(120000, ''),"
@@ -11749,6 +11749,55 @@ class LeftoversPackageTests(unittest.TestCase):
         self.assertEqual((r["saved"]["env"], r["saved"]["title"], r["saved"]["last"]), (self.home, r["saved"]["title"], str(self.home)))
         self.assertTrue(r["saved"]["title"].startswith("Vacation"))
         self.assertEqual([a["name"] for a in self.system.store(1).accounts()], ["Personal Checking"])
+
+    # ----- commit 3 -----
+    def test_what_the_screens_show_is_what_is_saved(self):
+        _node_and_chrome(self)
+        self.world()
+        from moneyapp.store import to_cents
+        st = self.system.store(1)
+        sav = st.save_account({"name": "Savings", "type": "Savings", "opening_balance": "0", "opening_date": self.day(-30)})
+        groc, fun = (next(c["id"] for c in st.categories() if c["full_name"] == n) for n in ("Groceries", "Dining Out"))
+
+        def split(*lines):
+            return st.save_split({"account_id": self.p_chk, "date": self.day(-6), "payee": "Parts", "lines": [
+                dict({"amount": a, "memo": "", "category_id": c}, **k) for a, c, k in lines]})
+        small = split(("-0.15", groc, {}), ("-0.13", fun, {}))
+        mixed = split(("-3", groc, {}), ("-5", None, {"transfer_account_id": sav}), ("-4", fun, {}))
+        # (1.005 typed is one thousand and five, as 3.459 always was: only 1.0050 says 1.005)
+        typed = ["0.145", "0.125", "-0.145", "1.005", "1.0050", "-1.0050", "(0.145)", "0,145", "1,234.565", "1.234,565", "0.1449", "8.165",
+                 "8.1650", "2.6750", ".285", "0.575", "1 234,5650", "12.", "0", "", "abc", "1.2.3", "1000000000000.01"]
+
+        def server(x):
+            try:
+                return to_cents(x) if x else None
+            except ApiError:
+                return None
+        n = len(st.q("SELECT id FROM transactions"))
+        r = _run_check(self, "leftovers_check.js", "alex", "correct-horse", "cents", json.dumps(
+            {"chk": self.p_chk, "typed": typed, "small": small["ids"][0], "smallGroup": small["group_id"], "mixed": mixed["group_id"], "other": fun}))
+        self.assertEqual(r["cents"], [server(x) for x in typed])
+        self.assertEqual(r["cents"][:6], [15, 13, -15, 100500, 101, -101])
+        self.assertEqual(r["total"], {"0.145": "Total $0.28", "1.0050": "Total $1.16"})
+        self.assertEqual((r["left"], r["leftZero"]), ("$0.08", "$0.00"))
+        self.assertEqual(r["rebalance"], ["-$0.35", "$0.07", "$0.00"])
+        self.assertEqual(sorted(x["amount"] for x in st.q("SELECT amount FROM transactions WHERE group_id=?", (small["group_id"],))), [-22, -13])
+        start = st.reconcile_scope(self.p_chk)["start"]
+        money = lambda c: f"{'-' if c < 0 else ''}${abs(c) / 100:,.2f}"   # noqa: E731
+        self.assertEqual(r["diff"], [money(c - start) for c in (15, -15, 101)])
+        self.assertEqual(st.q1("SELECT amount FROM transactions WHERE payee='Quick'")["amount"], -101)
+        self.assertIn("1.01", r["quick"])
+        # The copy: categories only, and the transfer part says what it is and stays one.
+        a, x, b = r["copy"]
+        for p, name in ((a, "Groceries"), (b, "Dining Out")):
+            self.assertEqual((p["groups"], p["values"], p["note"]), (["Expense", "Income", "Other"], [], None))
+            self.assertIn(name, p["picked"])
+        self.assertEqual((x["groups"], x["note"]), (None, "Transfer to Savings\nStays a transfer, as in the original payment."))
+        made = st.q("SELECT * FROM transactions WHERE account_id=? AND payee='Parts' AND date=? ORDER BY id", (self.p_chk, self.day(0)))
+        self.assertEqual([(m["amount"], m["category_id"], bool(m["transfer_id"])) for m in made], [(-300, fun, False), (-500, None, True), (-400, fun, False)])
+        self.assertEqual(st.account(sav)["balance"], 1000)
+        self.assertEqual(len(st.q("SELECT id FROM transactions")), n + 1 + 4)
+        self.assertNotIn("registerCatOptions", RegisterFilterTests.app_js(self))
 
 
 class _WatchedLock:
