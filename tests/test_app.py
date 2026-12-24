@@ -11496,6 +11496,23 @@ class CrossEnvironmentTests(unittest.TestCase):
         self.assertEqual(self.ask("DELETE", f"/api/transactions/{tid}", None, self.home, both)[0], 200)
         self.assertEqual((self.tx(self.home), self.tx(self.biz)), ([], []))
 
+    def test_an_older_load_never_draws_over_a_newer_one(self):
+        _node_and_chrome(self)
+        self.world()
+        r = _run_check(self, "stale_load_check.js", "alex", "correct-horse", "all", json.dumps(
+            {"home": self.home, "biz": self.biz, "p_chk": self.p_chk, "p_sav": self.p_sav}))
+        has = lambda got, **want: self.assertEqual({k: got[k] for k in want}, want)
+        home, mine = r["start"]["title"], "My Checking,My Savings"
+        has(r["start"], sel="all", biz=True)
+        has(r["viewNew"], sel="e:1", biz=False)
+        has(r["viewLate"], sel="e:1", button="Personal", biz=False, title=home)   # (Business stays off Home)
+        has(r["pageLate"], hash="#/bills", title="Bills & Deposits")
+        has(r["registerLate"], hash=f"#/accounts/{self.p_sav}", title="My Savings")
+        for k in ("barLate", "accountsLate"):
+            has(r[k], sel="e:1", button="Personal", biz=False, title=home, accounts=mine)
+        self.assertEqual(r["waiting"], "Waiting")
+        has(r["slow"], sel="all", biz=True, title=home)
+
     def test_an_entry_in_progress(self):
         _node_and_chrome(self)
         self.world()

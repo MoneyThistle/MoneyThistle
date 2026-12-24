@@ -363,8 +363,35 @@ function view() { return (S.viewTarget && S.viewTarget.isConnected && S.viewTarg
 function q(sel, root) { return (root || document).querySelector(sel); }
 function qa(sel, root) { return Array.from((root || document).querySelectorAll(sel)); }
 
+// ---------- the newest load wins ----------
+// Answers can come back out of order: a page asked for earlier may be ready after the one asked for
+// since (another view in the bar, another page). It must never be drawn over the newer one. Each page
+// takes a turn before it asks for anything and looks again after every wait: not its turn any more, it
+// stops there. `page` counts what render() was asked for, `draw` each page's own drawing.
+const LOADS = { page: 0, draw: 0, basics: 0, bar: 0, now: null };
+// tab, id: where this page belongs. (A save that ends once the person has gone elsewhere draws nothing.)
+function drawing(tab, id) {
+  const page = LOADS.page, draw = ++LOADS.draw;
+  const here = () => {
+    const [t, i] = (location.hash || "#/home").slice(2).split("/");
+    if (!tab) return true;
+    if (tab === "home") return !["accounts", "bills", "budget", "reports", "files", "tools", "settings", "quick", "history", "help", "reset"].includes(t);
+    return t === tab && (id === undefined || String(tab === "settings" ? S.settingsSub : i || "") === String(id));
+  };
+  return () => page === LOADS.page && draw === LOADS.draw && here();
+}
+// What every page starts from (who, what's in view, the accounts...): the same, the newest load counts,
+// and an older one still under way waits for it instead of putting back what it was told earlier.
 async function loadBasics() {
-  S.meta = await GET("/api/meta");
+  const n = ++LOADS.basics, latest = () => n === LOADS.basics;
+  const p = LOADS.now = loadBasicsNow(latest);
+  await p;
+  if (!latest()) await LOADS.now;
+}
+async function loadBasicsNow(latest) {
+  const meta = await GET("/api/meta");
+  if (!latest()) return;
+  S.meta = meta;
   if (q("#aboutVer") && S.meta.version) q("#aboutVer").textContent = " " + S.meta.version;
   S.stale = !S.meta.api_version || S.meta.api_version < NEEDED_API;
   // The screens were updated since this page opened: it's still running the old ones.
@@ -372,7 +399,9 @@ async function loadBasics() {
   S.pageOld = !!(S.meta.ui_build && S.pageUi && S.meta.ui_build !== S.pageUi);
   if (S.meta.needs_setup) throw new NeedSignIn("setup");
   if (S.meta.signed_in === false) throw new NeedSignIn("Please sign in");
-  S.me = await GET("/api/me");
+  const me = await GET("/api/me");
+  if (!latest()) return;
+  S.me = me;
   // What's in view (the environment bar), then the environment worked in: one of those in view (the
   // one used last here, if it is), or one opened from a link to something in another (going
   // somewhere never changes what's in view). With only shared accounts in view: where they arrive.
@@ -381,12 +410,19 @@ async function loadBasics() {
   // The defaults follow the browser tab (Mike's ruling, 2026-12-11): this tab keeps its own selection;
   // a new tab starts on the favorite, else on the person's remembered selection.
   const own = barTabSel();
-  barSet(await GET("/api/envbar" + (own ? "?sel=" + encodeURIComponent(own) : "")).catch(() => null));
+  const asked = LOADS.bar, bar = await GET("/api/envbar" + (own ? "?sel=" + encodeURIComponent(own) : "")).catch(() => null);
+  if (!latest()) return;
+  if (asked === LOADS.bar) barSet(bar);   // (changed in the bar meanwhile: that answer is the newer one)
   if (S.bar && !S.bar.state.init)   // (the upgrade: the environment in use here, selected and starred)
     barSet(await api("PUT", "/api/envbar", { op: "init", env: ids.includes(S.env) ? S.env : (ids.includes(saved) ? saved : ids[0]) }).catch(() => S.bar));
+  if (!latest()) return;
   if (S.bar && !own) {   // (a new tab)
-    const start = S.bar.state.fav || S.bar.remembered;
-    if (start && start !== S.bar.resolved.sel) barSet(await GET("/api/envbar?sel=" + encodeURIComponent(start)).catch(() => S.bar));
+    const start = S.bar.state.fav || S.bar.remembered, asked = LOADS.bar;
+    if (start && start !== S.bar.resolved.sel) {
+      const r = await GET("/api/envbar?sel=" + encodeURIComponent(start)).catch(() => S.bar);
+      if (!latest()) return;
+      if (asked === LOADS.bar) barSet(r);
+    }
   }
   tabsApply((S.bar && S.bar.tabs) || S.tabs);   // (each strip's starred default)
   let vis = barEnvs().filter(id => ids.includes(id));
@@ -395,10 +431,14 @@ async function loadBasics() {
   S.env = keep(S.env) ? S.env : (vis.includes(saved) ? saved : (vis[0] || (ids.includes(saved) ? saved : ids[0]) || null));
   const ui = GET("/api/settings").catch(() => ({ theme: "light", accent: "#1c4b8a", currency: "", date_style: "system", due_days: 14 }));
   if (S.env) {
-    [S.cats, S.accounts, S.payees, S.ui, S.money] = await Promise.all([GET("/api/categories"), GET(S.shareCtx && S.shareCtx.forBills ? "/api/accounts?scope=bills" : "/api/accounts"), GET("/api/payees"), ui,
+    const got = await Promise.all([GET("/api/categories"), GET(S.shareCtx && S.shareCtx.forBills ? "/api/accounts?scope=bills" : "/api/accounts"), GET("/api/payees"), ui,
       GET("/api/money").catch(() => ({ home: "USD", rates: {}, codes: ["USD"] }))]);
+    if (!latest()) return;
+    [S.cats, S.accounts, S.payees, S.ui, S.money] = got;
   } else {
-    S.cats = []; S.accounts = []; S.payees = []; S.ui = await ui; S.money = { home: "USD", rates: {}, codes: ["USD"] };
+    const u = await ui;
+    if (!latest()) return;
+    S.cats = []; S.accounts = []; S.payees = []; S.ui = u; S.money = { home: "USD", rates: {}, codes: ["USD"] };
   }
   // Names people gave things stay as they are in every language.
   keepAsTyped([...(S.me.envs || []).map(e => e.name), ...barShareList().flatMap(s => [s.name, s.shared_by]), ...barViews().map(v => v.name),
@@ -407,6 +447,7 @@ async function loadBasics() {
   i18nCategories(S.cats, [...(S.me.envs || []).map(e => e.name), S.me.user.display_name, S.me.user.username,
     ...S.accounts.map(a => a.name), ...S.payees.map(p => p.name)]);
   await setLang(S.ui.lang);
+  if (!latest()) return;
   applyTheme(S.ui);
   drawTopBar();
   sampleBar();
@@ -707,7 +748,9 @@ function barClose() {
   const b = q("#envSel"); if (b) b.setAttribute("aria-expanded", "false");
 }
 async function barPut(op, data) {
-  barSet(await api("PUT", "/api/envbar", Object.assign({ op, sel: barTabSel() }, data || {})));
+  LOADS.bar++;   // (a load under way, asked before this or during it, doesn't know about it)
+  try { barSet(await api("PUT", "/api/envbar", Object.assign({ op, sel: barTabSel() }, data || {}))); }
+  finally { LOADS.bar++; }
   return S.bar;
 }
 // This browser tab's own selection (its session storage): what it shows, whatever another tab chooses.
@@ -1033,6 +1076,7 @@ function wireStartFromBackup() {
   };
 }
 function renderSignIn(setup) {
+  LOADS.page++;   // (nothing asked for before is drawn over it)
   q("#envbar").innerHTML = ""; q("#where").innerHTML = "";
   qa("#tabs a").forEach(a => a.classList.remove("on"));
   view().innerHTML = `<div class="card" style="max-width:420px;margin:50px auto">
@@ -1788,6 +1832,7 @@ function fillForecastChart(box, draw) {
 }
 
 async function renderHome() {
+  const on = drawing("home");
   const H = homeLayout();
   const showing = id => H.cards.some(c => c.id === id && c.show);
   const dueDays = (S.ui && S.ui.due_days) || 14;
@@ -1795,6 +1840,7 @@ async function renderHome() {
   const [d, fc, upd] = await Promise.all([GET(`/api/summary?days=${dueDays}&recent=${H.recent_count || 8}${sc}`),
     showing("forecast") ? GET("/api/forecast?days=30" + sc)   /* (Home is a 30-day glance; Reports looks further) */.catch(() => null) : Promise.resolve(null),
     S.me.user.is_admin ? GET("/api/updates").catch(() => null) : Promise.resolve(null)]);
+  if (!on()) return;
   refreshBackupState(d.backup);
   if (!d.accounts.length && !(d.shared_accounts || []).length) {
     view().innerHTML = `<h1>Welcome</h1><div class="card" style="max-width:640px">
@@ -4091,16 +4137,21 @@ function accountsList(id, shared, activeSid, others) {
 // An account shared into this environment: its register, read-only or with entering
 // allowed, using the categories of the environment it lives in.
 async function renderShared(sid) {
+  const on = drawing("accounts", "s" + sid);
   if (S.shareCtx) { S.shareCtx = null; await loadBasics(); }
   const shared = await GET("/api/shares/incoming");
+  if (!on()) return;
   const sh = shared.find(a => a.share_id === sid);
   if (!sh) { view().innerHTML = `<div class="notice err">That account isn't shared with this environment any more.</div>`; return; }
   const list = accountsList(null, shared, sid);
   S.shareCtx = { share_id: sid, env_id: sh.env_id };
-  [S.accounts, S.cats, S.payees] = await Promise.all([GET("/api/accounts"), GET("/api/categories"), GET("/api/payees")]);
+  const got = await Promise.all([GET("/api/accounts"), GET("/api/categories"), GET("/api/payees")]);
+  if (!on()) return;
+  [S.accounts, S.cats, S.payees] = got;
   S.xlinks = [];
   const acc = S.accounts.find(a => a.id === sh.id) || S.accounts[0];
   const rows = registerOrder(await GET("/api/transactions?account=" + acc.id));
+  if (!on()) return;
   regPlace("sh" + sid);
   regSel = null;   // (selection mode is for this environment's own registers)
   view().innerHTML = `<div class="grid side">${list}<div>
@@ -4140,7 +4191,9 @@ async function renderShared(sid) {
 // Only accounts shared with me directly in view (no environment): Home and Accounts list them; the
 // pages that add up environments (Bills & Deposits, Budget, Reports, Files) say how to see more.
 async function renderSharedOnly(tab) {
+  const on = drawing(tab);
   const shared = (await GET("/api/shares/incoming").catch(() => [])).filter(a => a.direct);
+  if (!on()) return;
   const titles = { home: "Home", accounts: "Accounts", bills: "Bills & Deposits", budget: "Budget", reports: "Reports", files: "Files" };
   const rows = shared.map(a => `<a class="acctrow" href="#/accounts/s${a.share_id}"><span>${esc(a.name)} <span class="small muted">· shared by ${esc(a.shared_by)}</span>${a.can_edit ? "" : ' <span class="pill">view only</span>'}</span>
       <span class="num">${fmt(nowBal(a), false, a)}</span></a>`).join("");
@@ -4159,7 +4212,9 @@ async function withShare(sh, fn) {
 async function renderSharedKeep(sid) { S.shareCtx = null; await loadBasics(); await renderShared(sid); }
 
 async function renderAccounts(id, sub) {
+  const on = drawing("accounts", id || undefined);
   await loadBasics();
+  if (!on()) return;
   const accs = S.accounts;
   const shared = await GET("/api/shares/incoming").catch(() => []);
   // (several environments in view: the accounts shared into each of them too, each once)
@@ -4168,7 +4223,9 @@ async function renderAccounts(id, sub) {
     const seen = new Set(shared.map(a => a.share_id));
     for (const a of more.flat()) if (!seen.has(a.share_id)) { seen.add(a.share_id); shared.push(a); }
   }
-  const list = accountsList(id, shared, null, await otherEnvAccounts());
+  const others = await otherEnvAccounts();
+  if (!on()) return;
+  const list = accountsList(id, shared, null, others);
   if (!id) {
     view().innerHTML = `<div class="pagehead"><h1>Accounts</h1></div>
 <div class="grid side">${list}<div class="card flush">
@@ -4196,7 +4253,9 @@ async function renderAccounts(id, sub) {
   const loan = acc.has_loan ? await GET("/api/loans/" + id) : null;
   // Where money can go besides this environment's own accounts: approved connections,
   // and accounts shared into this environment with entering allowed.
-  S.xlinks = await GET("/api/links/usable?account=" + id).catch(() => []);
+  const xlinks = await GET("/api/links/usable?account=" + id).catch(() => []);
+  if (!on()) return;
+  S.xlinks = xlinks;
   S.sharedXfer = shared.filter(a => a.can_edit && !a.closed);
   const sig = "acc" + id + "|" + search + "|" + (filtering ? JSON.stringify(filt) : "");
   regPlace(sig);
@@ -5230,7 +5289,9 @@ async function renderPromoTool(focusKey) {
   const box = q("#promoTool");
   if (!box) return;
   // (only the promotions living in what the environment bar has in view: Mike's ruling, 2026-12-10)
+  const turn = box._turn = (box._turn || 0) + 1;
   const d = await GET("/api/tracker?envs=" + (barShareOnly() ? "-" : scopeEnvs().join(",")));
+  if (!box.isConnected || turn !== box._turn) return;   // (another page, or a newer drawing, took its place)
   const all = d.sections.flatMap(s => s.promos.map(p => Object.assign(p, { _sec: s })));
   for (const k of [...PROMO_PENDING.keys()]) if (!all.some(p => p.key === k)) PROMO_PENDING.delete(k);
   const canAdd = d.cards.length > 0 || d.envs.length > 0;
@@ -5494,6 +5555,7 @@ document.addEventListener("change", e => {
 // ---------- end of Tools
 
 async function renderFiles() {
+  const on = drawing("files");
   const st = filesState;
   const qs = new URLSearchParams();
   // Which environments' files: any of yours together, ticked in a list (this one until you
@@ -5507,6 +5569,7 @@ async function renderFiles() {
   if (st.from) qs.set("from", st.from); if (st.to) qs.set("to", st.to);
   const parts = await Promise.all(pick.map(e => api("GET", "/api/attachments?" + qs.toString(), undefined, { env_id: e })
     .then(x => ({ e, x })).catch(() => ({ e, x: { files: [], accounts: [] } }))));
+  if (!on()) return;
   const nameOf = e => (envs.find(x => x.id === e) || {}).name || "";
   const r = { files: parts.flatMap(({ e, x }) => x.files.map(f => Object.assign(f, { env_id: e, env_name: nameOf(e) }))),
     accounts: one ? parts[0].x.accounts : [] };
@@ -5757,7 +5820,7 @@ async function entryLeave() {
   if (!entryDirty()) return true;
   const e = ENTRY;
   if (await askSaveChanges("This entry isn't saved. If you leave, what you typed is cleared.", true) !== "discard") return false;
-  ENTRY = null;
+  ENTRY = HELD = null;
   if (e.el.isConnected) { qa("tr.sel").forEach(x => x.classList.remove("sel")); e.clear(); }
   return true;
 }
@@ -6905,9 +6968,11 @@ const BILL_KINDS = [["bill", "Bill (money out)"], ["deposit", "Deposit (money in
 NEW_PICK.newBill = kind => editBill(null, kind);
 
 async function renderBills(sub) {
+  const on = drawing("bills");
   await loadBasics();
   const tab = sub === "all" ? "all" : "upcoming";
   const data = await loadBillData(tab === "all" ? 31 : billView.days);
+  if (!on()) return;
   const canNew = S.me.envs.some(e => scopeEnvs().includes(e.id) && ["owner", "editor"].includes(e.role));
   view().innerHTML = `<div class="pagehead"><h1>Bills &amp; Deposits</h1></div>
   <div class="toolbar" style="justify-content:flex-end">
@@ -7069,9 +7134,11 @@ function drawAllBills(data) {
 // ---------- BUDGET ----------
 let budgetMonth = null;
 async function renderBudget() {
+  const on = drawing("budget");
   await loadBasics();
   budgetMonth = budgetMonth || todayISO().slice(0, 7);
   const b = await GET("/api/budget?month=" + budgetMonth + scopeQS());
+  if (!on()) return;
   if (b.mode === "schedule") return renderScheduleBudget(b);
   const ro = !!b.combined;   // all environments together: for looking; amounts are set in each one
   const dayFrac = b.days_in_month ? b.day_of_month / b.days_in_month : null;
@@ -7293,6 +7360,7 @@ function fitReportTabs() {
 const REPORT_TABS = [["spending", "Where the money goes"], ["income", "Where the money comes from"], ["monthly", "Income vs. spending"], ["networth", "Net worth over time"], ["forecast", "Looking ahead"], ["tax", "Taxes"]];
 const reportKinds = () => REPORT_TABS.map(t => t[0]);
 async function renderReports() {
+  const on = drawing("reports");
   if (!reportKinds().includes(reportState.kind)) reportState.kind = areaStart("reports", reportKinds());
   const st = reportState;
   tabVisit("reports", st.kind);   // (the report last viewed, for this session)
@@ -7305,6 +7373,7 @@ async function renderReports() {
   } else if (st.kind === "spending" || st.kind === "income") {
     const [from, to] = rangeDates(st.range);
     const rows = await GET(`/api/reports/spending?kind=${st.kind === "spending" ? "expense" : "income"}&from=${from}&to=${to}${sc}`);
+    if (!on()) return;
     const items = topItems(rows, 10);
     body = `<div class="toolbar">${[["this-month", "This month"], ["last-month", "Last month"], ["this-year", "This year"], ["last-year", "Last year"], ["12", "Last 12 months"]]
       .map(([k, l]) => `<button class="small ${st.range === k ? "primary" : ""}" data-range="${k}">${l}</button>`).join("")}
@@ -7323,6 +7392,7 @@ async function renderReports() {
     });
   } else if (st.kind === "monthly") {
     const rows = await GET("/api/reports/monthly?months=12" + sc);
+    if (!on()) return;
     body = `<div class="card"><div class="small" style="margin-bottom:6px"><span class="pill" style="background:#1f8a8a;color:#fff">Income</span> <span class="pill" style="background:#e08a2e;color:#fff">Spending</span></div>${barChart(rows)}</div>
       <div class="card flush" style="margin-top:16px"><table><tr><th>Month</th><th class="num">Income</th><th class="num">Spending</th><th class="num">Difference</th></tr>
       ${rows.slice().reverse().map(r => `<tr><td>${esc(monthName(r.month))}</td><td class="num">${fmt(r.income)}</td><td class="num">${fmt(r.spending)}</td><td class="num">${fmt(r.net)}</td></tr>`).join("")}</table></div>`;
@@ -7330,6 +7400,7 @@ async function renderReports() {
   } else if (st.kind === "forecast") {
     const days = st.fdays || 90;
     const f = await GET("/api/forecast?days=" + days + sc);
+    if (!on()) return;
     // The accounts list under the chart: spending accounts plus anything with scheduled
     // activity, each with a box that shows or hides its line. Which are ticked is
     // remembered per environment; ids that no longer match are dropped, and nothing
@@ -7426,6 +7497,7 @@ async function renderReports() {
     draw();
   } else {
     const rows = await GET("/api/reports/networth?months=12" + sc);
+    if (!on()) return;
     body = `<div class="card">${lineChart(rows, "net_worth")}</div>
       <div class="card flush" style="margin-top:16px"><table><tr><th>End of</th><th class="num">Net worth</th><th class="num">Change</th></tr>
       ${rows.map((r, i) => ({ r, ch: i ? r.net_worth - rows[i - 1].net_worth : null })).reverse().map(({ r, ch }) => `<tr><td>${esc(monthName(r.month))}</td><td class="num">${fmt(r.net_worth)}</td><td class="num">${ch == null ? "" : fmt(ch)}</td></tr>`).join("")}</table></div>`;
@@ -7480,6 +7552,7 @@ async function renderTaxReport(el) {
   const st = reportState;
   const y = st.taxYear || defaultTaxYear();
   const r = await GET("/api/reports/tax?year=" + y + scopeQS());
+  if (!el.isConnected) return;   // (another page, or a newer drawing of this one, took its place)
   const thisYear = new Date().getFullYear();
   const years = []; for (let i = thisYear; i >= thisYear - 6; i--) years.push(i);
   const edit = canEdit() && !S.shareCtx;
@@ -7624,7 +7697,9 @@ async function editCategory(cat) {
   return dialog(cat ? "Change category" : "New category", body, btns);
 }
 async function renderCategories() {
+  const on = drawing("settings", "categories");
   await loadBasics();
+  if (!on()) return;
   const sect = (kind, title) => `<div class="card flush"><div style="padding:12px 14px 4px"><h2>${title}</h2></div><table class="cattree">
     <tr><th>Category</th><th>Tax</th><th>Budget</th><th class="num">Used</th></tr>
     ${S.cats.filter(c => c.kind === kind).map(c => `<tr class="click" data-c="${c.id}"><td class="${c.parent_id ? "sub" : ""}">${c.parent_id ? "" : "<b>"}${esc(catName(c))}${c.parent_id ? "" : "</b>"}</td>
@@ -7660,7 +7735,9 @@ function ncParts(url) {
   return { server: m[1], user: dec(m[2]), folder: dec(m[3]) };
 }
 async function renderBackup() {
+  const on = drawing("settings", "backups");
   const [s, list, log] = await Promise.all([GET("/api/backup/settings"), GET("/api/backup/list").catch(e => ({ backups: [], errors: [{ destination: "?", error: e.message }] })), GET("/api/backup/log")]);
+  if (!on()) return;
   const locked = k => s.env_locked.includes(k) ? "disabled title='Set by the container (environment variable)'" : "";
   view().innerHTML = `<h1>Backups</h1>
   ${list.errors.map(e => `<div class="notice err">${esc(e.destination)}: ${esc(e.error)}</div>`).join("")}
@@ -7954,7 +8031,9 @@ function settingsTabs() {
 const SETTINGS_HELP = { look: "settings", notifications: "notifications", people: "people", categories: "taxes",
   backups: "backups", data: "history", computer: "startstop" };
 async function renderSettings(sub) {
+  const on = drawing("settings");
   await loadBasics();
+  if (!on()) return;
   const tabs = settingsTabs();
   const keys = tabs.map(([k]) => k);
   sub = sub || (location.hash.split("/")[1] === "settings" && location.hash.split("/")[2]) || areaStart("settings", keys);
@@ -7971,7 +8050,9 @@ async function renderSettings(sub) {
   else if (sub === "categories") await renderCategories();
   else if (sub === "backups") await renderBackup();
   else if (sub === "notifications") {
-    view().innerHTML = (await notifyCard()) || '<div class="card"><div class="empty">Notifications couldn\'t be loaded.</div></div>';
+    const card = await notifyCard();
+    if (!on()) return;
+    view().innerHTML = card || '<div class="card"><div class="empty">Notifications couldn\'t be loaded.</div></div>';
     // Using a shared Pushover: its device list comes up by itself.
     const pf = q("#poFind[data-auto]"); if (pf) pf.click();
   } else if (sub === "data") renderDataTab();
@@ -8028,7 +8109,9 @@ function renderDataTab() {
   if (q("#freshBtn")) q("#freshBtn").onclick = () => startFresh();
 }
 async function renderComputerTab() {
+  const on = drawing("settings", "computer");
   const [vcard, scard] = [await versionCard(), await startupCard()];
+  if (!on()) return;
   view().innerHTML = `<div class="grid settings"><div class="grid" style="align-content:start">${vcard}</div>
     <div class="grid" style="align-content:start">${scard}</div></div>`;
   if (q("#restartBtn")) q("#restartBtn").onclick = restartApp;
@@ -8324,6 +8407,7 @@ async function shutDownApp() {
   if (!ok || !await entryLeave()) return;
   try { await api("POST", "/api/admin/shutdown"); } catch (e) { toast(e.message, true); return; }
   q("#envbar").innerHTML = ""; q("#backupState").innerHTML = "";
+  LOADS.page++;   // (nothing asked for before is drawn over it)
   view().innerHTML = `<div class="card" style="max-width:560px;margin:40px auto;text-align:center">
     <h2>MoneyThistle is shut down</h2><p class="muted" id="sdMsg">Saving and backing up…</p>
     <p class="small">To use it again, start it with ${esc(back)}${st.always ? " (or restart the computer)" : ""}. This page opens it again by itself once it's running.</p></div>`;
@@ -8407,6 +8491,7 @@ async function restartApp() {
     : "MoneyThistle will save, make its after-changes backup if needed, and start again with the current files. This takes a few seconds.";
   if (!(await confirmBox(note))) return;
   try { await api("POST", "/api/admin/restart"); } catch (e) { toast(e.message, true); return; }
+  LOADS.page++;   // (nothing asked for before is drawn over it)
   view().innerHTML = `<div class="card" style="max-width:520px;margin:40px auto;text-align:center">
     <h2>Restarting MoneyThistle…</h2><p class="muted" id="rsMsg">Waiting for it to come back.</p></div>`;
   const before = v.running;
@@ -8474,6 +8559,7 @@ async function updateNow(u) {
   if (!u || !u.can_install) { location.hash = "#/settings/computer"; return; }
   if (!(await confirmBox("Update MoneyThistle now? It saves, makes its backup, installs the new version and starts again by itself. This takes a minute or two."))) return;
   try { await api("POST", "/api/updates/install"); } catch (e) { toast(e.message, true); return; }
+  LOADS.page++;   // (nothing asked for before is drawn over it)
   view().innerHTML = `<div class="card" style="max-width:520px;margin:40px auto;text-align:center">
     <h2>Updating MoneyThistle…</h2><p class="muted" id="rsMsg">This page reloads by itself when the new version is running.</p></div>`;
   const started = Date.now();
@@ -8613,12 +8699,16 @@ window.addEventListener("hashchange", () => { if (S.ui && !UNSAVED.has("#saveUi"
 // ---------- PEOPLE & ACCESS ----------
 const ROLE_TEXT = { owner: "Owner: everything, plus members and connections", editor: "Editor: can enter and change", viewer: "Viewer: can look, not change" };
 async function renderPeople(noEnv) {
+  const on = drawing(), page = LOADS.page;
   qa("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.tab === "settings"));
-  S.me = await GET("/api/me");
+  const got = await GET("/api/me");
+  if (!on()) return;
+  S.me = got;
   drawTopBar();
   const me = S.me.user;
   const [links, envNames, users, shares, people] = await Promise.all([GET("/api/links"), GET("/api/env-names"),
     me.is_admin ? GET("/api/users") : Promise.resolve([]), GET("/api/shares"), GET("/api/people")]);
+  if (!on()) return;
   const owned = S.me.envs.filter(e => e.role === "owner");
   const mailOn = !!(S.meta && S.meta.password_reset);   // (email is set up)
   // Connections and shares that ended or were declined stay listed until cleared.
@@ -8703,7 +8793,7 @@ async function renderPeople(noEnv) {
       </div>
     </div>
   </div>`;
-  const again = async msg => { if (msg) toast(msg); await loadBasics().catch(() => {}); renderPeople().then(settingsSaveBar); };
+  const again = async msg => { if (msg) toast(msg); await loadBasics().catch(() => {}); if (page === LOADS.page) renderPeople().then(settingsSaveBar); };
   const run = async (fn, msg) => { try { await fn(); again(msg); } catch (e) { toast(e.message, true); } };
   q("#newEnv").onclick = () => dialog("New environment", `<label>Name</label><input name="name" placeholder="Business">
     <p class="small muted">You'll be its owner. It starts empty, with its own accounts, categories, bills and budget.</p>`,
@@ -8849,6 +8939,7 @@ async function renderPeople(noEnv) {
 // items to record with one tap. Accounts shared with you for entering are included.
 const quick = { kind: "out", last: [] };
 async function renderQuick() {
+  const on = drawing("quick");
   await loadBasics();
   const shares = (await GET("/api/shares/incoming").catch(() => [])).filter(a => a.can_edit && !a.closed);
   const due = await GET("/api/bills?days=0").catch(() => ({ upcoming: [] }));
@@ -8862,6 +8953,7 @@ async function renderQuick() {
   const acctVal = saved && (own.some(a => a.val === saved) || shares.some(s => "sh:" + s.share_id === saved))
     ? saved : (own.find(a => a.type === "Checking") || own[0] || {}).val || "";
   const k = quick.kind, canGo = k === "move" ? await pickPairs(scope, acctVal, pairs) : null;
+  if (!on()) return;
   view().innerHTML = `<div class="quick">
     <h1 style="margin-bottom:10px">Quick add</h1>
     <div class="qkinds" role="group" aria-label="What kind">
@@ -8953,6 +9045,7 @@ async function renderQuick() {
 }
 
 async function render() {
+  const mine = ++LOADS.page, on = () => mine === LOADS.page;
   const parts = (location.hash || "#/home").slice(2).split("/");
   const tab = parts[0] || "home";
   // Which page this is, before any early return (Help, History, a reset link): data pages may use
@@ -8970,9 +9063,11 @@ async function render() {
       S.shareCtx = null; await loadBasics();
     }
     if (!S.meta || !S.me) await loadBasics();
+    if (!on()) return;
     // Back on a page that shows what's in view: work in one of those again (not one a link opened).
     const listPage = ["home", "bills", "budget", "reports", "files", "tools", "quick"].includes(tab) || (tab === "accounts" && !parts[1]);
     if (listPage && S.navEnv) { S.navEnv = null; if (barEnvs().length && !barEnvs().includes(S.env)) await loadBasics(); }
+    if (!on()) return;
     if (tab === "help") { renderHelp(parts[1]); return; }
     if (tab === "history") { await renderHistory(); return; }
     if (!S.env) { await renderPeople(true); return; }
@@ -8986,6 +9081,7 @@ async function render() {
       if (S.openBill) {
         const id = S.openBill; S.openBill = null;
         const b = ((await GET("/api/bills").catch(() => ({ bills: [] }))).bills || []).find(x => x.id == id);
+        if (!on()) return;
         if (b) billOpen(b); else toast(tr("That scheduled item isn't here any more"), true);
       }
     }
@@ -8996,6 +9092,7 @@ async function render() {
     else if (tab === "settings") await renderSettings(parts[1]);
     else if (tab === "quick") await renderQuick();
     else await renderHome();
+    if (!on()) return;   // (another page was asked for meanwhile: the rest is its business)
     document.body.classList.toggle("on-quick", tab === "quick");
     // This session's memory of where each tab was left (reports: kept by renderReports).
     if (tab !== "reports") navRecord(tab, tab === "accounts" && !/^\d+$/.test(parts[1] || "") ? "" : parts[1]);
@@ -9018,6 +9115,7 @@ async function render() {
       q("#reloadNow").onclick = () => location.reload();   // (no inline handlers: the page's security policy allows only its own scripts)
     }
   } catch (e) {
+    if (!on()) return;
     if (e instanceof NeedSignIn) {
       // Signed out: the language last used on this device, or this browser's.
       S.me = null; try { await setLang(localStorage.getItem("hl-lang") || ""); } catch (x) { }
@@ -9201,6 +9299,7 @@ function wireUndo(again) {
 }
 const histView = { env: "all", user: "", q: "", offset: 0 };
 async function renderHistory() {
+  const on = drawing("history");
   qa("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.tab === "people"));
   const envs = S.me.envs || [];
   const people = await GET("/api/people").catch(() => []);
@@ -9208,6 +9307,7 @@ async function renderHistory() {
   if (histView.user) qs.set("user", histView.user);
   if (histView.q) qs.set("q", histView.q);
   const data = await GET("/api/history?" + qs);
+  if (!on()) return;
   view().innerHTML = `<div class="pagehead"><h1>Change history</h1></div>
     <p class="small muted" style="margin-top:-6px">Every entry, scheduled item, account, category and budget amount added, changed or deleted in your
       environments, with who did it and when (kept for a year, and in backups). Entries and scheduled items can be undone.</p>

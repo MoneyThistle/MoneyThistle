@@ -390,6 +390,8 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   just picked back to it. Amount is what leaves the From account; between two currencies "Amount that
   arrives" is what reaches the To account (between environments too). A number or payee an entry already
   has stays with it through a transfer's edit. Changing the kind keeps date, amount, memo and status.
+- The newest load wins (NEW, 2026-12-24): answers can come back out of order, so a page, or the view and accounts
+  it starts from, is only shown when nothing newer was asked for since. An older load that ends late draws nothing.
 - An entry in progress (NEW, Mike's ruling, 2026-12-23), new or an edit: when the environment bar's selection
   changes and still covers the register's account, the form stays open with everything typed; its account
   pickers follow the new view, and a pick the view doesn't offer is cleared, said in one line in the form.
