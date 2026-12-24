@@ -11266,7 +11266,7 @@ class TrackerWordingSiteTests(unittest.TestCase):
             self.assertEqual({k: v["label"] for k, v in got.items()}, want, mode)
             self.assertEqual({k for k, v in got.items() if v["mode"] == "decimal"}, {"e_amt", "e_recv"} & set(got), mode)
         self.assertEqual({k: (v["name"], v["mode"]) for k, v in r["names"]["checkpoint"].items()},
-                         {"cp_date": ("Date", ""), "cp_bal": ("Balance the bank shows", "decimal"), "cp_memo": ("Memo", "")})
+                         {"cp_date": ("Date", ""), "cp_bal": ("Balance the bank shows", ""), "cp_memo": ("Memo", "")})   # (it takes a minus: no number pad)
         self.assertEqual({k: v["name"] for k, v in r["names"]["french"].items()}, {k: v["label"] for k, v in r["names"]["french"].items()})
         self.assertEqual(r["names"]["french"]["e_cat"]["name"], "Catégorie")
         self.assertTrue(r["editLink"])                                    # (the link is still there, beside the label)
@@ -11798,6 +11798,90 @@ class LeftoversPackageTests(unittest.TestCase):
         self.assertEqual(st.account(sav)["balance"], 1000)
         self.assertEqual(len(st.q("SELECT id FROM transactions")), n + 1 + 4)
         self.assertNotIn("registerCatOptions", RegisterFilterTests.app_js(self))
+
+    # ----- commit 4 -----
+    def test_the_entry_card_in_a_browser(self):
+        _node_and_chrome(self)
+        self.world()
+        st = self.system.store(1)
+        sav = st.save_account({"name": "Savings", "type": "Savings", "opening_balance": "0", "opening_date": self.day(-30)})
+        mixed = st.save_split({"account_id": self.p_chk, "date": self.day(-6), "payee": "Parts", "lines": [
+            {"amount": "-3", "memo": "One"}, {"amount": "-5", "memo": "Two", "transfer_account_id": sav}]})
+        cat = lambda n: next(c["id"] for c in st.categories() if c["full_name"] == n)   # noqa: E731
+        stub = self.c.call("POST", "/api/paystubs", {"account_id": self.p_chk, "date": self.day(-5), "employer": "Work", "lines": [
+            {"side": "earn", "label": "Gross pay", "amount": "1000", "category_id": cat("Wages & Salary : Gross Pay")},
+            {"side": "deduct", "label": "Tax", "amount": "200", "category_id": cat("Taxes : Federal Income Tax")}]}, env=1)
+        r = _run_check(self, "leftovers_check.js", "alex", "correct-horse", "forms", json.dumps(
+            {"chk": self.p_chk, "tx": self.tx, "group": 1, "mixed": mixed["group_id"], "stub": stub["group_id"],
+             "widths": [[1300, 480], [1300, 420], [390, 0]]}))
+        # The read-only views: every label belongs to its box, every box has its label.
+        for k, labels in (("split", ["Date", "Pay to", "Amount"]), ("mixed", ["Date", "Pay to", "Parts", "Amount"]),
+                          ("stub", ["Date", "From (payer)", "Gross pay", "Take-home pay"])):
+            self.assertEqual(r[k], {"labels": labels, "paired": True, "inputs": True}, k)
+        # The checkpoint box takes a minus, so it doesn't ask for the decimal pad (an iPhone's has no minus key).
+        self.assertEqual(r["checkpoint"], {"mode": None, "im": "", "signed": True, "amount": False, "typed": "-12.50"})
+        # The kind row wraps in the card it's given, not by the window: nothing sticks out of it.
+        for w, at in r["width"].items():
+            self.assertEqual({k: v[0] for k, v in at.items()}, {k: 0 for k in at}, w)
+            self.assertEqual(len(at), 10, at)
+            for k in ("payment", "transfer", "viewing", "editing", "split") if w != "390" else at:
+                self.assertEqual(at[k], [0, 0, 0], (w, k))
+
+    def test_a_date_refusal_names_the_label(self):
+        self.world()
+        st, ask = self.system.store(1), lambda *a, **k: CrossEnvironmentTests.ask(self, *a, **k)
+        card = st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60), "details": {
+            "due_day": 20, "auto_pay": True, "pay_mode": "fixed", "pay_amount": "200", "pay_from_account_id": self.p_chk}})
+        inv = st.save_account({"name": "Brokerage", "type": "Investment", "opening_balance": "10", "opening_date": self.day(-60)})
+        val = st.update_value(inv, self.day(-3), "1100")["id"]
+        pay = st.q1("SELECT id FROM bills WHERE card_account_id=?", (card,))["id"]
+        promo = st.save_promo({"name": "TV", "balance": "100", "end_date": self.day(200), "section_name": "Elsewhere"})
+        promo = promo["id"] if isinstance(promo, dict) else promo
+        st.db.execute("UPDATE promos SET balance_date='soon' WHERE id=?", (promo,))
+        st.db.commit()
+        bad, chk = "soon", self.p_chk
+        bill = {"kind": "bill", "payee": "Power", "account_id": chk, "amount": "5", "frequency": "Monthly", "next_date": bad}
+        entry = {"account_id": chk, "date": bad, "payee": "X", "payment": "5"}
+        cases = [
+            ("Next date", "POST", "/api/bills", bill), ("Next date", "PUT", f"/api/bills/{pay}", dict(bill, kind="transfer", to_account_id=card)),
+            ("Date paid", "PUT", "/api/transactions/group/1", {"date": bad}),
+            ("Statement date", "POST", f"/api/accounts/{card}/statement", {"date": bad, "balance": "5"}),
+            ("Statement date", "GET", f"/api/accounts/{card}/statement/preview?date={bad}&balance=5", None),
+            ("Statement date", "GET", f"/api/accounts/{chk}/reconcile?date={bad}", None),
+            ("Statement date", "POST", f"/api/accounts/{chk}/reconcile", {"statement_balance": "5", "statement_date": bad, "ids": []}),
+            ("Balance date", "POST", f"/api/tracker/promos/1/{promo}/move", {"to_env": self.home}),
+            ("Date", "POST", f"/api/accounts/{inv}/value", {"date": bad, "value": "5"}), ("Date", "PUT", f"/api/transactions/{val}", {"account_id": inv, "date": bad, "value": "5"}),
+            ("Date", "POST", "/api/transactions", entry), ("Date", "PUT", f"/api/transactions/{self.tx}", entry),
+            ("Date", "POST", "/api/transactions", dict(entry, transfer_env_id=self.biz, transfer_account_id=self.b_chk)),
+            ("Date", "GET", f"/api/accounts/{card}/statement/preview?pay_date={bad}&balance=5", None)]
+        for label, method, path, body in cases:
+            code, r = ask(method, path, body)
+            self.assertEqual((code, r.get("error")), (400, f"'{label}' must be a date like 2026-01-31"), (method, path))
+        from moneyapp.store import parse_date
+        with self.assertRaises(ApiError) as e:
+            parse_date(bad)
+        self.assertEqual(str(e.exception), "'Date' must be a date like 2026-01-31")   # (a caller naming nothing)
+        # In the person's language, the label included.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        labels = sorted({c[0] for c in cases})
+        for lang, words in (("fr", "doit être une date"), ("es", "debe ser una fecha"), ("pt", "precisa ser uma data")):
+            out = subprocess.run([node, "-e", """
+                const fs = require("fs"), [root, lang, list] = process.argv.slice(1);
+                global.document = { documentElement: {}, body: {} }; global.location = { search: "" }; global.localStorage = { getItem() { return null; } };
+                const read = f => fs.readFileSync(root + "/moneyapp/static/" + f, "utf8");
+                (0, eval)(read("i18n.js") + ";LANG = " + JSON.stringify(lang) + ";global.tr = tr; global.I18N = I18N;");
+                (0, eval)(read("lang/" + lang + ".js"));
+                console.log(JSON.stringify(JSON.parse(list).map(x => [tr("'" + x + "' must be a date like 2026-01-31"), tr(x)])));""",
+                                  root, lang, json.dumps(labels)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            for label, (msg, name) in zip(labels, json.loads(out.stdout)):
+                self.assertIn(words, msg, (lang, label))
+                self.assertIn(name, msg, (lang, label))
+                if (lang, label) != ("fr", "Date"):   # (the same word in French)
+                    self.assertNotEqual(name, label, lang)
 
 
 class _WatchedLock:

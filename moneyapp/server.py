@@ -528,7 +528,7 @@ class App:
         amount and the day. It stays the card's monthly payment, and the card's details follow,
         so either place can change it (the card's details change the payment the same way)."""
         b.update(kind="transfer", frequency="Monthly")
-        nd = parse_date(b.get("next_date") or old["next_date"], "next date")
+        nd = parse_date(b.get("next_date") or old["next_date"], "Next date")
         terms = {"due_day": 31 if b.get("last_day") else nd.day}
         mode = b.get("amount_mode") or old.get("amount_mode") or "fixed"
         amt = abs(to_cents(b.get("amount") or 0, "Amount"))

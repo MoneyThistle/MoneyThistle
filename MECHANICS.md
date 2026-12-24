@@ -480,7 +480,8 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   file's -0.125 is -13). For that a file's "0.125" and ".125" are decimals, as typed ones already were
   (they used to be read as grouped thousands, 125.00). An amount that can't be read is refused naming
   the box by its label on the screen ("Withdrawal", "Deposit", "Statement balance"...), in the person's
-  language; where no label fits, no name is given.
+  language; where no label fits, no name is given. A date that can't be read is refused the same way
+  ("Next date", "Date paid", "Statement date", "Balance date", "Date").
 - Imports (RULES ADDED, Duet Package 4):
   - QIF split lines (finding 68): an entry's S/E/$ lines are read by the same code as the move-in
     (fileio.qif_add and fileio.qif_splits, which migrate.parse_qif_all now calls); two or more parts

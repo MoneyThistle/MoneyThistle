@@ -1760,7 +1760,7 @@ class System:
             # The other side's opening date, checked before either side is written (audit card 14):
             # this side would otherwise be saved alone when the mirror is refused.
             from .store import parse_date, today
-            when = parse_date(mine.get("date") or today().isoformat()).isoformat()
+            when = parse_date(mine.get("date") or today().isoformat(), "Date").isoformat()
             if not old or old["date"] != when:
                 other.refuse_before_opening([other_acct], when)
             # (An old same-environment transfer partner is removed by save_transaction.)

@@ -18,7 +18,7 @@ async function ev(expr) {
   if (r.exceptionDetails) throw new Error(expr.slice(0, 120) + " :: " + JSON.stringify(r.exceptionDetails).slice(0, 400));
   return r.result.value;
 }
-const { watch, rest, shown, settled, go, dialogOpen, dialogShut, signInForm, signedIn } = pageWaits(send, ev);
+const { watch, rest, shown, settled, go, dialogOpen, dialogShut, resized, signInForm, signedIn } = pageWaits(send, ev);
 const J = JSON.stringify;
 const click = async sel => { await ev(`document.querySelector(${J(sel)}).click(); 1`); await rest(); };
 const clickBtn = async label => { await ev(`(() => { [...document.querySelectorAll("#dlgFoot button")].find(x => x.textContent.trim() === ${J(label)}).click(); return 1; })()`); await rest(); };
@@ -187,6 +187,41 @@ async function cents(res) {
   await set("#dlgBody [name=cat_0]", W.other); await clickBtn("Save"); await dialogShut();
 }
 
+// The checkpoint box's keyboard, the read-only views' labels, and the entry card's width.
+async function forms(res) {
+  const register = "#/accounts/" + W.chk;
+  await ev(`barPick("e:1").then(() => 1)`); await go(register); await shown("#e_payee", "the entry line");
+  const pairs = () => ev(`(() => { const el = document.querySelector("#entry"), labels = [...el.querySelectorAll("label")];
+    return { labels: labels.map(l => l.textContent.trim()), paired: labels.every(l => l.htmlFor && l.control && el.contains(l.control) && document.querySelectorAll("#" + l.htmlFor).length === 1),
+      inputs: [...el.querySelectorAll(".row input, .row select")].every(i => i.id && i.labels.length === 1) }; })()`);
+  const view = async gid => { await click(`#reg tr[data-group="${gid}"] td:nth-child(5)`); return pairs(); };
+  res.split = await view(W.group); res.mixed = await view(W.mixed); res.stub = await view(W.stub);
+  await open();
+  await click("#e_cp"); await shown("#cp_bal", "the checkpoint form");
+  res.checkpoint = await ev(`(() => { const b = document.querySelector("#cp_bal"); return { mode: b.getAttribute("inputmode"), im: b.inputMode, signed: b.matches("[data-signed]"), amount: isAmountField(b) }; })()`);
+  await ev(`document.querySelector("#cp_bal").focus(); 1`); await send("Input.insertText", { text: "-12.50" }); res.checkpoint.typed = await ev(`document.querySelector("#cp_bal").value`);
+  await ev(`document.querySelector("#cp_bal").value = ""; 1`);
+  // The entry card, at a window's width and with its column held to a width of its own: how far it sticks out.
+  async function open() { await go("#/home"); await go(register); await shown("#e_payee", "the entry line"); }
+  const size = async w => { await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: false }); await resized(w); };
+  const over = () => ev(`(() => { const e = document.querySelector("#entry"), c = e.closest(".card"), k = e.querySelector(".kind"); return [k.scrollWidth - k.clientWidth, e.scrollWidth - e.clientWidth, c.scrollWidth - c.clientWidth]; })()`);
+  res.width = {};
+  for (const [w, col] of W.widths) {
+    await size(w); await open();
+    await ev(`(() => { const g = document.querySelector("#view .grid.side"); g.style.gridTemplateColumns = ${col} ? "minmax(0, 1fr) ${col}px" : ""; return 1; })()`); await rest();
+    const at = res.width[w + (col ? "/" + col : "")] = {};
+    for (const open of [false, true]) {
+      await ev(`(() => { if (foldOpen("entry") !== ${open}) document.querySelector("#e_more").click(); return 1; })()`); await rest();
+      const say = async k => { at[k + (open ? " open" : "")] = await over(); };
+      for (const k of ["payment", "transfer"]) { await click(`#entry [data-k="${k}"]`); await say(k); }
+      await click('#entry [data-k="payment"]');
+      await click(`#reg tr[data-id="${W.tx}"] td:nth-child(5)`); await say("viewing");
+      await click("#e_edit"); await say("editing"); await click("#e_cancel");
+      await click(`#reg tr[data-group="${W.group}"] td:nth-child(5)`); await say("split"); await click("#e_new");
+    }
+  }
+}
+
 (async () => {
   const res = {};
   try {
@@ -197,7 +232,7 @@ async function cents(res) {
     await send("Page.navigate", { url: BASE + "/" }); await signInForm();
     await ev(`(() => { const f = document.querySelector("#signForm"); f.querySelector("[name=username]").value = ${J(USER)}; f.querySelector("[name=password]").value = ${J(PASS)}; f.querySelector("button.primary").click(); return 1; })()`);
     await signedIn();
-    await { drafts, filters: drafts, create, cents }[PART](res, PART);
+    await { drafts, filters: drafts, create, cents, forms }[PART](res, PART);
   } catch (e) { res.error = String(e && e.stack || e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }

@@ -204,7 +204,7 @@ def site_of(details):
         return ""
 
 
-def parse_date(s, field="date"):
+def parse_date(s, field="Date"):
     try:
         return dt.date.fromisoformat(str(s)[:10])
     except Exception:
@@ -1488,9 +1488,9 @@ class Store:
         acc = self.account(aid)
         det = acc["details"] or {}
         if not date and pay_date:   # (with a scheduled payment: its statement's closing day, as entering it does)
-            pd = parse_date(pay_date, "date")
+            pd = parse_date(pay_date, "Date")
             date = (self.last_closing(det["statement_day"], pd) if det.get("statement_day") else pd).isoformat()
-        d = parse_date(date, "statement date").isoformat()
+        d = parse_date(date, "Statement date").isoformat()
         owed = self._stated(balance, in_favor) if balance not in (None, "") else None
         last = det.get("last_statement") or {}
         lines = self._statement_entry(aid, last, d)
@@ -1523,7 +1523,7 @@ class Store:
         acc = self.account(aid)
         if acc["type"] not in self.CARD_TYPES:
             raise ApiError("Statement balances are for credit cards and lines of credit")
-        d = parse_date(date, "statement date").isoformat()
+        d = parse_date(date, "Statement date").isoformat()
         # A value, never signed: what the card owes, or with `in_favor` (the statement shows a credit)
         # what it holds in the person's favor; either way the card lands on exactly the stated balance.
         owed = self._stated(balance, in_favor, label)   # what the card owes (a credit is negative)
@@ -2032,7 +2032,7 @@ class Store:
                 return self._save_value_entry(tid, data)
         elif data.get("checkpoint"):
             return self.add_checkpoint(aid, data)
-        date = parse_date(data.get("date") or today().isoformat()).isoformat()
+        date = parse_date(data.get("date") or today().isoformat(), "Date").isoformat()
         if data.get("amount_cents") is not None:
             amount = int(data["amount_cents"])
         elif "amount" in data and data.get("amount") not in (None, ""):
@@ -2226,7 +2226,7 @@ class Store:
         (`value`, or the amount typed in its box: a value, never a sign). It stays a snapshot in its
         account; another value already on its new date is replaced by it (one value per date)."""
         old = self.q1("SELECT * FROM transactions WHERE id=?", (tid,))
-        d = parse_date(data.get("date") or old["date"], "date").isoformat()
+        d = parse_date(data.get("date") or old["date"], "Date").isoformat()
         if d > today().isoformat() and d != old["date"]:
             raise ApiError("A value can only be recorded for today or earlier", field="date")
         v = old["value_cents"]
@@ -2345,7 +2345,7 @@ class Store:
         loan's next scheduled payment moves by as many months, so the schedule still
         picks up after it (a payment recorded for Dec by mistake and moved to Nov
         leaves Dec's payment due again). Returns the date and any new next date."""
-        new = parse_date(date, "date")
+        new = parse_date(date, "Date paid")
         moved_next = None
         self.assert_group_unlocked(gid)
         with self.lock:
@@ -3215,7 +3215,7 @@ class Store:
         or before it are out of scope, and a checkpoint is never one to tick. Without one: the
         opening balance plus what's reconciled. {start, checkpoint: {id, date} or None, items}."""
         acc = self.account(aid)
-        sdate = parse_date(statement_date or today().isoformat()).isoformat()
+        sdate = parse_date(statement_date or today().isoformat(), "Statement date").isoformat()
         cp = self.q1("SELECT id, date, seq FROM transactions WHERE account_id=? AND checkpoint=1 AND date<=? "
                      "ORDER BY date DESC, seq DESC, id DESC LIMIT 1", (aid, sdate))
         start = self.balance_walk(aid, sdate, reconciled=True, opening=acc) if cp else acc["opening_balance"] + self.q1(
@@ -3233,7 +3233,7 @@ class Store:
         reconciled when the totals agree."""
         target = to_cents(statement_balance, "Statement ending balance")
         ids = [int(i) for i in ids or []]
-        sdate = parse_date(statement_date or today().isoformat()).isoformat()
+        sdate = parse_date(statement_date or today().isoformat(), "Statement date").isoformat()
         with self.lock:
             scope = self.reconcile_scope(aid, sdate)
             base = scope["start"]
@@ -3460,7 +3460,7 @@ class Store:
         freq = data.get("frequency") or "Monthly"
         if freq not in defaults.FREQUENCIES:
             raise ApiError("Unknown frequency")
-        nd = parse_date(data.get("next_date") or today().isoformat(), "next date")
+        nd = parse_date(data.get("next_date") or today().isoformat(), "Next date")
         anchor = nd.day
         # "On the last day of the month": the date moves to its month's last day and
         # every later date lands on the last day of its month (28th-31st).
@@ -4822,7 +4822,7 @@ class Store:
             sid = self._promo_section_for(data) if moving else old["section_id"]
             bdate = today().isoformat() if (not old or "balance" in data) else old["balance_date"]
             if balance_date and not old:   # (a promotion moved here from another environment keeps its date)
-                bdate = parse_date(balance_date, "balance date").isoformat()
+                bdate = parse_date(balance_date, "Balance date").isoformat()
             if old:
                 self.db.execute("UPDATE promos SET section_id=?, name=?, balance=?, balance_date=?, end_date=? WHERE id=?",
                                 (sid, name, bal, bdate, end, old["id"]))

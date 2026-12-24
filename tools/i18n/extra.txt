@@ -1140,3 +1140,5 @@
 @This entry isn't saved. If you leave, what you typed is cleared.|Cette opération n'est pas enregistrée. Si vous quittez, ce que vous avez saisi est effacé.|Este movimiento no está guardado. Si sales, se borra lo que escribiste.|Este lançamento não foi salvo. Se você sair, o que digitou será apagado.
 @The account you picked isn't in this view, so it was cleared.|Le compte que vous aviez choisi n'est pas dans cette vue : il a été retiré.|La cuenta que elegiste no está en esta vista, así que se quitó.|A conta que você escolheu não está nesta visão, por isso foi retirada.
 @Stays a transfer, as in the original payment.|Reste un transfert, comme dans le paiement d'origine.|Sigue siendo una transferencia, como en el pago original.|Continua sendo uma transferência, como no pagamento original.
+@'{}' must be a date like 2026-01-31|« {} » doit être une date comme 2026-01-31|'{}' debe ser una fecha como 2026-01-31|'{}' precisa ser uma data como 2026-01-31
+@Balance date|Date du solde|Fecha del saldo|Data do saldo

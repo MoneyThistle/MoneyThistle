@@ -5662,10 +5662,10 @@ function paystubEntryView(acc, g, openStub, back, close) {
   const files = g.reduce((s, t) => s + (t.attachments || 0), 0);
   el.classList.add("viewing");
   el.innerHTML = `<div class="kind"><span class="small muted" style="align-self:center">Viewing a paycheck with its paystub</span></div>
-    <div class="row"><div><label>Date</label><input type="date" value="${esc(top.date)}" disabled></div>
-      <div style="grid-column:span 2"><label>From (payer)</label><input value="${esc(top.payee)}" disabled></div>
-      <div><label>Gross pay</label><input class="num" value="${dollars(gross)}" disabled></div>
-      <div><label>Take-home pay</label><input class="num" value="${dollars(net)}" disabled></div></div>
+    <div class="row"><div><label for="ps_date">Date</label><input id="ps_date" type="date" value="${esc(top.date)}" disabled></div>
+      <div style="grid-column:span 2"><label for="ps_payee">From (payer)</label><input id="ps_payee" value="${esc(top.payee)}" disabled></div>
+      <div><label for="ps_gross">Gross pay</label><input id="ps_gross" class="num" value="${dollars(gross)}" disabled></div>
+      <div><label for="ps_net">Take-home pay</label><input id="ps_net" class="num" value="${dollars(net)}" disabled></div></div>
     <div class="entry-actions"><button class="primary" id="e_openstub">Paystub</button>
       <button id="e_att" title="Photos of the receipt, PDFs">${CLIP_ICON} Receipts${files ? ` (${files})` : ""}</button>
       <button id="e_hist" title="Who entered and changed it, and when">History</button><button id="e_new">Close</button></div>`;
@@ -5688,13 +5688,13 @@ function splitEntryView(acc, g, openIt, back, close) {
   const locked = g.some(p => p.status === "C" || p.status === "R");
   el.classList.add("viewing");
   el.innerHTML = `<div class="kind"><span class="small muted" style="align-self:center">Viewing a split payment</span></div>
-    <div class="row"><div><label>Date</label><input type="date" value="${esc(top.date)}" disabled></div>
-      <div style="grid-column:span 2"><label>${total > 0 ? "From (payer)" : "Pay to"}</label><input value="${esc(top.payee)}" disabled></div>
+    <div class="row"><div><label for="sv_date">Date</label><input id="sv_date" type="date" value="${esc(top.date)}" disabled></div>
+      <div style="grid-column:span 2"><label for="sv_payee">${total > 0 ? "From (payer)" : "Pay to"}</label><input id="sv_payee" value="${esc(top.payee)}" disabled></div>
       ${g.some(p => p.transfer_id || p.xlink_id)
         // (a loan payment's or a transfer's parts, computed or linked, keep their field; a category split's
         // parts are in the row's ▸ and the split editor: Mike, 2026-12-09)
-        ? `<div style="grid-column:span 2"><label>Parts</label><input value="${esc(g.slice().reverse().map(p => `${label(p)} ${fmt(Math.abs(p.amount), true, p)}`).join(" · "))}" disabled></div>` : ""}
-      <div><label>Amount</label><input class="num" value="${dollars(Math.abs(total))}" disabled></div></div>
+        ? `<div style="grid-column:span 2"><label for="sv_parts">Parts</label><input id="sv_parts" value="${esc(g.slice().reverse().map(p => `${label(p)} ${fmt(Math.abs(p.amount), true, p)}`).join(" · "))}" disabled></div>` : ""}
+      <div><label for="sv_amt">Amount</label><input id="sv_amt" class="num" value="${dollars(Math.abs(total))}" disabled></div></div>
     <div class="entry-actions">${editable ? `<button class="primary" id="e_editsplit" ${locked ? `disabled title="${esc(tr(SPLIT_WHY.locked))}"` : 'title="Change its parts, or make it one plain entry again"'}>Edit split</button>` : ""}
       <button ${editable ? "" : 'class="primary" '}id="e_opensplit" title="Its parts and its date">Open payment</button>
       <button id="e_att" title="Photos of the receipt, PDFs">${CLIP_ICON} Receipts${files ? ` (${files})` : ""}</button>
@@ -5731,7 +5731,7 @@ function checkpointForm(acc, tx, done, keep) {
         : editing ? "<b>Editing</b> this balance checkpoint" : "Viewing a balance checkpoint: choose <b>Edit checkpoint</b> to change it"}</span></div>
       <div class="row">
         <div><label for="cp_date">Date</label><input type="date" id="cp_date" max="${todayISO()}" value="${keep && keep.date || (tx ? tx.date : todayISO())}"></div>
-        <div><label for="cp_bal">Balance the bank shows</label><input id="cp_bal" class="num" inputmode="decimal" data-signed value="${keep && keep.bal != null ? esc(keep.bal) : tx ? dollars(tx.value) : ""}" placeholder="0.00" autocomplete="off"></div>
+        <div><label for="cp_bal">Balance the bank shows</label><input id="cp_bal" class="num" data-signed value="${keep && keep.bal != null ? esc(keep.bal) : tx ? dollars(tx.value) : ""}" placeholder="0.00" autocomplete="off"></div>
         <div class="cpmemo"><label for="cp_memo">Memo</label><input id="cp_memo" value="${esc(keep && keep.memo != null ? keep.memo : tx ? tx.memo : "")}"></div>
         <div class="esave">${!tx ? `<button class="primary" id="cp_save">Enter</button>` : ""}</div>
       </div>${tx ? `<div class="entry-actions">${!editing
