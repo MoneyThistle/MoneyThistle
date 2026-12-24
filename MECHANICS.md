@@ -375,7 +375,8 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   unasked; with several (or only shared accounts) in view, "New account" and "New loan"
   first ask which environment, nothing chosen in advance (only existing environments the
   person can edit; with only shared accounts in view, every one of theirs), and the form then says
-  where it's going. A shared account is never where something new goes. While a view is being
+  where it's going. The page only works there for good once the account or loan is saved: cancelled, by
+  any way out, it works where it did before. A shared account is never where something new goes. While a view is being
   edited, unticking the environment or shared account of the account page being looked at returns
   to the accounts list.
 - The view decides what a picker offers (Mike's ruling, 2026-12-23): an account picker for a scheduled
@@ -396,7 +397,8 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   changes and still covers the register's account, the form stays open with everything typed; its account
   pickers follow the new view, and a pick the view doesn't offer is cleared, said in one line in the form.
   An edit of a transfer between environments stays only while both its accounts are covered. Leaving any
-  other way (another page, a selection without the account, signing out, closing the tab) warns first, and
+  other way (another page, a selection without the account, signing out, closing the tab), and anything in the page that takes
+  its place or draws the register again (another row, a search, a filter applied or cleared), warns first, and
   the entry is cleared when the person goes ahead: it's never kept out of sight. Choosing a kind alone, or
   opening an entry to edit and changing nothing, isn't warned about.
 - A scheduled item's account picks its environment (Mike's ruling, 2026-12-23): a bill is kept where the

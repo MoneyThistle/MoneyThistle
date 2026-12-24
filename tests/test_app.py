@@ -4032,7 +4032,7 @@ class RegisterFilterTests(unittest.TestCase):
             i = js.index(f'clearFiltersButton("{btn}"')
             self.assertLess(i, js.index(box, i - 400 if i > 400 else 0))
             self.assertLess(js.index(box, i) - i, 200)                                   # right before its box
-        self.assertIn('const clearAll = () => { closeFilterPanel(); REG_FILTERS[id] = {}; renderAccounts(id, { q: "" }); };', js)
+        self.assertIn('const clearAll = async () => { if (!await entryLeave()) return; closeFilterPanel(); REG_FILTERS[id] = {}; renderAccounts(id, { q: "" }); };', js)
         self.assertIn('if (e.key === "Escape" && isActive())', js)
         for box in ('wireClearFilters(q("#bq")', 'wireClearFilters(q("#f_q")', 'wireClearFilters(q("#hQ")', 'wireClearFilters(q("#helpQ")'):
             self.assertIn(box, js)
@@ -4199,8 +4199,8 @@ class RegisterStylingTests(unittest.TestCase):
         # Text panels: Enter ticks everything shown (that is the filter) and closes the panel.
         self.assertIn("const next = textPanelEnter(P.values, ticked(f[key]), P.find);\n"
                       "      if (next.length === ticked(f[key]).length) { closeFilterPanel(); return; }\n"
-                      "      f[key] = next; applyFilterPanel(false, true);", js)
-        self.assertIn("  if (close) closeFilterPanel();\n  try { await P.apply(); }", js)
+                      "      applyFilterPanel(() => { f[key] = next; }, false, true);", js)
+        self.assertIn("  if (close && FPANEL === P) closeFilterPanel();\n  try { await P.apply(); }", js)
         vals = {"recent": [], "all": ["Payroll", "PayPal", "Grocer"]}
         got = RegisterFilterTests.panel_js(self, js, f"textPanelEnter({json.dumps(vals)}, [], 'Pay')")
         self.assertEqual(got, ["Payroll", "PayPal"])                      # the register filter: what was showing
@@ -11684,6 +11684,71 @@ class CrossEnvironmentTests(unittest.TestCase):
         self.assertEqual(r["locked"]["picks"], ["Joint Checking", "Shop Checking"])
         self.assertEqual((r["open"]["note"], r["open"]["buttons"]), ("", ["Delete", "Cancel", "Save"]))
         self.assertEqual(r["moved"], self.home)
+
+
+class LeftoversPackageTests(unittest.TestCase):
+    """The triaged leftovers (2026-12-24): unfinished entries and in-page actions, cancelling something new in
+    another environment, what the screens show against what's saved, and small forms and wording."""
+    setUp, tearDown, day, cat = (OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day,
+                                 OvernightFixTests.cat)
+    serve = RegisterActionTests.serve
+
+    def world(self):
+        """The environment bar's world (an account of Ana's shared into Household), with a few entries."""
+        EnvBarTests.world(self)
+        st = self.system.store(1)
+        self.tx = st.save_transaction({"account_id": self.p_chk, "date": self.day(-3), "payee": "Shop", "amount": "-20"})
+        st.save_transaction({"account_id": self.p_chk, "date": self.day(-15), "payee": "Cafe", "amount": "-7"})
+        parts = [st.save_transaction({"account_id": self.p_chk, "date": self.day(-4), "payee": "Market", "amount": a}) for a in ("-5", "-6")]
+        st.db.execute("UPDATE transactions SET group_id=1 WHERE id IN (?,?)", parts)
+        st.db.commit()
+        self.shared_tx = self.system.store(self.anacards).save_transaction(
+            {"account_id": self.ana_visa, "date": self.day(-3), "payee": "Shoes", "amount": "-30"})
+
+    def look(self, part):
+        return _run_check(self, "leftovers_check.js", "alex", "correct-horse", part, json.dumps(
+            {"chk": self.p_chk, "tx": self.tx, "group": 1, "share": self.sid, "sharedTx": self.shared_tx, "home": self.home, "biz": self.biz}))
+
+    # ----- commit 2 -----
+    def asked(self, part, *actions):
+        _node_and_chrome(self)
+        self.world()
+        r = self.look(part)
+        for k in actions:
+            x = r[k]
+            self.assertEqual((x["asked"], x["again"]), (True, True), k)
+            self.assertEqual(x["kept"], ["Half|12.34", x["before"]], k)      # (nothing changed, nothing lost)
+            self.assertNotEqual(x["left"][1], x["before"], k)               # (it happened)
+            self.assertNotIn("Half", x["left"][0], k)
+            self.assertNotIn("12.34", x["left"][0], k)
+        return r
+
+    def test_an_unfinished_entry_and_the_rows_and_search(self):
+        r = self.asked("drafts", "shared", "row", "group", "search", "clear", "escape")
+        self.assertEqual(r["clean"], [False, str(self.tx)])                 # (nothing typed: no question)
+        self.assertEqual(r["row"]["left"], ["Shop|20.00", str(self.tx)])
+        self.assertEqual(r["shared"]["left"], ["Shoes|30.00", str(self.shared_tx)])
+        self.assertEqual([r[k]["left"][1] for k in ("search", "clear", "escape")], [1, 3, 3])
+
+    def test_an_unfinished_entry_and_the_filters(self):
+        r = self.asked("filters", "tick", "status", "amount", "date", "menu")
+        self.assertEqual([r[k]["left"][1][0] for k in ("tick", "status", "amount", "date", "menu")], [1, 0, 1, 2, 1])
+
+    def test_cancelling_something_new_goes_back_to_where_it_was(self):
+        _node_and_chrome(self)
+        self.world()
+        r = self.look("create")
+        self.assertEqual((r["was"]["env"], r["during"]), (1, self.home))
+        for k in ("cancel", "escape", "close", "loan", "loanEscape", "handedCancel", "assetCancel"):
+            self.assertEqual(r[k], r["was"], k)
+        self.assertEqual((r["handed"], r["asset"], r["toolDuring"]), ([self.home, True], self.home, self.home))
+        self.assertEqual(r["tool"][1:], [r["tool"][0], "10000"])
+        self.assertEqual(r["shared"][1:], [r["shared"][0], "Half|9"])
+        self.assertEqual(r["shared"][0]["share"], self.sid)
+        self.assertEqual((r["sharedDuring"], r["sharedCancel"]), (self.biz, r["shared"][0]))
+        self.assertEqual((r["saved"]["env"], r["saved"]["title"], r["saved"]["last"]), (self.home, r["saved"]["title"], str(self.home)))
+        self.assertTrue(r["saved"]["title"].startswith("Vacation"))
+        self.assertEqual([a["name"] for a in self.system.store(1).accounts()], ["Personal Checking"])
 
 
 class _WatchedLock:

@@ -1003,6 +1003,36 @@ async function pickCreateEnv(what) {
   S.newWhere = (vis.find(e => e.id === pick) || {}).name || "";
   return true;
 }
+// A new account or loan: the environment picked for it is only worked in for good once it's saved.
+// Cancelled anywhere on the way (the ✕, Escape and going elsewhere too), the page works where it did.
+// was: workingIn() from before anything changed. open: opens the form.
+let CREATING = null;
+const workingIn = () => ({ env: S.env, navEnv: S.navEnv, shareCtx: S.shareCtx, last: localStorage.getItem("hl-env") });
+async function createIn(was, what, open) {
+  const c = CREATING = { saved: false, next: null };
+  try {
+    if (!await pickCreateEnv(what)) return;
+    let form = open();
+    markNewWhere();
+    while (form) { await form; form = c.next; c.next = null; }
+  } finally {
+    if (CREATING === c) CREATING = null;
+    if (!c.saved && (S.env !== was.env || S.shareCtx !== was.shareCtx)) {
+      S.newWhere = "";
+      Object.assign(S, { env: was.env, navEnv: was.navEnv, shareCtx: null });
+      if (was.last === null) localStorage.removeItem("hl-env"); else localStorage.setItem("hl-env", was.last);
+      await loadBasics();
+      S.shareCtx = was.shareCtx;
+      // (the Loan Calculator is the same in every environment: what's typed in it stays)
+      if (!(location.hash || "").startsWith("#/tools") && await entryStays(null)) render();
+    }
+  }
+}
+// One form of a new account handing over to the next (a loan's own form, the loan of a new asset).
+function nextForm(open) {
+  const form = new Promise(r => setTimeout(r, 60)).then(open);   // (this dialog's closing mustn't answer the next one)
+  if (CREATING) CREATING.next = form;
+}
 // (the form for something new, once open, says which environment it goes in)
 function markNewWhere() {
   const name = S.newWhere; S.newWhere = "";
@@ -2076,13 +2106,14 @@ async function editAccount(acc, newType, opts) {
         if (!String(f.name || "").trim()) { const e = new Error(tr("Give the asset a name")); e.field = "name"; throw e; }
         const pending = { name: f.name.trim(), type: "Asset", opening_balance: f.opening_balance, opening_date: f.opening_date,
           currency: f.currency, notes: f.notes, details: f.details };
-        setTimeout(() => loanLink === "newloan" ? editLoan(null, "", { _pendingAsset: pending })
-          : editAccount(null, "Line of Credit", { pendingAsset: pending }), 0);
+        nextForm(() => loanLink === "newloan" ? editLoan(null, "", { _pendingAsset: pending })
+          : editAccount(null, "Line of Credit", { pendingAsset: pending }));
         return true;
       }
       if (f.type === "Asset" && !acc && loanLink && /^\d+$/.test(loanLink)) f.link_to = [+loanLink];
       if (opts.linkAsset && f.type === "Asset") f.link_to = [opts.linkAsset];
       const r = acc ? await api("PUT", "/api/accounts/" + a.id, f) : await api("POST", "/api/accounts", f);
+      if (CREATING) CREATING.saved = true;
       await loadBasics(); location.hash = "#/accounts/" + r.id; render(); toast("Account saved");
     }
   });
@@ -2095,7 +2126,7 @@ async function editAccount(acc, newType, opts) {
       // Loans get their own form: terms, payment split, schedule.
       const name = q("#dlgBody [name=name]").value;
       document.getElementById("dlg").close();
-      setTimeout(() => editLoan(acc, name), 0);
+      nextForm(() => editLoan(acc, name));
     }
   };
   sel.onchange = upd; upd();
@@ -2643,6 +2674,7 @@ async function editLoan(acc, presetName, preset) {
     // Its asset: none, an existing one, or a new one saved together with the loan.
     Object.assign(f, assetLinkRead(root, preset && preset._pendingAsset));
     const r = acc ? await api("PUT", "/api/loans/" + acc.id, f) : await api("POST", "/api/loans", f);
+    if (CREATING) CREATING.saved = true;
     // Automatic payment: kept on the loan's scheduled payment.
     const saved = await GET("/api/loans/" + r.id);
     if (saved.bill) await api("PUT", `/api/bills/${saved.bill.id}/auto`, { auto: f.auto, auto_enter: f.auto_enter });
@@ -3214,10 +3246,18 @@ async function openFilterPanel(key, ctx) {
 }
 // Apply a change: the register redraws, the panel stays where it was (and shows the new choice).
 // Applied from the keyboard (Enter, the person saying "done"), the panel closes instead.
-async function applyFilterPanel(redraw, close) {
+// The redraw takes an entry in progress with it, so that's asked first: kept, no filter changes and
+// the panel shows them as they are.
+async function applyFilterPanel(change, redraw, close) {
   const P = FPANEL;
-  if (!P) return;
-  if (close) closeFilterPanel();
+  if (!P || P.asking) return;   // (asking takes the focus out of a box, which says it changed)
+  P.asking = true;
+  const go = await entryLeave();
+  P.asking = false;
+  if (!go) { if (FPANEL === P) { if (TEXT_COLS.includes(P.key)) drawTextList(); else drawFilterPanel(); } return; }
+  change();
+  if (FPANEL === P && TEXT_COLS.includes(P.key)) drawTextList();
+  if (close && FPANEL === P) closeFilterPanel();
   try { await P.apply(); } catch (e) { toast(e.message, true); }
   if (FPANEL !== P) return;
   if (redraw) drawFilterPanel();
@@ -3239,14 +3279,13 @@ function drawFilterPanel() {
       // Enter: tick everything shown, apply, and close (nothing new to tick: just close).
       const next = textPanelEnter(P.values, ticked(f[key]), P.find);
       if (next.length === ticked(f[key]).length) { closeFilterPanel(); return; }
-      f[key] = next; applyFilterPanel(false, true);
+      applyFilterPanel(() => { f[key] = next; }, false, true);
     });
     el.addEventListener("change", e => {
       const b = e.target.closest("[data-val]");
       if (!b) return;
       const next = textPanelToggle(ticked(f[key]), b.dataset.val, b.checked);
-      if (next.length) f[key] = next; else delete f[key];
-      drawTextList(); applyFilterPanel(false);
+      applyFilterPanel(() => { if (next.length) f[key] = next; else delete f[key]; }, false);
     });
     drawTextList();
     return;
@@ -3257,8 +3296,7 @@ function drawFilterPanel() {
       `<label class="check fp-item"><input type="checkbox" data-st-f="${v}" ${cur.includes(v) ? "checked" : ""}> ${l}</label>`).join("")}</div>`;
     qa("[data-st-f]", el).forEach(b => b.onchange = () => {
       const next = textPanelToggle(ticked(f.status), b.dataset.stF, b.checked);
-      if (next.length) f.status = next; else delete f.status;
-      applyFilterPanel(false);
+      applyFilterPanel(() => { if (next.length) f.status = next; else delete f.status; }, false);
     });
     return;
   }
@@ -3276,8 +3314,7 @@ function drawFilterPanel() {
       <div class="small muted fp-hint">One day: the same day in From and To.</div>`;
     const set = (choice, close) => {
       if (choice === null || !FPANEL || FPANEL.el !== el) return;
-      if (Object.keys(choice).length) f.date = choice; else delete f.date;
-      applyFilterPanel(true, close);
+      applyFilterPanel(() => { if (Object.keys(choice).length) f.date = choice; else delete f.date; }, true, close);
     };
     // (a row chosen with the keyboard, Enter or Space, counts as Enter: the panel closes)
     qa("[data-drow]", el).forEach(b => b.onclick = e => set(datePanelChoice(b.dataset.drow, { preset: b.dataset.preset }), e.detail === 0));
@@ -3308,8 +3345,7 @@ function drawFilterPanel() {
     const bad = Object.values(v).find(x => typeof x === "string" && !isAmount(x));
     if (bad !== undefined) { toast(tr("Type an amount like 12.50"), true); return; }
     const next = amountPanelChoice(f.amount, row, v);
-    if (regColActive({ amount: next }, "amount")) f.amount = next; else delete f.amount;
-    applyFilterPanel(true, close);
+    applyFilterPanel(() => { if (regColActive({ amount: next }, "amount")) f.amount = next; else delete f.amount; }, true, close);
   };
   const value = n => q(`[data-am=${n}]`, el).value;
   const commit = (x, close) => {
@@ -3991,10 +4027,9 @@ function closeNewMenus() {
 }
 function newAccountMenu() { return newMenu("newAcct", NEW_KINDS); }
 NEW_PICK.newAcct = async kind => {
+  const was = workingIn();
   if (S.shareCtx) { S.shareCtx = null; await loadBasics(); }   // (new accounts go in this environment)
-  if (!await pickCreateEnv(kind === "loan" ? "New loan" : "New account")) return;
-  if (kind === "loan") editLoan(null); else editAccount(null, kind);
-  markNewWhere();
+  await createIn(was, kind === "loan" ? "New loan" : "New account", () => kind === "loan" ? editLoan(null) : editAccount(null, kind));
 };
 document.addEventListener("click", e => {
   const open = e.target.closest && e.target.closest("[data-newmenu]");
@@ -4169,10 +4204,11 @@ async function renderShared(sid) {
   const again = () => renderSharedKeep(sid);
   if (q("#recon")) q("#recon").onclick = () => reconcile(acc);
   if (sh.can_edit) {
-    qa("tr[data-id]").forEach(r => r.onclick = e => {
+    qa("tr[data-id]").forEach(r => r.onclick = async e => {
       if (e.target.dataset.st) return;
       const t = rows.find(x => x.id == r.dataset.id);
       if (t.transfer_id || t.xlink_id) { toast(`Transfers are changed in ${sh.env_name}`, true); return; }
+      if (!await entryLeave()) return;
       qa("tr.sel").forEach(x => x.classList.remove("sel")); r.classList.add("sel");
       entryForm(acc, t, again);
     });
@@ -4294,9 +4330,15 @@ async function renderAccounts(id, sub) {
   }).catch(() => {});
   filesCount();
   q("#acctFiles").onclick = () => attachDialog({ acc }, filesCount);
-  q("#search").onkeydown = e => { if (e.key === "Enter") renderAccounts(id, { q: e.target.value }); };
+  // (an entry in progress would go with the redraw: asked first, here and for the filters and the rows)
+  q("#search").onkeydown = async e => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();   // (or this same Enter answers the question)
+    const find = e.target.value;
+    if (await entryLeave()) renderAccounts(id, { q: find });
+  };
   // Clear: the search and every column filter, at once (also Esc in the search box).
-  const clearAll = () => { closeFilterPanel(); REG_FILTERS[id] = {}; renderAccounts(id, { q: "" }); };
+  const clearAll = async () => { if (!await entryLeave()) return; closeFilterPanel(); REG_FILTERS[id] = {}; renderAccounts(id, { q: "" }); };
   wireClearFilters(q("#search"), q("#regClear"), () => !!(q("#search").value.trim() || search || regFiltersActive(filt)), clearAll);
   // Each column's funnel opens its filter panel under it; on a phone, the Filters button does.
   const panel = (key, anchor) => openFilterPanel(key, { f: filt, account: id, anchor, apply: () => renderAccounts(id, { q: search }) });
@@ -4313,9 +4355,10 @@ async function renderAccounts(id, sub) {
       setTimeout(() => panel(b.dataset.pickcol, () => q("#regFiltersBtn")), 0);
     });
   };
-  qa("tr[data-id]").forEach(r => r.onclick = (e) => {
+  qa("tr[data-id]").forEach(r => r.onclick = async e => {
     if (selectionClick(e, r, rows, acc)) return;   // (selection mode: a click picks it)
     if (regUnlocked || e.target.dataset.st || e.target.closest(".grip")) return;
+    if (!await entryLeave()) return;
     qa("tr.sel").forEach(x => x.classList.remove("sel")); r.classList.add("sel");
     entryForm(acc, rows.find(t => t.id == r.dataset.id), () => renderAccounts(id, { q: search }));
   });
@@ -4352,9 +4395,10 @@ async function renderAccounts(id, sub) {
     const top = rows.find(x => x.id == t.dataset.splittag);
     if (top) splitEntryEditor(acc, top, () => renderAccounts(id, { q: search }));
   });
-  qa("tr[data-group]").forEach(r => r.onclick = e => {
+  qa("tr[data-group]").forEach(r => r.onclick = async e => {
     if (!e.target.closest("[data-tog]") && selectionClick(e, r, rows, acc)) return;
     if (regUnlocked || e.target.closest("[data-tog],[data-gst],[data-move],[data-stubtag],.grip")) return;
+    if (!await entryLeave()) return;
     qa("tr.sel").forEach(x => x.classList.remove("sel")); r.classList.add("sel");
     const g = rows.filter(t => t.group_id == r.dataset.group);
     // A split payment (a loan payment, a split) shows in the entry line like any entry too;
@@ -4575,6 +4619,7 @@ async function regMenuAction(id, acc, t, g, row, rows, rerender, filt, startSel,
       for (const x of g) if (x.status !== to) await setEntryStatus(x.id, x.status, to);
       await rerender();
     } else if (id === "filterPayee" || id === "filterCategory") {
+      if (!await entryLeave()) return;
       closeFilterPanel();
       if (id === "filterPayee") filt.payee = [t.payee]; else filt.category = [t.category_label];
       SEL = null; await rerender();
@@ -5188,10 +5233,8 @@ function renderLoanTool() {
   if (setup) setup.onclick = async () => {
     if (!last || !last.amount) return;
     const r = last;
-    if (!await pickCreateEnv("New loan")) return;
-    editLoan(null, "", { original_amount: r.amount, apr: r.apr, payments_per_year: r.payments_per_year,
-      num_payments: r.term, payment_mode: "calc" });
-    markNewWhere();
+    await createIn(workingIn(), "New loan", () => editLoan(null, "", { original_amount: r.amount, apr: r.apr,
+      payments_per_year: r.payments_per_year, num_payments: r.term, payment_mode: "calc" }));
   };
   qa("input,select", box).forEach(el => { el.addEventListener("input", refresh); el.addEventListener("change", refresh); });
   refresh();
