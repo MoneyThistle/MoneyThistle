@@ -1580,6 +1580,7 @@ class System:
                         "id": acc["id"], "name": acc["name"], "type": acc["type"], "balance": acc["balance"],
                         "cleared_balance": acc["cleared_balance"], "balance_today": acc["balance_today"],
                         "liability": acc["liability"], "no_money": acc["no_money"],
+                        "currency": acc["currency"], "has_loan": acc["has_loan"],   # (the loan tools' picker)
                         "closed": acc["closed"], "access": s["access"], "include_bills": bool(s["include_bills"]),
                         "can_edit": s["access"] == "edit" and ROLES[role] >= ROLES["editor"]})
         return out

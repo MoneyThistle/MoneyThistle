@@ -315,13 +315,14 @@ class App:
         r("PUT", r"/api/tabs", self.tabs_put, "user")   # (each area's default tab and last tab used)
         r("POST", r"/api/loans/preview", lambda q, b: loans.preview(self.store, b))
         # The loan calculator and a loan's "what if": arithmetic only, nothing is saved.
-        # (GET, so people who may only look can use them too)
+        # (GET, so people who may only look can use them too; a refinance's break-even is the same)
         r("GET", r"/api/loans/calculate", lambda q, b: loans.calculate(q), share="read")
         # Loan terms worked out from an imported loan account's register (nothing saved).
         r("GET", r"/api/loans/(\d+)/suggest", lambda q, b, i: loans.suggest(self.store, int(i)))
-        r("GET", r"/api/loans/(\d+)/what-if", lambda q, b, i: self.loan_what_if(int(i), q), share="read")
+        r("GET", r"/api/loans/(\d+)/what-if", lambda q, b, i: loans.what_if(self.store, self._seen_loan(int(i)), q), share="read")
+        r("GET", r"/api/loans/(\d+)/refinance", lambda q, b, i: loans.refinance(self.store, self._seen_loan(int(i)), q), share="read")
         r("POST", r"/api/loans", lambda q, b: {"id": self.save_loan(b)})
-        r("GET", r"/api/loans/(\d+)", lambda q, b, i: self.get_loan(int(i)), share="read")
+        r("GET", r"/api/loans/(\d+)", lambda q, b, i: loans.get(self.store, self._seen_loan(int(i))), share="read")
         r("PUT", r"/api/loans/(\d+)", lambda q, b, i: {"id": self.save_loan(b, int(i))})
         # Attach a loan or line of credit to an asset, or detach it (asset_id empty): from either side's settings.
         r("POST", r"/api/accounts/(\d+)/asset-link", lambda q, b, i: self.store.link_asset(int(i), b.get("asset_id")))
@@ -651,19 +652,11 @@ class App:
             self.system.mark_cross(self.uid, x["from_env"]["id"], [x], self._view())
         return {"bills": bills, "upcoming": upcoming, "related": {"bills": rb, "upcoming": ru}}
 
-    def get_loan(self, i):
-        if self.share:
-            seen, _ = self._share_sets()
-            if i not in seen:
-                raise ApiError("That loan isn't shared with you", 403)
-        return loans.get(self.store, i)
-
-    def loan_what_if(self, i, b):
-        if self.share:
-            seen, _ = self._share_sets()
-            if i not in seen:
-                raise ApiError("That loan isn't shared with you", 403)
-        return loans.what_if(self.store, i, b)
+    def _seen_loan(self, i):
+        """The loan, when it may be looked at: through a share, only one shared with its bills."""
+        if self.share and i not in self._share_sets()[0]:
+            raise ApiError("That loan isn't shared with you", 403)
+        return i
 
     def list_accounts(self, q, b):
         rows = self.store.accounts()

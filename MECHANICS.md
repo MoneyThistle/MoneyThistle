@@ -57,11 +57,15 @@ once, at its total, in its biggest part's category; entries shaped like the one 
 split) are used when there are at least two. Worked out by the server (`store.guess_frequency`,
 `Store.schedule_from_entry`); the next dates use the same rule as every scheduled item.
 
-## Loan what-if and calculator (MoneyThistle's own; nothing is saved)
+## Loan what-if, refinance and calculator (MoneyThistle's own; nothing is saved)
 
-- **What if…** starts from what is owed now and the next payment date, with the loan's own
-  interest rule (balance × APR ÷ payments a year, to the cent). A one-time extra goes to principal
-  with the first payment on or after its date; "extra with every payment" goes with each one.
+- **What if…** is one tool, the Extra Payment Explorer in Tools (Mike's rulings, 2026-12-07 and
+  2026-12-25): the loan page's What if… opens it with that loan loaded. It starts from
+  what is owed now and the next payment date, with the loan's own interest rule (balance × APR ÷
+  payments a year, to the cent). A one-time extra goes to principal with the first payment on or
+  after its date; "extra with every payment" goes with each one. A repeating extra (an amount, a start date, and monthly, quarterly, every 6 months or yearly) follows
+  the one-time rule each time it comes due: several due before one payment all go with it, and those
+  due after the loan is paid off never land. The extras filled in apply together.
   Switching how often: the same amount a year (payment × old ÷ new payments a year), except
   monthly → every other week, which pays half the monthly payment 26 times a year (one extra
   monthly payment a year). The payment can be changed by hand. Escrow is left out. Paying at least
@@ -76,6 +80,19 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   owed, the regular payments go on until it's paid. A loan paid ahead still ends early, and so can a
   small one over a very long term, when rounding its payment up to the cent adds up to more than a payment.
 - "Months sooner" = months between the two payoff dates.
+- **Refinance Break-Even** (`loans.refinance`): what's owed now at a new rate over a new number of
+  payments (the payments left unless changed), paid as often as the loan is, from the same next payment
+  date; payment by the amortization formula. Closing costs are paid in cash. Saving = this payment less
+  the new one. Break-even = the first payment at which saving × payments reaches the closing costs,
+  shown as a month (a payment, when the loan isn't paid monthly) and its date. No saving, or a
+  break-even past the new loan's last payment: it doesn't break even, said in words, figures still
+  shown. The interest still to pay on both loans is always shown. Escrow is left out.
+- **The loans both tools offer**: every open loan with its terms, in the environment bar's selection,
+  that the person may look at, view-only ones included (they change nothing); one shared as an account
+  counts when its bills are shared with it. The first is loaded. Opened by a loan's What if…, that loan
+  is loaded (offered even when it's out of view) and the button reads "Return to Loan", going back to it
+  whichever loan is picked since; opened from the Tools tab it reads "Go to Loan" and goes to the loan
+  picked; with no loan there's no button.
 - **Loan details for an imported loan** (`loans.suggest`): rate from the account's details,
   lender from its bank or company, payment = the most common of the last 6 payments into it (a
   payment that was part of a split counts whole), how often from their dates (as Schedule… guesses),
@@ -88,7 +105,7 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   price: loan = payment × (1 − (1 + r)^−n) ÷ r (payment × n at 0%), rounded down to the cent;
   price = loan + down payment. The schedule runs from today. The summary is the schedule's own (audit
   card 19): the number of payments is its rows, the total their sum, the interest their interest, the
-  payoff date the last one's. When the final payment differs, both homes show it as "59 payments of
+  payoff date the last one's. When the final payment differs, it's shown as "59 payments of
   $386.66 and 1 payment of $386.30". A payment that doesn't cover the first interest (once rounded)
   never pays the loan off: that's said, with no count, interest, total or payoff date (card 23). Years
   that aren't a finite number are refused (card 30). The cap is 1200 payments: a loan that needs more
@@ -97,12 +114,12 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   RULES ADDED (Duet Package 3): the rate is read like the years, with a decimal comma or point ("5,5"
   is 5.5), in the calculator and when a loan is created or changed; a blank rate is refused with a
   message, never taken as 0% (a typed 0 is a genuine 0% loan; finding 67). An optional First payment
-  date (both homes: Tools and the Accounts dialog) anchors the schedule: the first payment on that
+  date anchors the schedule: the first payment on that
   date, the rest following, the payoff date with them; blank is today, as before; the payment amount
   is the same either way (finding 70). A down payment that meets or exceeds the price is explained
   ("The down payment covers the whole price, so there's no loan to calculate."), not calculated and
-  not refused; one cent below calculates as before (finding 77). The Accounts dialog now shows the
-  payoff date too.
+  not refused; one cent below calculates as before (finding 77). The calculator has
+  one home, in Tools (Mike's ruling, 2026-12-25): the link under the Accounts list opens it there.
 
 ## Other rules
 
@@ -246,11 +263,14 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   Reports. Each tool answers one question with math or data already in the app (Tools is not a junk
   drawer; no placeholder or "coming soon" entries). The Promotional Balances Tracker is the first.
   The Loan Calculator is the second (Tools round 1, part 2; Mike's rulings 2026-12-11): a loan not yet
-  taken, on the Accounts calculator's engine and fields (both directions, live), showing its lines plus
+  taken, worked out in both directions, live, showing its lines plus
   the payoff date and the payment schedule (each payment's date, payment, principal, interest and
   balance; closed until opened). Hypothetical only: it never loads an existing loan, and saves nothing.
   "Set up this loan…" starts a new loan account from the worked-out terms (asking which environment
-  when several are in view, as anything new does). The Accounts sidebar calculator stays as it is.
+  when several are in view, as anything new does). The Accounts sidebar's calculator link
+  opens this one (Mike's ruling 2026-12-25, superseding 2026-12-11's separate dialog). Third and fourth
+  (Tools round 2): the Extra Payment Explorer and Refinance Break-Even, which start from a loan already
+  there and save nothing.
   Each tool has its own tab (#/tools/<tool>, in the order they arrived); only the chosen one is drawn.
 - Tab strips and their default star (NEW RULE, Mike's rulings 2026-12-11): Tools, Reports and Settings
   each have a strip of tabs (a drop-down where the row would crowd, by each area's existing

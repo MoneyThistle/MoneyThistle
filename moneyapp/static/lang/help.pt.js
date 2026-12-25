@@ -360,7 +360,36 @@ I18N.helpText({
         <li>É uma estimativa: impostos sobre vendas, taxas e seguros não entram, e os credores arredondam um pouco diferente.</li>
         <li>Fez o empréstimo? <b>Criar este empréstimo…</b> cria a nova conta de empréstimo com estas condições já preenchidas.</li>
       </ul>
-      <p>A mesma calculadora também abre pela <b>Calculadora de empréstimo</b> abaixo da lista de contas na página Contas.</p>` },
+      <p>O link <b>Calculadora de empréstimo</b> abaixo da lista de contas na página Contas também a abre.</p>` },
+    extrapay: { title: "Ferramentas: o explorador de pagamentos extras", body: `
+      <p>O <b>Explorador de pagamentos extras</b> em Ferramentas mostra o que pagar mais faria em um empréstimo que você tem: quando ele
+      seria quitado e quanto de juros custaria, ao lado de como está agora. Nada é salvo, e nada muda no empréstimo.</p>
+      <ul>
+        <li><b>Como chegar:</b> abra em Ferramentas e escolha o empréstimo, ou escolha <b>E se…</b> na página do empréstimo.
+          <b>Voltar ao empréstimo</b> leva ao empréstimo de onde você veio; aberto em Ferramentas, <b>Ir para o empréstimo</b> abre o escolhido.</li>
+        <li><b>Extra no principal, uma vez:</b> vai com o primeiro pagamento na data dele ou depois.</li>
+        <li><b>Extra no principal em cada pagamento:</b> o mesmo valor somado toda vez que você paga.</li>
+        <li><b>Extra no principal, repetido:</b> um valor que volta todo mês, a cada três meses, a cada 6 meses ou todo ano a partir da
+          data que você der, como um bônus anual. Cada um vai com o primeiro pagamento na data dele ou depois.</li>
+        <li>Preencha mais de um e todos contam juntos.</li>
+        <li><b>Com que frequência você paga</b> e <b>Cada pagamento:</b> experimente duas vezes por mês, a cada duas semanas, ou outro valor.</li>
+        <li>A resposta mostra a data de quitação, os pagamentos restantes e os juros, agora e com as suas mudanças, e quantos
+          meses antes isso é. Abra o <b>Cronograma de pagamentos</b> para ver cada pagamento.</li>
+      </ul>
+      <p>Conta só principal e juros, não o escrow. Os credores variam: pergunte ao seu antes de mudar a forma de pagar.</p>` },
+    refinance: { title: "Ferramentas: o ponto de equilíbrio do refinanciamento", body: `
+      <p>O <b>Ponto de equilíbrio do refinanciamento</b> em Ferramentas ajuda a decidir se vale a pena refinanciar um empréstimo que você
+      tem. Nada é salvo, e o empréstimo não muda.</p>
+      <ul>
+        <li>Escolha o empréstimo e digite a nova taxa de juros, o número de pagamentos (começa nos que faltam) e os custos de
+          fechamento que você pagaria à vista.</li>
+        <li>Mostra o novo pagamento, quanto você economizaria a cada mês, e os juros ainda a pagar deste empréstimo ao lado dos do novo.</li>
+        <li><b>Ponto de equilíbrio:</b> o primeiro pagamento em que as economias mensais alcançam os custos de fechamento. Se o novo
+          pagamento não for menor, ou se o novo empréstimo acabar antes, ele diz que o refinanciamento não se paga.</li>
+        <li><b>Olhe também os juros.</b> Um empréstimo mais longo pode baixar o pagamento e ainda assim custar mais juros no total.</li>
+        <li><b>Ir para o empréstimo</b> abre o empréstimo escolhido.</li>
+      </ul>
+      <p>Conta só principal e juros, não o escrow, e os credores arredondam um pouco diferente.</p>` },
     import: { title: "Importar do seu banco", body: `
       <p>No extrato de uma conta, escolha <b>Importar arquivo</b> e um arquivo baixado do site do seu banco:
       <b>OFX, QFX ou QBO</b> (o melhor: trazem os identificadores do próprio banco), <b>CSV</b> (uma planilha com colunas Data e
@@ -686,9 +715,9 @@ I18N.helpText({
       antigo se o novo o assumir: o antigo fecha em zero e o valor tem a sua própria linha no novo. O formulário mostra, linha por linha, com quanto o novo
       empréstimo começa, antes de salvar.` },
     { q: "A partir de quando um empréstimo conta?", a: `A partir da <b>Data de início</b> do formulário dele: o empréstimo conta nos saldos, no patrimônio líquido e no valor líquido do bem a partir desse dia, que pode ser o dia em que você o fez, hoje, ou uma data de assinatura ainda por vir.` },
-    { q: "Posso ver o que um pagamento extra faria no meu empréstimo?", a: `Sim. Abra a conta do empréstimo e escolha <b>E se…</b> no cartão Empréstimo.
-      Experimente um pagamento extra no principal uma vez (com o pagamento da data que escolher), um extra em cada pagamento,
-      ou pagar duas vezes por mês ou a cada duas semanas em vez de mensalmente. Mostra quando seria quitado e quanto de juros
+    { q: "Posso ver o que um pagamento extra faria no meu empréstimo?", a: `Sim. Abra a conta do empréstimo e escolha <b>E se…</b> no cartão Empréstimo, ou abra o
+      <b>Explorador de pagamentos extras</b> em Ferramentas. Experimente um pagamento extra no principal uma vez, um extra em cada pagamento,
+      um extra repetido (todo ano, por exemplo), ou pagar duas vezes por mês ou a cada duas semanas em vez de mensalmente. Mostra quando seria quitado e quanto de juros
       custaria, ao lado de como está agora. Nada é salvo; pergunte ao seu credor antes de mudar a forma de pagar. Para calcular
       um empréstimo que você ainda não tem, como quanto carro um pagamento mensal pode comprar, use a <b>Calculadora de
       empréstimo</b> em Ferramentas (ou a que fica abaixo da lista de contas na página Contas); <b>Criar este empréstimo…</b> começa um novo a partir dela.` },

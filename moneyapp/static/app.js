@@ -1282,11 +1282,12 @@ function acctOptions(selected, exclude, includeClosed) {
 // the person may change, the environment worked in first. An account's value in a picker is its id, or
 // "e:<environment>:<id>" for one in another environment. Working in a shared account: its own only.
 // A physical asset (a house, a car) holds no money, so it's never one of them (`no_money`, from the server).
-async function pickScope() {
+// seeing: for a tool that only reads, those in view the person may only look at are offered too.
+async function pickScope(seeing) {
   const money = list => list.filter(a => !a.no_money);
   if (S.shareCtx) return [{ env: S.shareCtx.env_id, list: money(S.accounts) }];
   const role = id => ((S.me.envs || []).find(e => e.id === id) || {}).role;
-  return Promise.all(scopeEnvs().filter(id => ["owner", "editor"].includes(role(id))).map(async id => {
+  return Promise.all(scopeEnvs().filter(id => seeing || ["owner", "editor"].includes(role(id))).map(async id => {
     const e = S.me.envs.find(x => x.id === id);
     return { env: id, name: e.name, owner: e.role === "owner",
       list: money(id === S.env ? S.accounts : await api("GET", "/api/accounts", undefined, { env_id: id }).catch(() => [])) };
@@ -3019,13 +3020,14 @@ function loanCard(L) {
     </table></div></div>`;
 }
 
-// ---------- what if: other payments on a loan, and the loan calculator (nothing saved) ----------
+// ---------- what the loan tools (Tools) show: the answers' lines and the payment schedule (nothing saved) ----------
 const monthsBetween = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5, 7) - +a.slice(5, 7));
 function ppyLabel(v) { return (PPY.find(p => p[0] == v) || [v, v + " a year"])[1]; }
 
 const LOAN_NEVER_HTML = `<div class="notice err">This payment doesn't cover the interest, so the loan would never be paid off.</div>`;
 
-function whatIfResult(r) {
+// cur: the loan's currency (it may live in another environment than the one worked in).
+function whatIfResult(r, cur) {
   const a = r.now, b = r.then;
   const end = s => s.never_ends ? "never" : (s.payoff_date ? niceDate(s.payoff_date) : "–");
   let verdict = "";
@@ -3035,86 +3037,41 @@ function whatIfResult(r) {
     const m = monthsBetween(b.payoff_date, a.payoff_date), less = a.interest - b.interest;
     const when = m > 0 ? `<b>${m} months sooner</b>${m >= 12 ? ` <span class="muted">(about ${(m / 12).toLocaleString(typeof LOCALE === "string" ? LOCALE : undefined, { maximumFractionDigits: 1 })} years)</span>` : ""}`
       : (m < 0 ? `<b>${-m} months later</b>` : `<b>Paid off the same month</b>`);
-    const money = less > 0 ? `<b>${fmt(less, true)} less interest</b>` : (less < 0 ? `<b>${fmt(-less, true)} more interest</b>` : "");
+    const money = less > 0 ? `<b>${fmt(less, true, cur)} less interest</b>` : (less < 0 ? `<b>${fmt(-less, true, cur)} more interest</b>` : "");
     verdict = `<div class="notice${m > 0 || less > 0 ? " ok" : ""}">${when}${money ? " · " + money : ""}</div>`;
   }
   const row = (label, x, y) => `<tr><td>${label}</td><td class="num">${x}</td><td class="num"><b>${y}</b></td></tr>`;
-  const extras = r.schedule.some(s => s.extra);
   return `${verdict}<table style="margin-top:10px;max-width:560px">
       <tr><th></th><th class="num">As now</th><th class="num">What if</th></tr>
       ${row("How often", esc(ppyLabel(a.payments_per_year)), esc(ppyLabel(b.payments_per_year)))}
-      ${row("Each payment (principal + interest)", fmt(a.payment, true), fmt(b.payment, true))}
+      ${row("Each payment (principal + interest)", fmt(a.payment, true, cur), fmt(b.payment, true, cur))}
       ${row("Paid off", end(a), end(b))}
       ${row("Payments left", a.payments_left, b.payments_left)}
-      ${row("Interest still to pay", fmt(a.interest, true), fmt(b.interest, true))}
-      ${row("Total still to pay", fmt(a.total, true), fmt(b.total, true))}
+      ${row("Interest still to pay", fmt(a.interest, true, cur), fmt(b.interest, true, cur))}
+      ${row("Total still to pay", fmt(a.total, true, cur), fmt(b.total, true, cur))}
     </table>
     ${b.extra_once_applied ? "" : `<p class="small muted">The one-time extra payment comes after the loan would already be paid off.</p>`}
-    <p style="margin:8px 0 0"><button type="button" class="small" id="wiShow" aria-expanded="false">Show the payments</button></p>
-    <div id="wiSched" hidden style="margin-top:8px;max-height:300px;overflow:auto"><table>
-      <tr><th>#</th><th>Date</th><th class="num">Principal</th>${extras ? `<th class="num">Extra</th>` : ""}<th class="num">Interest</th><th class="num">Payment</th><th class="num">Owed after</th></tr>
-      ${r.schedule.map(s => `<tr><td class="small muted">${s.n}</td><td class="small">${niceDate(s.date)}</td><td class="num">${fmt(s.principal, true)}</td>${extras ? `<td class="num">${s.extra ? fmt(s.extra, true) : ""}</td>` : ""}<td class="num">${fmt(s.interest, true)}</td><td class="num">${fmt(s.payment, true)}</td><td class="num">${fmt(s.balance, true)}</td></tr>`).join("")}
-    </table></div>`;
+    ${loanSchedHtml(r.schedule, cur)}`;
+}
+// A worked-out payment schedule, closed until opened; a repeating or one-time extra gets a column of its own.
+function loanSchedHtml(rows, cur) {
+  if (!rows || !rows.length) return "";
+  const extras = rows.some(s => s.extra), m = v => fmt(v, true, cur);
+  return `<details class="lt-sched" id="ltSched"><summary>Payment schedule (${rows.length})</summary>
+    <div class="scrollx"><table><tr><th>Date</th><th class="num">Payment</th><th class="num">Principal</th>${extras ? `<th class="num">Extra</th>` : ""}<th class="num">Interest</th><th class="num">Balance</th></tr>
+    ${rows.map(s => `<tr><td class="small" style="white-space:nowrap">${niceDate(s.date)}</td><td class="num">${m(s.payment)}</td><td class="num">${m(s.principal)}</td>${extras ? `<td class="num">${s.extra ? m(s.extra) : ""}</td>` : ""}
+      <td class="num">${m(s.interest)}</td><td class="num">${m(s.balance)}</td></tr>`).join("")}</table></div></details>`;
 }
 
-// What if: the loan as it is against the same loan with an extra payment once, extra with
-// every payment, or paying more often. Nothing is saved.
-async function loanWhatIf(L) {
-  const ppy = L.payments_per_year;
-  const choices = [ppy, ...[12, 24, 26].filter(v => v !== ppy)];
-  const body = `<p class="small muted" style="margin-top:0">Try other payments and see when this loan would be paid off and how much interest it would cost.
-    Nothing here changes the loan or your schedule.</p>
-    <div class="form">
-      <div><label>Extra toward principal, once</label><input name="extra_once" class="num" placeholder="0.00"></div>
-      <div><label>With the payment on</label><input type="date" name="extra_once_date" value="${esc(L.next.date || todayISO())}"></div>
-      <div><label>Extra toward principal with every payment</label><input name="extra_each" class="num" placeholder="0.00"></div>
-      <div></div>
-      <div><label>How often you pay</label><select name="payments_per_year">${choices.map(v => `<option value="${v}">${esc(ppyLabel(v))}</option>`).join("")}</select></div>
-      <div><label>Each payment (principal + interest)</label><input name="payment" class="num" value="${dollars(L.payment)}"></div>
-    </div>
-    <div id="wiOut" style="margin-top:12px"></div>
-    <p class="small muted" style="margin-bottom:0">Principal and interest only; escrow isn't included. Interest is worked out as for this loan:
-    what's owed × ${esc(L.apr)}% ÷ payments a year. Lenders differ: some don't take extra or more frequent payments, charge for them,
-    or hold a half payment until the other half arrives. Ask yours before you change how you pay.</p>`;
-  const p = dialog("What if: " + L.account.name, body, [{ label: "Close" }]);
-  const root = q("#dlgBody");
-  let timer;
-  const refresh = () => {
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      const f = formData(root);
-      const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v !== "")).toString();
-      const out = q("#wiOut", root);
-      try {
-        const r = await GET(`/api/loans/${L.account.id}/what-if?${qs}`);
-        out.innerHTML = whatIfResult(r);
-        // (left empty, the server suggests the payment for this "how often": see loans.converted_payment)
-        const pay = q("[name=payment]", root);
-        if (!pay.value.trim()) pay.value = dollars(r.then.payment);
-        q("#wiShow", out).onclick = e => {
-          const t = q("#wiSched", out), open = t.hidden;
-          t.hidden = !open; e.target.setAttribute("aria-expanded", open);
-          e.target.textContent = open ? "Hide the payments" : "Show the payments";
-        };
-      } catch (e) { out.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
-    }, 250);
-  };
-  // A new "how often" starts from its usual payment (the server's suggestion), which can then be changed.
-  q("[name=payments_per_year]", root).addEventListener("change", () => { q("[name=payment]", root).value = ""; });
-  qa("input,select", root).forEach(el => { el.addEventListener("input", refresh); el.addEventListener("change", refresh); });
-  refresh();
-  return p;
-}
-
-// Shared by both homes of the calculator (the Accounts dialog and Tools). The rate goes as typed: blank is
-// the server's to refuse, never 0% (finding 67). An optional first payment date anchors the schedule;
-// blank is today (finding 70). A down payment meeting the price is explained, not calculated (finding 77).
+// What the Loan Calculator asks (Tools). The rate goes as typed: blank is the server's to refuse, never 0%
+// (finding 67). An optional first payment date anchors the schedule; blank is today (finding 70). A down
+// payment meeting the price is explained, not calculated (finding 77).
 const LOAN_FIRST_FIELD = `<div><label>First payment date</label><input type="date" name="first_payment">
   <div class="small muted">Blank: today</div></div>`;
 const loanCalcQuery = (f, m) => new URLSearchParams({ mode: m, price: f.price || "", payment: f.payment || "", down: f.down || "",
   apr: f.apr || "", years: f.years, payments_per_year: f.payments_per_year, first_payment: f.first_payment || "" }).toString();
 const LOAN_COVERED_HTML = () => `<div class="notice">${esc(tr("The down payment covers the whole price, so there's no loan to calculate."))}</div>`;
-// The answer's lines, in both homes. The count, the total and the payoff date are the schedule's own; when
+// The answer's lines. The count, the total and the payoff date are the schedule's own; when
 // the last payment differs (it takes what rounding left over) it's told apart from the others (audit card 19).
 function loanCalcSummary(r, m) {
   const line = (label, v, strong) => `<tr><td>${label}</td><td class="num"${label === "Breakdown" ? ` style="white-space:normal"` : ""}>${strong ? `<b>${v}</b>` : v}</td></tr>`;
@@ -3131,55 +3088,155 @@ function loanCalcSummary(r, m) {
     ${r.payoff_date ? line("Payoff date", niceDate(r.payoff_date)) : ""}
   </table>`;
 }
-// The loan calculator: the payment for a price, or the price a payment can buy. Nothing is
-// saved; "Set up this loan…" starts a new loan from it.
-async function loanCalculator() {
-  const body = `<p class="small muted" style="margin-top:0">Work out a loan before you take it. Nothing is saved.</p>
-    <div class="form">
-      <div class="wide" style="grid-column:1/-1">
-        <label class="check"><input type="radio" name="lc_mode" value="payment" checked> I know the price: what would the payment be?</label>
-        <label class="check"><input type="radio" name="lc_mode" value="amount"> I know the payment I can afford: what price can I pay?</label></div>
-      <div id="lcPrice"><label>Price or loan amount</label><input name="price" class="num" placeholder="0.00"></div>
-      <div id="lcPay" style="display:none"><label>Payment I can afford</label><input name="payment" class="num" placeholder="0.00"></div>
-      <div><label>Down payment or trade-in</label><input name="down" class="num" placeholder="0.00"></div>
-      <div><label>Interest rate (APR %)</label><input name="apr" class="num" placeholder="6.5"></div>
-      <div><label>Years</label><input name="years" class="num" value="5"></div>
-      <div><label>Payments per year</label><select name="payments_per_year">${PPY.map(([v, l]) => `<option value="${v}" ${v === 12 ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-      ${LOAN_FIRST_FIELD}
-    </div>
-    <div id="lcOut" style="margin-top:12px"><div class="notice">Fill in the amounts, the rate and the years.</div></div>
-    <p class="small muted" style="margin-bottom:0">An estimate: sales tax, fees and insurance aren't included, and lenders round a little differently.</p>`;
-  let last = null;
-  const btns = [{ label: "Close" }];
-  if (canEdit() && !S.shareCtx) btns.unshift({ label: "Set up this loan…", action: () => {
-    if (!last || !last.amount) { dialogError(new Error("Fill in the amounts first")); return false; }
-    const r = last;
-    setTimeout(() => editLoan(null, "", { original_amount: r.amount, apr: r.apr, payments_per_year: r.payments_per_year,
-      num_payments: r.term, payment_mode: "calc" }), 0);
-  } });
-  const p = dialog("Loan calculator", body, btns);
-  const root = q("#dlgBody");
-  const mode = () => (qa("[name=lc_mode]", root).find(r => r.checked) || {}).value || "payment";
-  let timer;
+// ---------- the tools that start from a loan you have (Tools round 2) ----------
+// The loans they offer: every one in view the person may look at, view-only ones too, since these tools
+// change nothing. One shared as an account counts when its bills are shared with it (its terms are only
+// shown then). door: the loan that opened the tool, offered even when it isn't in view.
+async function loanScope(door) {
+  const alone = barShareOnly(), groups = alone ? [] : await pickScope(true);
+  for (const a of await sharedInView()) {
+    if (!a.include_bills || (alone && !a.direct)) continue;
+    let g = groups.find(x => x.env === a.env_id);
+    if (!g) groups.push(g = { env: a.env_id, name: a.env_name, list: [] });
+    if (!g.list.some(x => x.id === a.id)) g.list.push(a);
+  }
+  const at = pickOf(groups, door), env = at && (S.me.envs || []).find(e => e.id === at.env);
+  if (env && !at.a) {
+    const a = (await api("GET", "/api/accounts", undefined, { env_id: env.id }).catch(() => [])).find(x => x.id === at.id);
+    if (a) at.g ? at.g.list.push(a) : groups.push({ env: env.id, name: env.name, list: [a] });
+  }
+  return groups.map(g => ({ ...g, list: g.list.filter(a => a.has_loan && (!a.closed || (at && at.env === g.env && at.id === a.id))) }))
+    .filter(g => g.list.length);
+}
+// A loan's page, wherever it lives.
+async function openLoan(at) {
+  await goEnv(at.a.share_id ? at.a.into : at.env);
+  location.hash = "#/accounts/" + (at.a.share_id ? "s" + at.a.share_id : at.id);
+}
+// Such a tool's card: the loan picker, the way to the loan's page, and the tool itself drawn for the loan
+// chosen: o.draw(box, base, ask, account), where base is the loan as it stands and ask(what, fields) asks
+// the server about it. Opened by a loan's What if…, the button returns to that loan whichever is loaded
+// since; opened from the Tools tab, it goes to the loan loaded.
+async function renderOwnLoanTool(box, o, door) {
+  const on = drawing("tools"), head = go => `<div class="head"><h2>${o.title}</h2>${go ? `<button type="button" class="small" id="loanGo">${go}</button>` : ""}</div>
+    <p class="small muted" style="margin-top:0">${o.intro}</p>`;
+  const scope = await loanScope(door);
+  if (!on()) return;
+  const opened = pickOf(scope, door), from = opened && opened.a ? opened : null;
+  if (!scope.length) {
+    box.innerHTML = head("") + `<div class="notice">There's no loan in view. Add one on the Accounts page, or choose another environment at the top of the page.</div>`;
+    return;
+  }
+  const first = from ? pickVal(from.env, from.id) : pickVal(scope[0].env, scope[0].list[0].id);
+  box.innerHTML = head(from ? "Return to Loan" : "Go to Loan") + `<div class="loan-pick"><label for="loanPick">Which loan</label>
+      <select id="loanPick">${pickOptions(scope, first)}</select></div><div id="loanBody"></div>`;
+  const chosen = () => pickOf(scope, q("#loanPick", box).value);
+  let turn = 0;
+  const load = async () => {
+    const mine = ++turn, at = chosen(), body = q("#loanBody", box);
+    const ask = (what, fields) => api("GET", `/api/loans/${at.id}/${what}?` + new URLSearchParams(Object.entries(fields).filter(([, v]) => v !== "")),
+      undefined, { env_id: at.env, share_id: at.a.share_id });
+    let base = null, err = null;
+    try { base = await ask("what-if", {}); } catch (e) { err = e; }
+    if (!on() || mine !== turn) return;
+    if (err) { body.innerHTML = `<div class="notice err">${esc(err.message)}</div>`; return; }
+    if (!base.owed) { body.innerHTML = `<div class="notice">Nothing is owed on this loan.</div>`; return; }
+    body.innerHTML = `<p class="small loan-now"><span>Still owed</span> <b>${fmt(base.owed, true, at.a)}</b> · <span>Interest rate</span> <b>${esc(base.apr)}%</b> · <span>Next payment</span> <b>${niceDate(base.start)}</b></p>
+      <div id="loanToolBody"></div>`;
+    o.draw(q("#loanToolBody", body), base, ask, at.a);
+  };
+  q("#loanGo", box).onclick = () => openLoan(from || chosen());
+  q("#loanPick", box).onchange = load;
+  await load();
+}
+// Figures worked out as the person types: work(fields, current) gives the answer's HTML. Only the newest
+// is shown (current() says whether it still is), and an opened schedule stays open as figures change.
+function liveFigures(form, out, work) {
+  let timer, turn = 0;
   const refresh = () => {
-    q("#lcPrice", root).style.display = mode() === "payment" ? "" : "none";
-    q("#lcPay", root).style.display = mode() === "amount" ? "" : "none";
     clearTimeout(timer);
+    const mine = ++turn, current = () => mine === turn && out.isConnected;
     timer = setTimeout(async () => {
-      const f = formData(root), m = mode();
-      const out = q("#lcOut", root);
-      if (!(m === "payment" ? f.price : f.payment) || !f.years) { last = null; return; }
-      try {
-        const r = last = await GET("/api/loans/calculate?" + loanCalcQuery(f, m));
-        if (r.covered) { last = null; out.innerHTML = LOAN_COVERED_HTML(); return; }
-        if (r.never_ends) { last = null; out.innerHTML = LOAN_NEVER_HTML; return; }
-        out.innerHTML = loanCalcSummary(r, m);
-      } catch (e) { last = null; out.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
+      let html;
+      try { html = await work(formData(form), current); } catch (e) { html = `<div class="notice err">${esc(e.message)}</div>`; }
+      if (!current()) return;
+      const open = !!q(".lt-sched[open]", out);
+      out.innerHTML = html;
+      if (open && q(".lt-sched", out)) q(".lt-sched", out).open = true;
     }, 250);
   };
-  qa("input,select", root).forEach(el => { el.addEventListener("input", refresh); el.addEventListener("change", refresh); });
+  qa("input,select", form).forEach(el => { el.addEventListener("input", refresh); el.addEventListener("change", refresh); });
   refresh();
-  return p;
+}
+const OWN_LOAN_TOOLS = {
+  // The loan as it is against the same loan with an extra payment once, extra with every payment, an extra
+  // that repeats, or paying more often. All the extras filled in apply together.
+  extra: { title: "Extra Payment Explorer",
+    intro: "Try other payments and see when this loan would be paid off and how much interest it would cost. Nothing here changes the loan or your schedule.",
+    draw(box, base, ask, acc) {
+      const ppy = base.now.payments_per_year, choices = [ppy, ...[12, 24, 26].filter(v => v !== ppy)];
+      box.innerHTML = `<div id="exForm">
+        <div class="form">
+          <div><label for="exOnce">Extra toward principal, once</label><input id="exOnce" name="extra_once" class="num" placeholder="0.00" inputmode="decimal"></div>
+          <div><label for="exOnceDate">With the payment on</label><input type="date" id="exOnceDate" name="extra_once_date" value="${esc(base.start)}"></div>
+        </div><div class="form">
+          <div><label for="exEach">Extra toward principal with every payment</label><input id="exEach" name="extra_each" class="num" placeholder="0.00" inputmode="decimal"></div>
+        </div><div class="form">
+          <div><label for="exEvery">Extra toward principal, repeating</label><input id="exEvery" name="extra_every" class="num" placeholder="0.00" inputmode="decimal"></div>
+          <div><label for="exEveryDate">Starting on</label><input type="date" id="exEveryDate" name="extra_every_date" value="${esc(base.start)}"></div>
+          <div><label for="exEveryPpy">Repeats</label><select id="exEveryPpy" name="extra_every_ppy">
+            <option value="12">Monthly</option><option value="4">Quarterly</option><option value="2">Every 6 months</option><option value="1">Yearly</option></select></div>
+        </div><div class="form">
+          <div><label for="exPpy">How often you pay</label><select id="exPpy" name="payments_per_year">${choices.map(v => `<option value="${v}">${esc(ppyLabel(v))}</option>`).join("")}</select></div>
+          <div><label for="exPay">Each payment (principal + interest)</label><input id="exPay" name="payment" class="num" value="${dollars(base.now.payment)}" inputmode="decimal"></div>
+        </div></div>
+        <div id="exOut" style="margin-top:12px"></div>
+        <p class="small muted" style="margin-bottom:0">Principal and interest only; escrow isn't included. Interest is worked out as for this loan:
+        what's owed × ${esc(base.apr)}% ÷ payments a year. Lenders differ: some don't take extra or more frequent payments, charge for them,
+        or hold a half payment until the other half arrives. Ask yours before you change how you pay.</p>`;
+      const pay = q("#exPay", box);
+      // A new "how often" starts from its usual payment (the server's suggestion), which can then be changed.
+      q("#exPpy", box).addEventListener("change", () => { pay.value = ""; });
+      liveFigures(q("#exForm", box), q("#exOut", box), async (f, current) => {
+        const r = await ask("what-if", f);
+        // (left empty, the server suggests the payment for this "how often": see loans.converted_payment)
+        if (current() && !pay.value.trim()) pay.value = dollars(r.then.payment);
+        return whatIfResult(r, acc);
+      });
+    } },
+  // What's owed, at a new rate over a new term, and when the lower payment has made up for the closing costs.
+  refi: { title: "Refinance Break-Even",
+    intro: "See what a new rate would do to this loan's payment and interest, and when the lower payment makes up for the closing costs. Nothing here changes the loan.",
+    draw(box, base, ask, acc) {
+      box.innerHTML = `<div class="form" id="rfForm">
+          <div><label for="rfApr">New interest rate (APR %)</label><input id="rfApr" name="apr" class="num" placeholder="6.5" inputmode="decimal"></div>
+          <div><label for="rfTerm">Number of payments</label><input id="rfTerm" name="num_payments" class="num" value="${base.now.payments_left || ""}" inputmode="numeric"></div>
+          <div><label for="rfCosts">Closing costs, paid in cash</label><input id="rfCosts" name="costs" class="num" placeholder="0.00" inputmode="decimal"></div>
+        </div>
+        <div id="rfOut" style="margin-top:12px"></div>
+        <p class="small muted" style="margin-bottom:0">Principal and interest only; escrow isn't included. The new loan is worked out on what's owed now, paid as often as this one,
+        from the same next payment date. The break-even point counts what the lower payment saves, not the interest.</p>`;
+      liveFigures(q("#rfForm", box), q("#rfOut", box), async f => f.apr.trim() ? refinanceResult(await ask("refinance", f), acc)
+        : `<div class="notice">Fill in the new interest rate.</div>`);
+    } },
+};
+function refinanceResult(r, cur) {
+  const a = r.now, b = r.then, monthly = a.payments_per_year === 12, m = v => fmt(v, true, cur);
+  if (b.never_ends) return LOAN_NEVER_HTML;
+  const verdict = r.even ? (monthly ? `This refinance breaks even at month ${r.even.n}, with the ${niceDate(r.even.date)} payment.`
+      : `This refinance breaks even at payment ${r.even.n}, on ${niceDate(r.even.date)}.`)
+    : r.saving <= 0 ? "This refinance doesn't break even: the new payment isn't lower than the one you make now."
+    : `This refinance doesn't break even: it would take ${r.needed} payments to make up for the closing costs, and the new loan has only ${b.payments_left}.`;
+  const row = (label, x, y) => `<tr><td>${label}</td><td class="num">${x}</td><td class="num"><b>${y}</b></td></tr>`;
+  return `<div class="notice" id="rfVerdict">${verdict}</div>
+    <table style="margin-top:10px;max-width:560px">
+      <tr><th></th><th class="num">As now</th><th class="num">New loan</th></tr>
+      ${row("Each payment (principal + interest)", m(a.payment), m(b.payment))}
+      ${row("Payments left", a.never_ends ? "never" : a.payments_left, b.payments_left)}
+      ${row("Interest still to pay", a.never_ends ? "–" : m(a.interest), m(b.interest))}
+      ${row(monthly ? "Saving each month" : "Saving with each payment", "", m(r.saving))}
+      ${row("Break-even point", "", r.even ? `<span>${monthly ? `At month ${r.even.n}` : `At payment ${r.even.n}`}</span> · <span>${niceDate(r.even.date)}</span>` : "No break-even")}
+    </table>`;
 }
 
 // Registers list newest first by default; each person can choose oldest first, like a
@@ -4410,7 +4467,7 @@ function accountsList(id, shared, activeSid, others) {
         <button type="button" class="star" data-ostar="${a.id}" data-oenv="${e.id}" aria-pressed="${ofav.has(a.id)}" title="${ofav.has(a.id) ? "Favorite (click to unstar)" : "Make it a favorite"}" aria-label="${ofav.has(a.id) ? "Favorite" : "Make it a favorite"}">${ofav.has(a.id) ? "★" : "☆"}</button>
         <span class="aname">${esc(a.name)}</span><span class="num">${fmt(nowBal(a), false, a)}</span></a>`).join("")}</div>`;
     }).join("")}
-    <div class="small" style="margin-top:12px"><a href="#" id="loanCalc" title="Work out a payment, or what a payment can buy, before taking a loan">Loan calculator</a></div></div>`;
+    <div class="small" style="margin-top:12px"><a href="#/tools/loan" id="loanCalc" title="Work out a payment, or what a payment can buy, before taking a loan">Loan calculator</a></div></div>`;
 }
 
 // An account shared into this environment: its register, read-only or with entering
@@ -4444,7 +4501,6 @@ async function renderShared(sid) {
       ${registerRows(rows)}
     </table>${rows.length ? "" : `<div class="empty">No transactions yet.</div>`}</div>
     <div class="entry" id="entry"></div></div></div></div>`;
-  q("#loanCalc").onclick = e => { e.preventDefault(); loanCalculator(); };
   const again = () => renderSharedKeep(sid);
   if (q("#recon")) q("#recon").onclick = () => reconcile(acc);
   if (sh.can_edit) {
@@ -4491,18 +4547,21 @@ async function withShare(sh, fn) {
 
 async function renderSharedKeep(sid) { S.shareCtx = null; await loadBasics(); await renderShared(sid); }
 
+// The accounts shared with me that are in view; with several environments in view, those shared into
+// each of them too, each once. `into`: the environment it was found in.
+async function sharedInView() {
+  const lists = await Promise.all(scopeEnvs().map(e => api("GET", "/api/shares/incoming", undefined, { env_id: e })
+    .then(l => l.map(a => ({ ...a, into: e }))).catch(() => [])));
+  const seen = new Set();
+  return lists.flat().filter(a => !seen.has(a.share_id) && seen.add(a.share_id));
+}
+
 async function renderAccounts(id, sub) {
   const on = drawing("accounts", id || undefined);
   await loadBasics();
   if (!on()) return;
   const accs = S.accounts;
-  const shared = await GET("/api/shares/incoming").catch(() => []);
-  // (several environments in view: the accounts shared into each of them too, each once)
-  if (reportScopeAll()) {
-    const more = await Promise.all(scopeEnvs().slice(1).map(e => api("GET", "/api/shares/incoming", undefined, { env_id: e }).catch(() => [])));
-    const seen = new Set(shared.map(a => a.share_id));
-    for (const a of more.flat()) if (!seen.has(a.share_id)) { seen.add(a.share_id); shared.push(a); }
-  }
+  const shared = await sharedInView();
   const others = await otherEnvAccounts();
   if (!on()) return;
   const list = accountsList(id, shared, null, others);
@@ -4520,7 +4579,6 @@ async function renderAccounts(id, sub) {
           <td class="num">${homeTotal(open, a => a.cleared_balance)}</td><td class="num"><b>${homeTotal(open, nowBal)}</b></td><td class="num">${homeTotal(open, a => a.balance)}</td></tr>`;
       })() : ""}</table>
       ${accs.length ? "" : `<div class="empty">Add your first account with <b>New account</b>.</div>`}</div></div>`;
-  q("#loanCalc").onclick = e => { e.preventDefault(); loanCalculator(); };
     qa("tr[data-id]").forEach(r => r.onclick = () => location.hash = "#/accounts/" + r.dataset.id);
     return;
   }
@@ -4563,7 +4621,6 @@ async function renderAccounts(id, sub) {
       ${registerRows(rows)}
     </table>${rows.length ? "" : `<div class="empty">${search || filtering ? "No transactions match." : "No transactions yet. Type one in below."}</div>`}</div>
     <div class="entry" id="entry"></div></div></div></div>`;
-  q("#loanCalc").onclick = e => { e.preventDefault(); loanCalculator(); };
   q("#editAcct").onclick = () => editAccount(acc);
   if (q("#stmtBtn")) q("#stmtBtn").onclick = () => statementDialog(acc);
   if (q("#valBtn")) q("#valBtn").onclick = () => valueDialog(acc);
@@ -4659,7 +4716,7 @@ async function renderAccounts(id, sub) {
   if (loan) {
     q("#loanPay").onclick = () => payLoan(acc.id, loan.bill ? { ...loan.bill, date: loan.bill.next_date } : null);
     q("#loanSched").onclick = () => { const w = q("#schedWrap"); w.style.display = w.style.display === "none" ? "" : "none"; };
-    q("#loanWhatIf").onclick = () => loanWhatIf(loan);
+    q("#loanWhatIf").onclick = () => { location.hash = `#/tools/extra/e:${S.env}:${acc.id}`; };
   }
   // Long press, selection clicks and the right-click menus (only where entries can be changed).
   if (canEdit() && !acc._shared) wireRegisterActions(acc, rows, sig, rerender, filt);
@@ -5384,23 +5441,28 @@ const filesState = { q: "", account: "", from: "", to: "", sort: "date", dir: -1
 // ---------- Tools (Package F part 1) ----------
 // A home for standalone tools, picked up now and then, apart from the daily Accounts, Bills &
 // Deposits, Budget and Reports. Each answers one question with math or data already here. The
-// first is the Promotional Balances Tracker; the second the Loan Calculator (Tools round 1, part 2).
+// first is the Promotional Balances Tracker; the second the Loan Calculator (Tools round 1, part 2);
+// then the Extra Payment Explorer and Refinance Break-Even (Tools round 2).
 // Each tool has its own tab (Mike, 2026-12-11), in the order they arrived; only the one chosen is drawn.
-const TOOL_TABS = [["promos", "Promotional Balances Tracker"], ["loan", "Loan Calculator"]];
-async function renderTools(sub) {
+const TOOL_TABS = [["promos", "Promotional Balances Tracker"], ["loan", "Loan Calculator"],
+  ["extra", "Extra Payment Explorer"], ["refi", "Refinance Break-Even"]];
+// door: the loan whose What if… opened the Explorer (#/tools/extra/e:<environment>:<loan>).
+async function renderTools(sub, door) {
   const keys = TOOL_TABS.map(([k]) => k);
   if (!keys.includes(sub)) sub = areaStart("tools", keys);
   tabVisit("tools", sub);
   view().innerHTML = `<div class="pagehead"><h1>Tools</h1></div>
     ${tabStrip("tools", TOOL_TABS, sub, { label: "Tools", href: k => "#/tools/" + k })}
-    <div class="tools-grid">${sub === "loan" ? `<div class="card" id="loanTool"></div>` : `<div class="card" id="promoTool"></div>`}</div>`;
-  if (sub === "loan") renderLoanTool(); else await renderPromoTool();
+    <div class="tools-grid"><div class="card" id="${{ promos: "promo" }[sub] || sub}Tool"></div></div>`;
+  if (sub === "loan") renderLoanTool();
+  else if (OWN_LOAN_TOOLS[sub]) await renderOwnLoanTool(q(`#${sub}Tool`), OWN_LOAN_TOOLS[sub], door);
+  else await renderPromoTool();
 }
 // The Loan Calculator (Mike's rulings, 2026-12-11): a loan you don't have yet, worked out before you
-// apply. The Accounts calculator's fields and engine (/api/loans/calculate), with the room a page has:
+// apply. The one calculator (the Accounts list's link opens it), on its engine (/api/loans/calculate):
 // the payoff date and the payment schedule (from today, as the engine works it). Hypothetical only:
 // nothing is loaded from an existing loan and nothing is saved; "Set up this loan…" starts a new loan
-// account from the worked-out terms, as the dialog's does.
+// account from the worked-out terms.
 function renderLoanTool() {
   const box = q("#loanTool");
   if (!box) return;
@@ -5441,10 +5503,8 @@ function renderLoanTool() {
         if (r.covered) { last = null; out.innerHTML = LOAN_COVERED_HTML(); return; }
         if (r.never_ends) { last = null; out.innerHTML = LOAN_NEVER_HTML; return; }
         out.innerHTML = `${loanCalcSummary(r, m)}
-        ${r.schedule && r.schedule.length ? `<details class="lt-sched" id="ltSched"${open ? " open" : ""}><summary>Payment schedule (${r.schedule.length})</summary>
-          <div class="scrollx"><table><tr><th>Date</th><th class="num">Payment</th><th class="num">Principal</th><th class="num">Interest</th><th class="num">Balance</th></tr>
-          ${r.schedule.map(s => `<tr><td class="small" style="white-space:nowrap">${niceDate(s.date)}</td><td class="num">${fmt(s.payment, true)}</td><td class="num">${fmt(s.principal, true)}</td>
-            <td class="num">${fmt(s.interest, true)}</td><td class="num">${fmt(s.balance, true)}</td></tr>`).join("")}</table></div></details>` : ""}`;
+        ${loanSchedHtml(r.schedule)}`;
+        if (open && q("#ltSched", out)) q("#ltSched", out).open = true;
       } catch (e) { last = null; if (setup) setup.disabled = true; out.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
     }, 250);
   };
@@ -9382,7 +9442,7 @@ async function render() {
     else if (tab === "budget") await renderBudget();
     else if (tab === "reports") { if (parts[1]) reportState.kind = parts[1]; await renderReports(); }
     else if (tab === "files") await renderFiles();
-    else if (tab === "tools") await renderTools(parts[1]);
+    else if (tab === "tools") await renderTools(parts[1], parts[2]);
     else if (tab === "settings") await renderSettings(parts[1]);
     else if (tab === "quick") await renderQuick();
     else await renderHome();

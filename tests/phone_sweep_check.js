@@ -30,7 +30,8 @@ const { watch, rest, shown, front, go, resized, dialogOpen, dialogShut, signInFo
 // The pages swept: every main surface, each tool, the shared account's page.
 const PAGES = [["Home", "#/home"], ["Accounts", "#/accounts"], ["Register", `#/accounts/${ACCT}`], ["Bills: Coming up", "#/bills"],
   ["Bills: All scheduled items", "#/bills/all"], ["Budgets", "#/budget"], ["Tools: Promotional Balances Tracker", "#/tools/promos"],
-  ["Tools: Loan Calculator", "#/tools/loan"], ["Reports", "#/reports"], ["Files", "#/files"], ["Settings", "#/settings"],
+  ["Tools: Loan Calculator", "#/tools/loan"], ["Tools: Extra Payment Explorer", "#/tools/extra"], ["Tools: Refinance Break-Even", "#/tools/refi"],
+  ["Reports", "#/reports"], ["Files", "#/files"], ["Settings", "#/settings"],
   ["Quick Add", "#/quick"], ["Shared account", `#/accounts/s${SHARE}`]];
 
 // Does the page scroll sideways? And if so, what sticks out (the deepest elements past the edge).

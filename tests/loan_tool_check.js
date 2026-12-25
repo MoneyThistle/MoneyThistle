@@ -57,15 +57,10 @@ const cents = `(t => Math.round(parseFloat(t.replace(/[^0-9.-]/g, "")) * 100))`;
     await ev(`(() => { const r = document.querySelector('#loanTool [name=lt_mode][value=amount]'); r.checked = true; r.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
     await fill("#ltPayIn", "386.66"); await shown("#ltOut table tr", "the calculator's answer");
     res.afford = { lines: await lines("#ltOut"), priceShown: await ev(`getComputedStyle(document.querySelector("#ltPrice")).display !== "none"`) };
-    // The Accounts sidebar calculator, as before.
-    await go("#/accounts");
-    await ev(`loanCalculator(); 1`); await dialogOpen(); await shown("#lcOut", "the sidebar's calculator");
-    for (const [n, v] of [["apr", "6"], ["years", "5"], ["price", "20000"]])
-      await ev(`(() => { const e = document.querySelector("#dlgBody [name=${n}]"); e.value = "${v}"; e.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);
-    await shown("#lcOut table tr", "the calculator's answer");
-    res.sidebar = await lines("#lcOut");
-    // Duet Package 3 in the sidebar: a first payment date moves the payoff; a covered price is explained.
-    const setD = async (n, v) => { await ev(`(() => { const e = document.querySelector("#dlgBody [name=${n}]"); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`); await rest(); };
+    // The Accounts list's calculator link opens this same tool, and no dialog (Tools round 2).
+    await go("#/accounts"); await shown("#loanCalc", "the calculator's link");
+    await ev(`document.querySelector("#loanCalc").click(); 1`); await shown("#ltApr", "the Loan Calculator");
+    res.link = await ev(`({ hash: location.hash, dialog: document.getElementById("dlg").open })`);
     // A long 0% loan: the final payment told apart; a payment that never pays the loan off; past the cap.
     const cards = async (set, out) => {
       const r = {};
@@ -76,13 +71,6 @@ const cents = `(t => Math.round(parseFloat(t.replace(/[^0-9.-]/g, "")) * 100))`;
       await set("apr", "6"); await set("years", "5"); await set("price", "20000"); await set("payments_per_year", "12");
       return r;
     };
-    res.sidebarCards = await cards(setD, "#lcOut");
-    await setD("first_payment", W.first);
-    res.sidebarFirst = await lines("#lcOut");
-    await setD("down", "20000");
-    res.sidebarCovered = await ev(`document.querySelector("#lcOut").textContent.trim()`);
-    await ev(`document.getElementById("dlg").close(); 1`); await dialogShut();
-    // ... and the same on the Tools page.
     await go("#/tools/loan"); await shown("#ltApr", "the Loan Calculator");
     await fill("#ltApr", "6"); await fill("#ltYears", "5"); await fill("#ltPriceIn", "20000"); await shown("#ltOut table tr", "the calculator's answer");
     res.toolBlank = await lines("#ltOut");

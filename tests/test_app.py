@@ -6199,7 +6199,7 @@ class PromoTrackerTests(unittest.TestCase):
         static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
         with open(os.path.join(static, "index.html"), encoding="utf-8") as f:
             self.assertIn('<a href="#/tools" data-tab="tools"', f.read())
-        for s in ('else if (tab === "tools") await renderTools(parts[1]);', 'tr("Likely non-promo amount")',
+        for s in ('else if (tab === "tools") await renderTools(parts[1], parts[2]);', 'tr("Likely non-promo amount")',
                   '"Each payment is the minimum to consider for that promotion. What you pay the card is the promo total plus any non-promo balance due this month."',
                   '<input name="balance" class="num" inputmode="decimal" placeholder="0.00" value="${p ? dollars(p.balance) : ""}">',
                   "Under a month left: pay the remaining balance now"):
@@ -7785,7 +7785,7 @@ class LoanToolTests(unittest.TestCase):
                              capture_output=True, text=True, encoding="utf-8", timeout=300)
         r = json.loads(out.stdout.strip().splitlines()[-1])
         self.assertNotIn("error", r, r.get("error"))
-        self.assertEqual(r["tools"], ["Promotional Balances Tracker", "Loan Calculator"])   # (a tab each, since 2026-12-11)
+        self.assertEqual(r["tools"], ["Promotional Balances Tracker", "Loan Calculator", "Extra Payment Explorer", "Refinance Break-Even"])   # (a tab each, since 2026-12-11)
         self.assertEqual(r["cards"], ["Loan Calculator"])
         p = r["price"]
         self.assertEqual(p["lines"]["Each payment"], "$386.66")
@@ -7805,30 +7805,272 @@ class LoanToolTests(unittest.TestCase):
         self.assertFalse(a["priceShown"])
         self.assertTrue(r["setup"]["opened"])              # ("Set up this loan…": the new loan form, filled in)
         self.assertEqual((r["setup"]["amount"], r["setup"]["payments"]), ("20000.00", "60"))
-        # The loans package, in both homes: the final payment told apart, a loan never paid off, the payment cap.
-        for home in ("sidebarCards", "toolCards"):
-            b = r[home]["breakdown"]
-            self.assertEqual((b["Number of payments"], b["Breakdown"], b["Total of the payments"]),
-                             ("1040", "1039 payments of $1.92 and 1 payment of $5.12", "$2,000.00"))
-            self.assertEqual(r[home]["never"], "This payment doesn't cover the interest, so the loan would never be paid off.")
-            self.assertIn("up to 1200 payments", r[home]["cap"])
+        # The loans package: the final payment told apart, a loan never paid off, the payment cap.
+        b = r["toolCards"]["breakdown"]
+        self.assertEqual((b["Number of payments"], b["Breakdown"], b["Total of the payments"]),
+                         ("1040", "1039 payments of $1.92 and 1 payment of $5.12", "$2,000.00"))
+        self.assertEqual(r["toolCards"]["never"], "This payment doesn't cover the interest, so the loan would never be paid off.")
+        self.assertIn("up to 1200 payments", r["toolCards"]["cap"])
         self.assertEqual(r["toolNever"], {"setup": True, "sched": False})
         self.assertEqual(r["phone"], {"inside": True, "page": True})
-        # (the Accounts sidebar calculator still opens and computes)
-        self.assertEqual(r["sidebar"]["Each payment"], "$386.66")
-        # Duet Package 3, in both homes: a first payment date a month out moves the payoff a month later, the
+        # (the link under the Accounts list opens this one: there's no calculator dialog; Tools round 2)
+        self.assertEqual(r["link"], {"hash": "#/tools/loan", "dialog": False})
+        # Duet Package 3: a first payment date a month out moves the payoff a month later, the
         # payment the same; a down payment covering the price is explained; a blank rate is asked for.
         nice = lambda iso: (lambda d: f"{d:%b} {d.day}, {d.year}")(dt.date.fromisoformat(iso))
         base = {"apr": "6", "years": "5", "payments_per_year": "12", "price": "20000"}
         blank, moved = loans.calculate(base)["payoff_date"], loans.calculate(dict(base, first_payment=first))["payoff_date"]
         self.assertEqual(moved, add_months(dt.date.fromisoformat(blank), 1).isoformat())
-        for home_blank, home_first in ((r["sidebar"], r["sidebarFirst"]), (r["toolBlank"], r["toolFirst"])):
-            self.assertEqual((home_blank["Payoff date"], home_first["Payoff date"]), (nice(blank), nice(moved)))
-            self.assertEqual(home_blank["Each payment"], home_first["Each payment"])
+        self.assertEqual((r["toolBlank"]["Payoff date"], r["toolFirst"]["Payoff date"]), (nice(blank), nice(moved)))
+        self.assertEqual(r["toolBlank"]["Each payment"], r["toolFirst"]["Each payment"])
         msg = "The down payment covers the whole price, so there's no loan to calculate."
-        self.assertEqual(r["sidebarCovered"], msg)
         self.assertEqual(r["toolCovered"], {"text": msg, "sched": False})
         self.assertIn("Enter the interest rate", r["toolBlankRate"])
+
+
+class ToolsRoundTwoTests(unittest.TestCase):
+    """Tools round 2 (2026-12-25): the Extra Payment Explorer (the one what-if), Refinance Break-Even, and
+    the Loan Calculator's one home. The prompt's worked examples A to I are here, to the cent and the day."""
+    setUp, tearDown = OvernightFixTests.setUp, OvernightFixTests.tearDown
+
+    def loan(self, name, owed, payments, env=1, **k):
+        """A loan at 6% paying $386.66 a month, its next payment February 1, 2027 whatever today is (its
+        scheduled payment says so), with that many payments left."""
+        from moneyapp import loans
+        st = self.system.store(env)
+        pay = next((a["id"] for a in st.accounts() if a["name"] == "Paying"), None) or \
+            st.save_account({"name": "Paying", "type": "Checking", "opening_balance": "0", "opening_date": "2026-01-01"})
+        lid = loans.save(st, dict({"name": name, "original_amount": owed, "balance_now": owed, "apr": "6", "payments_per_year": 12,
+                                   "num_payments": payments, "first_payment": "2027-02-01", "start_date": "2026-12-01",
+                                   "payment_mode": "fixed", "payment": "386.66", "pay_from_account_id": pay}, **k))
+        st.db.execute("UPDATE bills SET next_date='2027-02-01' WHERE loan_account_id=?", (lid,))
+        st.db.commit()
+        return lid
+
+    def what_if(self, lid, **k):
+        from moneyapp import loans
+        return loans.what_if(self.st, lid, k)
+
+    @staticmethod
+    def figures(x):
+        return x["payments_left"], x["payoff_date"], x["interest"]
+
+    def test_the_explorers_worked_examples(self):
+        lid = self.loan("Car", "20000", 60)
+        every = lambda amount, date, times: {"extra_every": amount, "extra_every_date": date, "extra_every_ppy": times}   # noqa: E731
+        for name, k, want in (
+                ("A", {"extra_once": "1000", "extra_once_date": "2027-01-01"}, (57, "2031-10-01", 286564)),
+                ("B", {"extra_each": "100"}, (47, "2030-12-01", 244435)),
+                ("C", every("1000", "2027-01-01", "1"), (48, "2031-01-01", 240231)),
+                ("D", every("1000", "2027-01-01", "2"), (39, "2030-04-01", 198857)),
+                ("E", every("250", "2027-01-01", "4"), (48, "2031-01-01", 250026)),
+                ("F", every("150", "2027-03-15", "12"), (43, "2030-08-01", 225577))):
+            with self.subTest(name):
+                r = self.what_if(lid, **k)
+                self.assertEqual(self.figures(r["now"]), (60, "2032-01-01", 319935))
+                self.assertEqual(self.figures(r["then"]), want)
+        extra = {s["date"]: s["extra"] for s in r["schedule"]}   # (F: March 15 lands with April 1)
+        self.assertEqual([extra[d] for d in ("2027-02-01", "2027-03-01", "2027-04-01", "2027-05-01")], [0, 0, 15000, 15000])
+
+    def test_the_repeating_extras_rules(self):
+        lid = self.loan("Car", "20000", 60)
+        # Together with the others: each payment's extra is the sum of those due.
+        r = self.what_if(lid, extra_each="10", extra_once="100", extra_once_date="2027-03-01",
+                         extra_every="50", extra_every_date="2027-02-15", extra_every_ppy="4")
+        self.assertEqual([s["extra"] for s in r["schedule"][:5]], [1000, 16000, 1000, 1000, 6000])
+        self.assertTrue(r["then"]["extra_once_applied"])
+        # Several due before one payment go with it; the 31st keeps to each month's end.
+        r = self.what_if(lid, extra_every="50", extra_every_date="2026-12-31", extra_every_ppy="12")
+        self.assertEqual([s["extra"] for s in r["schedule"][:3]], [10000, 5000, 5000])   # (Dec 31 and Jan 31; Feb 28)
+        # After the loan is paid off: never lands, and a one-time extra that late is told apart still.
+        r = self.what_if(lid, extra_every="50", extra_every_date="2040-01-01", extra_every_ppy="1")
+        self.assertEqual(self.figures(r["then"]), self.figures(r["now"]))
+        r = self.what_if(lid, extra_every="50", extra_every_ppy="12", extra_once="100", extra_once_date="2040-01-01")
+        self.assertFalse(r["then"]["extra_once_applied"])
+        self.assertEqual(r["schedule"][0]["extra"], 5000)   # (no start date: from the next payment)
+        for bad in ({"extra_every": "-5"}, {"extra_every": "5", "extra_every_ppy": "26"}, {"extra_every": "5", "extra_every_ppy": "x"},
+                    {"extra_every": "5", "extra_every_date": "soon"}):
+            with self.assertRaises(ApiError):
+                self.what_if(lid, **bad)
+
+    def test_without_a_repeating_extra_the_answers_are_1_0_41s(self):
+        """Figures taken from the what-if as released in 1.0.41, for the same loan and inputs."""
+        lid = self.loan("Car", "20000", 60)
+        for k, pay, want in PINS_1_0_41:
+            with self.subTest(k):
+                r = self.what_if(lid, **k)
+                self.assertEqual((r["then"]["payment"],) + self.figures(r["then"]), (pay,) + want)
+
+    def test_the_refinance_worked_examples(self):
+        from moneyapp import loans
+        lid = self.loan("Truck", "18000", 54)
+        ask = lambda **k: loans.refinance(self.st, lid, k)   # noqa: E731
+        r = ask(apr="4.5", costs="900")                      # G (the term left out: the payments left)
+        self.assertEqual((r["now"]["payment"],) + self.figures(r["now"]), (38666, 54, "2031-07-01", 254112))
+        self.assertEqual((r["then"]["payment"], r["saving"], r["then"]["interest"], r["then"]["payments_left"]), (36884, 1782, 191762, 54))
+        self.assertEqual(r["now"]["interest"] - r["then"]["interest"], 62350)
+        self.assertEqual(r["even"], {"n": 51, "date": "2031-04-01"})
+        r = ask(apr="5.9", costs="900", num_payments="54")   # H
+        self.assertEqual((r["then"]["payment"], r["saving"], r["then"]["interest"]), (38035, 631, 253914))
+        self.assertEqual((r["needed"], r["even"]), (143, None))
+        r = ask(apr="4.5", costs="300", num_payments="54")   # I
+        self.assertEqual(r["even"], {"n": 17, "date": "2028-06-01"})
+        # No saving; a longer term that pays less each month and more interest in all; nothing to make up for.
+        r = ask(apr="9", costs="300")
+        self.assertLess(r["saving"], 0)
+        self.assertEqual((r["needed"], r["even"]), (None, None))
+        r = ask(apr="5.5", num_payments="120")
+        self.assertTrue(r["saving"] > 0 and r["then"]["interest"] > r["now"]["interest"])
+        self.assertEqual(r["even"], {"n": 1, "date": "2027-02-01"})
+        for bad in ({"apr": ""}, {"apr": "101"}, {"apr": "nan"}, {"apr": "5", "num_payments": "1201"}, {"apr": "5", "num_payments": "x"},
+                    {"apr": "5", "costs": "-1"}):
+            with self.assertRaises(ApiError):
+                ask(**bad)
+        # Nothing saved.
+        self.assertEqual(loans.get(self.st, lid)["payment"], 38666)
+        self.assertEqual(self.st.account(lid)["balance"], -1800000)
+
+    def test_who_may_ask(self):
+        """A person who may only look can use both; through a share, only a loan shared with its bills."""
+        lid, other = self.loan("Car", "20000", 60), self.loan("Truck", "18000", 54)
+        RegisterActionTests.serve(self)
+        me = self.c.call("GET", "/api/me")["user"]["id"]
+        for who in ("vic", "eve"):
+            self.system.create_user(who, "pass-" + who + "-123")
+        self.system.set_member(1, "vic", "viewer")
+        vic, eve = Client(self.c.base), Client(self.c.base)
+        vic.call("POST", "/api/login", {"username": "vic", "password": "pass-vic-123"})
+        eve.call("POST", "/api/login", {"username": "eve", "password": "pass-eve-123"})
+        hers = eve.call("POST", "/api/envs", {"name": "Eve's"})["id"]
+        urls = [f"/api/loans/%d/{x}" for x in ("what-if?extra_each=5", "refinance?apr=5")]
+        for u in urls:
+            self.assertEqual(vic.status("GET", u % lid, env=1), 200)
+            self.assertEqual(eve.status("GET", u % lid, env=1), 403)
+        sid = self.c.call("POST", "/api/shares", {"env_id": 1, "account_id": lid, "to_user": "eve", "access": "view", "include_bills": True})["id"]
+        eve.call("POST", f"/api/shares/{sid}/approve", {"env_id": hers})
+        row = next(a for a in eve.call("GET", "/api/shares/incoming", env=hers) if a["share_id"] == sid)
+        self.assertEqual((row["has_loan"], row["currency"]), (1, "USD"))   # (what the picker reads)
+
+        def through(path):
+            req = eve._req("GET", path, None, 1)
+            req.add_header("X-HomeLedger-Share", str(sid))
+            try:
+                return eve.opener.open(req).status
+            except urllib.error.HTTPError as e:
+                return e.code
+        self.assertEqual([through(u % lid) for u in urls], [200, 200])
+        self.assertEqual([through(u % other) for u in urls], [403, 403])
+        self.assertTrue(me)
+
+    def test_one_implementation_of_each(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "..", "moneyapp", "static", "app.js"), encoding="utf-8") as f:
+            js = f.read()
+        self.assertEqual(js.count("/api/loans/calculate"), 2)   # (the one call, and the comment that names it)
+        self.assertNotIn("loanCalculator(", js)
+        self.assertNotIn("loanWhatIf(", js)
+
+    def test_in_a_browser(self):
+        from moneyapp import loans
+        _node_and_chrome(self)
+        RegisterActionTests.serve(self)
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        uid = self.c.call("GET", "/api/me")["user"]["id"]
+        car, truck = self.loan("Car", "20000", 60), self.loan("Truck", "18000", 54)
+        home, empty = self.system.create_env(uid, "Household"), self.system.create_env(uid, "Spare")
+        house = self.loan("House", "20000", 60, env=home)
+        self.system.create_user("bea", "bea-pass-123")
+        bea = self.system.q1("SELECT id FROM users WHERE username='bea'")["id"]
+        seen, hers = self.system.create_env(bea, "Bea's shared"), self.system.create_env(bea, "Bea's own")
+        self.system.set_member(seen, "alex", "viewer")
+        self.loan("Viewed Loan", "20000", 60, env=seen)
+        lent, hidden = self.loan("Shared Loan", "18000", 54, env=hers), self.loan("Private Loan", "18000", 54, env=hers)
+        b = Client(self.c.base)
+        b.call("POST", "/api/login", {"username": "bea", "password": "bea-pass-123"})
+        for aid, bills in ((lent, True), (hidden, False)):
+            sid = b.call("POST", "/api/shares", {"env_id": hers, "account_id": aid, "to_user": "alex", "access": "view", "include_bills": bills})["id"]
+            self.c.call("POST", f"/api/shares/{sid}/approve", {"env_id": 1})
+            lent_sid = sid if bills else lent_sid
+        before = [loans.get(self.st, i) for i in (car, truck)]
+        r = _run_check(self, "loan_explorer_check.js", "alex", "correct-horse", json.dumps(
+            {"car": {"env": 1, "id": car}, "empty": empty, "share": lent_sid, "shots": os.environ.get("EXPLORER_SHOTS")}))
+        # The loan's What if…: its name and place kept, the Explorer opened with that loan, and the way back.
+        self.assertEqual(r["whatIfName"], "What if…")
+        d = r["door"]
+        self.assertEqual((d["hash"], d["button"], d["loan"], d["dialog"]), (f"#/tools/extra/e:1:{car}", "Return to Loan", "Car", False))
+        self.assertEqual(r["asItStands"]["rows"]["Paid off"], ["Jan 1, 2032", "Jan 1, 2032"])
+        self.assertEqual(r["asItStands"]["now"], "Still owed $20,000.00 · Interest rate 6% · Next payment Feb 1, 2027")
+        self.assertFalse(r["asItStands"]["sched"])
+        f = r["f"]
+        self.assertEqual((f["rows"]["Paid off"], f["rows"]["Payments left"], f["rows"]["Interest still to pay"]),
+                         (["Jan 1, 2032", "Aug 1, 2030"], ["60", "43"], ["$3,199.35", "$2,255.77"]))
+        self.assertIn("17 months sooner", f["verdict"])
+        self.assertIn("$943.58 less interest", f["verdict"])
+        self.assertTrue(f["open"])
+        self.assertEqual(f["sched"][0], ["Date", "Payment", "Principal", "Extra", "Interest", "Balance"])
+        self.assertEqual((f["sched"][2][3], f["sched"][3][0], f["sched"][3][3]), ("", "Apr 1, 2027", "$150.00"))
+        self.assertEqual(r["biweekly"]["pay"], "193.33")
+        self.assertEqual((r["doorPicked"]["button"], r["doorPicked"]["loan"]), ("Return to Loan", "Truck"))
+        self.assertIn("$18,000.00", r["doorPicked"]["now"])
+        self.assertEqual(r["returned"], {"hash": f"#/accounts/{car}", "title": "Car"})   # (the loan that opened it)
+        # From Tools: Go to Loan, following the loan picked; view-only loans offered, one shared without its bills not.
+        self.assertEqual((r["direct"]["button"], r["direct"]["loan"]), ("Go to Loan", "Car"))
+        self.assertEqual(sorted(r["direct"]["offered"]), ["Car", "House", "Shared Loan", "Truck", "Viewed Loan"])
+        self.assertEqual((r["directPicked"]["button"], r["directPicked"]["loan"]), ("Go to Loan", "House"))
+        self.assertEqual(r["went"], {"hash": f"#/accounts/{house}", "title": "House"})
+        self.assertEqual((r["viewed"]["Payments left"][0], r["shared"]["Payments left"][0]), ("60", "54"))
+        self.assertEqual(r["sharedWent"], {"hash": f"#/accounts/s{lent_sid}", "title": "Shared Loan"})
+        so = r["shareOnly"]
+        self.assertEqual((so["offered"], so["button"], r["shareOnlyWent"]), (["Shared Loan"], "Go to Loan", f"#/accounts/s{lent_sid}"))
+        self.assertEqual((r["outside"]["offered"], r["outside"]["button"]), (["Car"], "Return to Loan"))
+        self.assertEqual(r["outsideReturned"], {"hash": f"#/accounts/{car}", "title": "Car"})
+        # Refinance Break-Even.
+        self.assertEqual((r["refiStart"]["button"], r["refiStart"]["loan"], r["refiStart"]["out"]), ("Go to Loan", "Car", "Fill in the new interest rate."))
+        self.assertEqual(r["refiTerm"], "54")
+        g = r["G"]["rows"]
+        self.assertEqual(g["Each payment (principal + interest)"], ["$386.66", "$368.84"])
+        self.assertEqual(g["Interest still to pay"], ["$2,541.12", "$1,917.62"])
+        self.assertEqual((g["Saving each month"][1], g["Break-even point"][1]), ("$17.82", "At month 51 · Apr 1, 2031"))
+        self.assertEqual(r["G"]["verdict"], "This refinance breaks even at month 51, with the Apr 1, 2031 payment.")
+        self.assertEqual(r["H"]["verdict"], "This refinance doesn't break even: it would take 143 payments to make up for the closing "
+                                            "costs, and the new loan has only 54.")
+        self.assertEqual(r["H"]["rows"]["Interest still to pay"], ["$2,541.12", "$2,539.14"])
+        self.assertEqual((r["H"]["rows"]["Saving each month"][1], r["H"]["rows"]["Break-even point"][1]), ("$6.31", "No break-even"))
+        self.assertEqual(r["I"]["verdict"], "This refinance breaks even at month 17, with the Jun 1, 2028 payment.")
+        self.assertIn("isn't lower than the one you make now", r["worse"]["verdict"])
+        self.assertIn("Interest still to pay", r["worse"]["rows"])
+        self.assertEqual(r["refiWent"], {"hash": f"#/accounts/{truck}", "title": "Truck"})
+        # No loan in view: said, and no button.
+        for tool in ("extra", "refi"):
+            self.assertIsNone(r["none"][tool]["button"])
+            self.assertIn("There's no loan in view", r["none"][tool]["text"])
+        # The calculator's link under the Accounts list.
+        self.assertEqual((r["linkName"], r["link"]), ("Loan calculator", {"hash": "#/tools/loan", "dialog": False}))
+        # A phone, in every language.
+        go, back = {}, {}
+        for lang, p in r["phone"].items():
+            for tool in ("extra", "refi"):
+                self.assertEqual(p[tool], {"page": True, "card": True, "out": []}, (lang, tool))
+            go[lang], back[lang] = p["button"], p["back"]
+        self.assertEqual(go, {"en": "Go to Loan", "fr": "Aller au prêt", "es": "Ir al préstamo", "pt": "Ir para o empréstimo"})
+        self.assertEqual(back, {"en": "Return to Loan", "fr": "Retour au prêt", "es": "Volver al préstamo", "pt": "Voltar ao empréstimo"})
+        self.assertEqual(r["missing"], {"en": [], "fr": [], "es": [], "pt": []})
+        self.assertEqual([loans.get(self.st, i) for i in (car, truck)], before)   # (nothing on the loans changed)
+
+
+# (what_if's own answers in 1.0.41 for a $20,000 loan at 6%, 60 payments of $386.66 from 2027-02-01)
+PINS_1_0_41 = [
+    ({}, 38666, (60, "2032-01-01", 319935)),
+    ({"extra_each": "100"}, 38666, (47, "2030-12-01", 244435)),
+    ({"extra_once": "1000", "extra_once_date": "2027-01-01"}, 38666, (57, "2031-10-01", 286564)),
+    ({"extra_once": "2500", "extra_once_date": "2028-06-10", "extra_each": "25"}, 38666, (49, "2031-02-01", 249723)),
+    ({"payments_per_year": "26"}, 19333, (119, "2031-08-11", 287785)),
+    ({"payments_per_year": "24"}, 19333, (120, "2032-01-16", 317047)),
+    ({"payments_per_year": "26", "payment": "200", "extra_each": "10"}, 20000, (108, "2031-03-10", 261041)),
+    ({"payment": "300"}, 30000, (82, "2033-11-01", 438881)),
+    ({"payment": "500"}, 50000, (45, "2030-10-01", 237035)),
+    ({"extra_once": "50", "extra_once_date": "2040-01-01"}, 38666, (60, "2032-01-01", 319935)),
+]
 
 
 class DuetPackageThreeTests(unittest.TestCase):
@@ -7933,22 +8175,23 @@ class TabStripTests(unittest.TestCase):
         self.assertNotIn("error", r, r.get("error"))
         tracker = {"tracker": True, "loan": False, "on": "Promotional Balances Tracker"}
         loan = {"tracker": False, "loan": True, "on": "Loan Calculator"}
-        self.assertEqual(r["strip"], ["Promotional Balances Tracker", "Loan Calculator"])
+        self.assertEqual(r["strip"], ["Promotional Balances Tracker", "Loan Calculator", "Extra Payment Explorer", "Refinance Break-Even"])
         self.assertEqual((r["first"], r["switched"]), (tracker, loan))           # (one tool at a time)
         self.assertEqual(r["starred"]["tools"], tracker)                          # (starring doesn't move the selection)
-        self.assertEqual(r["starred"]["stars"], {"promos": False, "loan": True})
+        none = {"promos": False, "loan": False, "extra": False, "refi": False}
+        self.assertEqual(r["starred"]["stars"], dict(none, loan=True))
         self.assertEqual(r["starred"]["label"], "Default tab; activate to clear")
         self.assertEqual(r["freshStar"], loan)                                    # (a new session opens on the star)
         self.assertEqual(r["inSession"], tracker)                                 # (within it: the last tab used)
-        self.assertEqual(r["moved"], {"promos": True, "loan": False})
-        self.assertEqual(r["cleared"], {"promos": False, "loan": False})
+        self.assertEqual(r["moved"], dict(none, promos=True))
+        self.assertEqual(r["cleared"], none)
         self.assertEqual(r["freshNone"], tracker)                                 # (no star: the first tab)
         self.assertEqual(r["reportsStars"], 6)
         self.assertEqual((r["freshReports"], r["freshSettings"]), ("#/reports/income", "#/settings/categories"))
         self.assertEqual(r["freshTools"], tracker)                                # (each area its own default)
         p = r["phone"]
         self.assertEqual((p["strip"], p["drop"]), ("none", "block"))
-        self.assertEqual(p["entries"], [{"name": "Promotional Balances Tracker", "star": True}, {"name": "Loan Calculator", "star": True}])
+        self.assertEqual(p["entries"], [{"name": n, "star": True} for n in r["strip"]])
         self.assertEqual(p["picked"], loan)
         self.assertEqual(p["afterStar"], {"tools": loan, "pressed": "true", "open": True})
         self.assertEqual(p["fresh"], loan)                                        # (set in the drop-down, honored next session)
@@ -7963,7 +8206,7 @@ class TabStripTests(unittest.TestCase):
                                     "newTabRemembered": "All"})
         o = r["other"]   # (another person: their own defaults)
         self.assertEqual(o["tools"], tracker)
-        self.assertEqual(o["stars"], {"promos": False, "loan": False})
+        self.assertEqual(o["stars"], none)
         self.assertEqual(o["reports"], "#/reports/spending")
 
 
@@ -8607,7 +8850,7 @@ class DuetPackageFiveTests(unittest.TestCase):
         bad ={f"{w} {name}": (v["sw"], v["w"], v["culprits"]) for w, pages in r["sweep"].items() for name, v in pages.items() if not v["ok"]}
         self.assertEqual(bad, {})
         self.assertEqual(sorted(r["sweep"]), ["360", "390"])
-        self.assertEqual(len(r["sweep"]["390"]), 13)
+        self.assertEqual(len(r["sweep"]["390"]), 15)
         for w in ("390", "360"):
             cps = r["sweep"][w]["Register"]["checkpoint"]   # (a balance checkpoint row on the register)
             self.assertTrue(cps and all(c["fits"] and c["bars"] and c["label"] for c in cps), (w, cps))

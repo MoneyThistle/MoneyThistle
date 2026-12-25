@@ -411,7 +411,11 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px
 .promo-grand { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 18px; margin: 6px 0 4px; }
 .promo-grand b { font-size: 22px; }
 .promo-sec { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 14px; }
-/* The Loan Calculator's payment schedule: closed until asked for; a long one scrolls inside */
+/* The tools that start from a loan you have: its picker, and a row of boxes for each kind of extra */
+.loan-pick { max-width: 420px; }
+.loan-pick select { width: 100%; }
+#exForm .form + .form { margin-top: 10px; }
+/* The loan tools' payment schedule: closed until asked for; a long one scrolls inside */
 .lt-sched { margin-top: 12px; }
 .lt-sched > summary { cursor: pointer; font-weight: 600; }
 .lt-sched .scrollx { max-height: 420px; overflow: auto; margin-top: 6px; }

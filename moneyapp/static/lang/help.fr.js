@@ -367,7 +367,38 @@ I18N.helpText({
         <li>C'est une estimation : taxes de vente, frais et assurances ne sont pas inclus, et les prêteurs arrondissent un peu différemment.</li>
         <li>Vous avez pris le prêt? <b>Créer ce prêt…</b> crée le nouveau compte de prêt avec ces conditions déjà remplies.</li>
       </ul>
-      <p>La même calculatrice s'ouvre aussi depuis la <b>Calculatrice de prêt</b> sous la liste des comptes de la page Comptes.</p>` },
+      <p>Le lien <b>Calculatrice de prêt</b> sous la liste des comptes de la page Comptes l'ouvre aussi.</p>` },
+    extrapay: { title: "Outils : l'explorateur de paiements supplémentaires", body: `
+      <p>L'<b>Explorateur de paiements supplémentaires</b> des Outils montre ce que payer plus changerait à un prêt que vous avez :
+      quand il serait remboursé et combien d'intérêts il coûterait, à côté de la situation actuelle. Rien n'est enregistré, et
+      rien ne change sur le prêt.</p>
+      <ul>
+        <li><b>Pour y arriver :</b> ouvrez-le dans Outils et choisissez le prêt, ou choisissez <b>Et si…</b> sur la page du prêt.
+          <b>Retour au prêt</b> vous ramène au prêt d'où vous venez; ouvert depuis Outils, <b>Aller au prêt</b> ouvre celui choisi.</li>
+        <li><b>Supplément sur le capital, une fois :</b> va avec le premier paiement à sa date ou après.</li>
+        <li><b>Supplément sur le capital à chaque paiement :</b> le même montant ajouté chaque fois que vous payez.</li>
+        <li><b>Supplément sur le capital, répété :</b> un montant qui revient chaque mois, tous les trois mois, tous les 6 mois ou
+          chaque année à partir de la date donnée, comme une prime annuelle. Chacun va avec le premier paiement à sa date ou après.</li>
+        <li>Remplissez-en plusieurs et ils comptent tous ensemble.</li>
+        <li><b>À quelle fréquence vous payez</b> et <b>Chaque paiement :</b> essayez deux fois par mois, aux deux semaines, ou un autre montant.</li>
+        <li>La réponse montre la date de remboursement, les paiements restants et les intérêts, maintenant et avec vos
+          changements, et combien de mois plus tôt. Ouvrez <b>Calendrier des versements</b> pour voir chaque paiement.</li>
+      </ul>
+      <p>Seuls le capital et les intérêts comptent, pas l'entiercement. Les prêteurs varient : demandez au vôtre avant de changer votre façon de payer.</p>` },
+    refinance: { title: "Outils : le seuil de rentabilité d'un refinancement", body: `
+      <p>Le <b>Seuil de rentabilité d'un refinancement</b> des Outils vous aide à décider si refinancer un prêt que vous avez vaut la
+      peine. Rien n'est enregistré, et le prêt n'est pas changé.</p>
+      <ul>
+        <li>Choisissez le prêt, puis tapez le nouveau taux d'intérêt, le nombre de paiements (au départ, ceux qu'il vous reste) et
+          les frais de clôture que vous paieriez comptant.</li>
+        <li>Il montre le nouveau paiement, l'économie chaque mois, et les intérêts encore à payer sur ce prêt à côté de ceux du
+          nouveau.</li>
+        <li><b>Seuil de rentabilité :</b> le premier paiement où les économies mensuelles atteignent les frais de clôture. Si le
+          nouveau paiement n'est pas plus bas, ou si le nouveau prêt finit avant, il dit que le refinancement n'est jamais rentabilisé.</li>
+        <li><b>Regardez aussi les intérêts.</b> Un prêt plus long peut baisser le paiement et coûter quand même plus d'intérêts en tout.</li>
+        <li><b>Aller au prêt</b> ouvre le prêt choisi.</li>
+      </ul>
+      <p>Seuls le capital et les intérêts comptent, pas l'entiercement, et les prêteurs arrondissent un peu différemment.</p>` },
     import: { title: "Importer de votre banque", body: `
       <p>Dans le registre d'un compte, choisissez <b>Importer un fichier</b> et un fichier téléchargé du site de votre banque :
       <b>OFX, QFX ou QBO</b> (le mieux : ils portent les identifiants de la banque), <b>CSV</b> (un tableur avec des colonnes Date
@@ -707,9 +738,9 @@ I18N.helpText({
       que vous devez encore sur un ancien prêt ou une marge de crédit si le nouveau prêt le reprend : l'ancien se ferme à zéro et le montant a sa propre ligne dans le nouveau. Le
       formulaire montre, ligne par ligne, ce que le nouveau prêt doit au départ, avant d'enregistrer.` },
     { q: "À partir de quand un prêt compte-t-il?", a: `À partir de la <b>Date de début</b> de son formulaire : le prêt compte dans les soldes, la valeur nette et la valeur nette du bien à partir de ce jour, qui peut être le jour où vous l'avez contracté, aujourd'hui, ou une date de signature encore à venir.` },
-    { q: "Puis-je voir l'effet d'un paiement supplémentaire sur mon prêt?", a: `Oui. Ouvrez le compte du prêt et choisissez <b>Et si…</b> sur sa carte Prêt.
-      Essayez un paiement supplémentaire sur le capital une fois (avec le paiement d'une date choisie), un supplément à chaque
-      paiement, ou des paiements deux fois par mois ou aux deux semaines au lieu de mensuels. Vous voyez quand le prêt serait
+    { q: "Puis-je voir l'effet d'un paiement supplémentaire sur mon prêt?", a: `Oui. Ouvrez le compte du prêt et choisissez <b>Et si…</b> sur sa carte Prêt, ou ouvrez
+      l'<b>Explorateur de paiements supplémentaires</b> dans Outils. Essayez un paiement supplémentaire sur le capital une fois, un supplément à chaque
+      paiement, un supplément répété (chaque année, par exemple), ou des paiements deux fois par mois ou aux deux semaines au lieu de mensuels. Vous voyez quand le prêt serait
       remboursé et les intérêts qu'il coûterait, à côté de la situation actuelle. Rien n'est enregistré; demandez à votre prêteur
       avant de changer votre façon de payer. Pour calculer un prêt que vous n'avez pas encore, comme le prix d'auto qu'un
       paiement mensuel permet, utilisez la <b>Calculatrice de prêt</b> des Outils (ou celle sous la liste des comptes de la page Comptes);

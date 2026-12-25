@@ -362,7 +362,36 @@ I18N.helpText({
         <li>Es una estimación: no incluye impuestos de venta, comisiones ni seguros, y los prestamistas redondean un poco distinto.</li>
         <li>¿Tomaste el préstamo? <b>Crear este préstamo…</b> crea la nueva cuenta de préstamo con estos términos ya puestos.</li>
       </ul>
-      <p>La misma calculadora también se abre desde la <b>Calculadora de préstamos</b> debajo de la lista de cuentas en la página Cuentas.</p>` },
+      <p>El enlace <b>Calculadora de préstamos</b> debajo de la lista de cuentas en la página Cuentas también la abre.</p>` },
+    extrapay: { title: "Herramientas: el explorador de pagos extra", body: `
+      <p>El <b>Explorador de pagos extra</b> de Herramientas muestra qué haría pagar más en un préstamo que tienes: cuándo quedaría
+      pagado y cuántos intereses costaría, junto a cómo está ahora. No se guarda nada, y nada cambia en el préstamo.</p>
+      <ul>
+        <li><b>Cómo llegar:</b> ábrelo en Herramientas y elige el préstamo, o elige <b>¿Y si…?</b> en la página del préstamo.
+          <b>Volver al préstamo</b> te lleva al préstamo de donde viniste; abierto desde Herramientas, <b>Ir al préstamo</b> abre el elegido.</li>
+        <li><b>Extra al capital, una vez:</b> va con el primer pago en su fecha o después.</li>
+        <li><b>Extra al capital en cada pago:</b> el mismo monto agregado cada vez que pagas.</li>
+        <li><b>Extra al capital, repetido:</b> un monto que vuelve cada mes, cada tres meses, cada 6 meses o cada año desde la fecha
+          que indiques, como un bono anual. Cada uno va con el primer pago en su fecha o después.</li>
+        <li>Si llenas más de uno, todos cuentan juntos.</li>
+        <li><b>Cada cuánto pagas</b> y <b>Cada pago:</b> prueba dos veces al mes, cada dos semanas, u otro monto.</li>
+        <li>La respuesta muestra la fecha en que queda pagado, los pagos restantes y los intereses, ahora y con tus cambios, y
+          cuántos meses antes es. Abre el <b>Calendario de pagos</b> para ver cada pago.</li>
+      </ul>
+      <p>Cuenta solo capital e intereses, no el depósito en garantía (escrow). Los prestamistas varían: pregunta al tuyo antes de cambiar cómo pagas.</p>` },
+    refinance: { title: "Herramientas: el punto de equilibrio de refinanciar", body: `
+      <p>El <b>Punto de equilibrio de refinanciar</b> de Herramientas te ayuda a decidir si conviene refinanciar un préstamo que
+      tienes. No se guarda nada, y el préstamo no cambia.</p>
+      <ul>
+        <li>Elige el préstamo y escribe la nueva tasa de interés, el número de pagos (empieza en los que te quedan) y los gastos de
+          cierre que pagarías en efectivo.</li>
+        <li>Muestra el pago nuevo, lo que ahorrarías cada mes, y los intereses por pagar de este préstamo junto a los del nuevo.</li>
+        <li><b>Punto de equilibrio:</b> el primer pago en que los ahorros mensuales alcanzan los gastos de cierre. Si el pago nuevo no
+          es más bajo, o el préstamo nuevo termina antes, dice que el refinanciamiento no llega al punto de equilibrio.</li>
+        <li><b>Mira también los intereses.</b> Un préstamo más largo puede bajar el pago y aun así costar más intereses en total.</li>
+        <li><b>Ir al préstamo</b> abre el préstamo elegido.</li>
+      </ul>
+      <p>Cuenta solo capital e intereses, no el depósito en garantía (escrow), y los prestamistas redondean un poco distinto.</p>` },
     import: { title: "Importar desde tu banco", body: `
       <p>En el registro de una cuenta, elige <b>Importar archivo</b> y un archivo descargado del sitio de tu banco:
       <b>OFX, QFX o QBO</b> (lo mejor: traen los identificadores del propio banco), <b>CSV</b> (una hoja de cálculo con columnas
@@ -687,8 +716,8 @@ I18N.helpText({
       anterior si el nuevo lo asume: el anterior se cierra en cero y el monto tiene su propia línea en el nuevo. El formulario muestra, línea por línea, con cuánto
       empieza el nuevo préstamo antes de guardar.` },
     { q: "¿Desde cuándo cuenta un préstamo?", a: `Desde la <b>Fecha de inicio</b> de su formulario: el préstamo cuenta en los saldos, el patrimonio neto y el capital del bien desde ese día, que puede ser el día en que lo sacaste, hoy, o una fecha de firma que aún no llega.` },
-    { q: "¿Puedo ver qué haría un pago extra a mi préstamo?", a: `Sí. Abre la cuenta del préstamo y elige <b>¿Y si…?</b> en su tarjeta Préstamo.
-      Prueba un pago extra al capital una vez (con el pago de la fecha que elijas), un extra en cada pago, o pagar dos veces
+    { q: "¿Puedo ver qué haría un pago extra a mi préstamo?", a: `Sí. Abre la cuenta del préstamo y elige <b>¿Y si…?</b> en su tarjeta Préstamo, o abre el
+      <b>Explorador de pagos extra</b> en Herramientas. Prueba un pago extra al capital una vez, un extra en cada pago, un extra repetido (cada año, por ejemplo), o pagar dos veces
       al mes o cada dos semanas en lugar de mensualmente. Muestra cuándo quedaría pagado y cuántos intereses costaría, junto a
       cómo está ahora. No se guarda nada; pregunta a tu prestamista antes de cambiar cómo pagas. Para calcular un préstamo que
       aún no tienes, como cuánto auto puede comprar un pago mensual, usa la <b>Calculadora de préstamos</b> de Herramientas

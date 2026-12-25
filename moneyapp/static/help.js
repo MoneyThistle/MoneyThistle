@@ -356,7 +356,37 @@ const HELP = {
         <li>It's an estimate: sales tax, fees and insurance aren't included, and lenders round a little differently.</li>
         <li>Took the loan? <b>Set up this loan…</b> starts the new loan account with these terms filled in.</li>
       </ul>
-      <p>The same calculator also opens from <b>Loan calculator</b> under the account list on the Accounts page.</p>` },
+      <p><b>Loan calculator</b> under the account list on the Accounts page opens it too.</p>` },
+    { id: "extrapay", title: "Tools: the Extra Payment Explorer", tab: "tools", body: `
+      <p>The <b>Extra Payment Explorer</b> in Tools shows what paying more would do to a loan you have: when it would be paid
+      off and how much interest it would cost, next to how it is now. Nothing is saved, and nothing on the loan changes.</p>
+      <ul>
+        <li><b>Getting there:</b> open it from Tools and pick the loan, or choose <b>What if…</b> on the loan's page.
+          <b>Return to Loan</b> takes you back to the loan you came from; opened from Tools, <b>Go to Loan</b> opens the one picked.</li>
+        <li><b>Extra toward principal, once:</b> goes with the first payment on or after its date.</li>
+        <li><b>Extra toward principal with every payment:</b> the same amount added each time you pay.</li>
+        <li><b>Extra toward principal, repeating:</b> an amount that comes back monthly, quarterly, every 6 months or yearly
+          from the date you give, such as a yearly bonus. Each one goes with the first payment on or after its date.</li>
+        <li>Fill in more than one and they all count together.</li>
+        <li><b>How often you pay</b> and <b>Each payment:</b> try twice a month, every other week, or another amount.</li>
+        <li>The answer shows the payoff date, the payments left and the interest, now and with your changes, and how many
+          months sooner that is. Open <b>Payment schedule</b> for every payment.</li>
+      </ul>
+      <p>It counts principal and interest only, not escrow. Lenders differ: ask yours before you change how you pay.</p>` },
+    { id: "refinance", title: "Tools: Refinance Break-Even", tab: "tools", body: `
+      <p><b>Refinance Break-Even</b> in Tools helps you decide whether to refinance a loan you have. Nothing is saved, and the
+      loan isn't changed.</p>
+      <ul>
+        <li>Pick the loan, then type the new interest rate, the number of payments (it starts at the payments you have left) and
+          the closing costs you'd pay in cash.</li>
+        <li>It shows the new payment, what you'd save each month, and the interest still to pay on this loan next to the
+          new loan's.</li>
+        <li><b>Break-even point:</b> the first payment by which the monthly savings add up to the closing costs. If the new
+          payment isn't lower, or the new loan ends first, it says the refinance doesn't break even.</li>
+        <li><b>Look at the interest too.</b> A longer loan can lower the payment and still cost more interest in all.</li>
+        <li><b>Go to Loan</b> opens the loan picked.</li>
+      </ul>
+      <p>It counts principal and interest only, not escrow, and lenders round a little differently.</p>` },
     { id: "import", title: "Importing from your bank", tab: "accounts", body: `
       <p>In an account's register, choose <b>Import file</b> and pick a file downloaded from your bank's website:
       <b>OFX, QFX or QBO</b> (best: they carry the bank's own ids), <b>CSV</b> (a spreadsheet with Date and Amount
@@ -673,8 +703,8 @@ const HELP = {
       older loan or line of credit if the new loan takes it over: the old one closes at zero and the amount is its own line on the new one. The form shows what the
       new loan opens owing, line by line, before you save.` },
     { q: "When does a loan start counting?", a: `From the <b>Start date</b> on its form: the loan counts in balances, net worth and equity from that day, which can be the day you took it out, today, or a closing date still to come.` },
-    { q: "Can I see what an extra payment would do to my loan?", a: `Yes. Open the loan's account and choose <b>What if…</b> on its Loan card.
-      Try an extra payment toward principal once (with the payment on a date you pick), extra with every payment, or paying
+    { q: "Can I see what an extra payment would do to my loan?", a: `Yes. Open the loan's account and choose <b>What if…</b> on its Loan card, or open the
+      <b>Extra Payment Explorer</b> in Tools. Try an extra payment toward principal once, extra with every payment, extra that repeats (such as yearly), or paying
       twice a month or every other week instead of monthly. It shows when the loan would be paid off and the interest it would
       cost, next to how it is now. Nothing is saved; ask your lender before you change how you pay. To work out a loan you
       don't have yet, such as how much car a monthly payment can buy, use the <b>Loan Calculator</b> in Tools (or <b>Loan
