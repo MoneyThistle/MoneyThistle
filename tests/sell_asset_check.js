@@ -83,6 +83,12 @@ async function sale(res) {
   await leg(0, W.old, "4000"); await leg(1, W.chk, "6000");
   await settled(`/32,200/.test(document.querySelector(".pur-sum").innerText)`, "the loan worked out again");
   await clickBtn("Save changes"); await dialogShut();
+  await ev(`saleView(1); 1`); await dialogOpen("Sale of Rogue");
+  res.changed = await ev(`[...document.querySelectorAll("#dlgBody table.opening")].pop().querySelector("tr:last-child td:last-child").innerText`);
+  await picture("sale_changed");
+  await ev(`window._yes = confirmBox; confirmBox = async t => { window._asked = t; return true; }; 1`);
+  await clickBtn("Delete the sale"); await dialogShut(); res.asked = await ev(`window._asked`);
+  await ev(`confirmBox = window._yes; 1`);
 }
 
 (async () => {

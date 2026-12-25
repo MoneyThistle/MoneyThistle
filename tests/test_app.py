@@ -12170,7 +12170,9 @@ class PurchaseTests(unittest.TestCase):
             self.assertIn(part, s["view"])
         self.assertIn("Sold", s["register"])
         self.assertEqual(s["again"], [[str(self.old), "5000.00"], [str(self.chk), "5000.00"]])
-        self.assertEqual((self.by_name("Next Loan")["balance"], self.st.account(self.old)["balance"]), (-3220000, 0))
+        self.assertEqual(s["changed"], "$32,200.00")
+        # Then deleted, from the same view.
+        self.assertEqual((self.by_name("Next Loan"), self.st.account(self.old)["balance"], self.st.account(self.rogue)["balance"]), (None, -620000, 1288000))
 
 
 class AssetSaleTests(unittest.TestCase):
@@ -12391,6 +12393,65 @@ class AssetSaleTests(unittest.TestCase):
         self.refused("stays closed", "PUT", f"/api/accounts/{self.rogue}", {"name": "Rogue", "type": "Asset", "opening_balance": "12880",
                                                                           "opening_date": self.day(-60), "closed": False})
         self.refused("was sold on", "POST", f"/api/accounts/{self.old}/asset-link", {"asset_id": self.rogue})
+
+    # ----- deleting the sale -----
+    def books(self):
+        """Everything the app keeps here, but what only says when it changed."""
+        return [self.st.q(f"SELECT * FROM {t} ORDER BY id") for t in ("accounts", "transactions", "bills", "sales")] + \
+            [self.st.q("SELECT * FROM loans"), self.worth()]
+
+    def test_a_fresh_sale_deleted_leaves_no_trace(self):
+        self.world()
+        self.st.update_value(self.rogue, self.day(-3), "12500")
+        before, fee = self.books(), next(c["id"] for c in self.st.categories() if c["kind"] == "expense")
+        fees = [{"name": "Documentation", "amount": "950", "category_id": fee}]
+        legs = ((self.old, "5000"), (self.chk, "4000"), ("new", "1000"))
+        for bought in (None, self.buying("25000", "itemized", fees=fees, down="700", down_account_id=self.sav, roll_from=self.old),
+                       self.buying("3000", "itemized", loan=False, fees=fees, down="2950", down_account_id=self.sav)):
+            sid = self.sell("10000", *(legs if bought else legs[:1] + ((self.chk, "5000"),)), replacement=bought)
+            self.assertNotEqual(self.books(), before)
+            self.c.call("DELETE", f"/api/sales/{sid}", env=1)
+            self.assertEqual(self.books(), before)
+        rogue = self.st.account(self.rogue)
+        self.assertEqual((rogue["balance"], rogue["closed"], [x["id"] for x in rogue["linked"]]), (1250000, 0, [self.old]))
+        self.assertEqual(self.ask("DELETE", f"/api/sales/{sid}")[0], 404)
+        # An edited sale goes back as cleanly, to the day before any of it.
+        sid = self.rolled()
+        self.change(sid, "9000", (self.old, "6000"), (self.sav, "3000"), date=self.day(-1), replacement=self.buying("31000", roll_from=self.old))
+        self.c.call("DELETE", f"/api/sales/{sid}", env=1)
+        self.assertEqual(self.books(), before)
+
+    def test_a_sale_whose_new_loan_took_a_payment_stays(self):
+        self.world()
+        sid = self.rolled()
+        lid, car, sale = self.by_name("New Loan")["id"], self.by_name("New Car")["id"], f"/api/sales/{sid}"
+        self.c.call("POST", f"/api/loans/{lid}/pay", {"date": self.day(0), "from_account_id": self.chk}, env=1)
+        self.refused("New Loan has been used since the sale, so the sale can't be deleted", "DELETE", sale, None, 409)
+        for r in self.st.q("SELECT id FROM transactions WHERE account_id=? AND sale_id IS NULL", (lid,)):
+            if self.st.q1("SELECT 1 FROM transactions WHERE id=?", (r["id"],)):
+                self.st.delete_transaction(r["id"])
+        # The new car's value stated since, a scheduled item, a loan linked to it: each is a use too.
+        self.st.update_value(car, self.day(0), "29000")
+        self.refused("New Car has been used", "DELETE", sale, None, 409)
+        self.st.delete_transaction(self.st.q1("SELECT id FROM transactions WHERE account_id=?", (car,))["id"])
+        loc = self.st.save_account({"name": "Line", "type": "Line of Credit", "opening_balance": "0", "opening_date": self.day(-60), "details": {"asset_id": car}})
+        self.refused("New Car has been used", "DELETE", sale, None, 409)
+        self.st.link_asset(loc, None)
+        # A cleared part is locked, like any entry.
+        leg = self.st.q1("SELECT id FROM transactions WHERE part=?", (f"leg:{self.chk}",))["id"]
+        self.st.set_status(leg, "C")
+        self.refused("cleared", "DELETE", sale, None, 409)
+        self.st.set_status(leg, "", confirm=True)
+        self.c.call("DELETE", sale, env=1)
+        self.assertEqual((self.bal(self.old), self.st.account(self.old)["closed"], self.by_name("New Loan")), (-620000, 0, None))
+
+    def test_a_sale_deleted_after_its_new_loan_was(self):
+        self.world()
+        sid = self.rolled()
+        self.c.call("DELETE", f"/api/accounts/{self.by_name('New Loan')['id']}", env=1)
+        self.assertEqual(self.c.call("GET", f"/api/sales/{sid}", env=1)["replacement"]["loan_name"], "New Loan (deleted)")
+        self.c.call("DELETE", f"/api/sales/{sid}", env=1)
+        self.assertEqual((self.bal(self.old), self.bal(self.rogue), self.bal(self.chk), self.by_name("New Car")), (-620000, 1288000, 2000000, None))
 
     # ----- accounts deleted, or moved, afterwards -----
     def test_the_sold_asset_deleted(self):

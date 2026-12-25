@@ -678,7 +678,8 @@ I18N.helpText({
       para uma conta, para um empréstimo ou linha de crédito, ou para o que você está comprando. Os valores devem somar o preço. O valor do carro passa para o preço de venda e depois
       para zero, a conta dele é fechada e a diferença não conta como gasto. Marque <b>Estou comprando algo com ele</b> para adicionar o novo bem e o empréstimo dele no mesmo
       passo, incluindo o que você ainda deve do empréstimo antigo, se quiser. Um empréstimo que não foi quitado continua aberto. Para ver ou corrigir a venda depois, escolha
-      <b>Abrir a venda</b> na conta do carro ou em qualquer lançamento que a venda fez.` },
+      <b>Abrir a venda</b> na conta do carro ou em qualquer lançamento que a venda fez. Ali você também pode excluí-la:
+      tudo o que a venda fez é desfeito, a menos que uma conta criada por ela tenha sido usada depois.` },
     { q: "Estou comprando algo com um empréstimo: o MoneyThistle calcula o empréstimo?", a: `Sim. No formulário de um empréstimo novo escolha <b>Criar um bem
       novo agora…</b> e, em <i>Quanto custou</i>, <b>Um só preço total</b> (o bem vale tudo isso) ou <b>O preço, e cada taxa</b> (o bem vale o seu preço;
       cada taxa entra só no empréstimo e conta como gasto na categoria dela). Adicione uma entrada, e o que você ainda deve de um empréstimo ou linha de crédito

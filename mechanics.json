@@ -192,6 +192,7 @@
     {"name": "balance rolled into a new loan", "group": "loans", "value": "a transfer between the two debts; the old one closes at zero, one per new loan, same environment", "source": "Mike's decisions (selling an asset, 2026-12-24)"},
     {"name": "sale of a physical asset", "group": "accounts", "value": "one record: value restated to the price, then zero; the legs total the price exactly; the asset closes; the difference is never spending or income", "source": "Mike's decisions (selling an asset, 2026-12-24)"},
     {"name": "sale payment on a loan", "group": "accounts", "value": "no more than it's owed on the sale date; one still owing stays open, detached from the sold asset", "source": "Mike's decisions (selling an asset, 2026-12-24)"},
+    {"name": "sale deleted", "group": "accounts", "value": "the whole event is taken back as one act; refused, naming it, when an account the sale made has been used since", "source": "Mike's decisions (selling an asset, 2026-12-24)"},
     {"name": "sold asset's account deleted", "group": "accounts", "value": "the sale is dissolved; entries elsewhere keep amounts and dates, labelled with the asset's name (deleted)", "source": "Mike's decisions (selling an asset, 2026-12-24)"}
   ]
 }

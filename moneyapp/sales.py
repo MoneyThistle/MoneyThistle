@@ -48,10 +48,15 @@ def balance_without(store, aid, date, sid=None):
     return bal
 
 
-def _used(store, aid, sid):
-    """The name of an account this sale made that has been used since (entries or scheduled items
-    that aren't the sale's own); None when it hasn't, or is gone."""
+def _used(store, aid, sid, tied=()):
+    """The name of an account this sale made that has been used since (entries, scheduled items or
+    files that aren't the sale's own, a loan linked to it since, or tied: accounts shared with or
+    connected to another environment); None when it hasn't, or is gone."""
     a = store.q1("SELECT name FROM accounts WHERE id=?", (aid or 0,))
+    own = store.q1("SELECT new_loan_id FROM sales WHERE id=?", (sid,))["new_loan_id"]
+    if a and (aid in tied or store.q1("SELECT 1 FROM attachments WHERE account_id=?", (aid,))
+              or any(x["id"] != own for x in store.account(aid).get("linked") or [])):
+        return a["name"]
     if a and (store.q1("SELECT 1 FROM transactions WHERE account_id=? AND COALESCE(sale_id,0)<>?", (aid, sid))
               or store.q1("SELECT 1 FROM bills WHERE account_id=? OR to_account_id=?", (aid, aid))):
         return a["name"]
@@ -177,13 +182,13 @@ def _unroll(store, s, undo):
         store.set_closed(rid, False)
 
 
-def _not_used(store, aid, sid, what):
-    name = _used(store, aid, sid)
+def _not_used(store, aid, sid, what, tied=()):
+    name = _used(store, aid, sid, tied)
     if name:
-        raise ApiError(f"{name} has been used since the sale (it has entries or scheduled items of its own), so {what}.", 409)
+        raise ApiError(f"{name} has been used since the sale, so {what}.", 409)
 
 
-def _replace(store, s, b, date, toward, currency, undo):
+def _replace(store, s, b, date, toward, currency, undo, tied):
     """What was bought with the sale: made, changed in place, or (while nothing else uses it) taken
     back. Returns what the sale keeps about it, and the accounts it made."""
     sid, nid, lid = s["id"], s["new_asset_id"], s["new_loan_id"]
@@ -202,17 +207,17 @@ def _replace(store, s, b, date, toward, currency, undo):
         raise ApiError("A balance is rolled into a new loan: choose one", field="pur_roll")
     mine = lambda part: not part.startswith("leg:") and part not in ("restate", "sold")   # noqa: E731
     if undo.get("roll") and undo["roll"] != rolls:
-        _not_used(store, lid, sid, "the balance rolled into it can't be taken back out")
+        _not_used(store, lid, sid, "the balance rolled into it can't be taken back out", tied)
         _sync(store, sid, {}, lambda part: part == "roll")
         _unroll(store, s, undo)
     if lid and not form:
-        _not_used(store, lid, sid, "it can't be taken out of the sale")
+        _not_used(store, lid, sid, "it can't be taken out of the sale", tied)
         _sync(store, sid, {}, mine)
         store.delete_account(lid, own=True)
         lid = None
     if not want:
         if nid:
-            _not_used(store, nid, sid, "it can't be taken out of the sale")
+            _not_used(store, nid, sid, "it can't be taken out of the sale", tied)
             _sync(store, sid, {}, mine)
             store.delete_account(nid, own=True)
         return None, None, None
@@ -253,7 +258,7 @@ def _replace(store, s, b, date, toward, currency, undo):
     return {"asset_name": names[nid], "kind": kind, "loan_name": names.get(lid, ""), "purchase": fig}, nid, lid
 
 
-def save(store, b, aid=None, sid=None):
+def save(store, b, aid=None, sid=None, tied=()):
     """Sell an asset (aid), or change a sale (sid): everything about it is worked out again from the
     figures given. A refusal anywhere writes nothing."""
     with store.atomic():
@@ -292,7 +297,7 @@ def save(store, b, aid=None, sid=None):
                                                       "amount_cents": x["amount"]} for x in legs if x["account_id"]},
               lambda part: part.startswith("leg:"))
         toward = sum(x["amount"] for x in legs if x.get("new"))
-        bought, nid, lid = _replace(store, s, b, date, toward, acc["currency"], undo)
+        bought, nid, lid = _replace(store, s, b, date, toward, acc["currency"], undo, tied)
         if not old:
             undo["links"] = [x["id"] for x in acc.get("linked") or []]
             for i in undo["links"]:
@@ -305,6 +310,34 @@ def save(store, b, aid=None, sid=None):
         store._log_row("sale", sid, before, store._snap("sales", sid),
                        f"{'Changed the sale of' if old else 'Sold'} {acc['name']}: {_money(price)}")
     return sid
+
+
+def remove(store, sid, tied=()):
+    """Delete a sale: the whole event taken back as one act. Its entries go, and the accounts it made;
+    a balance rolled in goes back to its loan; the asset is open again, worth what it was, with the
+    loans that were on it. Refused, with nothing changed, when an account it made has been used since
+    (it's named) or an entry of it is cleared or reconciled."""
+    with store.atomic():
+        s = _row(store, sid)
+        before = store._snap("sales", sid)
+        aid, undo, made = s["asset_id"], s["data"]["undo"], [i for i in (s["new_loan_id"], s["new_asset_id"]) if i]
+        name = store.account(aid)["name"]
+        for i in made:
+            _not_used(store, i, sid, "the sale can't be deleted. Delete the account, or what was added to it, first", tied)
+        for r in store.q("SELECT id FROM transactions WHERE sale_id=? ORDER BY id", (sid,)):
+            if store.q1("SELECT 1 FROM transactions WHERE id=?", (r["id"],)):   # (a transfer's other side went with it)
+                store.delete_transaction(r["id"], own=True)
+        _unroll(store, s, undo)
+        for i in made:
+            store.delete_account(i, own=True)
+        store.db.execute("DELETE FROM sales WHERE id=?", (sid,))
+        store.set_closed(aid, False)
+        for i in undo.get("links", []):   # (unless it was put on another asset since)
+            a = store.q1("SELECT details FROM accounts WHERE id=?", (i,))
+            if a and not json.loads(a["details"] or "{}").get("asset_id"):
+                store.link_asset(i, aid)
+        store.changed()
+        store._log_row("sale", sid, before, None, f"Deleted the sale of {name}")
 
 
 def forget(store, aids, suffix=""):
@@ -330,6 +363,11 @@ def forget(store, aids, suffix=""):
             store.db.execute("UPDATE transactions SET sale_id=NULL WHERE sale_id=?", (sid,))
             store.db.execute("DELETE FROM sales WHERE id=?", (sid,))
             continue
+        if not suffix:   # (moved, not deleted: a transfer with it becomes one between environments, no longer the sale's)
+            store.db.execute(f"UPDATE transactions SET sale_id=NULL WHERE sale_id=? AND transfer_id IN "
+                             f"(SELECT id FROM transactions WHERE account_id IN ({marks}))", [sid] + list(aids))
+            if s["new_loan_id"] in aids:
+                d["undo"].pop("roll", None), d["undo"].pop("bills", None)
         store.db.execute(f"UPDATE transactions SET sale_id=NULL WHERE sale_id=? AND account_id IN ({marks})", [sid] + list(aids))
         for x in d["legs"]:
             if x["account_id"] in aids:

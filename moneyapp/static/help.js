@@ -665,7 +665,8 @@ const HELP = {
       where the money went: into an account, onto a loan or line of credit, or toward what you're buying. The amounts must add up to the price. The car's value
       moves to the price and then to zero, its account closes, and the difference isn't counted as spending. Tick <b>I'm buying something with it</b> to add the new
       one and its loan in the same step, with what you still owe on the old loan rolled in if you like. A loan that isn't paid off stays open. To see or fix the sale
-      later, choose <b>Open the sale</b> on the car's account or on any entry the sale made.` },
+      later, choose <b>Open the sale</b> on the car's account or on any entry the sale made. You can delete it there too:
+      everything the sale did is taken back, unless an account it made has been used since.` },
     { q: "I'm buying something with a loan: can MoneyThistle work out the loan?", a: `Yes. On a new loan's form choose <b>Create a new asset now…</b>, and
       under <i>What it cost</i> choose <b>One total price</b> (the asset is worth all of it) or <b>The price, and each fee</b> (the asset is worth its
       price; each fee goes on the loan only and counts as spending in its category). Add a down payment, and what you still owe on an

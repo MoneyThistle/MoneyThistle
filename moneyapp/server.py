@@ -329,7 +329,8 @@ class App:
         r("GET", r"/api/accounts/(\d+)/sale", lambda q, b, i: sales.info(self.store, int(i), q.get("date")))
         r("POST", r"/api/accounts/(\d+)/sale", lambda q, b, i: {"id": sales.save(self.store, b, aid=int(i))})
         r("GET", r"/api/sales/(\d+)", lambda q, b, i: sales.get(self.store, int(i)))
-        r("PUT", r"/api/sales/(\d+)", lambda q, b, i: {"id": sales.save(self.store, b, sid=int(i))})
+        r("PUT", r"/api/sales/(\d+)", lambda q, b, i: {"id": sales.save(self.store, b, sid=int(i), tied=self.tied())})
+        r("DELETE", r"/api/sales/(\d+)", lambda q, b, i: sales.remove(self.store, int(i), self.tied()))
         r("POST", r"/api/loans/(\d+)/pay", lambda q, b, i: self.pay_loan(int(i), b))
         r("GET", r"/api/payees", lambda q, b: self.store.payees(), share="read")
         r("GET", r"/api/categories", lambda q, b: self.store.categories(), share="read")
@@ -2489,6 +2490,13 @@ class App:
             self.system.set_card_payment(self.uid, will[0], will[1], self.env_id, aid, a["name"], now)
         self.system.refresh_link_labels(self.env_id, aid)   # (a new name shows across environments too)
         return aid
+
+    def tied(self):
+        """The accounts here that are connected to, or shared with, another environment."""
+        on = "status IN ('pending','active')"
+        return {r["a"] for r in self.system.q(
+            f"SELECT account_a a FROM links WHERE {on} AND env_a=? UNION SELECT account_b FROM links WHERE {on} AND env_b=? "
+            f"UNION SELECT account_a FROM shares WHERE {on} AND env_a=?", (self.env_id,) * 3)}
 
     def delete_account(self, q, b, i):
         """Delete an account with its entries and schedule. Connected to or shared with another

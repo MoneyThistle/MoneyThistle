@@ -2870,7 +2870,12 @@ async function saleView(sid) {
     ${r ? `<h3>${esc(tr("Bought"))} ${link(r.asset_id, r.asset_name)}</h3>${r.loan_name ? `<div class="small">${esc(tr("With the loan"))} ${link(r.loan_id, r.loan_name)}</div>` : ""}
       ${openingLines(r.purchase, s, !r.loan_name)}` : ""}`;
   const acc = S.accounts.find(a => a.id === s.asset_id);
-  const p = dialog(`${tr("Sale of")} ${s.asset_name}`, body, [{ label: "Close" },
+  const p = dialog(`${tr("Sale of")} ${s.asset_name}`, body, [...(canEdit() && acc ? [{ label: "Delete the sale", cls: "danger", action: async () => {
+      if (!(await confirmBox(tr(r ? "Delete this sale? Everything it did is taken back: its entries and the accounts it made are removed, a balance rolled in goes back to its loan, and the asset is open again at the value it had."
+        : "Delete this sale? Everything it did is taken back: its entries are removed, and the asset is open again at the value it had.")))) return false;
+      await api("DELETE", "/api/sales/" + sid);
+      await loadBasics(); render(); toast("Sale deleted");
+    } }] : []), { label: "Close" },
     ...(canEdit() && acc ? [{ label: "Change the sale", cls: "primary", action: async () => { setTimeout(() => saleDialog(acc, s), 0); } }] : [])]);
   qa("#dlgBody a").forEach(a => a.addEventListener("click", () => document.getElementById("dlg").close()));
   return p;

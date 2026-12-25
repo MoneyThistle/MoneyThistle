@@ -795,6 +795,11 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   refused. Its entries can't be changed, moved, split or deleted on their own; only their status can. An
   account the sale made, or a balance rolled in, can't be taken back out once that account has entries or
   scheduled items of its own. The change history shows a sale and doesn't undo it.
+- Deleting a sale takes the whole event back as one act: its entries and the accounts it made are removed,
+  a balance rolled in goes back to its loan (open again, its scheduled payment back), and the asset is
+  open again at the value it had, with its loans linked. Refused, naming the account, when one the sale
+  made has been used since: an entry, a scheduled item or a file of its own, a loan linked to it, or
+  another environment connected to it. A cleared or reconciled entry refuses it too, as for any entry.
 - Deleting the sold asset's account dissolves its sale: the entries elsewhere stay as they are, labelled
   "Transfer from <asset> (deleted)". When an account holding a part of a sale is deleted (or moved to
   another environment), the sale keeps its name and amount only.
