@@ -13,6 +13,7 @@ cent; the fixed payment uses the standard amortization formula.
 """
 
 import datetime as dt
+import json
 import math
 
 from .store import ApiError, guess_frequency, next_occurrence, parse_date, to_cents, typed_amount
@@ -251,8 +252,120 @@ def _terms(store, data):
             "payee": (data.get("payee") or "").strip()}
 
 
+# ----- a loan made with what it buys (Mike's design, 2026-12-24) ---------------------------------
+# The purchase is one total, or a price (what the asset is worth) and named fees (each spending in a
+# category, on the loan only). Less what a sold asset puts toward it and a down payment, plus one
+# existing loan's or line of credit's balance rolled in, that's what the new loan opens owing. Its
+# register shows each piece: the opening balance is the price less the sold asset's part; the fees,
+# the down payment and the balance rolled in (both transfers) are entries dated the same day.
+def purchase_figures(store, p, date, currency, toward=0, paid=0, skip=()):
+    """What a purchase comes to, checked; nothing is written. toward: what a sold asset puts toward
+    it; paid: what the same sale pays on the loan rolled in, not recorded yet; skip: entries already
+    recorded for this purchase or its sale, left out of what that loan owes (all cents)."""
+    mode = p.get("mode")
+    if mode not in ("simple", "itemized"):
+        raise ApiError("Choose one total price, or the price and each fee", field="pur_mode")
+    price = typed_amount(p.get("price"), "Price", "+", "A price can't be negative.") if p.get("price") not in (None, "") else 0
+    if not price:
+        raise ApiError("Enter the price", field="pur_price")
+    fees = []
+    for f in (p.get("fees") or []) if mode == "itemized" else []:
+        name = str(f.get("name") or "").strip()
+        amt = typed_amount(f.get("amount") or 0, "Fee", "+", "A fee can't be negative.")
+        if not amt and not name:
+            continue   # (a blank row)
+        if not name or not amt:
+            raise ApiError("Each fee needs a name and an amount", field="pur_fees")
+        cat = store.q1("SELECT id FROM categories WHERE id=?", (int(f.get("category_id") or 0),))
+        if not cat:
+            raise ApiError(f"Choose a category for {name}", field="pur_fees")
+        fees.append({"name": name, "category_id": cat["id"], "amount": amt})
+    down = typed_amount(p.get("down") or 0, "Down payment", "+", "A down payment can't be negative.")
+    src = store.money_account(p.get("down_account_id"), currency, "pur_from") if down else None
+    roll = None
+    if int(p.get("roll_from") or 0):
+        a = store.q1("SELECT id, name, type, currency, closed, details FROM accounts WHERE id=?", (int(p["roll_from"]),))
+        marks = ",".join("?" * len(skip))
+        mine = store.q1(f"SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE account_id=? AND id IN ({marks})",
+                        [a["id"]] + list(skip))["s"] if a and skip else 0
+        if not a or a["type"] not in store.LINKABLE or (a["closed"] and not mine):
+            raise ApiError("Choose an open loan or line of credit to roll in", field="pur_roll")
+        store.same_currency(a, currency, "pur_roll")
+        if date > dt.date.today().isoformat():
+            raise ApiError("A balance is rolled in today or earlier, not on a day still to come", field="pur_roll")
+        if json.loads(a["details"] or "{}").get("pay_from_env_id"):
+            raise ApiError(f"{a['name']} is paid automatically from another environment. Turn that off in its account "
+                           "details first.", field="pur_roll")
+        if store.q1(f"SELECT 1 FROM transactions WHERE account_id=? AND date>? AND id NOT IN ({marks})",
+                    [a["id"], date] + list(skip)):
+            raise ApiError(f"{a['name']} has entries dated after {date}, so its balance can't be rolled in on that day",
+                           field="pur_roll")
+        amount = -(store.balance_walk(a["id"]) - mine) - paid
+        if amount <= 0:
+            raise ApiError(f"{a['name']} owes nothing, so there's no balance to roll in", field="pur_roll")
+        roll = {"account_id": a["id"], "name": a["name"], "amount": amount}
+    cost = price + sum(f["amount"] for f in fees)
+    return {"mode": mode, "price": price, "fees": fees, "cost": cost, "toward": toward, "down": down,
+            "down_account_id": src and src["id"], "down_name": src and src["name"], "roll": roll,
+            "owed": cost - toward - down + (roll["amount"] if roll else 0)}
+
+
+def buy(store, data, asset, asset_id=None, aid=None, toward=0, lines=None, skip=()):
+    """Write an asset and the loan it's bought with (run inside store.atomic()): both accounts, the
+    link, and the entries of its purchase. data: the loan's form, with `purchase`. asset_id and aid:
+    the accounts when they're there already (a sale edited). lines(wanted): writes the entries
+    ({part: entry}); left out, they're new ones."""
+    date = parse_date(asset.get("opening_date") or dt.date.today().isoformat(), "As of").isoformat()
+    currency = store.q1("SELECT currency FROM accounts WHERE id=?", (asset_id,))["currency"] if asset_id \
+        else asset.get("currency") or store.money_settings()["home"]
+    fig = purchase_figures(store, data["purchase"], date, currency, toward=toward, skip=skip)
+    if fig["owed"] <= 0:
+        raise ApiError("That covers the whole cost, so there's nothing to borrow", field="pur_down")
+    asset = dict(asset, opening_balance=f"{fig['price'] / 100:.2f}")
+    terms = dict(data, currency=currency, start_date=date)
+
+    def loan(new_id):
+        lid = save(store, terms, aid, opening=fig)
+        store.link_asset(lid, new_id)
+        return lid
+    if asset_id:
+        store.save_account(asset, asset_id)
+        lid = loan(asset_id)
+    else:
+        asset_id, lid = store.save_with_asset(asset, loan, data.get("name"))
+    (lines or (lambda wanted: [store.write_part(k, tx) for k, tx in wanted.items()]))(purchase_lines(fig, lid, date))
+    if fig["roll"]:
+        store.retire_debt(fig["roll"]["account_id"])
+    return asset_id, lid, fig
+
+
+def purchase_lines(fig, lid, date):
+    """The entries of a purchase in its loan's register: {part: entry}."""
+    out = {f"fee:{i}": {"account_id": lid, "date": date, "payee": f["name"], "amount_cents": -f["amount"],
+                        "category_id": f["category_id"]} for i, f in enumerate(fig["fees"])}
+    if fig["down"]:
+        out["down"] = {"account_id": fig["down_account_id"], "date": date, "memo": "Down payment",
+                       "amount_cents": -fig["down"], "transfer_account_id": lid}
+    if fig["roll"]:   # (in the old loan's register it reads "Transfer from <the new loan>")
+        out["roll"] = {"account_id": lid, "date": date, "memo": "Balance rolled into the new loan",
+                       "amount_cents": -fig["roll"]["amount"], "transfer_account_id": fig["roll"]["account_id"]}
+    return out
+
+
 def preview(store, data):
-    """What the form would create: payment, payments made so far, balance owed now."""
+    """What the form would create: payment, payments made so far, balance owed now. With a purchase,
+    what it comes to line by line (`opening`), and the payment on what's borrowed."""
+    p = data.get("purchase")
+    if p:
+        cents = lambda k: typed_amount(p.get(k) or 0, "Amount", "+")   # noqa: E731
+        date = parse_date(data.get("start_date") or dt.date.today().isoformat(), "As of").isoformat()
+        fig = purchase_figures(store, p, date, data.get("currency") or store.money_settings()["home"],
+                               toward=cents("toward"), paid=cents("paid"))
+        out = {"opening": fig}
+        if fig["owed"] > 0 and data.get("apr") not in (None, "") and data.get("num_payments"):
+            t = _terms(store, dict(data, original_amount=f"{fig['owed'] / 100:.2f}"))
+            out.update(t, payments_made=0, balance_now=fig["owed"], next_payment_date=t["first_payment"], start_default=date)
+        return out
     t = _terms(store, data)
     first = dt.date.fromisoformat(t["first_payment"])
     # Payments dated before today count as made; one due today is still to record.
@@ -275,8 +388,9 @@ def start_default(data, first):
     return dt.date.today() if data.get("balance_now") not in (None, "") else first - dt.timedelta(days=1)
 
 
-def save(store, data, aid=None):
-    """Create or change a loan account with its terms and its scheduled payment.
+def save(store, data, aid=None, opening=None):
+    """Create or change a loan account with its terms and its scheduled payment. `opening`: the figures
+    of the purchase it's made with (see buy): what it opens owing, and its first payment, are theirs.
 
     The loan's start date (audit finding 52, Mike's ruling: "The Loan should have a start date
     associated with it. That's the date that the loan needs to start showing up in calculations.")
@@ -289,6 +403,9 @@ def save(store, data, aid=None):
     name = (data.get("name") or "").strip()
     if not name:
         raise ApiError("A loan needs a name")
+    if opening:
+        data = {k: v for k, v in data.items() if k not in ("purchase", "balance_now")}
+        data["original_amount"] = f"{opening['owed'] / 100:.2f}"
     t = _terms(store, data)
     p = preview(store, data)
     start = parse_date(data["start_date"], "start date") if data.get("start_date") not in (None, "") else None
@@ -296,7 +413,7 @@ def save(store, data, aid=None):
         typed = data.get("balance_now") not in (None, "")
         owed_now = typed_amount(data["balance_now"], "Balance owed now", "+", "The balance owed can't be negative.") if typed else p["balance_now"]
         first = dt.date.fromisoformat(t["first_payment"])
-        nxt = dt.date.fromisoformat(p["next_payment_date"])
+        nxt = first if opening else dt.date.fromisoformat(p["next_payment_date"])
         acct = {"name": name, "type": data.get("type") or "Loan", "notes": data.get("notes") or "",
                 "favorite": data.get("favorite"), "closed": data.get("closed")}
         if aid:
@@ -310,17 +427,23 @@ def save(store, data, aid=None):
             # set so the two together come to exactly that figure. The entries stay as they are.
             recorded = old["balance"] - old["opening_balance"]
             acct["opening_balance"] = f"{(-owed_now - recorded if typed else old['opening_balance']) / 100:.2f}"
+            if opening:   # (the rest of it is entries: see purchase_lines)
+                acct["opening_balance"] = f"{(opening['toward'] - opening['price']) / 100:.2f}"
             acct["opening_date"] = (start or (dt.date.today() if typed else None) or
                                     dt.date.fromisoformat(old["opening_date"])).isoformat()
             store.save_account(acct, aid)
         else:
-            acct["opening_balance"] = f"{-owed_now / 100:.2f}"
+            acct["opening_balance"] = f"{(opening['toward'] - opening['price'] if opening else -owed_now) / 100:.2f}"
+            if opening:
+                acct["currency"] = data.get("currency")
             acct["opening_date"] = (start or start_default(data, first)).isoformat()
             aid = store.save_account(acct)
         cols = list(t.keys())
         store.db.execute(f"INSERT INTO loans(account_id,{','.join(cols)}) VALUES(?{',?' * len(cols)}) "
                          f"ON CONFLICT(account_id) DO UPDATE SET " + ",".join(f"{c}=excluded.{c}" for c in cols),
                          [aid] + [t[c] for c in cols])
+        if opening:
+            store.db.execute("UPDATE loans SET purchase=? WHERE account_id=?", (json.dumps(opening), aid))
         _sync_bill(store, aid, t, nxt)
         store._commit()
         store.changed()
@@ -429,7 +552,7 @@ def get(store, aid):
         (loan["interest_category_id"], loan["interest_category_id"], aid))
     names = {a["id"]: a["name"] for a in store.accounts()}
     cats = {c["id"]: c["full_name"] for c in store.categories()}
-    return {**loan, "account": acc, "owed": owed, "bill": bill,
+    return {**loan, "purchase": json.loads(loan["purchase"]) if loan["purchase"] else None, "account": acc, "owed": owed, "bill": bill,
             "next": {"date": start.isoformat(), "principal": principal, "interest": interest,
                      "escrow": loan["escrow"] if owed else 0,
                      "total": principal + interest + (loan["escrow"] if owed else 0)},

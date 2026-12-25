@@ -186,6 +186,9 @@
     {"name": "current card statement", "group": "cards", "value": "the latest-dated one, whatever order they're entered in; an earlier one records its entry, and the later ones' entries are worked out again so each still states its balance (a locked one refuses it); one whose entry was deleted or given another date gives way", "source": "Mike's decisions (tracker, wording and site package, 2026-12-23)"},
     {"name": "forecast of a two-currency transfer", "group": "forecast", "value": "the receiving account is credited with what usually arrives; without one, the transfer's amount", "source": "Mike's decisions (tracker, wording and site package, 2026-12-23)"},
     {"name": "start fresh on sample data", "group": "environments", "value": "one click while nobody has added or changed anything; after that the full wording and the environment's name typed", "source": "Mike's decisions (tracker, wording and site package, 2026-12-23)"},
-    {"name": "saving a person's settings", "group": "people", "value": "read, changed and written back in one step under the system's lock; two saves at once both stay", "source": "Lost settings fix prompt, 2026-12-24"}
+    {"name": "saving a person's settings", "group": "people", "value": "read, changed and written back in one step under the system's lock; two saves at once both stay", "source": "Lost settings fix prompt, 2026-12-24"},
+    {"name": "what a loan made with its purchase opens owing", "group": "loans", "value": "total cost, less what a sold asset puts toward it, less the down payment, plus the balance rolled in", "source": "Mike's decisions (selling an asset, 2026-12-24)"},
+    {"name": "fees of an itemized purchase", "group": "loans", "value": "on the loan only, each spending in its category; the asset is worth its price", "source": "Mike's decisions (selling an asset, 2026-12-24)"},
+    {"name": "balance rolled into a new loan", "group": "loans", "value": "a transfer between the two debts; the old one closes at zero, one per new loan, same environment", "source": "Mike's decisions (selling an asset, 2026-12-24)"}
   ]
 }

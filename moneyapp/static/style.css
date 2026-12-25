@@ -362,6 +362,10 @@ tr.sel td { background: var(--sel); }
 .equityline b { color: var(--text); font-weight: 600; }
 td .equityline { padding: 2px 0 0; }
 .linkbox { margin-top: 4px; }
+.pur-fee { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 100px auto; gap: 6px; margin-bottom: 6px; }
+.pur-fee > * { min-width: 0; }
+table.opening { max-width: 420px; margin-top: 6px; }
+@media (max-width: 600px) { .pur-fee { grid-template-columns: minmax(0, 1fr) 100px auto; } .pur-fee input[data-fee-name] { grid-column: 1 / -1; } }
 .linkbox .linkrow { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
 .linkbox .linkrow button { margin-left: auto; }
 /* Copying a split payment: one line per part. */

@@ -2506,6 +2506,68 @@ function assetLinkRead(root, pending) {
     opening_date: v("asset_date") || todayISO(), details: { asset_kind: v("asset_kind_new") } } };
 }
 const ASSET_LINK_FIELDS = ["asset_link", "asset_name", "asset_kind_new", "asset_value", "asset_date"];
+// ---------- what a purchase cost, and the loan it opens (Mike's design, 2026-12-24) ----------
+// One total, or a price (what the asset is worth) and named fees (on the loan only, each in a category);
+// a down payment from an account; and one loan's or line of credit's balance rolled into the new loan.
+// The server works out what the loan opens owing (/api/loans/preview) and it's shown line by line.
+// o: { cur (figures to start with), optional (a first choice that turns it off), exclude }
+function purchaseHtml(o) {
+  const p = o.cur || {}, roll = p.roll || {};
+  const debts = S.accounts.filter(a => LINKABLE_TYPES.includes(a.type) && (!a.closed && a.balance < 0 || a.id === roll.account_id));
+  const opt = (v, l) => `<option value="${v}" ${p.mode === v ? "selected" : ""}>${l}</option>`;
+  const fee = f => `<div class="pur-fee"><input data-fee-name placeholder="${esc(tr("Documentation"))}" aria-label="${esc(tr("Fee"))}" value="${esc(f.name || "")}">
+      <select data-fee-cat aria-label="${esc(tr("Category"))}">${catOptions(f.category_id || "", { full: true, blank: "(choose a category)" })}</select>
+      <input data-fee-amt class="num" inputmode="decimal" placeholder="0.00" aria-label="${esc(tr("Amount"))}" value="${f.amount ? dollars(f.amount) : ""}">
+      <button type="button" class="small" data-fee-del title="${esc(tr("Remove this fee"))}" aria-label="${esc(tr("Remove this fee"))}">×</button></div>`;
+  return `<div class="wide linkbox purchase" style="grid-column:1/-1"><label>What it cost</label>
+    <select name="pur_mode">${o.optional ? `<option value="">I'll type the loan amount myself</option>` : ""}${opt("simple", "One total price")}${opt("itemized", "The price, and each fee")}</select>
+    <div class="pur-box form" style="margin-top:6px">
+      <div><label data-pur-lbl class="req">Total price</label><input name="pur_price" class="num" inputmode="decimal" placeholder="0.00" value="${p.price ? dollars(p.price) : ""}"></div>
+      <div class="wide pur-fees" style="grid-column:1/-1"><label>Fees</label><div class="pur-feelist">${(p.fees || []).map(fee).join("")}</div>
+        <button type="button" class="small" data-fee-add>+ Add a fee</button>
+        <div class="small muted">Fees go on the loan and count as spending in their category. The asset is worth its price.</div><template data-fee-tpl>${fee({})}</template></div>
+      <div><label>Down payment</label><input name="pur_down" class="num" inputmode="decimal" placeholder="0.00" value="${p.down ? dollars(p.down) : ""}"></div>
+      <div class="wide"><label>Down payment from</label><select name="pur_from"><option value="">(choose the account)</option>${S.accounts.filter(a => !a.liability && !a.no_money && !a.closed || a.id === p.down_account_id)
+        .map(a => `<option value="${a.id}" translate="no" ${a.id === p.down_account_id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
+      <div class="wide pur-loanonly"><label>Roll in what's still owed on</label><select name="pur_roll"><option value="">Nothing</option>${debts.map(a =>
+        `<option value="${a.id}" translate="no" ${a.id === roll.account_id ? "selected" : ""}>${esc(a.name)} · ${fmt(Math.abs(a.balance || roll.amount || 0), true, a)}</option>`).join("")}</select></div>
+      <div class="pur-sum" style="grid-column:1/-1"></div></div></div>`;
+}
+const PURCHASE_FIELDS = ["pur_mode", "pur_price", "pur_down", "pur_from", "pur_roll"];
+function wirePurchase(root, changed) {
+  const box = q(".purchase", root), mode = q("[name=pur_mode]", box);
+  const u = () => {
+    q(".pur-box", box).hidden = !mode.value;
+    q(".pur-fees", box).hidden = mode.value !== "itemized";
+    q("[data-pur-lbl]", box).textContent = tr(mode.value === "itemized" ? "Price" : "Total price");
+    if (mode.value === "itemized" && !q(".pur-fee", box)) addFee();
+  };
+  const addFee = () => q(".pur-feelist", box).insertAdjacentHTML("beforeend", q("[data-fee-tpl]", box).innerHTML);
+  mode.addEventListener("change", u); u();
+  box.addEventListener("click", e => {
+    if (e.target.closest("[data-fee-add]")) addFee();
+    const del = e.target.closest("[data-fee-del]");
+    if (del) del.closest(".pur-fee").remove();
+    if (del || e.target.closest("[data-fee-add]")) changed();
+  });
+  box.addEventListener("input", changed); box.addEventListener("change", changed);
+}
+// What it says ({ mode, price, fees, down, down_account_id, roll_from }); null when it's off.
+function purchaseRead(root) {
+  const box = q(".purchase", root), v = n => q(`[name=${n}]`, box).value;
+  if (!box || box.hidden || !v("pur_mode")) return null;
+  return { mode: v("pur_mode"), price: v("pur_price"), down: v("pur_down"), down_account_id: v("pur_from"), roll_from: v("pur_roll"),
+    fees: v("pur_mode") === "itemized" ? qa(".pur-fee", box).map(r => ({ name: q("[data-fee-name]", r).value,
+      category_id: q("[data-fee-cat]", r).value, amount: q("[data-fee-amt]", r).value })) : [] };
+}
+// The new loan's opening, line by line (`f`: the figures, from the server or as kept with the loan).
+function openingLines(f, cur) {
+  const row = (label, cents, sign, typed) => `<tr><td${typed ? ' translate="no"' : ""}>${esc(typed ? label : tr(label))}</td><td class="num">${sign}${fmt(cents, true, cur)}</td></tr>`;
+  return `<table class="opening">${row(f.mode === "itemized" ? "Price" : "Total price", f.price, "")}
+    ${f.fees.map(x => row(x.name, x.amount, "+", true)).join("")}${f.toward ? row("From the sale", f.toward, "−") : ""}${f.down ? row("Down payment", f.down, "−") : ""}
+    ${f.roll ? `<tr><td>${esc(tr("Rolled in from"))} <span translate="no">${esc(f.roll.name)}</span></td><td class="num">+${fmt(f.roll.amount, true, cur)}</td></tr>` : ""}
+    <tr><td><b>${esc(tr("The new loan opens owing"))}</b></td><td class="num"><b>${fmt(f.owed, true, cur)}</b></td></tr></table>`;
+}
 // An asset's own settings: the loans and lines of credit on it (each can be detached), attach another
 // one here, or make a new loan or line of credit for it. New asset: "Is there a loan associated?"
 function assetLoansHtml(a) {
@@ -2620,6 +2682,7 @@ async function editLoan(acc, presetName, preset) {
     payment_mode: "calc", payment: 0, escrow: 0, escrow_category_id: null, escrow_account_id: null,
     interest_category_id: null, pay_from_account_id: (S.accounts.find(a => a.type === "Checking") || {}).id, payee: "" }, preset || {});
   const name = acc ? acc.name : (presetName || "");
+  const pendingAsset = preset && preset._pendingAsset;
   // An existing account getting loan terms (brought in from another program): its register stays.
   const converting = !!(acc && !info);
   const catId = full => (S.cats.find(c => c.full_name === full) || {}).id;
@@ -2651,6 +2714,7 @@ async function editLoan(acc, presetName, preset) {
       title="The day the loan starts counting in balances, net worth and equity"></div>
     ${autoFields(info && info.bill ? info.bill : {})}
     ${assetLinkHtml((preset && preset.asset_id) || (acc && acc.asset_id), preset && preset._pendingAsset)}
+    ${acc ? "" : purchaseHtml({ optional: true, cur: pendingAsset && { price: amountCents(pendingAsset.opening_balance) } })}
   </div>
   <div class="notice" id="loanPrev" style="margin:12px 0 0">Fill in the amount, rate and number of payments.</div>
   ${converting ? `<p class="small muted" style="margin-bottom:0">Worked out from this account's register (${(preset && preset.found_payments) || 0} payments):
@@ -2671,13 +2735,21 @@ async function editLoan(acc, presetName, preset) {
     f.escrow_category_id = f.escrow_to.startsWith("c:") ? f.escrow_to.slice(2) : null;
     f.type = "Loan";
     if (!f.balance_now) delete f.balance_now;
-    for (const k of ASSET_LINK_FIELDS) delete f[k];
+    for (const k of ASSET_LINK_FIELDS.concat(PURCHASE_FIELDS)) delete f[k];
+    // Bought with this loan: what it opens owing is worked out from the purchase, on the asset's date.
+    const p = acc ? null : purchaseRead(root);
+    if (p) {
+      f.purchase = p;
+      f.start_date = pendingAsset ? pendingAsset.opening_date : q("[name=asset_date]", root).value;
+      if (pendingAsset && pendingAsset.currency) f.currency = pendingAsset.currency;
+      delete f.original_amount; delete f.balance_now;
+    }
     return f;
   };
   btns.push({ label: acc ? "Save" : "Add loan", cls: "primary", action: async root => {
     const f = collect(root);
     // Its asset: none, an existing one, or a new one saved together with the loan.
-    Object.assign(f, assetLinkRead(root, preset && preset._pendingAsset));
+    Object.assign(f, assetLinkRead(root, pendingAsset));
     const r = acc ? await api("PUT", "/api/loans/" + acc.id, f) : await api("POST", "/api/loans", f);
     if (CREATING) CREATING.saved = true;
     // Automatic payment: kept on the loan's scheduled payment.
@@ -2695,16 +2767,32 @@ async function editLoan(acc, presetName, preset) {
   let startSet = false;
   startEl.addEventListener("input", () => { startSet = true; });
   startEl.addEventListener("change", () => { startSet = !!startEl.value; });
+  // What it cost is asked with a new asset; while it's in use, the amounts it works out aren't typed.
+  const purBox = q(".purchase", root), linkSel = q("[name=asset_link]", root);
+  const purState = () => {
+    if (!purBox) return;
+    purBox.hidden = !(pendingAsset || linkSel.value === "new");
+    const on = !!purchaseRead(root);
+    for (const n of ["original_amount", "balance_now", "start_date", "asset_value"]) {
+      const x = q(`[name=${n}]`, root);
+      if (x) x.closest("div").hidden = on;
+    }
+  };
   let timer;
   const refresh = () => {
     clearTimeout(timer);
+    purState();
     timer = setTimeout(async () => {
       const f = collect(root);
       const n = +f.num_payments, ppy = +f.payments_per_year;
       q("#yrs").textContent = n && ppy ? `(${(n / ppy).toFixed(n % ppy ? 1 : 0)} years)` : "";
-      if (!f.original_amount || !f.num_payments) return;
+      if (f.purchase && !f.purchase.price || !f.purchase && !f.original_amount || !f.num_payments) return;
       try {
         const pv = await api("POST", "/api/loans/preview", f);
+        if (pv.opening) {
+          q(".pur-sum", root).innerHTML = openingLines(pv.opening);
+          if (pv.payment == null) { q("#loanPrev").className = "notice"; q("#loanPrev").textContent = tr("Fill in the amount, rate and number of payments."); return; }
+        }
         if (!startSet) startEl.value = f.balance_now ? todayISO() : (startOrig || pv.start_default);
         q("#calcPay").textContent = fmt(pv.payment, true);
         const escrow = pv.escrow || 0;
@@ -2717,6 +2805,7 @@ async function editLoan(acc, presetName, preset) {
       } catch (e) { q("#loanPrev").className = "notice err"; q("#loanPrev").textContent = e.message; }
     }, 250);
   };
+  if (purBox) wirePurchase(root, refresh);
   qa("input,select", root).forEach(el => { el.addEventListener("input", refresh); el.addEventListener("change", refresh); });
   refresh();
   return p;
@@ -2773,6 +2862,7 @@ function loanCard(L) {
     ${L.never_ends ? `<div class="notice err" style="margin:10px 0 0">The payment doesn't cover the interest, so this loan would never be paid off. Check the payment amount.</div>` : ""}
     <div class="small muted" style="margin-top:8px">Interest paid so far (recorded here): ${fmt(L.interest_paid, true)} over ${L.payments_recorded} payments.
       ${L.pay_from_name ? `Payments come from ${esc(L.pay_from_name)} and show up under Bills &amp; Deposits.` : "No paying account set: record payments with <b>Make a payment</b>."}</div>
+    ${L.purchase ? `<details class="small" style="margin-top:6px"><summary>What it opened with</summary>${openingLines(L.purchase, L.account)}</details>` : ""}
     <div id="schedWrap" style="display:none;margin-top:10px;max-height:340px;overflow:auto"><table>
       <tr><th>#</th><th>Date</th><th class="num">Principal</th><th class="num">Interest</th><th class="num">Payment</th><th class="num">Owed after</th></tr>
       ${L.schedule.map(r => `<tr><td class="small muted">${r.n}</td><td class="small">${niceDate(r.date)}</td><td class="num">${fmt(r.principal, true)}</td><td class="num">${fmt(r.interest, true)}</td><td class="num">${fmt(r.payment, true)}</td><td class="num">${fmt(r.balance, true)}</td></tr>`).join("")}

@@ -674,6 +674,11 @@ I18N.helpText({
       seu <b>patrimônio</b> (o valor menos isso) nas listas de contas. Vincule ou desvincule depois pelas configurações de qualquer um
       dos dois: desvincular só tira o vínculo. Os vínculos não mudam nenhum total: o patrimônio líquido é o mesmo. Um empréstimo e o
       seu bem ficam no mesmo ambiente, e o patrimônio só aparece na mesma moeda.` },
+    { q: "Estou comprando algo com um empréstimo: o MoneyThistle calcula o empréstimo?", a: `Sim. No formulário de um empréstimo novo escolha <b>Criar um bem
+      novo agora…</b> e, em <i>Quanto custou</i>, <b>Um só preço total</b> (o bem vale tudo isso) ou <b>O preço, e cada taxa</b> (o bem vale o seu preço;
+      cada taxa entra só no empréstimo e conta como gasto na categoria dela). Adicione uma entrada, e o que você ainda deve de um empréstimo ou linha de crédito
+      antigo se o novo o assumir: o antigo fecha em zero e o valor tem a sua própria linha no novo. O formulário mostra, linha por linha, com quanto o novo
+      empréstimo começa, antes de salvar.` },
     { q: "A partir de quando um empréstimo conta?", a: `A partir da <b>Data de início</b> do formulário dele: o empréstimo conta nos saldos, no patrimônio líquido e no valor líquido do bem a partir desse dia, que pode ser o dia em que você o fez, hoje, ou uma data de assinatura ainda por vir.` },
     { q: "Posso ver o que um pagamento extra faria no meu empréstimo?", a: `Sim. Abra a conta do empréstimo e escolha <b>E se…</b> no cartão Empréstimo.
       Experimente um pagamento extra no principal uma vez (com o pagamento da data que escolher), um extra em cada pagamento,

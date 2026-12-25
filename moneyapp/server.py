@@ -2425,6 +2425,13 @@ class App:
         detaches) or a new one made with it (new_asset, both written together, checked first)."""
         st = self.store
         na = b.get("new_asset") if isinstance(b.get("new_asset"), dict) else None
+        if b.get("purchase"):   # (made with what it buys: what it owes is worked out from the purchase)
+            if not na or aid:
+                raise ApiError("A purchase is entered with a new loan and a new asset")
+            if not (b.get("name") or "").strip():
+                raise ApiError("A loan needs a name", field="name")
+            with st.atomic():
+                return loans.buy(st, b, na)[1]
         if na:
             if not (b.get("name") or "").strip():
                 raise ApiError("A loan needs a name")

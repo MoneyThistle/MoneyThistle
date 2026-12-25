@@ -768,6 +768,17 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   rule can have its status changed (so it can be unlocked) and be deleted, nothing else. A financial
   asset, an asset whose kind was never chosen, and Investment and Retirement accounts are not
   physical: they take money and transfers as before.
+- A loan made with what it buys (Mike's design, 2026-12-24): a new loan made with a new asset may say what
+  the purchase cost: one total (the asset is worth all of it), or a price (what the asset is worth) and
+  named fees, each in a category (spending; on the loan only, never in the asset's value). Less a down
+  payment (a transfer from an account that holds money) and plus one existing loan's or line of credit's
+  balance rolled in (same environment and currency, dated today or earlier), that's what the new loan
+  opens owing, shown line by line before saving and kept with the loan (loans.purchase). In its
+  register the opening balance is the price; the fees, the down payment and the balance rolled in are entries of
+  that day (transactions.part), so its balance that day is the opening owed. Rolling a balance in is a
+  transfer between the two debts: net worth doesn't change, the old one's final entry names the new
+  loan, and it closes at zero with its scheduled payment stopped. Neither a balance rolled in nor a
+  down payment is a loan payment in the budget. Only a loan being made takes a balance in, and only one.
 - The Environment dropdown (finding 38, built in Package G): an environment the person doesn't own
   shows whose it is beside its name ("Personal (Mike's)"); one they own, alone or with others, shows
   its plain name; their own come first, then the shared ones. Ownership decides, not the role.

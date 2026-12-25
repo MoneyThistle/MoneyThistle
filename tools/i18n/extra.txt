@@ -1145,3 +1145,36 @@
 @{} is a physical asset, so it holds no money. Use Update value to record what it's worth.|{} est un bien physique : il ne contient pas d'argent. Utilisez « Mettre la valeur à jour » pour noter ce qu'il vaut.|{} es un bien físico, así que no contiene dinero. Usa Actualizar valor para anotar lo que vale.|{} é um bem físico, por isso não guarda dinheiro. Use Atualizar valor para registrar quanto vale.
 @money entries of physical assets|opérations d'argent de biens physiques|movimientos de dinero de bienes físicos|lançamentos de dinheiro de bens físicos
 @Its value is updated in the environment it belongs to.|Sa valeur est mise à jour dans l'environnement auquel il appartient.|Su valor se actualiza en el entorno al que pertenece.|O valor dele é atualizado no ambiente a que pertence.
+@What it cost|Ce qu'il a coûté|Lo que costó|Quanto custou
+@I'll type the loan amount myself|Je saisis moi-même le montant du prêt|Escribiré yo el monto del préstamo|Eu mesmo digito o valor do empréstimo
+@One total price|Un seul prix total|Un solo precio total|Um só preço total
+@The price, and each fee|Le prix, et chaque frais|El precio, y cada comisión|O preço, e cada taxa
+@Total price|Prix total|Precio total|Preço total
+@Fee|Frais|Comisión|Taxa
+@Documentation|Documentation|Documentación|Documentação
+@+ Add a fee|+ Ajouter un frais|+ Agregar una comisión|+ Adicionar uma taxa
+@Remove this fee|Retirer ce frais|Quitar esta comisión|Remover esta taxa
+@Fees go on the loan and count as spending in their category. The asset is worth its price.|Les frais s'ajoutent au prêt et comptent comme dépenses dans leur catégorie. Le bien vaut son prix.|Las comisiones se suman al préstamo y cuentan como gasto en su categoría. El bien vale su precio.|As taxas entram no empréstimo e contam como gasto na categoria delas. O bem vale o seu preço.
+@Down payment|Acompte|Enganche|Entrada
+@Down payment from|Acompte payé depuis|Enganche desde|Entrada paga de
+@Roll in what's still owed on|Ajouter ce qui reste dû sur|Sumar lo que aún se debe de|Incluir o que ainda se deve de
+@From the sale|De la vente|De la venta|Da venda
+@Rolled in from|Solde ajouté de|Saldo sumado de|Saldo incluído de
+@The new loan opens owing|Le nouveau prêt commence avec un solde dû de|El nuevo préstamo empieza debiendo|O novo empréstimo começa devendo
+@What it opened with|Ce qu'il devait au départ|Con qué empezó|Com o que começou
+@Balance rolled into the new loan|Solde ajouté au nouveau prêt|Saldo pasado al nuevo préstamo|Saldo passado para o novo empréstimo
+@Choose one total price, or the price and each fee|Choisissez un seul prix total, ou le prix et chaque frais|Elige un solo precio total, o el precio y cada comisión|Escolha um só preço total, ou o preço e cada taxa
+@Enter the price|Entrez le prix|Ingresa el precio|Digite o preço
+@A price can't be negative.|Un prix ne peut pas être négatif.|Un precio no puede ser negativo.|Um preço não pode ser negativo.
+@A fee can't be negative.|Un frais ne peut pas être négatif.|Una comisión no puede ser negativa.|Uma taxa não pode ser negativa.
+@Each fee needs a name and an amount|Chaque frais doit avoir un nom et un montant|Cada comisión necesita un nombre y un monto|Cada taxa precisa de um nome e um valor
+@Choose a category for {}|Choisissez une catégorie pour {}|Elige una categoría para {}|Escolha uma categoria para {}
+@Choose an open account that holds money|Choisissez un compte ouvert qui contient de l'argent|Elige una cuenta abierta que tenga dinero|Escolha uma conta aberta que guarde dinheiro
+@Only an account in the same currency ({})|Seulement un compte dans la même devise ({})|Solo una cuenta en la misma moneda ({})|Só uma conta na mesma moeda ({})
+@Choose an open loan or line of credit to roll in|Choisissez un prêt ou une marge de crédit ouverts à ajouter|Elige un préstamo o una línea de crédito abiertos para sumar|Escolha um empréstimo ou linha de crédito abertos para incluir
+@A balance is rolled in today or earlier, not on a day still to come|Un solde s'ajoute aujourd'hui ou avant, pas un jour à venir|Un saldo se suma hoy o antes, no en un día por venir|Um saldo é incluído hoje ou antes, não em um dia por vir
+@{} is paid automatically from another environment. Turn that off in its account details first.|{} est payé automatiquement depuis un autre environnement. Désactivez-le d'abord dans les détails du compte.|{} se paga automáticamente desde otro entorno. Desactívalo primero en los detalles de la cuenta.|{} é pago automaticamente de outro ambiente. Desative isso primeiro nos detalhes da conta.
+@{} has entries dated after {}, so its balance can't be rolled in on that day|{} a des opérations datées après le {} : son solde ne peut pas être ajouté ce jour-là|{} tiene movimientos con fecha posterior al {}, así que su saldo no se puede sumar ese día|{} tem lançamentos com data depois de {}, então o saldo não pode ser incluído nesse dia
+@{} owes nothing, so there's no balance to roll in|Rien n'est dû sur {} : il n'y a pas de solde à ajouter|{} no debe nada, así que no hay saldo que sumar|{} não deve nada, então não há saldo para incluir
+@That covers the whole cost, so there's nothing to borrow|Cela couvre tout le coût : il n'y a rien à emprunter|Eso cubre todo el costo, así que no hay nada que pedir prestado|Isso cobre todo o custo, então não há nada para tomar emprestado
+@A purchase is entered with a new loan and a new asset|Un achat se saisit avec un nouveau prêt et un nouveau bien|Una compra se ingresa con un préstamo nuevo y un bien nuevo|Uma compra é lançada com um empréstimo novo e um bem novo

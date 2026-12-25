@@ -12045,6 +12045,116 @@ class PhysicalAssetTests(unittest.TestCase):
         self.assertEqual(r["financial"], {"kinds": 3, "stub": True})
 
 
+class PurchaseTests(unittest.TestCase):
+    """A loan made with what it buys (Mike's design, 2026-12-24): one total, or a price and named fees;
+    a down payment; and one existing loan's balance rolled in."""
+    setUp, tearDown, day, cat = (OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day,
+                                 OvernightFixTests.cat)
+    serve = RegisterActionTests.serve
+
+    def world(self):
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        self.st = st = self.system.store(1)
+        new = lambda name, typ, bal, **det: st.save_account(   # noqa: E731
+            {"name": name, "type": typ, "opening_balance": bal, "opening_date": self.day(-60), "details": det})
+        self.chk = new("Checking", "Checking", "20000")
+        self.rogue = new("Rogue", "Asset", "12880", asset_kind="vehicle")
+        self.old = new("Rogue Loan", "Loan", "-6200", asset_id=self.rogue)
+
+    def ask(self, method, path, body=None, env=1):
+        return CrossEnvironmentTests.ask(self, method, path, body, env=env)
+
+    def loan(self, price, mode="simple", **p):
+        return {"name": "New Loan", "apr": "6", "payments_per_year": 12, "num_payments": 60, "first_payment": self.day(30),
+                "pay_from_account_id": self.chk, "purchase": dict({"mode": mode, "price": price}, **p)}
+
+    def new_asset(self, **k):
+        return dict({"name": "New Car", "opening_date": self.day(0), "details": {"asset_kind": "vehicle"}}, **k)
+
+    def worth(self):
+        return self.st.summary()["net_worth"]
+
+    def by_name(self, name):
+        return next((a for a in self.st.accounts() if a["name"] == name), None)
+
+    def register(self, aid):
+        """[(label, memo, amount)] in register order."""
+        return [(r["category_label"], r["memo"], r["amount"]) for r in reversed(self.st.transactions(aid))]
+
+    def test_simple_and_itemized_cost(self):
+        self.world()
+        was = self.worth()
+        lid = self.c.call("POST", "/api/loans", dict(self.loan("25950"), new_asset=self.new_asset()), env=1)["id"]
+        self.assertEqual((self.by_name("New Car")["balance"], self.st.account(lid)["balance"]), (2595000, -2595000))
+        self.assertEqual(self.worth(), was)
+        fee = self.cat("Automobile : Maintenance") if any(c["full_name"] == "Automobile : Maintenance" for c in self.st.categories()) \
+            else next(c["id"] for c in self.st.categories() if c["kind"] == "expense")
+        fees = [{"name": "Documentation", "amount": "500", "category_id": fee}, {"name": "Transportation", "amount": "450", "category_id": fee}]
+        body = dict(self.loan("25000", "itemized", fees=fees), name="Second Loan", new_asset=self.new_asset(name="Second Car"))
+        lid = self.c.call("POST", "/api/loans", body, env=1)["id"]
+        self.assertEqual((self.by_name("Second Car")["balance"], self.st.account(lid)["balance"]), (2500000, -2595000))
+        self.assertEqual(self.worth(), was - 95000)   # (the fees are spent; the car is worth its price)
+        got = self.c.call("GET", f"/api/loans/{lid}", env=1)
+        self.assertEqual((got["original_amount"], got["purchase"]["cost"], got["purchase"]["price"]), (2595000, 2595000, 2500000))
+        self.assertEqual([(f["name"], f["amount"]) for f in got["purchase"]["fees"]], [("Documentation", 50000), ("Transportation", 45000)])
+        self.assertEqual(self.by_name("Second Car")["linked"][0]["id"], lid)
+        self.assertEqual(self.st._actuals(self.day(0), self.day(0)), {fee: -95000})
+
+    def test_a_balance_rolled_in(self):
+        self.world()
+        was = self.worth()
+        body = dict(self.loan("30000", roll_from=self.old, down="5000", down_account_id=self.chk), new_asset=self.new_asset())
+        shown = self.c.call("POST", "/api/loans/preview", dict(body, start_date=self.day(0)), env=1)["opening"]
+        self.assertEqual((shown["cost"], shown["down"], shown["roll"]["amount"], shown["owed"]), (3000000, 500000, 620000, 3120000))
+        lid = self.c.call("POST", "/api/loans", body, env=1)["id"]
+        self.assertEqual(self.worth(), was)
+        self.assertEqual(self.st.account(lid)["balance"], -3120000)
+        self.assertEqual(self.c.call("GET", f"/api/loans/{lid}", env=1)["purchase"], shown)
+        old = self.st.account(self.old)
+        self.assertEqual((old["balance"], old["closed"]), (0, 1))
+        self.assertEqual(self.register(self.old)[-1], ("Transfer from New Loan", "Balance rolled into the new loan", 620000))
+        self.assertIn(("Transfer to Rogue Loan", "Balance rolled into the new loan", -620000), self.register(lid))
+        self.assertEqual(self.st.account(self.chk)["balance"], 1500000)
+        # Neither one is a loan payment in the budget.
+        self.assertEqual([x for x in self.st.loan_lines() if x["actual"]], [])
+
+    def test_what_is_refused_writes_nothing(self):
+        self.world()
+        paid = self.st.save_account({"name": "Paid Off", "type": "Loan", "opening_balance": "0", "opening_date": self.day(-60)})
+        euro = self.st.save_account({"name": "Euro Loan", "type": "Loan", "opening_balance": "-5", "opening_date": self.day(-60), "currency": "EUR"})
+        late = self.st.save_account({"name": "Late Loan", "type": "Loan", "opening_balance": "-50", "opening_date": self.day(-60)})
+        self.st.save_transaction({"account_id": late, "date": self.day(3), "amount": "5"})
+        state = lambda: [self.st.q(f"SELECT * FROM {t}") for t in ("accounts", "transactions", "loans", "bills")]   # noqa: E731
+        before = state()
+        for p, why in (({"roll_from": paid}, "owes nothing"), ({"roll_from": euro}, "same currency"), ({"roll_from": late}, "entries dated after"),
+                       ({"roll_from": self.chk}, "loan or line of credit"), ({"down": "30000", "down_account_id": self.chk}, "nothing to borrow"),
+                       ({"down": "5"}, "holds money"), ({"down": "5", "down_account_id": self.rogue}, "physical asset"),
+                       ({"mode": "itemized", "fees": [{"name": "Doc", "amount": "5"}]}, "category"), ({"price": ""}, "Enter the price")):
+            b = self.loan("30000")
+            b["purchase"].update(p)
+            code, r = self.ask("POST", "/api/loans", dict(b, new_asset=self.new_asset()))
+            self.assertEqual(code, 400, p)
+            self.assertIn(why, r["error"])
+        code, r = self.ask("POST", "/api/loans", self.loan("30000"))   # (no asset)
+        self.assertEqual(code, 400)
+        self.assertEqual(state(), before)
+
+    def test_the_form_in_a_browser(self):
+        _node_and_chrome(self)
+        self.world()
+        small = self.st.save_account({"name": "Small Loan", "type": "Loan", "opening_balance": "-500", "opening_date": self.day(-60)})
+        fee = next(c["id"] for c in self.st.categories() if c["kind"] == "expense")
+        pics = [os.environ["SELL_PICS"]] if os.environ.get("SELL_PICS") else []
+        r = _run_check(self, "sell_asset_check.js", "alex", "correct-horse", json.dumps({"small": small, "cat": fee}), *pics)["purchase"]
+        self.assertTrue(r["off"] and r["typed"] and r["fits"] and r["phone"], r)
+        for part in ("Documentation", "+$950.00", "Small Loan", "+$500.00", "$26,450.00"):
+            self.assertIn(part, r["opening"])
+        lid = self.by_name("Buggy Loan")["id"]
+        self.assertEqual((self.st.account(lid)["balance"], self.by_name("Buggy")["balance"]), (-2645000, 2500000))
+        self.assertEqual((self.st.account(small)["balance"], self.st.account(small)["closed"]), (0, 1))
+
+
 class _WatchedLock:
     """The system's own lock, watched: who holds it, and who is waiting for it."""
 

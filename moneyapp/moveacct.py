@@ -236,6 +236,14 @@ def move(system, uid, src, dst, account_ids, drop_escrow=False):
             for k in ("interest_category_id", "escrow_category_id"):
                 if row.get(k):
                     row[k] = cat(row[k])
+            if row.get("purchase"):   # (what it opened with: its fees' categories there, no other account's id)
+                pur = json.loads(row["purchase"])
+                for f in pur["fees"]:
+                    f["category_id"] = cat(f["category_id"])
+                pur["down_account_id"] = amap.get(pur["down_account_id"])
+                if pur["roll"]:
+                    pur["roll"]["account_id"] = amap.get(pur["roll"]["account_id"])
+                row["purchase"] = json.dumps(pur)
             _insert(d, "loans", row)
 
         # ----- scheduled items -------------------------------------------------------------

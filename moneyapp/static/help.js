@@ -661,6 +661,11 @@ const HELP = {
       owed on it and its <b>equity</b> (its value less that) in the account lists. Attach or detach later from either side's
       settings: detaching only removes the link. Links change no totals: net worth is the same. A loan and its asset are in the same
       environment, and equity shows only when they're in the same currency.` },
+    { q: "I'm buying something with a loan: can MoneyThistle work out the loan?", a: `Yes. On a new loan's form choose <b>Create a new asset now…</b>, and
+      under <i>What it cost</i> choose <b>One total price</b> (the asset is worth all of it) or <b>The price, and each fee</b> (the asset is worth its
+      price; each fee goes on the loan only and counts as spending in its category). Add a down payment, and what you still owe on an
+      older loan or line of credit if the new loan takes it over: the old one closes at zero and the amount is its own line on the new one. The form shows what the
+      new loan opens owing, line by line, before you save.` },
     { q: "When does a loan start counting?", a: `From the <b>Start date</b> on its form: the loan counts in balances, net worth and equity from that day, which can be the day you took it out, today, or a closing date still to come.` },
     { q: "Can I see what an extra payment would do to my loan?", a: `Yes. Open the loan's account and choose <b>What if…</b> on its Loan card.
       Try an extra payment toward principal once (with the payment on a date you pick), extra with every payment, or paying

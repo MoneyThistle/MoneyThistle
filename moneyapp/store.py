@@ -857,6 +857,12 @@ class Store:
         if "checkpoint" not in cols("transactions"):
             self.db.execute("ALTER TABLE transactions ADD COLUMN checkpoint INTEGER NOT NULL DEFAULT 0")
             self._commit()
+        # What a loan opened with, when it was made with its purchase (JSON: the cost, its fees, the
+        # money put down, a balance rolled in), and which part of that an entry is (see loans.buy).
+        if "purchase" not in cols("loans"):
+            self.db.execute("ALTER TABLE loans ADD COLUMN purchase TEXT")
+        if "part" not in cols("transactions"):
+            self.db.execute("ALTER TABLE transactions ADD COLUMN part TEXT")
         # The Promotional Balances Tracker (Tools, Package F part 1): its own typed notebook, kept
         # with this environment's data (and its backups). A section is a typed name or a card here
         # (account_id; its name is kept too, for when the card is gone). Nothing in it is derived
@@ -1225,6 +1231,30 @@ class Store:
         for name in self.physical_assets(aids):
             raise ApiError(f"{name} is a physical asset, so it holds no money. Use Update value to record what it's worth.",
                            field=field)
+
+    def money_account(self, aid, currency, field=None):
+        """An account money can come from or go to in a purchase or a sale: open, not a debt, not a
+        physical asset, in this currency."""
+        a = self.q1("SELECT id, name, type, currency, closed FROM accounts WHERE id=?", (int(aid or 0),))
+        if not a or a["closed"] or a["type"] in defaults.LIABILITY_TYPES:
+            raise ApiError("Choose an open account that holds money", field=field)
+        self.refuse_physical([a["id"]], field)
+        self.same_currency(a, currency, field)
+        return a
+
+    @staticmethod
+    def same_currency(a, currency, field=None):
+        if a["currency"] != currency:
+            raise ApiError(f"Only an account in the same currency ({currency})", field=field)
+
+    def set_closed(self, aid, closed):
+        """Close or reopen an account, leaving everything else about it."""
+        with self.lock:
+            before = self._snap("accounts", aid)
+            self.db.execute("UPDATE accounts SET closed=? WHERE id=?", (int(bool(closed)), aid))
+            self._commit()
+            self.changed()
+            self._log_row("account", aid, before, self._snap("accounts", aid))
 
     def _asset_target(self, asset_id):
         """The asset a loan or line of credit is linked to: an Asset account here."""
@@ -2168,6 +2198,22 @@ class Store:
                 self._log_row("transaction", (old_partner or {}).get("id") or pid, old_partner,
                               self._snap("transactions", pid) if pid else None)
         return tid
+
+    def write_part(self, part, tx, old=None):
+        """One entry of a purchase or a sale, marked with the part of it it is (a transfer's other side
+        "<part>:to"). old: the entry there already, changed in place (its status stays)."""
+        with self.lock:
+            tid = self.save_transaction(dict(tx, status=old["status"] if old else ""), old["id"] if old else None)
+            self.db.execute("UPDATE transactions SET part=? WHERE id=?", (part, tid))
+            self.db.execute("UPDATE transactions SET part=? WHERE transfer_id=?", (part + ":to", tid))
+            self._commit()
+        return tid
+
+    def retire_debt(self, aid):
+        """A loan or line of credit whose balance went into a new loan: closed, and nothing more is
+        scheduled to pay it (a loan at zero has no payments due as it is; a card's own payment stops)."""
+        self.db.execute("UPDATE bills SET active=0 WHERE card_account_id=?", (aid,))
+        self.set_closed(aid, True)
 
     # ----- balance checkpoints ---------------------------------------------------------------
     # A balance checkpoint (checking, savings and cash) states the balance the bank shows at its
@@ -4012,11 +4058,12 @@ class Store:
         m, start, end = self.month_range(month)
         s, e = start.isoformat(), end.isoformat()
         out = []
-        for loan in self.q("SELECT l.account_id, a.name FROM loans l JOIN accounts a ON a.id=l.account_id"):
+        for loan in self.q("SELECT l.account_id, a.name, a.closed FROM loans l JOIN accounts a ON a.id=l.account_id"):
             aid = loan["account_id"]
             rows = self.q("SELECT p.id, p.account_id, p.amount, p.group_id FROM transactions p "
                           "JOIN transactions q ON q.id=p.transfer_id WHERE q.account_id=? AND p.account_id<>? "
-                          "AND p.amount<0 AND p.date>=? AND p.date<=?", (aid, aid, s, e))
+                          # (a down payment and a balance rolled into another loan aren't payments)
+                          "AND p.part IS NULL AND p.amount<0 AND p.date>=? AND p.date<=?", (aid, aid, s, e))
             if from_account_ids is not None:
                 rows = [r for r in rows if r["account_id"] in from_account_ids]
             paid = -sum(r["amount"] for r in rows)
@@ -4028,7 +4075,8 @@ class Store:
                 paid += -self.q1(f"SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE group_id IN ({marks}) "
                                  f"AND id NOT IN ({pmarks}) AND amount<0", gids + principal_ids)["s"]
             upcoming = 0
-            bill = self.q1("SELECT * FROM bills WHERE kind='loan' AND loan_account_id=? AND active=1", (aid,))
+            bill = None if loan["closed"] else self.q1(
+                "SELECT * FROM bills WHERE kind='loan' AND loan_account_id=? AND active=1", (aid,))
             if bill and (from_account_ids is None or bill["account_id"] in from_account_ids):
                 d, n = dt.date.fromisoformat(bill["next_date"]), 0
                 while d and d <= end and n < 400:
