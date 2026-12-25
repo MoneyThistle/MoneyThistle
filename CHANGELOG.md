@@ -3,6 +3,33 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.41 (2026-12-25)
+
+- **Physical assets hold value only.** An asset that is a property, a vehicle or another physical
+  thing no longer takes money entries or transfers: you record what it's worth with Update value.
+  Money entries already in one stay until you delete them.
+- **Sell a physical asset as one record.** Choose "Sell it…" on its page, enter the date and the
+  price, and say where the money went: into one or more accounts, onto a loan or line of credit (a
+  trade-in can pay down what you owe), or toward what you're buying. You can add the new asset and
+  its loan in the same step, with what you still owe on the old loan rolled into the new one. The
+  sold asset closes, and the difference in value isn't counted as spending or income.
+- A sale can be opened, changed or deleted as one. Deleting it takes back everything it did, unless
+  an account it made has been used since.
+- **Create a loan with what it buys.** Enter one total price, or the price and each fee. Fees go on
+  the loan and count as spending. Add a down payment or the balance of an older loan if you have
+  one, and the form shows what the new loan opens owing, line by line, before you save.
+- Fixed settings sometimes being lost when two changes were saved at the same moment.
+- Entering an older card statement late no longer throws off the statements after it.
+- Clicking another row, searching or filtering in a register now asks before dropping an entry you
+  haven't finished.
+- Cancelling a new account or loan no longer leaves you in another environment.
+- Half cents show on the screen the same way they are saved.
+- Copy split payment offers categories only, and a part that was a transfer stays one.
+- A balance checkpoint below zero can be typed on an iPhone.
+- In the read-only paycheck and split views, each label belongs to its box for screen readers.
+- A date that can't be read is now refused with the name of its box on the screen.
+- The register entry card no longer scrolls sideways when it's narrow.
+
 ## 1.0.40 (2026-12-24)
 
 - Bills & Deposits can now schedule a transfer between environments. The account you pick decides
