@@ -23,10 +23,11 @@ one split entry in that account).
 
 import json
 
+from . import sales
 from .store import ApiError
 
 # Columns copied as they are; ids that point at other rows are mapped separately.
-TX_SKIP = {"id", "account_id", "category_id", "transfer_id", "group_id", "xlink_id", "xtx_id"}
+TX_SKIP = {"sale_id", "id", "account_id", "category_id", "transfer_id", "group_id", "xlink_id", "xtx_id"}
 
 
 def _cols(st, table):
@@ -105,6 +106,9 @@ def move(system, uid, src, dst, account_ids, drop_escrow=False):
     s, d = system.store(src), system.store(dst)
     links_made = 0
     with system.lock, s.lock, d.lock:
+        # A sale is a record of the environment it was made in: an account that moves leaves it, its
+        # entries keeping their labels (a sold asset that moves takes the record with it).
+        sales.forget(s, ids)
         # ----- categories: by full name; missing ones are created there --------------------
         dcats = {c["full_name"].lower(): c["id"] for c in d.categories()}
         scats = {c["id"]: c for c in s.categories()}

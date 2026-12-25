@@ -22,7 +22,7 @@ import urllib.parse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import attachments, autostart, currencies, defaults, fileio, history, loans, migrate, moveacct, passwords, paystubs, version
+from . import attachments, autostart, currencies, defaults, fileio, history, loans, migrate, moveacct, passwords, paystubs, sales, version
 from .notify import Notifier
 from .demo import load_sample
 from .store import (LIST_COLUMNS, ApiError, filter_register, parse_date, register_filters_active, register_values,
@@ -325,6 +325,11 @@ class App:
         r("PUT", r"/api/loans/(\d+)", lambda q, b, i: {"id": self.save_loan(b, int(i))})
         # Attach a loan or line of credit to an asset, or detach it (asset_id empty): from either side's settings.
         r("POST", r"/api/accounts/(\d+)/asset-link", lambda q, b, i: self.store.link_asset(int(i), b.get("asset_id")))
+        # Selling a physical asset: one record, with everything it did (see sales.py).
+        r("GET", r"/api/accounts/(\d+)/sale", lambda q, b, i: sales.info(self.store, int(i), q.get("date")))
+        r("POST", r"/api/accounts/(\d+)/sale", lambda q, b, i: {"id": sales.save(self.store, b, aid=int(i))})
+        r("GET", r"/api/sales/(\d+)", lambda q, b, i: sales.get(self.store, int(i)))
+        r("PUT", r"/api/sales/(\d+)", lambda q, b, i: {"id": sales.save(self.store, b, sid=int(i))})
         r("POST", r"/api/loans/(\d+)/pay", lambda q, b, i: self.pay_loan(int(i), b))
         r("GET", r"/api/payees", lambda q, b: self.store.payees(), share="read")
         r("GET", r"/api/categories", lambda q, b: self.store.categories(), share="read")

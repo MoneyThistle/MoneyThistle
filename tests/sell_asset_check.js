@@ -1,4 +1,4 @@
-// A purchase entered with its loan, in a real (headless) Chrome against a test server. Run by tests/test_app.py:
+// A purchase entered with its loan, then an asset sold toward another, in a real (headless) Chrome against a test server. Run by tests/test_app.py:
 //   node --experimental-websocket tests/sell_asset_check.js <base> <chrome> <user> <password> <world> [folder for pictures]
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
@@ -46,6 +46,45 @@ async function purchase(res) {
   await settled(`!!document.querySelector("table.opening")`, "the new loan's page");
 }
 
+// The car is sold: part to its loan, part to checking, the rest of the loan rolled into the next car's.
+async function sale(res) {
+  const leg = async (n, to, amt) => { await set(D + "[data-leg-to]", to, n); await set(D + "[data-leg-amt]", amt, n); };
+  const left = () => text("#saleLeft");
+  await go("#/accounts/" + W.rogue); await click("#saleBtn"); await dialogOpen("Sell Rogue");
+  res.linked = await ev(`document.querySelector("[data-leg-to]").value`);
+  await set(D + "[name=sale_price]", "10000"); res.none = await left(); res.was = await text("#saleWas");
+  await leg(0, W.old, "5000"); await leg(1, W.chk, "6000"); res.over = await left(); res.owed = await text(".leg-note");
+  await clickBtn("Record the sale"); res.refused = await text("#dlgErr");
+  await set(D + "[data-leg-amt]", "0", 1);
+  await ev(`document.querySelectorAll("[data-leg-rest]")[1].click(); 1`); await rest(); res.placed = await left();
+  res.cleared = await ev(`document.querySelector("#dlgErr").hidden`);
+  res.plain = await ev(`document.querySelector("#saleBuy").hidden`); await picture("sale");
+  await click(D + "[name=buying]");
+  await set(D + "[name=asset_name]", "Next Car"); await set(D + "[name=pur_mode]", "simple"); await set(D + "[name=pur_price]", "30000");
+  await set(D + "[name=pur_roll]", W.old); await set(D + "[name=name]", "Next Loan"); await set(D + "[name=apr]", "6");
+  await settled(`/31,200/.test(document.querySelector(".pur-sum").innerText)`, "what the new loan opens owing");
+  res.opening = await text(".pur-sum"); res.fits = await fits();
+  await ev(`document.querySelector("#saleBuy").scrollIntoView(); 1`); await picture("sale_buying");
+  await phone(true); res.phone = await fits(); await picture("sale_buying_phone");
+  await ev(`document.querySelector("#saleLegs").scrollIntoView(); 1`); await picture("sale_phone"); await phone(false);
+  await clickBtn("Record the sale"); await dialogShut();
+  await settled(`/Open the sale/.test((document.querySelector("#saleBtn") || {}).textContent)`, "the sold car's page");
+  res.register = await text("#main") || await text("main"); await picture("sold_register");
+  // From a leg's own entry, in checking.
+  await go("#/accounts/" + W.chk); await ev(`[...document.querySelectorAll("tr")].find(r => /Transfer from Rogue/.test(r.innerText)).click(); 1`); await rest();
+  await settled(`!!document.querySelector("#e_sale")`, "the entry's way to the sale");
+  res.entry = await ev(`!document.querySelector("#e_edit") && !document.querySelector("#e_split")`);
+  await click("#e_sale"); await dialogOpen("Sale of Rogue");
+  res.view = await text("#dlgBody"); res.viewFits = await fits(); await picture("sale_view");
+  await phone(true); res.viewPhone = await fits(); await picture("sale_view_phone"); await phone(false);
+  await clickBtn("Change the sale"); await dialogOpen("Change the sale of Rogue");
+  await settled(`/31,200/.test(document.querySelector(".pur-sum").innerText)`, "the sale's own figures, back in the form");
+  res.again = await ev(`[...document.querySelectorAll("[data-leg-to]")].map((s, i) => [s.value, document.querySelectorAll("[data-leg-amt]")[i].value])`);
+  await leg(0, W.old, "4000"); await leg(1, W.chk, "6000");
+  await settled(`/32,200/.test(document.querySelector(".pur-sum").innerText)`, "the loan worked out again");
+  await clickBtn("Save changes"); await dialogShut();
+}
+
 (async () => {
   const res = {};
   try {
@@ -57,6 +96,7 @@ async function purchase(res) {
     await ev(`(() => { const f = document.querySelector("#signForm"); f.querySelector("[name=username]").value = ${J(USER)}; f.querySelector("[name=password]").value = ${J(PASS)}; f.querySelector("button.primary").click(); return 1; })()`);
     await signedIn();
     await purchase(res.purchase = {});
+    if (W.rogue) await sale(res.sale = {});
   } catch (e) { res.error = String(e && e.stack || e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }

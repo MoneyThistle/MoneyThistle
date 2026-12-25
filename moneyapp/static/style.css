@@ -364,6 +364,11 @@ td .equityline { padding: 2px 0 0; }
 .linkbox { margin-top: 4px; }
 .pur-fee { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 100px auto; gap: 6px; margin-bottom: 6px; }
 .pur-fee > * { min-width: 0; }
+.leg-line { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto auto; gap: 6px; margin-bottom: 6px; align-items: center; }
+.leg-line > * { min-width: 0; }
+.leg-line .leg-note { grid-column: 1 / -1; }
+.leg-line .leg-note:empty { display: none; }
+@media (max-width: 600px) { .leg-line { grid-template-columns: minmax(0, 1fr) auto auto; } .leg-line select, .leg-line > .pick { grid-column: 1 / -1; } }
 table.opening { max-width: 420px; margin-top: 6px; }
 @media (max-width: 600px) { .pur-fee { grid-template-columns: minmax(0, 1fr) 100px auto; } .pur-fee input[data-fee-name] { grid-column: 1 / -1; } }
 .linkbox .linkrow { display: flex; align-items: center; gap: 8px; margin: 3px 0; }

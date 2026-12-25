@@ -674,6 +674,11 @@ I18N.helpText({
       seu <b>patrimônio</b> (o valor menos isso) nas listas de contas. Vincule ou desvincule depois pelas configurações de qualquer um
       dos dois: desvincular só tira o vínculo. Os vínculos não mudam nenhum total: o patrimônio líquido é o mesmo. Um empréstimo e o
       seu bem ficam no mesmo ambiente, e o patrimônio só aparece na mesma moeda.` },
+    { q: "Vendi meu carro (ou dei na troca): como registro?", a: `Abra a conta dele e escolha <b>Vender…</b>. Digite a data e o preço, depois diga para onde foi o dinheiro:
+      para uma conta, para um empréstimo ou linha de crédito, ou para o que você está comprando. Os valores devem somar o preço. O valor do carro passa para o preço de venda e depois
+      para zero, a conta dele é fechada e a diferença não conta como gasto. Marque <b>Estou comprando algo com ele</b> para adicionar o novo bem e o empréstimo dele no mesmo
+      passo, incluindo o que você ainda deve do empréstimo antigo, se quiser. Um empréstimo que não foi quitado continua aberto. Para ver ou corrigir a venda depois, escolha
+      <b>Abrir a venda</b> na conta do carro ou em qualquer lançamento que a venda fez.` },
     { q: "Estou comprando algo com um empréstimo: o MoneyThistle calcula o empréstimo?", a: `Sim. No formulário de um empréstimo novo escolha <b>Criar um bem
       novo agora…</b> e, em <i>Quanto custou</i>, <b>Um só preço total</b> (o bem vale tudo isso) ou <b>O preço, e cada taxa</b> (o bem vale o seu preço;
       cada taxa entra só no empréstimo e conta como gasto na categoria dela). Adicione uma entrada, e o que você ainda deve de um empréstimo ou linha de crédito

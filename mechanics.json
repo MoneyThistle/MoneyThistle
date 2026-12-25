@@ -189,6 +189,9 @@
     {"name": "saving a person's settings", "group": "people", "value": "read, changed and written back in one step under the system's lock; two saves at once both stay", "source": "Lost settings fix prompt, 2026-12-24"},
     {"name": "what a loan made with its purchase opens owing", "group": "loans", "value": "total cost, less what a sold asset puts toward it, less the down payment, plus the balance rolled in", "source": "Mike's decisions (selling an asset, 2026-12-24)"},
     {"name": "fees of an itemized purchase", "group": "loans", "value": "on the loan only, each spending in its category; the asset is worth its price", "source": "Mike's decisions (selling an asset, 2026-12-24)"},
-    {"name": "balance rolled into a new loan", "group": "loans", "value": "a transfer between the two debts; the old one closes at zero, one per new loan, same environment", "source": "Mike's decisions (selling an asset, 2026-12-24)"}
+    {"name": "balance rolled into a new loan", "group": "loans", "value": "a transfer between the two debts; the old one closes at zero, one per new loan, same environment", "source": "Mike's decisions (selling an asset, 2026-12-24)"},
+    {"name": "sale of a physical asset", "group": "accounts", "value": "one record: value restated to the price, then zero; the legs total the price exactly; the asset closes; the difference is never spending or income", "source": "Mike's decisions (selling an asset, 2026-12-24)"},
+    {"name": "sale payment on a loan", "group": "accounts", "value": "no more than it's owed on the sale date; one still owing stays open, detached from the sold asset", "source": "Mike's decisions (selling an asset, 2026-12-24)"},
+    {"name": "sold asset's account deleted", "group": "accounts", "value": "the sale is dissolved; entries elsewhere keep amounts and dates, labelled with the asset's name (deleted)", "source": "Mike's decisions (selling an asset, 2026-12-24)"}
   ]
 }

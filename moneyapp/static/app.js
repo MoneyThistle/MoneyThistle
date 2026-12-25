@@ -1320,6 +1320,7 @@ async function pickPairs(scope, val, seen) {
     : !!(g.owner && from.g && from.g.owner) || seen[val].some(l => l.env_id === g.env && l.account_id === a.id);
 }
 // Why a transfer with another environment can only be looked at from here (the server says which).
+const SALE_NOTE = "Part of an asset's sale: open the sale to change it";
 const CROSS_NOTE = {
   access: "This transfer can't be changed or deleted here: its other account isn't yours to change",
   view: "This transfer's other account isn't in the current view. Switch the view to All to change or delete it",
@@ -2063,7 +2064,7 @@ async function editAccount(acc, newType, opts) {
     <input type="hidden" name="favorite" value="${a.favorite ? "1" : ""}">
     ${acc ? `<div><label class="check"><input type="checkbox" name="closed" ${a.closed ? "checked" : ""}> Account is closed</label></div>` : ""}
     ${assetLinkHtml((a.details || {}).asset_id, opts.pendingAsset)}
-    ${assetLoansHtml(acc || {})}
+    ${acc && acc.sale_id ? "" : assetLoansHtml(acc || {})}
   </div><p class="small muted">For credit cards and loans, enter what you owe as a positive number. <span class="req-note"><b>*</b> must be filled in.</span></p>
   ${accountDetailsForm(a, xsrc)}`;
   const btns = [{ label: "Cancel" }];
@@ -2138,7 +2139,7 @@ async function editAccount(acc, newType, opts) {
   const kindSel = q("[name=d_asset_kind]", root);
   if (kindSel) kindSel.addEventListener("change", () => showDetailParts(sel.value));
   wireAssetLink(root, q("[name=name]", root));
-  if (acc && acc.type === "Asset") {
+  if (acc && acc.type === "Asset" && !acc.sale_id) {
     const after = async msg => { await loadBasics(); toast(msg); document.getElementById("dlg").close();
       const fresh = S.accounts.find(x => x.id === acc.id); render(); if (fresh) setTimeout(() => editAccount(fresh), 0); };
     qa("[data-detach]", root).forEach(b => b.onclick = async () => {
@@ -2468,7 +2469,7 @@ function guessAssetKind(text) {
 // "Is there an asset attached?" on a loan's or line of credit's form: none, one of the assets here,
 // or a new one made with it (its name, kind and current value; saved together with the loan).
 function assetLinkHtml(current, pending) {
-  const assets = S.accounts.filter(a => a.type === "Asset");
+  const assets = S.accounts.filter(a => a.type === "Asset" && (!a.closed || a.id == current));
   if (pending) return `<div class="wide linkbox" style="grid-column:1/-1"><label>Asset attached</label>
     <div class="small">Saving this also adds the asset <b translate="no">${esc(pending.name)}</b>, linked to it.</div></div>`;
   return `<div class="wide linkbox" style="grid-column:1/-1"><label>Is there an asset attached?</label>
@@ -2561,12 +2562,12 @@ function purchaseRead(root) {
       category_id: q("[data-fee-cat]", r).value, amount: q("[data-fee-amt]", r).value })) : [] };
 }
 // The new loan's opening, line by line (`f`: the figures, from the server or as kept with the loan).
-function openingLines(f, cur) {
+function openingLines(f, cur, noLoan) {
   const row = (label, cents, sign, typed) => `<tr><td${typed ? ' translate="no"' : ""}>${esc(typed ? label : tr(label))}</td><td class="num">${sign}${fmt(cents, true, cur)}</td></tr>`;
   return `<table class="opening">${row(f.mode === "itemized" ? "Price" : "Total price", f.price, "")}
     ${f.fees.map(x => row(x.name, x.amount, "+", true)).join("")}${f.toward ? row("From the sale", f.toward, "−") : ""}${f.down ? row("Down payment", f.down, "−") : ""}
     ${f.roll ? `<tr><td>${esc(tr("Rolled in from"))} <span translate="no">${esc(f.roll.name)}</span></td><td class="num">+${fmt(f.roll.amount, true, cur)}</td></tr>` : ""}
-    <tr><td><b>${esc(tr("The new loan opens owing"))}</b></td><td class="num"><b>${fmt(f.owed, true, cur)}</b></td></tr></table>`;
+    <tr><td><b>${esc(tr(noLoan ? "Still to pay" : "The new loan opens owing"))}</b></td><td class="num"><b>${fmt(f.owed, true, cur)}</b></td></tr></table>`;
 }
 // An asset's own settings: the loans and lines of credit on it (each can be detached), attach another
 // one here, or make a new loan or line of credit for it. New asset: "Is there a loan associated?"
@@ -2674,26 +2675,12 @@ function lastFour(n) { const s = String(n || "").replace(/\s/g, ""); return s ? 
 const PPY = [[12, "Monthly (12 a year)"], [26, "Every other week (26)"], [24, "Twice a month (24)"], [52, "Weekly (52)"],
   [4, "Every three months (4)"], [6, "Every other month (6)"], [2, "Twice a year (2)"], [1, "Yearly (1)"]];
 
-async function editLoan(acc, presetName, preset) {
-  await loadBasics();
-  const info = acc && acc.has_loan ? await GET("/api/loans/" + acc.id) : null;
-  // (preset: terms from the loan calculator)
-  const L = info || Object.assign({ original_amount: 0, apr: "", payments_per_year: 12, num_payments: 360, first_payment: todayISO(),
-    payment_mode: "calc", payment: 0, escrow: 0, escrow_category_id: null, escrow_account_id: null,
-    interest_category_id: null, pay_from_account_id: (S.accounts.find(a => a.type === "Checking") || {}).id, payee: "" }, preset || {});
-  const name = acc ? acc.name : (presetName || "");
-  const pendingAsset = preset && preset._pendingAsset;
-  // An existing account getting loan terms (brought in from another program): its register stays.
-  const converting = !!(acc && !info);
+// A loan's terms: its rate, payments, escrow and where it's paid from (the loan's form, and a sale's).
+function loanTermsHtml(L, others, name) {
   const catId = full => (S.cats.find(c => c.full_name === full) || {}).id;
   const intCat = L.interest_category_id || (/mortgage|home|house/i.test(name) ? catId("Loan : Mortgage Interest") : catId("Loan : Loan Interest"));
   const escrowVal = L.escrow_account_id ? "a:" + L.escrow_account_id : (L.escrow_category_id ? "c:" + L.escrow_category_id : "");
-  const others = S.accounts.filter(a => (!acc || a.id !== acc.id) && (!a.no_money || [L.escrow_account_id, L.pay_from_account_id].includes(a.id)));
-  const body = `<div class="form">
-    <div class="wide"><label>Loan name</label><input name="name" value="${esc(name)}" placeholder="Home mortgage"></div>
-    <div class="wide"><label>Lender (payee on payments)</label><input name="payee" value="${esc(L.payee)}" placeholder="Name of the bank"></div>
-    <div><label>Loan amount (principal)</label><input name="original_amount" class="num" value="${L.original_amount ? dollars(L.original_amount) : ""}" placeholder="0.00"></div>
-    <div><label>Interest rate (APR %)</label><input name="apr" class="num" value="${esc(L.apr)}" placeholder="6.25"></div>
+  return `<div><label>Interest rate (APR %)</label><input name="apr" class="num" value="${esc(L.apr)}" placeholder="6.25"></div>
     <div><label>Payments per year</label><select name="payments_per_year">${PPY.map(([v, l]) => `<option value="${v}" ${v == L.payments_per_year ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div><label>Number of payments <span id="yrs" class="muted"></span></label><input name="num_payments" class="num" value="${L.num_payments}"></div>
     <div><label>First payment date</label><input type="date" name="first_payment" value="${esc(L.first_payment)}"></div>
@@ -2708,7 +2695,31 @@ async function editLoan(acc, presetName, preset) {
       <label class="check"><input type="radio" name="payment_mode" value="calc" ${L.payment_mode !== "fixed" ? "checked" : ""}> Calculate it: <b id="calcPay" style="margin-left:4px">–</b></label>
       <label class="check"><input type="radio" name="payment_mode" value="fixed" ${L.payment_mode === "fixed" ? "checked" : ""}> Use this amount: <input name="payment" class="num" value="${L.payment ? dollars(L.payment) : ""}" style="margin-left:4px"></label></div>
     <div class="wide"><label>Pay from</label><select name="pay_from_account_id"><option value="">(I'll record payments myself)</option>
-      ${others.map(a => `<option value="${a.id}" ${a.id == L.pay_from_account_id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
+      ${others.map(a => `<option value="${a.id}" ${a.id == L.pay_from_account_id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>`;
+}
+function loanTermsRead(f, root) {
+  f.payment_mode = (qa("[name=payment_mode]", root).find(r => r.checked) || {}).value || "calc";
+  f.escrow_account_id = f.escrow_to.startsWith("a:") ? f.escrow_to.slice(2) : null;
+  f.escrow_category_id = f.escrow_to.startsWith("c:") ? f.escrow_to.slice(2) : null;
+}
+const newLoanTerms = () => ({ original_amount: 0, apr: "", payments_per_year: 12, num_payments: 360, first_payment: todayISO(),
+  payment_mode: "calc", payment: 0, escrow: 0, escrow_category_id: null, escrow_account_id: null,
+  interest_category_id: null, pay_from_account_id: (S.accounts.find(a => a.type === "Checking") || {}).id, payee: "" });
+async function editLoan(acc, presetName, preset) {
+  await loadBasics();
+  const info = acc && acc.has_loan ? await GET("/api/loans/" + acc.id) : null;
+  // (preset: terms from the loan calculator)
+  const L = info || Object.assign(newLoanTerms(), preset || {});
+  const name = acc ? acc.name : (presetName || "");
+  const pendingAsset = preset && preset._pendingAsset;
+  // An existing account getting loan terms (brought in from another program): its register stays.
+  const converting = !!(acc && !info);
+  const others = S.accounts.filter(a => (!acc || a.id !== acc.id) && (!a.no_money || [L.escrow_account_id, L.pay_from_account_id].includes(a.id)));
+  const body = `<div class="form">
+    <div class="wide"><label>Loan name</label><input name="name" value="${esc(name)}" placeholder="Home mortgage"></div>
+    <div class="wide"><label>Lender (payee on payments)</label><input name="payee" value="${esc(L.payee)}" placeholder="Name of the bank"></div>
+    <div><label>Loan amount (principal)</label><input name="original_amount" class="num" value="${L.original_amount ? dollars(L.original_amount) : ""}" placeholder="0.00"></div>
+    ${loanTermsHtml(L, others, name)}
     <div><label>Balance owed now</label><input name="balance_now" class="num" placeholder="(calculated)"></div>
     <div><label>Start date</label><input type="date" name="start_date" value="${esc(acc && acc.opening_date ? acc.opening_date : "")}"
       title="The day the loan starts counting in balances, net worth and equity"></div>
@@ -2730,9 +2741,7 @@ async function editLoan(acc, presetName, preset) {
     await api("DELETE", "/api/accounts/" + acc.id); await loadBasics(); location.hash = "#/accounts"; render(); } });
   const collect = root => {
     const f = formData(root);
-    f.payment_mode = (qa("[name=payment_mode]", root).find(r => r.checked) || {}).value || "calc";
-    f.escrow_account_id = f.escrow_to.startsWith("a:") ? f.escrow_to.slice(2) : null;
-    f.escrow_category_id = f.escrow_to.startsWith("c:") ? f.escrow_to.slice(2) : null;
+    loanTermsRead(f, root);
     f.type = "Loan";
     if (!f.balance_now) delete f.balance_now;
     for (const k of ASSET_LINK_FIELDS.concat(PURCHASE_FIELDS)) delete f[k];
@@ -2844,6 +2853,142 @@ async function payLoan(loanId, occ) {
     q("#lpTotal").textContent = fmt(sum, true, top);
   };
   qa(".lp", root).forEach(i => i.oninput = total); total();
+  return p;
+}
+
+// ---------- selling a physical asset (Mike's design, 2026-12-24) ----------
+// One record: the price, where each part of it goes, and what's bought with it. The view shows it whole;
+// the form is the same for a new sale and one being changed (everything is worked out again on saving).
+async function saleView(sid) {
+  const s = await GET("/api/sales/" + sid), r = s.replacement;
+  const row = (label, cents, name) => `<tr><td>${esc(tr(label))}${name ? ` <span translate="no">${esc(name)}</span>` : ""}</td><td class="num">${fmt(cents, true, s)}</td></tr>`;
+  const link = (id, name) => id ? `<a href="#/accounts/${id}" translate="no">${esc(name)}</a>` : `<span translate="no">${esc(name)}</span>`;
+  const body = `<table class="opening sale-view"><tr><td>${esc(tr("Date"))}</td><td class="num">${niceDate(s.date)}</td></tr>
+      ${row("Value before the sale", s.before)}${row("Restated by", s.change)}<tr><td><b>${esc(tr("Sale price"))}</b></td><td class="num"><b>${fmt(s.price, true, s)}</b></td></tr></table>
+    <h3>${esc(tr("Where the money went"))}</h3>
+    <table class="opening sale-legs">${s.legs.map(l => l.new ? row("Toward", l.amount, r.asset_name) : `<tr><td>${link(l.account_id, l.name)}</td><td class="num">${fmt(l.amount, true, s)}</td></tr>`).join("")}</table>
+    ${r ? `<h3>${esc(tr("Bought"))} ${link(r.asset_id, r.asset_name)}</h3>${r.loan_name ? `<div class="small">${esc(tr("With the loan"))} ${link(r.loan_id, r.loan_name)}</div>` : ""}
+      ${openingLines(r.purchase, s, !r.loan_name)}` : ""}`;
+  const acc = S.accounts.find(a => a.id === s.asset_id);
+  const p = dialog(`${tr("Sale of")} ${s.asset_name}`, body, [{ label: "Close" },
+    ...(canEdit() && acc ? [{ label: "Change the sale", cls: "primary", action: async () => { setTimeout(() => saleDialog(acc, s), 0); } }] : [])]);
+  qa("#dlgBody a").forEach(a => a.addEventListener("click", () => document.getElementById("dlg").close()));
+  return p;
+}
+async function saleDialog(acc, sale) {
+  await loadBasics();
+  let info = await GET(`/api/accounts/${acc.id}/sale${sale ? "?date=" + sale.date : ""}`);
+  const r = sale && sale.replacement, frozen = !!(r && r.gone), L = r && r.loan;
+  const legIds = new Set(sale ? sale.legs.map(l => l.account_id) : []);
+  const owed = id => (info.loans.find(l => l.id == id) || {}).owed;
+  const money = S.accounts.filter(a => (!a.liability && !a.no_money && !a.closed && a.currency === info.currency || legIds.has(a.id)) && !LINKABLE_TYPES.includes(a.type));
+  const opt = (v, label, sel) => `<option value="${v}" translate="no" ${String(sel) === String(v) ? "selected" : ""}>${esc(label)}</option>`;
+  const line = l => l.gone
+    ? `<div class="leg-line" data-gone="${esc(l.name)}"><span translate="no">${esc(l.name)}</span><input data-leg-amt class="num" inputmode="decimal" value="${dollars(l.amount)}" aria-label="${esc(tr("Amount"))}"></div>`
+    : `<div class="leg-line"><select data-leg-to aria-label="${esc(tr("Where it goes"))}"><option value="">(choose the account)</option>
+      <optgroup label="${esc(tr("Deposit it in"))}">${money.map(a => opt(a.id, a.name, l.to)).join("")}</optgroup>
+      ${info.loans.length ? `<optgroup label="${esc(tr("Pay down"))}">${info.loans.map(a => opt(a.id, a.name, l.to)).join("")}</optgroup>` : ""}
+      <option value="new" ${l.to === "new" ? "selected" : ""}>Toward what I'm buying</option></select>
+      <input data-leg-amt class="num" inputmode="decimal" placeholder="0.00" value="${l.amount ? dollars(l.amount) : ""}" aria-label="${esc(tr("Amount"))}">
+      <button type="button" class="small" data-leg-rest title="${esc(tr("Put what's left here"))}">The rest</button>
+      <button type="button" class="small" data-leg-del title="${esc(tr("Remove this line"))}" aria-label="${esc(tr("Remove this line"))}">×</button>
+      <div class="small muted leg-note"></div></div>`;
+  const start = sale ? sale.legs.map(l => ({ ...l, to: l.new ? "new" : l.account_id }))
+    : [...info.loans.filter(l => l.linked && l.owed).map(l => ({ to: l.id })), { to: (money.find(a => a.type === "Checking") || money[0] || {}).id }];
+  const terms = Object.assign(newLoanTerms(), { num_payments: 60 }, L || {});
+  const payers = S.accounts.filter(a => !a.no_money && !a.closed || [terms.escrow_account_id, terms.pay_from_account_id].includes(a.id));
+  const body = `<div class="form">
+      <div><label>Sale date</label><input type="date" name="sale_date" max="${todayISO()}" value="${esc(sale ? sale.date : info.date)}"></div>
+      <div><label class="req">Sale price</label><input name="sale_price" class="num" inputmode="decimal" placeholder="0.00" value="${sale ? dollars(sale.price) : ""}"></div>
+      <div class="small muted" id="saleWas" style="align-self:end"></div></div>
+    <h3>${esc(tr("Where the money goes"))}</h3>
+    <div id="saleLegs">${start.map(line).join("")}</div>
+    <button type="button" class="small" id="legAdd">+ Add a line</button>
+    <div id="saleLeft" class="notice" role="status" style="margin:10px 0"></div>
+    ${frozen ? `<div class="small muted">${esc(tr("An account of this purchase was deleted or moved, so the purchase stays as it is."))}</div>` : `
+    <label class="check"><input type="checkbox" name="buying" ${r ? "checked" : ""}> I'm buying something with it</label>
+    <div id="saleBuy" class="form">
+      <div class="wide"><label class="req">What are you buying?</label><input name="asset_name" value="${esc(r ? r.asset_name : "")}"></div>
+      <div><label>What kind of asset?</label><select name="asset_kind">${ASSET_KINDS.map(([k, l]) => `<option value="${k}" ${k === (r ? r.kind : (acc.details || {}).asset_kind) ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      ${purchaseHtml({ cur: r && r.purchase })}
+      <div class="wide"><label>How is the rest paid?</label><select name="with_loan"><option value="1">With a new loan</option><option value="" ${r && !r.loan_id ? "selected" : ""}>No loan: the down payment covers it</option></select></div>
+      <div id="saleLoan" class="form" style="grid-column:1/-1">
+        <div class="wide"><label class="req">Loan name</label><input name="name" value="${esc(r ? r.loan_name : "")}"></div>
+        <div class="wide"><label>Lender (payee on payments)</label><input name="payee" value="${esc(terms.payee)}" placeholder="Name of the bank"></div>
+        ${loanTermsHtml(terms, payers, r ? r.loan_name : "")}</div></div>`}`;
+  const cents = v => amountCents(v) || 0;
+  const legs = root => qa(".leg-line", root).map(x => ({ el: x, gone: x.dataset.gone, to: x.dataset.gone ? null : q("[data-leg-to]", x).value, amount: q("[data-leg-amt]", x).value }));
+  const collect = root => {
+    const f = formData(root), pur = frozen ? null : purchaseRead(root);
+    const out = { date: f.sale_date, price: f.sale_price, legs: legs(root).map(l => l.gone ? { gone: true, name: l.gone, amount: l.amount } : { to: l.to, amount: l.amount }) };
+    if (!frozen && f.buying) {
+      let loan = null;
+      if (f.with_loan) {
+        loan = { ...f, type: "Loan" };
+        loanTermsRead(loan, root);
+        for (const k of [...PURCHASE_FIELDS, "sale_date", "sale_price", "asset_name", "asset_kind", "with_loan", "buying"]) delete loan[k];
+      } else pur.roll_from = "";
+      out.replacement = { asset_name: f.asset_name, kind: f.asset_kind, purchase: pur, loan };
+    }
+    return out;
+  };
+  const p = dialog(sale ? `${tr("Change the sale of")} ${acc.name}` : `${tr("Sell")} ${acc.name}`, body, [{ label: "Cancel" }, { label: sale ? "Save changes" : "Record the sale", cls: "primary", action: async root => {
+    const b = collect(root);
+    if (left(root)) { const e = new Error(leftText(left(root))); e.field = "sale_legs"; throw e; }
+    if (sale) await api("PUT", "/api/sales/" + sale.id, b); else await api("POST", `/api/accounts/${acc.id}/sale`, b);
+    await loadBasics(); render(); toast(sale ? "Sale changed" : "Sale recorded");
+  } }]);
+  const root = q("#dlgBody"), box = q("#saleLegs", root);
+  // What's still to place, live: the lines must come to the price exactly.
+  const left = () => cents(q("[name=sale_price]", root).value) - legs(root).reduce((n, l) => n + cents(l.amount), 0);
+  const leftText = n => `${tr(n > 0 ? "Still to place" : "Over the sale price by")}: ${fmt(Math.abs(n), true, info)}`;
+  let timer, seq = 0;
+  const refresh = () => {
+    const price = cents(q("[name=sale_price]", root).value), n = left();
+    q("#saleWas", root).textContent = `${tr("Value before the sale")}: ${fmt(info.value, true, info)}${price ? ` · ${tr("Restated by")} ${fmt(price - info.value, true, info)}` : ""}`;
+    q("#saleLeft", root).className = "notice " + (n ? n < 0 ? "err" : "" : price ? "ok" : "");
+    if (!n && q("#dlgErr")) q("#dlgErr").hidden = true;   // (what it refused may be fixed: no old answer beside the new one)
+    q("#saleLeft", root).textContent = !price ? tr("Enter the sale price") : n ? leftText(n) : tr("All of it is placed");
+    for (const l of legs(root)) if (!l.gone) {
+      const o = owed(l.to);
+      q(".leg-note", l.el).textContent = o == null ? "" : `${tr("Owed on that date")}: ${fmt(o, true, info)}`;
+      q("[data-leg-amt]", l.el).classList.toggle("invalid", o != null && cents(l.amount) > o);
+    }
+    if (frozen) return;
+    const on = q("[name=buying]", root).checked, loan = !!q("[name=with_loan]", root).value;
+    q("#saleBuy", root).hidden = !on; q("#saleLoan", root).hidden = !loan; q(".pur-loanonly", root).hidden = !loan;
+    clearTimeout(timer);
+    if (!on) return;
+    timer = setTimeout(async () => {
+      const b = collect(root), x = b.replacement, mine = ++seq;
+      if (!x.purchase.price) return;
+      const at = to => legs(root).filter(l => String(l.to) === String(to)).reduce((n, l) => n + cents(l.amount), 0);
+      Object.assign(x.purchase, { toward: dollars(at("new")), paid: x.purchase.roll_from ? dollars(at(x.purchase.roll_from)) : "", sale_id: sale ? sale.id : "" });
+      try {
+        const pv = await api("POST", "/api/loans/preview", { ...(x.loan || {}), purchase: x.purchase, start_date: b.date, currency: info.currency });
+        if (mine !== seq || !box.isConnected) return;
+        q(".pur-sum", root).innerHTML = openingLines(pv.opening, info, !loan);
+        q("#calcPay", root).textContent = pv.payment != null ? fmt(pv.payment, true, info) : "–";
+      } catch (e) { if (mine === seq && box.isConnected) q(".pur-sum", root).innerHTML = `<div class="small neg">${esc(tr(e.message))}</div>`; }
+    }, 250);
+  };
+  if (!frozen) wirePurchase(root, refresh);
+  root.addEventListener("input", refresh); root.addEventListener("change", refresh);
+  q("[name=sale_date]", root).addEventListener("change", async e => {
+    if (!e.target.value) return;
+    try { info = await GET(`/api/accounts/${acc.id}/sale?date=${e.target.value}`); if (box.isConnected) refresh(); } catch (err) { dialogError(err); }
+  });
+  q("#legAdd", root).onclick = () => { box.insertAdjacentHTML("beforeend", line({})); refresh(); };
+  box.addEventListener("click", e => {
+    const row = e.target.closest(".leg-line");
+    if (e.target.closest("[data-leg-del]")) row.remove();
+    else if (e.target.closest("[data-leg-rest]")) {
+      const a = q("[data-leg-amt]", row), o = owed(q("[data-leg-to]", row).value), n = Math.max(0, left() + cents(a.value));
+      a.value = dollars(o == null ? n : Math.min(n, o));
+    } else return;
+    refresh();
+  });
+  refresh();
   return p;
 }
 
@@ -4397,7 +4542,7 @@ async function renderAccounts(id, sub) {
     <div class="toolbar"><h1 style="margin:0">${esc(acc.name)}</h1><span class="pill">${esc(acc.type)}</span><span class="grow"></span>
       ${clearFiltersButton("regClear", !!search || filtering)}<input id="search" placeholder="Search payee, memo…" value="${esc(search)}" style="width:200px">
       <button type="button" class="small colfilters${filtering ? " primary" : ""}" id="regFiltersBtn" title="Filter by a column">${FILTER_ICON} ${tr("Filters")}</button>
-      <button id="editAcct">Account details</button>${CARD_TYPES.includes(acc.type) && cardMode(acc.details) === "statement" && !acc._shared ? '<button id="stmtBtn" title="Enter the balance from this card\'s statement">Enter statement</button>' : ""}${VALUE_TYPES.includes(acc.type) && !acc._shared ? '<button id="valBtn" title="Type in what it\'s worth now, from its statement or website">Update value</button>' : ""}<button id="recon">Balance account</button>
+      <button id="editAcct">Account details</button>${CARD_TYPES.includes(acc.type) && cardMode(acc.details) === "statement" && !acc._shared ? '<button id="stmtBtn" title="Enter the balance from this card\'s statement">Enter statement</button>' : ""}${VALUE_TYPES.includes(acc.type) && !acc.sale_id && !acc._shared ? '<button id="valBtn" title="Type in what it\'s worth now, from its statement or website">Update value</button>' : ""}${acc.sale_id && !acc._shared ? '<button id="saleBtn">Open the sale</button>' : acc.no_money && !acc.closed && !acc._shared && canEdit() ? '<button id="saleBtn" title="Record its sale or trade-in: the price, where it goes, and what you buy with it">Sell it…</button>' : ""}<button id="recon">Balance account</button>
       <button id="import">Import file</button><a class="btn" href="/api/export.csv?account=${id}&env=${S.env}">Export CSV</a>${regOrderButton()}
       <button id="acctFiles" title="Receipts and papers kept with this account (not one entry): a purchase on a card, a warranty, a contract">${CLIP_ICON} Papers<span id="acctFilesN"></span></button></div>
     <div class="toolbar small"><span>Balance <b>${fmt(acc.balance, false, acc)}</b></span><span class="muted">Cleared ${fmt(acc.cleared_balance, true, acc)}</span>${BAL_HELP}
@@ -4417,6 +4562,7 @@ async function renderAccounts(id, sub) {
   q("#editAcct").onclick = () => editAccount(acc);
   if (q("#stmtBtn")) q("#stmtBtn").onclick = () => statementDialog(acc);
   if (q("#valBtn")) q("#valBtn").onclick = () => valueDialog(acc);
+  if (q("#saleBtn")) q("#saleBtn").onclick = () => acc.sale_id ? saleView(acc.sale_id) : saleDialog(acc);
   q("#recon").onclick = () => reconcile(acc);
   q("#import").onclick = () => importFile(acc);
   const filesCount = () => GET(`/api/accounts/${acc.id}/attachments`).then(l => {
@@ -4726,8 +4872,9 @@ async function regMenuAction(id, acc, t, g, row, rows, rerender, filt, startSel,
       toast(tr("Copied, dated today")); await rerender();
       const n = q(`#reg tr[data-id="${r.id}"]`); if (n) n.click();
     } else if (id === "recurring") await makeRecurring(acc, t);
-    else if (id === "move") await moveEntryDialog(acc, t, g, rerender);
+    else if ((id === "delete" || id === "move") && t.sale_id) saleView(t.sale_id);
     else if (id === "delete" && CROSS_NOTE[t.x_block]) toast(tr(CROSS_NOTE[t.x_block]), true);
+    else if (id === "move") await moveEntryDialog(acc, t, g, rerender);
     else if (id === "delete" && t.checkpoint) await deleteCheckpoint(acc, t, rerender);
     else if (id === "delete") {
       if (!(await confirmBox(t.group_id ? "Delete this whole payment (all its parts)?" : "Delete this transaction?"))) return;
@@ -4743,7 +4890,7 @@ async function regMenuAction(id, acc, t, g, row, rows, rerender, filt, startSel,
 // exactly) or, for a plain deposit, a paycheck (the paystub editor, its take-home pay the entry's
 // amount). Until the first save the mode can be switched (starting the other one fresh); after that
 // it's fixed. The total never changes here. Locked entries, loan payments and transfers aren't split.
-const SPLIT_WHY = { locked: "Cleared or reconciled: mark it Uncleared first",
+const SPLIT_WHY = { sale: SALE_NOTE, locked: "Cleared or reconciled: mark it Uncleared first",
   loan: "A loan payment's parts are its principal and interest: they aren't split here",
   transfer: "A transfer isn't split by category",
   "tracked card": "A statement of a card tracked purchase by purchase isn't split (its purchases are)",
@@ -5979,6 +6126,7 @@ function valueForm(acc, tx, done, keep) {
     el.innerHTML = `<div class="small muted">Its value is updated in the environment it belongs to.</div>`;
     return;
   }
+  if (acc.sale_id) { ENTRY = null; el.innerHTML = `<div class="small muted">${esc(tr("It's sold, so it has no new values."))}</div>`; return; }
   el.innerHTML = `<div class="kind"><span class="small" style="align-self:center"><b>${esc(tr("Value entry"))}</b></span></div>
     <div class="row">
       <div><label for="e_date">Date</label><input type="date" id="e_date" max="${todayISO()}" value="${esc(v.date)}"></div>
@@ -6035,8 +6183,9 @@ async function entryForm(acc, tx, done, keep, files) {
     // (cleared or reconciled: only its status can change until it's marked Uncleared)
     const locked = !!(tx && (tx.status === "C" || tx.status === "R"));
     // (a transfer with another environment that can't be changed from here: looked at only)
-    const blocked = tx && CROSS_NOTE[tx.x_block] || "";
-    const gone = tx && tx.gone_transfer && !tx.category_id && !tx.transfer_id && !tx.xlink_id ? tx.category_label : null;
+    // (nor is a part of an asset's sale, from here: the sale is opened instead)
+    const blocked = tx && (tx.sale_id ? SALE_NOTE : CROSS_NOTE[tx.x_block]) || "";
+    const gone = tx && (tx.gone_transfer || tx.sale_id) && !tx.category_id && !tx.transfer_id && !tx.xlink_id ? tx.category_label : null;
     const cp = !tx && CHECKPOINT_TYPES.includes(acc.type) && !acc._shared && !S.shareCtx, stub = !tx && !acc.liability && !acc._shared;
     const statusOpts = `<option value="">—</option>` + [["C", "Cleared"], ["R", "Reconciled"]].map(([k, l]) => `<option value="${k}" ${v.st === k ? "selected" : ""}>${l}</option>`).join("");
     el.innerHTML = `<div class="kind">${isVal ? `<span class="small" style="align-self:center"><b>${esc(tr("Value entry"))}</b></span>` : kindPills(v.kind, acc._shared || S.shareCtx)}
@@ -6067,8 +6216,8 @@ async function entryForm(acc, tx, done, keep, files) {
               : (tx.paycheck === 2 ? `<button id="e_paydone" data-undo="1" title="Marked complete as is: flag it again if it's missing what's usual">Flag if incomplete</button>` : "")}` : ""}<button id="e_att" title="Photos of the receipt, PDFs">${CLIP_ICON} Receipts${tx.attachments ? ` (${tx.attachments})` : ""}</button>${canEdit() && !acc._shared && !S.shareCtx
             ? `<button id="e_sched" title="Make a scheduled bill, deposit or transfer from this entry (Bills &amp; Deposits)">Schedule…</button>` : ""}${
             // Split entry (Package H): by category, or (a deposit) a paystub. Never a transfer; locked: shown, unavailable.
-            canEdit() && !acc._shared && !S.shareCtx && !tx.transfer_id && !tx.xlink_id
-              ? `<button id="e_split" ${locked ? `disabled title="${esc(tr(SPLIT_WHY.locked))}"` : 'title="Split it by category, or (a deposit) give it a paystub"'}>Split entry</button>` : ""}<button id="e_hist" title="Who entered and changed it, and when">History</button>${blocked ? "" : `<button class="primary" id="e_edit" title="Change this transaction">✎ Edit transaction</button>`}<button id="e_new" title="Close it and start a new transaction">Close</button>`
+            canEdit() && !acc._shared && !S.shareCtx && !tx.transfer_id && !tx.xlink_id && !tx.sale_id
+              ? `<button id="e_split" ${locked ? `disabled title="${esc(tr(SPLIT_WHY.locked))}"` : 'title="Split it by category, or (a deposit) give it a paystub"'}>Split entry</button>` : ""}<button id="e_hist" title="Who entered and changed it, and when">History</button>${tx.sale_id && !acc._shared && !S.shareCtx ? `<button class="primary" id="e_sale">Open the sale</button>` : ""}${blocked ? "" : `<button class="primary" id="e_edit" title="Change this transaction">✎ Edit transaction</button>`}<button id="e_new" title="Close it and start a new transaction">Close</button>`
           : `<button class="primary" id="e_save">Save changes</button><button id="e_cancel" title="Leave it as it was (Esc)">Cancel</button>
              ${locked ? "" : `<button class="danger trash" id="e_del" title="Delete this transaction" aria-label="Delete this transaction">${TRASH_ICON} Delete</button>`}`}</div>`}<datalist id="payeeList">${S.payees.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>`;
     const cat = q("#e_cat", el), payee = q("#e_payee", el), amtEl = q("#e_amt", el), recvEl = q("#e_recv", el);
@@ -6123,6 +6272,7 @@ async function entryForm(acc, tx, done, keep, files) {
         hint();
       };
     });
+    if (q("#e_sale", el)) q("#e_sale", el).onclick = () => saleView(tx.sale_id);
     if (q("#e_cp", el)) q("#e_cp", el).onclick = () => { read(); checkpointForm(acc, null, done, v); };
     if (q("#e_stub", el)) q("#e_stub", el).onclick = () => { read(); paystubDialog(acc, null, done, { employer: v.payee.trim(), date: v.date }); };
     // Changing the kind draws the form again: what's been entered so far is kept across it (the one way,
@@ -9404,6 +9554,7 @@ if (document.fonts && document.fonts.ready) document.fonts.ready.then(layoutHead
 // Who added, changed or deleted what, when and where; entries and scheduled items can be
 // undone (by someone who may change that environment).
 const HIST_FIELDS = {
+  sale: [["date", "Date", v => niceDate(v)], ["price", "Sale price", v => fmt(v, true)]],
   transaction: [["date", "Date", v => niceDate(v)], ["payee", "Payee"], ["amount", "Amount", v => fmt(v, true)], ["_category", "Category"],
     ["_account", "Account"], ["memo", "Memo"], ["number", "Number"], ["status", "Status", v => ({ C: "cleared", R: "reconciled" }[v] || "not cleared")]],
   bill: [["payee", "Payee"], ["amount", "Amount", v => fmt(v, true)], ["frequency", "How often"], ["next_date", "Next", v => niceDate(v)],

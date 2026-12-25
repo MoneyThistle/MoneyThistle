@@ -960,6 +960,9 @@ DATA:OFXSGML
         att_b = (att_b.get("id") or (att_b.get("ids") or [0])[0]) if isinstance(att_b, dict) else 0
         a3 = alex.call("POST", "/api/loans", {"name": "SECRETB Loan", "original_amount": "1000", "apr": "5",
                                               "payments_per_year": 12, "num_payments": 12, "first_payment": today}, env=1)["id"]
+        boat = alex.call("POST", "/api/accounts", {"name": "SECRETB Boat", "type": "Asset", "opening_balance": "50",
+                                                   "opening_date": today, "details": {"asset_kind": "vehicle"}}, env=1)["id"]
+        sale_b = alex.call("POST", f"/api/accounts/{boat}/sale", {"date": today, "price": "50", "legs": [{"to": a2, "amount": "50"}]}, env=1)["id"]
         for who, pw in (("eve", "eve-pass-123"), ("vic", "vic-pass-123")):
             alex.call("POST", "/api/users", {"username": who, "password": pw})
         alex.call("PUT", "/api/envs/1/members", {"username": "vic", "role": "viewer"})
@@ -974,7 +977,7 @@ DATA:OFXSGML
         def snapshot():
             accts = [{k: a[k] for k in ("id", "name", "balance", "closed")} for a in alex.call("GET", "/api/accounts", env=1)
                      if a["id"] in (a2, a3)]
-            return json.dumps([accts, alex.call("GET", f"/api/transactions?account={a2}", env=1),
+            return json.dumps([accts, alex.call("GET", f"/api/sales/{sale_b}", env=1), alex.call("GET", f"/api/transactions?account={a2}", env=1),
                                [b for b in alex.call("GET", "/api/bills", env=1)["bills"] if b.get("account_id") == a2],
                                alex.call("GET", f"/api/transactions/{tx_b}/attachments", env=1),
                                {k: v for k, v in alex.call("GET", f"/api/loans/{a3}", env=1).items() if k in ("owed", "payment", "apr")},
@@ -983,7 +986,7 @@ DATA:OFXSGML
         before = snapshot()
         ids = {"accounts": a2, "transactions": tx_b, "bills": bill_b, "attachments": att_b or 1, "loans": a3,
                "envs": 1, "members": 1, "users": 1, "shares": sid, "links": 1, "group": 1, "categories": 1,
-               "paystubs": 1, "transaction": tx_b}
+               "paystubs": 1, "transaction": tx_b, "sales": sale_b}
         body = {"name": "x", "payee": "x", "amount": "1", "date": today, "account_id": a2, "to_account_id": a2,
                 "env_id": 1, "username": "eve", "role": "owner", "confirm": "Personal", "access": "edit",
                 "to_user": "eve", "kind": "bill", "frequency": "Monthly", "next_date": today, "status": "R",
@@ -12146,13 +12149,296 @@ class PurchaseTests(unittest.TestCase):
         small = self.st.save_account({"name": "Small Loan", "type": "Loan", "opening_balance": "-500", "opening_date": self.day(-60)})
         fee = next(c["id"] for c in self.st.categories() if c["kind"] == "expense")
         pics = [os.environ["SELL_PICS"]] if os.environ.get("SELL_PICS") else []
-        r = _run_check(self, "sell_asset_check.js", "alex", "correct-horse", json.dumps({"small": small, "cat": fee}), *pics)["purchase"]
+        r = _run_check(self, "sell_asset_check.js", "alex", "correct-horse", json.dumps({"small": small, "cat": fee, "rogue": self.rogue, "old": self.old, "chk": self.chk}), *pics)
+        s, r = r["sale"], r["purchase"]
         self.assertTrue(r["off"] and r["typed"] and r["fits"] and r["phone"], r)
         for part in ("Documentation", "+$950.00", "Small Loan", "+$500.00", "$26,450.00"):
             self.assertIn(part, r["opening"])
         lid = self.by_name("Buggy Loan")["id"]
         self.assertEqual((self.st.account(lid)["balance"], self.by_name("Buggy")["balance"]), (-2645000, 2500000))
         self.assertEqual((self.st.account(small)["balance"], self.st.account(small)["closed"]), (0, 1))
+        # The sale: Mike's roll-in, then changed (a $4,000 payment leaves $2,200 to roll in).
+        self.assertEqual(s["linked"], str(self.old))
+        self.assertIn("$10,000.00", s["none"])
+        self.assertIn("$1,000.00", s["over"])
+        self.assertIn("$1,000.00", s["refused"])
+        self.assertIn("$6,200.00", s["owed"])
+        self.assertEqual(s["placed"], "All of it is placed")
+        for k in ("cleared", "plain", "fits", "phone", "entry", "viewFits", "viewPhone"):
+            self.assertTrue(s[k], k)
+        for part in ("$12,880.00", "$2,880.00", "$10,000.00", "Rogue Loan", "Checking", "Next Car", "Next Loan", "$31,200.00"):
+            self.assertIn(part, s["view"])
+        self.assertIn("Sold", s["register"])
+        self.assertEqual(s["again"], [[str(self.old), "5000.00"], [str(self.chk), "5000.00"]])
+        self.assertEqual((self.by_name("Next Loan")["balance"], self.st.account(self.old)["balance"]), (-3220000, 0))
+
+
+class AssetSaleTests(unittest.TestCase):
+    """Selling a physical asset: one event, one record (Mike's design and worked examples, 2026-12-24)."""
+    setUp, tearDown, day, cat = PurchaseTests.setUp, PurchaseTests.tearDown, PurchaseTests.day, PurchaseTests.cat
+    serve, ask, worth, by_name, register = (PurchaseTests.serve, PurchaseTests.ask, PurchaseTests.worth, PurchaseTests.by_name,
+                                            PurchaseTests.register)
+
+    def world(self):
+        """The Rogue, carried at $12,880 with $6,200 owed on it, and $20,000 in checking."""
+        PurchaseTests.world(self)
+        self.sav = self.st.save_account({"name": "Savings", "type": "Savings", "opening_balance": "0", "opening_date": self.day(-60)})
+
+    def body(self, price, *legs, **k):
+        return dict({"date": self.day(0), "price": price, "legs": [{"to": t, "amount": a} for t, a in legs]}, **k)
+
+    def buying(self, price, mode="simple", loan=True, **p):
+        return {"asset_name": "New Car", "kind": "vehicle", "purchase": dict({"mode": mode, "price": price}, **p),
+                "loan": {"name": "New Loan", "apr": "6", "payments_per_year": 12, "num_payments": 60, "first_payment": self.day(30),
+                         "pay_from_account_id": self.chk} if loan else None}
+
+    def sell(self, *a, **k):
+        return self.c.call("POST", f"/api/accounts/{self.rogue}/sale", self.body(*a, **k), env=1)["id"]
+
+    def change(self, sid, *a, **k):
+        return self.c.call("PUT", f"/api/sales/{sid}", self.body(*a, **k), env=1)
+
+    def refused(self, why, method, path, body=None, code=400):
+        before = self.state()
+        got, r = self.ask(method, path, body)
+        self.assertEqual(got, code, r)
+        self.assertIn(why, r["error"])
+        self.assertEqual(self.state(), before)
+
+    def state(self):
+        return [self.st.q(f"SELECT * FROM {t} ORDER BY 1") for t in ("accounts", "transactions", "loans", "bills", "sales")]
+
+    def bal(self, aid):
+        return self.st.account(aid)["balance"]
+
+    def rolled(self, **k):
+        """Mike's roll-in: $5,000 on the old loan, $5,000 to checking, a $30,000 car taking on the $1,200 left."""
+        return self.sell("10000", (self.old, "5000"), (self.chk, "5000"), replacement=self.buying("30000", roll_from=self.old, **k))
+
+    # ----- the worked examples -----
+    def test_the_rogue_traded_in_at_10000(self):
+        self.world()
+        was = self.worth()
+        sid = self.sell("10000", (self.old, "5000"), (self.chk, "5000"))
+        self.assertEqual(self.worth() - was, -288000)
+        rows = [(r["category_label"], r["amount"], r["running_balance"]) for r in reversed(self.st.transactions(self.rogue))]
+        self.assertEqual(rows, [("Change in Value", -288000, 1000000), ("Sold", -1000000, 0)])
+        rogue = self.st.account(self.rogue)
+        self.assertEqual((rogue["closed"], rogue["balance"], rogue["balance_today"], rogue["linked"]), (1, 0, 0, []))
+        self.assertNotIn(self.rogue, [a["id"] for a in self.st.accounts(include_closed=False)])
+        # A partial leg: the rest of the loan stays, open and off the sold car.
+        old = self.st.account(self.old)
+        self.assertEqual((old["balance"], old["closed"], old["asset_id"]), (-120000, 0, None))
+        self.assertEqual(self.register(self.old), [("Transfer from Rogue", "", 500000)])
+        self.assertEqual((self.register(self.chk), self.bal(self.chk)), ([("Transfer from Rogue", "", 500000)], 2500000))
+        # Nothing of it is income or spending, and no money entry went into the car.
+        self.assertEqual({k: v for k, v in self.st._actuals("2000-01-01", self.day(1)).items() if v}, {})
+        self.assertEqual(self.st.spending_by_category("2000-01-01", self.day(1)), [])
+        self.assertEqual(self.st.q("SELECT id FROM transactions WHERE account_id=? AND value_cents IS NULL", (self.rogue,)), [])
+        s = self.c.call("GET", f"/api/sales/{sid}", env=1)
+        self.assertEqual((s["before"], s["change"], s["price"], [(x["name"], x["amount"]) for x in s["legs"]]),
+                         (1288000, -288000, 1000000, [("Rogue Loan", 500000), ("Checking", 500000)]))
+        self.assertEqual(self.st.net_worth_history(1)[-1]["net_worth"], self.worth())
+
+    def test_what_the_form_is_told(self):
+        self.world()
+        self.st.update_value(self.rogue, self.day(-10), "11000")
+        self.st.save_transaction({"account_id": self.chk, "date": self.day(-5), "amount": "-200", "transfer_account_id": self.old})
+        at = lambda d: self.c.call("GET", f"/api/accounts/{self.rogue}/sale?date={self.day(d)}", env=1)   # noqa: E731
+        self.assertEqual([(at(d)["value"], at(d)["loans"][0]["owed"]) for d in (-20, -7, 0)], [(1288000, 620000), (1100000, 620000), (1100000, 600000)])
+        self.refused("is owed 6,000.00", "POST", f"/api/accounts/{self.rogue}/sale", self.body("6100", (self.old, "6100")))
+        sid = self.sell("6100", (self.old, "6000"), (self.chk, "100"))
+        self.assertEqual((at(0)["value"], at(0)["loans"][0]["owed"], at(0)["sale"]["id"]), (1100000, 600000, sid))   # (without its own entries)
+        self.assertEqual((self.bal(self.old), self.st.account(self.old)["closed"]), (0, 0))
+
+    def test_the_legs_total_the_price_exactly(self):
+        self.world()
+        path = f"/api/accounts/{self.rogue}/sale"
+        self.refused("4,000.00 too much", "POST", path, self.body("1000", (self.chk, "5000")))   # (Mike's $1,000 trade-in)
+        self.refused("1.00 still to place", "POST", path, self.body("10000", (self.chk, "5000"), (self.old, "4999")))
+        self.refused("10,000.00 still to place", "POST", path, self.body("10000"))
+        sid = self.sell("10000", (self.chk, "10000"))
+        self.refused("too much", "PUT", f"/api/sales/{sid}", self.body("9000", (self.chk, "10000")))
+        self.refused("still to place", "PUT", f"/api/sales/{sid}", self.body("11000", (self.chk, "10000")))
+
+    def test_the_1200_rolls_into_the_new_loan(self):
+        self.world()
+        was = self.worth()
+        sid = self.rolled()
+        self.assertEqual(self.worth() - was, -288000)
+        new, old = self.by_name("New Loan"), self.st.account(self.old)
+        self.assertEqual((new["balance"], self.by_name("New Car")["balance"]), (-3120000, 3000000))
+        self.assertEqual((old["balance"], old["closed"]), (0, 1))
+        self.assertEqual(self.register(self.old)[-1], ("Transfer from New Loan", "Balance rolled into the new loan", 120000))
+        self.assertIn(("Transfer to Rogue Loan", "Balance rolled into the new loan", -120000), self.register(new["id"]))
+        s = self.c.call("GET", f"/api/sales/{sid}", env=1)["replacement"]
+        self.assertEqual((s["purchase"]["roll"]["amount"], s["purchase"]["owed"], s["loan"]["original_amount"]), (120000, 3120000, 3120000))
+        self.assertEqual(new["asset_id"], self.by_name("New Car")["id"])
+
+    def test_the_25000_car_with_950_of_fees(self):
+        self.world()
+        was, fee = self.worth(), next(c["id"] for c in self.st.categories() if c["kind"] == "expense")
+        fees = [{"name": "Documentation", "amount": "500", "category_id": fee}, {"name": "Transportation", "amount": "450", "category_id": fee}]
+        sid = self.sell("10000", ("new", "4000"), (self.chk, "6000"), replacement=self.buying(
+            "25000", "itemized", fees=fees, down="1000", down_account_id=self.sav))
+        p = self.c.call("GET", f"/api/sales/{sid}", env=1)["replacement"]["purchase"]
+        self.assertEqual((p["cost"], p["toward"], p["down"], p["owed"]), (2595000, 400000, 100000, 2095000))
+        self.assertEqual((self.by_name("New Car")["balance"], self.by_name("New Loan")["balance"], self.bal(self.sav)), (2500000, -2095000, -100000))
+        self.assertEqual(self.worth() - was, -288000 - 95000)
+        self.assertEqual({k: v for k, v in self.st._actuals("2000-01-01", self.day(1)).items() if v}, {fee: -95000})
+
+    def test_a_1000_trade_in_corrected_to_10000(self):
+        self.world()
+        was = self.worth()
+        sid = self.sell("1000", (self.old, "500"), (self.chk, "500"), replacement=self.buying("30000", roll_from=self.old))
+        self.assertEqual((self.worth() - was, self.by_name("New Loan")["balance"]), (-1188000, -3570000))
+        ids = {a["name"]: a["id"] for a in self.st.accounts()}
+        legs = {r["id"] for r in self.st.q("SELECT id FROM transactions WHERE part LIKE 'leg:%'")}
+        self.change(sid, "10000", (self.old, "5000"), (self.chk, "5000"), replacement=self.buying("30000", roll_from=self.old))
+        self.assertEqual({a["name"]: a["id"] for a in self.st.accounts()}, ids)
+        self.assertEqual({r["id"] for r in self.st.q("SELECT id FROM transactions WHERE part LIKE 'leg:%'")}, legs)
+        self.assertEqual((self.worth() - was, self.by_name("New Loan")["balance"], self.bal(self.old)), (-288000, -3120000, 0))
+        self.assertEqual(self.c.call("GET", f"/api/loans/{ids['New Loan']}", env=1)["original_amount"], 3120000)
+        self.assertEqual(len(self.st.q("SELECT id FROM transactions WHERE account_id=?", (self.rogue,))), 2)
+
+    # ----- changing it -----
+    def test_an_edit_moves_dates_and_legs(self):
+        self.world()
+        sid = self.sell("10000", (self.old, "5000"), (self.chk, "5000"))
+        self.change(sid, "9000", (self.sav, "3000"), (self.old, "6000"), date=self.day(-4))
+        self.assertEqual((self.bal(self.chk), self.bal(self.sav), self.bal(self.old), self.bal(self.rogue)), (2000000, 300000, -20000, 0))
+        self.assertEqual({r["date"] for r in self.st.q("SELECT date FROM transactions")}, {self.day(-4)})
+        self.assertEqual(self.st.balance_on(self.rogue, self.day(-5)), 1288000)
+        # A cleared leg is locked like any entry: what would change it is refused, the rest goes through.
+        leg = self.st.q1("SELECT id FROM transactions WHERE account_id=?", (self.sav,))["id"]
+        self.st.set_status(leg, "C")
+        self.refused("cleared", "PUT", f"/api/sales/{sid}", self.body("9000", (self.sav, "2000"), (self.old, "6000"), (self.chk, "1000"), date=self.day(-4)), 409)
+        self.change(sid, "9500", (self.sav, "3000"), (self.old, "6000"), (self.chk, "500"), date=self.day(-4))
+        self.assertEqual((self.bal(self.chk), self.st.q1("SELECT status s FROM transactions WHERE id=?", (leg,))["s"]), (2050000, "C"))
+
+    def test_a_used_account_is_not_taken_back(self):
+        self.world()
+        sid = self.rolled()
+        lid, sale = self.by_name("New Loan")["id"], f"/api/sales/{sid}"
+        legs = ((self.old, "5000"), (self.chk, "5000"))
+        pay = self.st.save_transaction({"account_id": self.chk, "date": self.day(0), "amount": "-100", "transfer_account_id": lid})
+        self.refused("New Loan has been used since", "PUT", sale, self.body("10000", *legs), 409)
+        self.refused("can't be taken back out", "PUT", sale, self.body("10000", *legs, replacement=self.buying("30000")), 409)
+        self.refused("New Loan has been used since", "PUT", sale, self.body("10000", *legs, replacement=self.buying(
+            "30000", loan=False, down="30000", down_account_id=self.chk)), 409)
+        self.change(sid, "10000", (self.old, "4000"), (self.chk, "6000"), replacement=self.buying("31000", roll_from=self.old))   # (figures may change)
+        self.assertEqual(self.bal(lid), -(3100000 + 220000 - 10000))
+        self.st.delete_transaction(pay)
+        # Unused again: the roll-in comes out (the old loan is open and owes it), then the whole purchase.
+        self.change(sid, "10000", *legs, replacement=self.buying("30000"))
+        old = self.st.account(self.old)
+        self.assertEqual((old["balance"], old["closed"], self.bal(lid)), (-120000, 0, -3000000))
+        self.change(sid, "10000", *legs)
+        self.assertIsNone(self.by_name("New Loan") or self.by_name("New Car"))
+        self.assertEqual(self.st.q("SELECT id FROM bills"), [])
+
+    def test_bought_without_a_loan(self):
+        self.world()
+        was, fee = self.worth(), next(c["id"] for c in self.st.categories() if c["kind"] == "expense")
+        fees = [{"name": "Documentation", "amount": "100", "category_id": fee}]
+        path, b = f"/api/accounts/{self.rogue}/sale", lambda **p: self.body("10000", ("new", "10000"), replacement=self.buying(   # noqa: E731
+            "12000", "itemized", loan=False, fees=fees, **p))
+        self.refused("isn't paid for yet", "POST", path, b())
+        self.refused("more than it costs", "POST", path, b(down="3000", down_account_id=self.chk))
+        self.c.call("POST", path, b(down="2100", down_account_id=self.chk), env=1)
+        self.assertEqual(self.worth() - was, -288000 - 10000)
+        self.assertEqual((self.bal(self.chk), self.by_name("New Car")["balance"], self.by_name("New Loan")), (1790000, 1200000, None))
+        self.assertIn(("Transfer to New Car", "Down payment", -200000), self.register(self.chk))
+
+    # ----- what's refused, and what an entry of it takes -----
+    def test_what_a_sale_refuses(self):
+        self.world()
+        path = f"/api/accounts/{self.rogue}/sale"
+        car = self.st.save_account({"name": "Van", "type": "Asset", "opening_balance": "5", "opening_date": self.day(-60), "details": {"asset_kind": "vehicle"}})
+        card = self.st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "-50", "opening_date": self.day(-60)})
+        self.refused("is owed 6,200.00", "POST", path, self.body("10000", (self.old, "6201"), (self.chk, "3799")))
+        self.refused("physical asset", "POST", path, self.body("10000", (car, "10000")))
+        self.refused("holds money", "POST", path, self.body("10", (card, "10")))
+        self.refused("listed once", "POST", path, self.body("10", (self.chk, "5"), (self.chk, "5")))
+        self.refused("what you're buying", "POST", path, self.body("10", ("new", "10")))
+        self.refused("today or earlier", "POST", path, self.body("10", (self.chk, "10"), date=self.day(1)))
+        self.refused("opened on", "POST", path, self.body("10", (self.chk, "10"), date=self.day(-70)))
+        self.refused("Enter the sale price", "POST", path, self.body("", (self.chk, "10")))
+        self.refused("physical asset is sold", "POST", f"/api/accounts/{self.sav}/sale", self.body("10", (self.chk, "10")))
+        self.st.update_value(self.rogue, self.day(-1), "12000")
+        self.refused("value recorded on", "POST", path, self.body("10", (self.chk, "10"), date=self.day(-2)))
+        self.sell("10", (self.chk, "10"))
+        self.refused("already sold", "POST", path, self.body("10", (self.chk, "10")), 409)
+
+    def test_its_parts_are_changed_only_through_it(self):
+        self.world()
+        self.st.update_value(self.rogue, self.day(0), "12500")   # (the same day: the sale comes after it)
+        self.sell("10000", (self.chk, "10000"))
+        self.assertEqual([r["running_balance"] for r in reversed(self.st.transactions(self.rogue))], [1250000, 1000000, 0])
+        leg = self.st.q1("SELECT * FROM transactions WHERE account_id=?", (self.chk,))
+        body = {"account_id": self.chk, "date": leg["date"], "payee": leg["payee"], "amount": "10000"}
+        self.refused("part of the sale of Rogue", "PUT", f"/api/transactions/{leg['id']}", dict(body, amount="9000"), 409)
+        self.refused("part of the sale of Rogue", "DELETE", f"/api/transactions/{leg['id']}", None, 409)
+        self.refused("part of the sale of Rogue", "POST", f"/api/transactions/{leg['id']}/account", {"account_id": self.sav}, 409)
+        self.assertEqual(self.st.bulk_edit([leg["id"]], {"memo": "x"}, apply=True)["skipped"], {"sale": 1})
+        self.c.call("PUT", f"/api/transactions/{leg['id']}", dict(body, status="C"), env=1)   # (its status is the bank's)
+        rows = self.st.q("SELECT id FROM transactions WHERE account_id=? ORDER BY seq, id", (self.rogue,))
+        self.refused("part of the sale", "DELETE", f"/api/transactions/{rows[1]['id']}", None, 409)
+        self.refused("part of the sale", "PUT", f"/api/transactions/{rows[2]['id']}", {"account_id": self.rogue, "value": "5"}, 409)
+        self.refused("was sold on", "POST", f"/api/accounts/{self.rogue}/value", {"date": self.day(0), "value": "5"})
+        with self.assertRaisesRegex(ApiError, "part of the sale"):
+            self.st.move_transaction(rows[0]["id"], "later")
+        self.refused("stays closed", "PUT", f"/api/accounts/{self.rogue}", {"name": "Rogue", "type": "Asset", "opening_balance": "12880",
+                                                                          "opening_date": self.day(-60), "closed": False})
+        self.refused("was sold on", "POST", f"/api/accounts/{self.old}/asset-link", {"asset_id": self.rogue})
+
+    # ----- accounts deleted, or moved, afterwards -----
+    def test_the_sold_asset_deleted(self):
+        self.world()
+        sid = self.rolled()
+        self.st.set_status(self.st.q1("SELECT id FROM transactions WHERE part=?", (f"leg:{self.chk}",))["id"], "C")
+        others = lambda: {a["name"]: (a["balance"], a["closed"]) for a in self.st.accounts() if a["id"] != self.rogue}   # noqa: E731
+        entries = lambda: [(r["id"], r["date"], r["amount"]) for r in self.st.q(   # noqa: E731
+            "SELECT * FROM transactions WHERE account_id<>? ORDER BY id", (self.rogue,))]
+        before, rows, worth = others(), entries(), self.worth()
+        self.c.call("DELETE", f"/api/accounts/{self.rogue}", env=1)
+        self.assertEqual((others(), entries(), self.worth()), (before, rows, worth))
+        self.assertEqual(self.register(self.chk), [("Transfer from Rogue (deleted)", "", 500000)])
+        self.assertIn(("Transfer from Rogue (deleted)", "", 500000), self.register(self.old))
+        self.assertEqual(self.st.q("SELECT id FROM sales"), [])
+        self.assertEqual([r for a in (self.chk, self.old) for r in self.st.transactions(a) if r["sale_id"]], [])
+        self.assertEqual(self.ask("GET", f"/api/sales/{sid}")[0], 404)
+        self.assertEqual(self.ask("PUT", f"/api/sales/{sid}", self.body("1", (self.chk, "1")))[0], 404)
+
+    def test_an_account_holding_a_leg_deleted(self):
+        self.world()
+        sid = self.sell("10000", (self.sav, "5000"), (self.chk, "5000"))
+        self.c.call("DELETE", f"/api/accounts/{self.sav}", env=1)
+        leg = self.c.call("GET", f"/api/sales/{sid}", env=1)["legs"][0]
+        self.assertEqual((leg["name"], leg["amount"], leg["account_id"], leg["gone"]), ("Savings (deleted)", 500000, None, True))
+        b = self.body("11000", (self.chk, "6000"))
+        b["legs"].append({"gone": True, "name": "Savings (deleted)", "amount": "5000"})
+        self.c.call("PUT", f"/api/sales/{sid}", b, env=1)
+        self.assertEqual(self.bal(self.chk), 2600000)
+
+    def test_an_account_of_it_moved_to_another_environment(self):
+        self.world()
+        sid = self.sell("10000", (self.sav, "4000"), (self.chk, "6000"))
+        me = self.c.call("GET", "/api/me")["user"]["id"]
+        there = self.system.create_env(me, "Household")
+        from moneyapp import moveacct
+        moveacct.move(self.system, me, 1, there, [self.sav])
+        s2 = self.system.store(there)
+        r = s2.transactions(s2.accounts()[0]["id"])[0]
+        self.assertEqual((r["category_label"], r["amount"], r["sale_id"]), ("Transfer from Rogue", 400000, None))
+        self.assertTrue(self.c.call("GET", f"/api/sales/{sid}", env=1)["legs"][0]["gone"])
+
+    def test_it_is_in_the_history_and_not_undone_there(self):
+        self.world()
+        self.sell("10000", (self.chk, "10000"))
+        op = self.c.call("GET", "/api/history", env=1)["ops"][0]
+        self.assertIn("Sold Rogue: 10,000.00", [c["summary"] for c in op["changes"]])
+        self.assertFalse(op["can_undo"])
 
 
 class _WatchedLock:

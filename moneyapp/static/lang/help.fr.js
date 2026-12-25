@@ -695,6 +695,11 @@ I18N.helpText({
       dessus et sa <b>valeur nette</b> (sa valeur moins cela) dans les listes de comptes. Rattachez ou détachez plus tard depuis les
       paramètres de l'un ou l'autre : détacher retire seulement le lien. Les liens ne changent aucun total : la valeur nette globale
       reste la même. Un prêt et son bien sont dans le même environnement, et la valeur nette s'affiche seulement dans la même devise.` },
+    { q: "J'ai vendu ma voiture (ou je l'ai donnée en reprise) : comment l'enregistrer?", a: `Ouvrez son compte et choisissez <b>Le vendre…</b>. Entrez la date et le prix, puis
+      dites où est allé l'argent : dans un compte, sur un prêt ou une marge de crédit, ou pour ce que vous achetez. Les montants doivent totaliser le prix. La valeur de la voiture
+      passe au prix de vente, puis à zéro, son compte se ferme, et la différence n'est pas comptée comme dépense. Cochez <b>J'achète quelque chose avec</b> pour ajouter le
+      nouveau bien et son prêt en même temps, avec ce que vous devez encore sur l'ancien prêt si vous le voulez. Un prêt qui n'est pas remboursé reste ouvert. Pour voir ou corriger
+      la vente plus tard, choisissez <b>Ouvrir la vente</b> dans le compte de la voiture ou sur une opération créée par la vente.` },
     { q: "J'achète quelque chose avec un prêt : MoneyThistle peut-il calculer le prêt?", a: `Oui. Dans le formulaire d'un nouveau prêt, choisissez
       <b>Créer un nouveau bien maintenant…</b>, puis sous <i>Ce qu'il a coûté</i>, <b>Un seul prix total</b> (le bien vaut tout ce montant) ou <b>Le prix, et chaque
       frais</b> (le bien vaut son prix; chaque frais s'ajoute au prêt seulement et compte comme dépense dans sa catégorie). Ajoutez un acompte, et ce

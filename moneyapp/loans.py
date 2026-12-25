@@ -359,8 +359,10 @@ def preview(store, data):
     if p:
         cents = lambda k: typed_amount(p.get(k) or 0, "Amount", "+")   # noqa: E731
         date = parse_date(data.get("start_date") or dt.date.today().isoformat(), "As of").isoformat()
+        # (an edited sale: what it recorded already is left out, and what's typed now stands for it)
+        skip = [r["id"] for r in store.q("SELECT id FROM transactions WHERE sale_id=?", (int(p.get("sale_id") or 0),))]
         fig = purchase_figures(store, p, date, data.get("currency") or store.money_settings()["home"],
-                               toward=cents("toward"), paid=cents("paid"))
+                               toward=cents("toward"), paid=cents("paid"), skip=skip)
         out = {"opening": fig}
         if fig["owed"] > 0 and data.get("apr") not in (None, "") and data.get("num_payments"):
             t = _terms(store, dict(data, original_amount=f"{fig['owed'] / 100:.2f}"))

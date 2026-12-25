@@ -863,6 +863,13 @@ class Store:
             self.db.execute("ALTER TABLE loans ADD COLUMN purchase TEXT")
         if "part" not in cols("transactions"):
             self.db.execute("ALTER TABLE transactions ADD COLUMN part TEXT")
+        # Sales of physical assets, each one record (see sales.py): its entries carry its number.
+        self.db.execute("CREATE TABLE IF NOT EXISTS sales (id INTEGER PRIMARY KEY, "
+                        "asset_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, date TEXT NOT NULL, "
+                        "price INTEGER NOT NULL, new_asset_id INTEGER, new_loan_id INTEGER, data TEXT NOT NULL)")
+        if "sale_id" not in cols("transactions"):
+            self.db.execute("ALTER TABLE transactions ADD COLUMN sale_id INTEGER")
+        self.db.execute("CREATE INDEX IF NOT EXISTS tx_sale ON transactions(sale_id)")
         # The Promotional Balances Tracker (Tools, Package F part 1): its own typed notebook, kept
         # with this environment's data (and its backups). A section is a typed name or a card here
         # (account_id; its name is kept too, for when the card is gone). Nothing in it is derived
@@ -1146,7 +1153,8 @@ class Store:
                       "(CASE WHEN a.opening_date<=? THEN a.opening_balance ELSE 0 END) + COALESCE((SELECT SUM(amount) "
                       "  FROM transactions t WHERE t.account_id=a.id AND t.date<=?),0) AS balance_today, "
                       "(SELECT COUNT(*) FROM transactions t WHERE t.account_id=a.id) AS tx_count, "
-                      "EXISTS(SELECT 1 FROM loans l WHERE l.account_id=a.id) AS has_loan "
+                      "EXISTS(SELECT 1 FROM loans l WHERE l.account_id=a.id) AS has_loan, "
+                      "(SELECT s.id FROM sales s WHERE s.asset_id=a.id) AS sale_id "
                       "FROM accounts a ORDER BY a.closed, a.favorite DESC, a.name COLLATE NOCASE", (t, t, t))
         snap = self._snapshot_accounts()
         for r in rows:
@@ -1232,6 +1240,28 @@ class Store:
             raise ApiError(f"{name} is a physical asset, so it holds no money. Use Update value to record what it's worth.",
                            field=field)
 
+    def sold(self, aid):
+        """An asset's sale (its date and the asset's name); None when it isn't sold."""
+        return self.q1("SELECT s.id, s.date, a.name FROM sales s JOIN accounts a ON a.id=s.asset_id WHERE a.id=?", (aid,))
+
+    def refuse_sale(self, ids):
+        """Refuse changing an entry that's part of an asset's sale on its own: the sale is one record."""
+        ids = [i for i in ids if i]
+        r = self.q1("SELECT a.name FROM transactions t JOIN sales s ON s.id=t.sale_id JOIN accounts a ON a.id=s.asset_id "
+                    f"WHERE t.id IN ({','.join('?' * len(ids))}) LIMIT 1", ids)
+        if r:
+            raise ApiError(f"This entry is part of the sale of {r['name']}. Open the sale to change it.", 409)
+
+    def refuse_sold(self, aid, date):
+        """No value on or after the day an asset was sold: it's worth nothing here from then on."""
+        s = self.sold(aid)
+        if s and date >= s["date"]:
+            raise ApiError(f"{s['name']} was sold on {s['date']}, so it has no value from that day on", field="date")
+
+    def check_physical_kind(self, kind):
+        if kind not in self.ASSET_KINDS:
+            raise ApiError("Choose what kind of asset it is", field="asset_kind")
+
     def money_account(self, aid, currency, field=None):
         """An account money can come from or go to in a purchase or a sale: open, not a debt, not a
         physical asset, in this currency."""
@@ -1265,6 +1295,9 @@ class Store:
         a = self.q1("SELECT type FROM accounts WHERE id=?", (asset_id,))
         if not a or a["type"] != "Asset":
             raise ApiError("Only an asset account in this environment can be linked", field="asset_id")
+        sold = self.sold(asset_id)
+        if sold:
+            raise ApiError(f"{sold['name']} was sold on {sold['date']}", field="asset_id")
         return asset_id
 
     def link_asset(self, lid, asset_id):
@@ -1705,6 +1738,7 @@ class Store:
             d = parse_date(date, "Date").isoformat()
         if d > today().isoformat():
             raise ApiError("A value can only be recorded for today or earlier", field="date")
+        self.refuse_sold(aid, d)
         with about("value"):
             v = to_cents(value, "Value on that date")
         det = dict(acc["details"])
@@ -1884,6 +1918,9 @@ class Store:
             if not was_row or self.account_name_key(was_row["name"]) != self.account_name_key(name) \
                     or (was_row["closed"] and not data.get("closed")):
                 self.name_free(name, aid)
+            sold = self.sold(aid) if aid else None
+            if sold and (not data.get("closed") or typ != "Asset" or odate > sold["date"]):
+                raise ApiError(f"{sold['name']} was sold on {sold['date']}, so it stays closed. Change that in its sale.", field="closed")
             # Details: replaced when given, kept as they were when not (older screens).
             if "details" in data:
                 det = self._clean_details(typ, data.get("details") or {})
@@ -1928,8 +1965,12 @@ class Store:
             self.changed()
         return aid
 
-    def delete_account(self, aid):
+    def delete_account(self, aid, own=False):
+        """Delete an account with its entries. own: a sale taking back an account it made."""
         with self.lock:
+            if not own:
+                from . import sales
+                sales.forget(self, [aid], " (deleted)")
             # Linked halves of transfers in other accounts lose their partner, but keep saying
             # where the money went: "Transfer to <the deleted account> (deleted)".
             name = (self.q1("SELECT name FROM accounts WHERE id=?", (aid,)) or {}).get("name") or "?"
@@ -1949,6 +1990,9 @@ class Store:
                  "(SELECT COUNT(*) FROM attachments x WHERE x.transaction_id=t.id) AS attachments, "
                  "p.name AS parent_category_name, c.kind AS category_kind, "
                  "o.account_id AS transfer_account_id, oa.name AS transfer_account_name, "
+                 # (part of a sale: the sold asset, or for what's paid without a loan, the one bought)
+                 "(SELECT sa.name FROM sales s JOIN accounts sa ON sa.id=CASE WHEN t.part='buy' THEN s.new_asset_id ELSE s.asset_id END "
+                 "WHERE s.id=t.sale_id) AS sale_name, (SELECT s.asset_id FROM sales s WHERE s.id=t.sale_id) AS sale_asset_id, "
                  # the scheduled item it was entered from, if any (Make Recurring, Open in Bills & Deposits)
                  "COALESCE((SELECT h.bill_id FROM bill_history h WHERE h.transaction_id=t.id LIMIT 1), "
                  "(SELECT h.bill_id FROM bill_history h WHERE t.transfer_id IS NOT NULL AND h.transaction_id=t.transfer_id "
@@ -1986,13 +2030,17 @@ class Store:
                 r["value"] = r["value_cents"]
                 r["amount"] = ch.get(r["id"], 0)
         for r in rows:
-            if r["transfer_account_name"]:
+            if r.get("part") == "sold":
+                r["category_label"] = "Sold"
+            elif r["transfer_account_name"]:
                 r["category_label"] = ("Transfer to " if r["amount"] < 0 else "Transfer from ") + r["transfer_account_name"]
             elif r["category_name"]:
                 r["category_label"] = (f"{r['parent_category_name']} : {r['category_name']}"
                                        if r["parent_category_name"] else r["category_name"])
             elif r.get("gone_transfer"):
                 r["category_label"] = ("Transfer to " if r["amount"] < 0 else "Transfer from ") + r["gone_transfer"]
+            elif r.get("sale_name"):
+                r["category_label"] = ("Transfer to " if r["amount"] < 0 else "Transfer from ") + r["sale_name"]
             else:
                 r["category_label"] = ""
         return rows
@@ -2049,6 +2097,8 @@ class Store:
                 units[where[key]].append(r["id"])
             i = where[("g", t["group_id"]) if t["group_id"] else ("t", tid)]
             j = i - 1 if direction == "earlier" else i + 1
+            if self.sold(t["account_id"]) and 0 <= j < len(units):   # (its sale comes last, in its own order)
+                self.refuse_sale(units[i] + units[j])
             if 0 <= j < len(units):
                 units[i], units[j] = units[j], units[i]
                 for n, unit in enumerate(units):
@@ -2071,9 +2121,10 @@ class Store:
                             "last_amount=excluded.last_amount, used=used+1",
                             (payee, category_id, amount))
 
-    def save_transaction(self, data, tid=None):
+    def save_transaction(self, data, tid=None, own=False):
         """Create or change a transaction. data['amount'] is signed (+in, -out),
-        or give 'deposit'/'payment'. A 'transfer_account_id' makes it a transfer."""
+        or give 'deposit'/'payment'. A 'transfer_account_id' makes it a transfer.
+        own: a sale writing its own entry (anyone else can only change that entry's status)."""
         aid = int(data.get("account_id") or 0)
         if not aid or not self.q1("SELECT id FROM accounts WHERE id=?", (aid,)):
             raise ApiError("Choose an account")
@@ -2155,6 +2206,10 @@ class Store:
                     ("category_id", int(cat) if cat else None))) or (xfer, other) != (
                     (old_partner["account_id"], old_partner["amount"]) if old_partner else (None, None))):
                 self.refuse_physical([aid, xfer])
+            if old and old["sale_id"] and not own and (any(old[k] != v for k, v in (
+                    ("account_id", aid), ("date", date), ("number", number), ("payee", payee), ("memo", memo), ("amount", amount),
+                    ("category_id", int(cat) if cat else None))) or xfer != (old_partner or {}).get("account_id")):
+                self.refuse_sale([tid])
             if old:   # (a cleared or reconciled entry can only move between C and R: checked before writing)
                 self._check_lock(old, old_partner, {"account_id": aid, "date": date, "number": number, "payee": payee,
                                                     "category_id": int(cat) if cat else None, "memo": memo,
@@ -2199,13 +2254,13 @@ class Store:
                               self._snap("transactions", pid) if pid else None)
         return tid
 
-    def write_part(self, part, tx, old=None):
+    def write_part(self, part, tx, old=None, sale_id=None):
         """One entry of a purchase or a sale, marked with the part of it it is (a transfer's other side
         "<part>:to"). old: the entry there already, changed in place (its status stays)."""
         with self.lock:
-            tid = self.save_transaction(dict(tx, status=old["status"] if old else ""), old["id"] if old else None)
-            self.db.execute("UPDATE transactions SET part=? WHERE id=?", (part, tid))
-            self.db.execute("UPDATE transactions SET part=? WHERE transfer_id=?", (part + ":to", tid))
+            tid = self.save_transaction(dict(tx, status=old["status"] if old else ""), old["id"] if old else None, own=True)
+            self.db.execute("UPDATE transactions SET part=?, sale_id=? WHERE id=?", (part, sale_id, tid))
+            self.db.execute("UPDATE transactions SET part=?, sale_id=? WHERE transfer_id=?", (part + ":to", sale_id, tid))
             self._commit()
         return tid
 
@@ -2314,11 +2369,15 @@ class Store:
         if raw not in (None, ""):
             with about("amount"):
                 v = typed_amount(raw, "Value on that date", "+", "A value can't be negative.")
+        if d != old["date"]:
+            self.refuse_sold(old["account_id"], d)
         status = data.get("status") if data.get("status") is not None else old["status"]
         if status not in ("", "C", "R"):
             raise ApiError("status must be '', C or R")
         memo = (data.get("memo") if data.get("memo") is not None else old["memo"]).strip()
         payee = (data.get("payee") if data.get("payee") is not None else old["payee"]).strip()
+        if (d, v, memo, payee) != (old["date"], old["value_cents"], old["memo"], old["payee"]):
+            self.refuse_sale([tid])
         if old["status"] in self.LOCKED and (d, v, memo, payee) != (old["date"], old["value_cents"], old["memo"], old["payee"]):
             raise self._locked_error(old["status"], "This value entry")
         with self.lock:
@@ -2364,7 +2423,8 @@ class Store:
 
     # ----- change history --------------------------------------------------------------
     audit = None   # set by the System: records a change (kind, id, action, before, after, summary)
-    LOG_FIELDS = {"transaction": ("account_id", "date", "number", "payee", "category_id", "memo", "amount", "status",
+    LOG_FIELDS = {"sale": ("date", "price", "data"),
+                  "transaction": ("account_id", "date", "number", "payee", "category_id", "memo", "amount", "status",
                                   "value_cents"),
                   "bill": ("kind", "payee", "account_id", "to_account_id", "category_id", "amount", "frequency",
                            "next_date", "anchor_day", "memo", "active", "auto", "auto_enter", "received",
@@ -2656,10 +2716,12 @@ class Store:
             raise ApiError("Another line of this split payment is cleared or reconciled, so the payment can't be "
                            "changed. Mark it Uncleared first.", 409, field="status")
 
-    def delete_transaction(self, tid, keep_history=False):
+    def delete_transaction(self, tid, keep_history=False, own=False):
         """Delete an entry (and the other side of a transfer). `keep_history`: for an entry about
         to be replaced (a paystub edited), whose schedule history moves to the new one. A cleared or
-        reconciled entry (or transfer side) is refused."""
+        reconciled entry (or transfer side) is refused, and one that's part of a sale (own: by it)."""
+        if not own:
+            self.refuse_sale([tid])
         self.assert_unlocked([tid])
         with self.lock:
             r = self._snap("transactions", tid)
@@ -2775,7 +2837,7 @@ class Store:
     BULK_FIELDS = ("category_id", "memo", "number")
     BULK_REASONS = {"locked": "cleared or reconciled (locked)", "transfer": "transfers",
                     "split": "split payments", "paycheck": "paychecks", "kind": "the other kind (money in or out)",
-                    "checkpoint": "balance checkpoints", "physical": "money entries of physical assets"}
+                    "checkpoint": "balance checkpoints", "sale": "parts of an asset's sale", "physical": "money entries of physical assets"}
 
     def _units(self, ids):
         """Register entries as units: one line, or every line of a split payment."""
@@ -2848,6 +2910,8 @@ class Store:
             for k, v in fields.items():
                 if locked:
                     why = "locked"
+                elif top["sale_id"]:
+                    why = "sale"
                 elif physical:
                     why = "physical"
                 elif k == "category_id" and transfer:
@@ -2912,6 +2976,7 @@ class Store:
         if r.get("value_cents") is not None:
             raise ApiError("A value belongs to its own account: record it there with Update value")
         ids = [x["id"] for x in lines]
+        self.refuse_sale(ids)
         self.assert_unlocked(ids)
         src = self.q1("SELECT id, name, currency FROM accounts WHERE id=?", (r["account_id"],))
         dest = self.q1("SELECT id, name, currency, closed FROM accounts WHERE id=?", (int(account_id or 0),))
@@ -2989,7 +3054,9 @@ class Store:
         paystub = bool(gid and self.q1("SELECT 1 FROM paystubs WHERE group_id=?", (gid,)))
         mode = "paystub" if paystub else ("split" if gid else "plain")
         why = None
-        if any(x["status"] in self.LOCKED for x in lines):
+        if top["sale_id"]:
+            why = "sale"
+        elif any(x["status"] in self.LOCKED for x in lines):
             why = "locked"
         elif any(x["transfer_id"] or x.get("xlink_id") for x in lines) and not paystub:
             loan = any(self.q1("SELECT 1 FROM loans l JOIN transactions q ON q.account_id=l.account_id WHERE q.id=?",
@@ -3050,6 +3117,7 @@ class Store:
                        "outweigh the charges isn't split"}
             if info["why"] == "locked":
                 self.assert_unlocked([x["id"] for x in self._entry_lines(tid)])
+            self.refuse_sale([int(tid)])
             raise ApiError(reasons[info["why"]], 409)
         if info["mode"] == "paystub":
             raise ApiError("This is a paystub: change it in the paystub", 409)

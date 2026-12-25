@@ -675,6 +675,11 @@ I18N.helpText({
       sobre él y su <b>patrimonio</b> (su valor menos eso) en las listas de cuentas. Vincula o desvincula después desde la configuración
       de cualquiera de los dos: desvincular solo quita el vínculo. Los vínculos no cambian ningún total: el patrimonio neto es el mismo.
       Un préstamo y su bien están en el mismo entorno, y el patrimonio se muestra solo en la misma moneda.` },
+    { q: "Vendí mi auto (o lo entregué a cuenta): ¿cómo lo registro?", a: `Abre su cuenta y elige <b>Venderlo…</b>. Ingresa la fecha y el precio, y luego di a dónde fue
+      el dinero: a una cuenta, a un préstamo o línea de crédito, o a lo que compras. Los montos deben sumar el precio. El valor del auto pasa al precio de venta y luego a cero, su
+      cuenta se cierra y la diferencia no cuenta como gasto. Marca <b>Compro algo con él</b> para agregar el nuevo bien y su préstamo en el mismo paso, sumando lo que aún
+      debes del préstamo anterior si quieres. Un préstamo que no queda pagado sigue abierto. Para ver o corregir la venta después, elige <b>Abrir la venta</b> en la cuenta del
+      auto o en cualquier movimiento que hizo la venta.` },
     { q: "Compro algo con un préstamo: ¿puede MoneyThistle calcular el préstamo?", a: `Sí. En el formulario de un préstamo nuevo elige <b>Crear un bien
       nuevo ahora…</b>, y en <i>Lo que costó</i> elige <b>Un solo precio total</b> (el bien vale todo eso) o <b>El precio, y cada comisión</b> (el bien vale su
       precio; cada comisión va sola al préstamo y cuenta como gasto en su categoría). Agrega un enganche, y lo que aún debes de un préstamo o línea de crédito

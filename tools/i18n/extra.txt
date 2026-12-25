@@ -1178,3 +1178,68 @@
 @{} owes nothing, so there's no balance to roll in|Rien n'est dû sur {} : il n'y a pas de solde à ajouter|{} no debe nada, así que no hay saldo que sumar|{} não deve nada, então não há saldo para incluir
 @That covers the whole cost, so there's nothing to borrow|Cela couvre tout le coût : il n'y a rien à emprunter|Eso cubre todo el costo, así que no hay nada que pedir prestado|Isso cobre todo o custo, então não há nada para tomar emprestado
 @A purchase is entered with a new loan and a new asset|Un achat se saisit avec un nouveau prêt et un nouveau bien|Una compra se ingresa con un préstamo nuevo y un bien nuevo|Uma compra é lançada com um empréstimo novo e um bem novo
+@Sell it…|Le vendre…|Venderlo…|Vender…
+@Record its sale or trade-in: the price, where it goes, and what you buy with it|Enregistrer sa vente ou sa reprise : le prix, où va l'argent et ce que vous achetez avec|Registrar su venta o entrega a cuenta: el precio, a dónde va y qué compras con él|Registrar a venda ou troca: o preço, para onde vai e o que você compra com ele
+@Open the sale|Ouvrir la vente|Abrir la venta|Abrir a venda
+@Change the sale|Modifier la vente|Cambiar la venta|Alterar a venda
+@Change the sale of|Modifier la vente de|Cambiar la venta de|Alterar a venda de
+@Sale of|Vente de|Venta de|Venda de
+@Sell|Vendre|Vender|Vender
+@Record the sale|Enregistrer la vente|Registrar la venta|Registrar a venda
+@Sale recorded|Vente enregistrée|Venta registrada|Venda registrada
+@Sale changed|Vente modifiée|Venta cambiada|Venda alterada
+@Sale date|Date de la vente|Fecha de la venta|Data da venda
+@Sale price|Prix de vente|Precio de venta|Preço de venda
+@Sold|Vendu|Vendido|Vendido
+@Value before the sale|Valeur avant la vente|Valor antes de la venta|Valor antes da venda
+@Restated by|Valeur ajustée de|Valor ajustado en|Valor ajustado em
+@Where the money went|Où est allé l'argent|A dónde fue el dinero|Para onde foi o dinheiro
+@Toward|Pour|Para|Para
+@Bought|Acheté :|Comprado:|Comprado:
+@With the loan|Avec le prêt|Con el préstamo|Com o empréstimo
+@Deposit it in|Le déposer dans|Depositarlo en|Depositar em
+@Pay down|Rembourser|Pagar|Abater
+@Toward what I'm buying|Pour ce que j'achète|Para lo que compro|Para o que estou comprando
+@Put what's left here|Mettre ici ce qui reste|Poner aquí lo que queda|Colocar aqui o que falta
+@+ Add a line|+ Ajouter une ligne|+ Agregar una línea|+ Adicionar uma linha
+@Over the sale price by|Au-dessus du prix de vente de|Por encima del precio de venta en|Acima do preço de venda em
+@All of it is placed|Tout est réparti|Todo está repartido|Tudo está distribuído
+@Enter the sale price|Entrez le prix de vente|Ingresa el precio de venta|Digite o preço de venda
+@Owed on that date|Dû à cette date|Se debía en esa fecha|Devido nessa data
+@I'm buying something with it|J'achète quelque chose avec|Compro algo con él|Estou comprando algo com ele
+@What are you buying?|Qu'achetez-vous?|¿Qué compras?|O que você está comprando?
+@How is the rest paid?|Comment le reste est-il payé?|¿Cómo se paga el resto?|Como o resto é pago?
+@With a new loan|Avec un nouveau prêt|Con un préstamo nuevo|Com um empréstimo novo
+@No loan: the down payment covers it|Sans prêt : l'acompte couvre le reste|Sin préstamo: el enganche lo cubre|Sem empréstimo: a entrada cobre o resto
+@Still to pay|Reste à payer|Falta por pagar|Falta pagar
+@An account of this purchase was deleted or moved, so the purchase stays as it is.|Un compte de cet achat a été supprimé ou déplacé : l'achat reste tel quel.|Se eliminó o movió una cuenta de esta compra, así que la compra se queda como está.|Uma conta desta compra foi excluída ou movida, então a compra fica como está.
+@It's sold, so it has no new values.|Il est vendu : il n'a plus de nouvelles valeurs.|Está vendido, así que no tiene valores nuevos.|Foi vendido, então não tem novos valores.
+@Part of an asset's sale: open the sale to change it|Partie de la vente d'un bien : ouvrez la vente pour la modifier|Parte de la venta de un bien: abre la venta para cambiarla|Parte da venda de um bem: abra a venda para alterar
+@parts of an asset's sale|parties de la vente d'un bien|partes de la venta de un bien|partes da venda de um bem
+@This entry is part of the sale of {}. Open the sale to change it.|Cette opération fait partie de la vente de {}. Ouvrez la vente pour la modifier.|Este movimiento es parte de la venta de {}. Abre la venta para cambiarlo.|Este lançamento faz parte da venda de {}. Abra a venda para alterá-lo.
+@{} was sold on {}, so it has no value from that day on|{} a été vendu le {} : plus de valeur à partir de ce jour|{} se vendió el {}, así que no tiene valor desde ese día|{} foi vendido em {}, então não tem valor a partir desse dia
+@{} was sold on {}, so it stays closed. Change that in its sale.|{} a été vendu le {} : il reste fermé. Modifiez cela dans sa vente.|{} se vendió el {}, así que sigue cerrado. Cámbialo en su venta.|{} foi vendido em {}, então continua fechado. Altere isso na venda.
+@{} was sold on {}|{} a été vendu le {}|{} se vendió el {}|{} foi vendido em {}
+@A sale's amounts can't be negative.|Les montants d'une vente ne peuvent pas être négatifs.|Los montos de una venta no pueden ser negativos.|Os valores de uma venda não podem ser negativos.
+@A sale price can't be negative.|Un prix de vente ne peut pas être négatif.|Un precio de venta no puede ser negativo.|Um preço de venda não pode ser negativo.
+@Choose where each amount goes|Choisissez où va chaque montant|Elige a dónde va cada monto|Escolha para onde vai cada valor
+@{} is owed {} on {}, so it can't take more than that|On doit {2} sur {1} le {3} : pas plus que cela|En {} se debían {} el {}, así que no puede recibir más que eso|Em {} se deviam {} em {}, então não pode receber mais que isso
+@The amounts must add up to the sale price: {} still to place|Les montants doivent totaliser le prix de vente : encore {} à répartir|Los montos deben sumar el precio de venta: faltan {} por repartir|Os valores devem somar o preço de venda: ainda faltam {}
+@The amounts must add up to the sale price: {} too much|Les montants doivent totaliser le prix de vente : {} de trop|Los montos deben sumar el precio de venta: sobran {}|Os valores devem somar o preço de venda: {} a mais
+@{} has been used since the sale (it has entries or scheduled items of its own), so {}.|{} a servi depuis la vente (il a ses propres opérations ou éléments planifiés) : {}.|{} se ha usado desde la venta (tiene movimientos o programados propios), así que {}.|{} foi usado desde a venda (tem lançamentos ou agendados próprios), então {}.
+@the balance rolled into it can't be taken back out|le solde qui y a été ajouté ne peut pas en être retiré|el saldo que se le sumó no se puede sacar|o saldo incluído nele não pode ser retirado
+@it can't be taken out of the sale|il ne peut pas être retiré de la vente|no se puede sacar de la venta|não pode ser retirado da venda
+@An account of this purchase was deleted or moved, so what went toward it can't change|Un compte de cet achat a été supprimé ou déplacé : ce qui y a été consacré ne peut pas changer|Se eliminó o movió una cuenta de esta compra, así que lo que se destinó a ella no puede cambiar|Uma conta desta compra foi excluída ou movida, então o que foi para ela não pode mudar
+@Say what you're buying, or take off the amount toward it|Indiquez ce que vous achetez, ou retirez le montant qui y va|Di qué compras, o quita el monto destinado a ello|Diga o que está comprando, ou tire o valor destinado a isso
+@A balance is rolled into a new loan: choose one|Un solde s'ajoute à un nouveau prêt : choisissez-en un|Un saldo se suma a un préstamo nuevo: elige uno|Um saldo é incluído em um empréstimo novo: escolha um
+@{} has entries dated before {}, so the sale can't move to that day|{} a des opérations datées avant le {} : la vente ne peut pas passer à ce jour|{} tiene movimientos con fecha anterior al {}, así que la venta no puede pasar a ese día|{} tem lançamentos com data antes de {}, então a venda não pode ir para esse dia
+@{} isn't paid for yet: add it to the down payment, or put it on a new loan|{} restent à payer : ajoutez-les à l'acompte, ou mettez-les sur un nouveau prêt|Faltan {} por pagar: súmalos al enganche, o ponlos en un préstamo nuevo|Faltam {} para pagar: some à entrada, ou coloque em um empréstimo novo
+@{} more than it costs: lower the down payment or what goes toward it|{} de plus que le coût : réduisez l'acompte ou ce qui y va|{} más de lo que cuesta: baja el enganche o lo que se le destina|{} a mais do que custa: diminua a entrada ou o que vai para isso
+@With no new loan, the fees are paid from the down payment's account: it must cover them|Sans nouveau prêt, les frais sont payés depuis le compte de l'acompte : il doit les couvrir|Sin préstamo nuevo, las comisiones se pagan desde la cuenta del enganche: debe cubrirlas|Sem empréstimo novo, as taxas são pagas pela conta da entrada: ela precisa cobri-las
+@Only a property, a vehicle or another physical asset is sold this way|Seul un immeuble, un véhicule ou un autre bien physique se vend ainsi|Solo un inmueble, un vehículo u otro bien físico se vende así|Só um imóvel, um veículo ou outro bem físico é vendido assim
+@{} is already sold: open its sale to change it|{} est déjà vendu : ouvrez sa vente pour la modifier|{} ya está vendido: abre su venta para cambiarla|{} já foi vendido: abra a venda para alterá-la
+@A sale can only be dated today or earlier|Une vente ne peut être datée que d'aujourd'hui ou avant|Una venta solo puede tener fecha de hoy o anterior|Uma venda só pode ter data de hoje ou antes
+@{} has a value recorded on {}, after the sale. Delete it, or choose a later sale date.|{} a une valeur enregistrée le {}, après la vente. Supprimez-la, ou choisissez une date de vente plus tardive.|{} tiene un valor registrado el {}, después de la venta. Elimínalo, o elige una fecha de venta posterior.|{} tem um valor registrado em {}, depois da venda. Exclua-o, ou escolha uma data de venda posterior.
+@No such sale|Cette vente n'existe pas|No existe esa venta|Essa venda não existe
+@Sold {}: {}|{} vendu : {}|{} vendido: {}|{} vendido: {}
+@Changed the sale of {}: {}|Vente de {} modifiée : {}|Venta de {} cambiada: {}|Venda de {} alterada: {}

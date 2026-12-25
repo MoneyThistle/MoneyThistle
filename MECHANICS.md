@@ -779,6 +779,25 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   transfer between the two debts: net worth doesn't change, the old one's final entry names the new
   loan, and it closes at zero with its scheduled payment stopped. Neither a balance rolled in nor a
   down payment is a loan payment in the budget. Only a loan being made takes a balance in, and only one.
+- Selling a physical asset (Mike's design, 2026-12-24; sales.py): one event and one record. On the sale
+  date (today or earlier, with no value recorded after it) the asset's value is restated to the sale price
+  by a value entry, then goes to zero by the sale's own; the difference is never categorized and never
+  spending or income. The price, exactly, is split into legs: deposits in accounts that hold money,
+  payments on loans and lines of credit (no more than each is owed that day; a part is fine), and an
+  amount toward a replacement bought in the same event. No money entry goes into the asset: a leg is an
+  entry in the account it goes to, labelled "Transfer from <asset>". The asset is closed, and the loans
+  linked to it are detached: one still owing stays open and is paid as before.
+- The replacement is a new asset and, when there's borrowing, its loan, worked out as a loan made with what
+  it buys (the sale's legs toward it come off the cost). With no loan, what goes toward it and the down
+  payment must equal its cost, and the down payment's account pays the fees.
+- A sale is opened, and changed, as one: every entry of it (transactions.sale_id, part) is worked out again
+  from the form and changed in place, all or nothing; a cleared or reconciled one that would change is
+  refused. Its entries can't be changed, moved, split or deleted on their own; only their status can. An
+  account the sale made, or a balance rolled in, can't be taken back out once that account has entries or
+  scheduled items of its own. The change history shows a sale and doesn't undo it.
+- Deleting the sold asset's account dissolves its sale: the entries elsewhere stay as they are, labelled
+  "Transfer from <asset> (deleted)". When an account holding a part of a sale is deleted (or moved to
+  another environment), the sale keeps its name and amount only.
 - The Environment dropdown (finding 38, built in Package G): an environment the person doesn't own
   shows whose it is beside its name ("Personal (Mike's)"); one they own, alone or with others, shows
   its plain name; their own come first, then the shared ones. Ownership decides, not the role.

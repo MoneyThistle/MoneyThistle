@@ -710,6 +710,7 @@ def apply_import(store, account_id, rows, plan, choices=None):
                 # overwritten by a correction from this account's file.
                 if action == "correct":
                     store.refuse_physical([account_id])
+                    store.refuse_sale(ids)
                     store.db.execute("UPDATE transactions SET amount=? WHERE id=?", (r["amount"], ids[0]))
                 store.db.execute("UPDATE transactions SET fitid=? WHERE id=?", (fitid, ids[0]))
                 store.db.execute(f"UPDATE transactions SET status=CASE WHEN status='' THEN 'C' ELSE status END "
