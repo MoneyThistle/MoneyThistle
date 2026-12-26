@@ -23,9 +23,11 @@ const { watch, rest, shown, go, resized, signInForm, signedIn } = pageWaits(send
 const J = JSON.stringify;
 const set = async (sel, v) => { await ev(`(() => { const e = document.querySelector(${J(sel)}); e.value = ${J(v)};
   e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`); await rest(); };
+const setAll = async o => { await ev(`(() => { for (const [k, v] of Object.entries(${J(o)})) { const e = document.querySelector(k); e.value = v;
+  e.dispatchEvent(new Event("input", { bubbles: true })); } return 1; })()`); await rest(); };
 const click = async sel => { await ev(`document.querySelector(${J(sel)}).click(); 1`); await rest(); };
 const text = sel => ev(`(e => e ? e.textContent.replace(/\\s+/g, " ").trim() : null)(document.querySelector(${J(sel)}))`);
-const rows = root => ev(`Object.fromEntries([...document.querySelectorAll(${J(root)} + " > table tr")].slice(1).map(tr => [tr.cells[0].textContent.trim(), [tr.cells[1].textContent.trim(), tr.cells[2].textContent.trim()]]))`);
+const rows = root => ev(`Object.fromEntries([...document.querySelectorAll(${J(root)} + " > table tr")].slice(1).map(tr => [tr.cells[0].textContent.trim(), [tr.cells[1].textContent.trim(), tr.cells[2] ? tr.cells[2].textContent.trim() : ""]]))`);
 const state = () => ev(`({ hash: location.hash, button: (document.querySelector("#loanGo") || {}).textContent || null,
   loan: (s => s ? s.selectedOptions[0].textContent : null)(document.querySelector("#loanPick")),
   offered: [...document.querySelectorAll("#loanPick option")].map(o => o.textContent), dialog: document.getElementById("dlg").open })`);
@@ -94,6 +96,22 @@ const fits = () => ev(`(() => { const c = document.querySelector(".tools-grid > 
     const refi = async (apr, costs) => { await set("#rfApr", apr); await set("#rfCosts", costs); return { rows: await rows("#rfOut"), verdict: await text("#rfVerdict") }; };
     res.G = await refi("4.5", "900"); res.H = await refi("5.9", "900"); res.I = await refi("4.5", "300"); res.worse = await refi("9", "300");
     await click("#loanGo"); res.refiWent = await landed();
+    // 3b. The closing costs on the principal instead: asked beside them only once there are some, answered when tapped.
+    await go("#/tools/refi"); await shown("#rfOut .notice", "the refinance tool"); await pick("Civic"); await shown("#rfOut .notice", "the refinance tool");
+    const alt = async () => ({ ...await ev(`(() => { const b = document.querySelector("#rfAsk"), p = document.querySelector("#rfAlt"), up = e => e.getClientRects().length > 0;
+      return { ask: up(b) ? b.textContent.trim() : null, expanded: b.getAttribute("aria-expanded"), open: up(p), beside: b.parentElement.contains(document.querySelector("#rfCosts")),
+        both: Object.fromEntries([...document.querySelectorAll("#rfAltBoth tr")].map(tr => [...tr.cells].map(c => c.textContent.trim()))) }; })()`),
+      lead: await text("#rfLead"), diff: await text("#rfAltDiff"), calc: await rows("#rfAlt"), total: await text("#rfTotal"), life: await text("#rfLife"),
+      rows: await rows("#rfOut"), page: await text("#rfOut") });
+    res.alt = { blank: await alt() };
+    await set("#rfCosts", "0"); res.alt.zero = await alt();
+    await set("#rfCosts", "250"); res.alt.asked = await alt();
+    await click("#rfAsk"); res.alt.noRate = await alt();
+    await set("#rfApr", "5"); res.alt.five = await alt();
+    await set("#rfApr", "4"); res.alt.four = await alt();
+    await set("#rfApr", "6.5"); await set("#rfTerm", "84"); res.alt.longer = await alt();
+    await set("#rfCosts", "0"); res.alt.zeroAgain = await alt();
+    await set("#rfCosts", "250"); await set("#rfCosts", ""); res.alt.cleared = await alt();
     // 4. Nothing loaded: no button, in either tool.
     await bar(`e:${W.empty}`); await go("#/tools/extra"); await shown("#extraTool .notice", "the empty Explorer");
     res.none = { extra: { ...await state(), text: await text("#extraTool .notice") } };
@@ -114,6 +132,11 @@ const fits = () => ev(`(() => { const c = document.querySelector(".tools-grid > 
       if (W.shots) fs.writeFileSync(path.join(W.shots, `extra_${lang}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true })).data, "base64"));
       await go("#/tools/refi"); await shown("#rfOut .notice", "the refinance tool"); await pick("Truck"); await shown("#rfOut .notice", "the refinance tool");
       await set("#rfApr", "5.9"); await set("#rfCosts", "900"); await set("#rfApr", "9"); await set("#rfApr", "4.5");
+      if (lang !== "en") res.missing[lang].push(...await missing());
+      // (the question opened, over every way it can come out)
+      await click("#rfAsk"); for (const [apr, term, costs] of [["", "54", "900"], ["4.5", "54", "5"], ["7", "30", "900"], ["5.9", "120", "900"], ["3", "40", "900"], ["9", "54", "900"], ["4.5", "54", "0"], ["9", "54", "0"], ["5.9", "120", "900"]]) {
+        await setAll({ "#rfTerm": term, "#rfCosts": costs, "#rfApr": apr }); if (lang !== "en") res.missing[lang].push(...await missing()); }
+      await click("#rfAsk"); await shown("#rfLead", "the closing costs' answer");
       res.phone[lang].refi = await fits(); if (lang !== "en") res.missing[lang].push(...await missing());
       if (W.shots) fs.writeFileSync(path.join(W.shots, `refi_${lang}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true })).data, "base64"));
       await go(`#/tools/extra/e:${W.car.env}:${W.car.id}`); await shown("#exOut table", "the Explorer's answer"); res.phone[lang].back = await text("#loanGo");

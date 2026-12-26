@@ -3035,8 +3035,8 @@ function whatIfResult(r, cur) {
   else if (a.never_ends) verdict = `<div class="notice ok">With these payments it would be paid off ${niceDate(b.payoff_date)}.</div>`;
   else if (a.payoff_date && b.payoff_date) {
     const m = monthsBetween(b.payoff_date, a.payoff_date), less = a.interest - b.interest;
-    const when = m > 0 ? `<b>${m} months sooner</b>${m >= 12 ? ` <span class="muted">(about ${(m / 12).toLocaleString(typeof LOCALE === "string" ? LOCALE : undefined, { maximumFractionDigits: 1 })} years)</span>` : ""}`
-      : (m < 0 ? `<b>${-m} months later</b>` : `<b>Paid off the same month</b>`);
+    const when = m > 0 ? `<b>${m} month(s) sooner</b>${m >= 12 ? ` <span class="muted">(about ${(m / 12).toLocaleString(typeof LOCALE === "string" ? LOCALE : undefined, { maximumFractionDigits: 1 })} years)</span>` : ""}`
+      : (m < 0 ? `<b>${-m} month(s) later</b>` : `<b>Paid off the same month</b>`);
     const money = less > 0 ? `<b>${fmt(less, true, cur)} less interest</b>` : (less < 0 ? `<b>${fmt(-less, true, cur)} more interest</b>` : "");
     verdict = `<div class="notice${m > 0 || less > 0 ? " ok" : ""}">${when}${money ? " · " + money : ""}</div>`;
   }
@@ -3211,15 +3211,66 @@ const OWN_LOAN_TOOLS = {
       box.innerHTML = `<div class="form" id="rfForm">
           <div><label for="rfApr">New interest rate (APR %)</label><input id="rfApr" name="apr" class="num" placeholder="6.5" inputmode="decimal"></div>
           <div><label for="rfTerm">Number of payments</label><input id="rfTerm" name="num_payments" class="num" value="${base.now.payments_left || ""}" inputmode="numeric"></div>
-          <div><label for="rfCosts">Closing costs, paid in cash</label><input id="rfCosts" name="costs" class="num" placeholder="0.00" inputmode="decimal"></div>
+          <div><label for="rfCosts">Closing costs, paid in cash</label><input id="rfCosts" name="costs" class="num" placeholder="0.00" inputmode="decimal">
+            <button type="button" class="small" id="rfAsk" aria-expanded="false" aria-controls="rfAlt" hidden>What if you applied this amount to the existing principal?</button></div>
         </div>
+        <div id="rfAlt" hidden></div>
         <div id="rfOut" style="margin-top:12px"></div>
         <p class="small muted" style="margin-bottom:0">Principal and interest only; escrow isn't included. The new loan is worked out on what's owed now, paid as often as this one,
         from the same next payment date. The break-even point counts what the lower payment saves, not the interest.</p>`;
-      liveFigures(q("#rfForm", box), q("#rfOut", box), async f => f.apr.trim() ? refinanceResult(await ask("refinance", f), acc)
-        : `<div class="notice">Fill in the new interest rate.</div>`);
+      // The closing costs put on the principal instead: asked beside them once there are some, answered when
+      // tapped. It's the Explorer's own one-time extra, with the next payment.
+      const btn = q("#rfAsk", box), alt = q("#rfAlt", box);
+      const open = on => { alt.hidden = !on; btn.setAttribute("aria-expanded", on); };
+      btn.onclick = () => open(alt.hidden);
+      liveFigures(q("#rfForm", box), q("#rfOut", box), async (f, current) => {
+        const [p, r] = await Promise.allSettled([f.costs.trim() ? ask("what-if", { extra_once: f.costs }) : null,
+          f.apr.trim() ? ask("refinance", f) : null]);
+        if (!current()) return "";
+        const other = p.value && p.value.extra_once > 0 && !p.value.now.never_ends;
+        btn.hidden = !other;
+        if (other) alt.innerHTML = principalInstead(p.value, r.value, acc); else open(false);
+        if (r.reason) throw r.reason;
+        return r.value ? refinanceResult(r.value, acc) : `<div class="notice">Fill in the new interest rate.</div>`;
+      });
     } },
 };
+// The closing costs as a one-time extra (w: the what-if's answer), next to what refinancing (r, when a rate
+// is in) comes to. Both savings are measured against the loan as it is with no extra payment.
+function principalInstead(w, r, cur) {
+  const a = w.now, b = w.then, m = v => fmt(v, true, cur), saved = a.interest - b.interest;
+  const row = (label, x, y) => `<tr><td>${label}</td><td class="num">${x}</td><td class="num"><b>${y}</b></td></tr>`;
+  const sum = (label, v) => `<tr><td>${label}</td><td class="num"><b>${m(v)}</b></td></tr>`;
+  const by = r && r.net != null ? saved - r.net : null;
+  return `<div class="notice" id="rfLead">If you apply your closing costs (${m(w.extra_once)}) to your principal instead, you could save ${m(saved)} by sticking with your current loan.</div>
+    <table id="rfAltCalc">
+      <tr><th></th><th class="num">As now</th><th class="num">With the extra</th></tr>
+      ${row("Extra toward principal with the next payment", "", m(w.schedule.reduce((t, s) => t + s.extra, 0)))}
+      ${row("Payments left", a.payments_left, b.payments_left)}
+      ${row("Last payment", m(a.final_payment), m(b.final_payment))}
+      ${row("Interest still to pay", m(a.interest), m(b.interest))}
+      ${row("Total still to pay", m(a.total), m(b.total))}
+    </table>
+    <p class="small" style="margin-bottom:4px">Compared with keeping your current loan as it is and making no extra payment:</p>
+    <table id="rfAltBoth">
+      ${sum("Your principal: interest saved", saved)}
+      ${by == null ? "" : sum("The refinance: interest saved minus closing costs", r.net)}
+    </table>
+    <p class="small muted" style="margin:4px 0">Nothing is subtracted from what the principal payment saves: you owe that money anyway, so it isn't a fee.</p>
+    <p id="rfAltDiff" style="margin:4px 0 0"><b>${by == null ? "Fill in the new interest rate to compare this with refinancing."
+      : by > 0 ? `Your principal comes out ahead: it saves you ${m(by)} more than the refinance nets.`
+      : by < 0 ? `The refinance comes out ahead: it nets you ${m(-by)} more than the principal payment saves.`
+      : "Both come out the same."}</b></p>`;
+}
+// What a refinance comes to in all: the interest saved minus the closing costs, a gain or a loss.
+function refinanceTotal(r, m) {
+  const { saved, costs, net } = r;
+  if (!net) return "In total, refinancing neither saves you money nor costs you any.";
+  if (!costs) return net > 0 ? `In total, refinancing saves you ${m(net)} in interest.` : `In total, refinancing costs you ${m(-net)} more in interest.`;
+  return net > 0 ? `In total, refinancing saves you ${m(net)}: ${m(saved)} less interest, minus ${m(costs)} in closing costs.`
+    : saved >= 0 ? `In total, refinancing loses you ${m(-net)}: ${m(saved)} less interest, minus ${m(costs)} in closing costs.`
+    : `In total, refinancing loses you ${m(-net)}: ${m(-saved)} more interest, plus ${m(costs)} in closing costs.`;
+}
 function refinanceResult(r, cur) {
   const a = r.now, b = r.then, monthly = a.payments_per_year === 12, m = v => fmt(v, true, cur);
   if (b.never_ends) return LOAN_NEVER_HTML;
@@ -3228,14 +3279,25 @@ function refinanceResult(r, cur) {
     : r.saving <= 0 ? "This refinance doesn't break even: the new payment isn't lower than the one you make now."
     : `This refinance doesn't break even: it would take ${r.needed} payments to make up for the closing costs, and the new loan has only ${b.payments_left}.`;
   const row = (label, x, y) => `<tr><td>${label}</td><td class="num">${x}</td><td class="num"><b>${y}</b></td></tr>`;
+  // (a term that isn't what this loan has left: the payment's difference, and beside it what that costs in the long run)
+  const pays = r.saving > 0 ? (monthly ? `Your payment would be ${m(r.saving)} lower each month.` : `Each payment would be ${m(r.saving)} lower.`)
+    : r.saving < 0 ? (monthly ? `Your payment would be ${m(-r.saving)} higher each month.` : `Each payment would be ${m(-r.saving)} higher.`)
+    : "Your payment would stay the same.";
+  const life = r.life ? `<p id="rfLife"><span>${pays}</span> <b>${r.life > 0
+    ? `Over its whole life, the new loan costs you ${m(r.life)} more than your current loan, before closing costs.`
+    : `Over its whole life, the new loan saves you ${m(-r.life)} compared with your current loan, before closing costs.`}</b></p>` : "";
   return `<div class="notice" id="rfVerdict">${verdict}</div>
+    ${life}${r.net == null ? "" : `<p id="rfTotal"><b>${refinanceTotal(r, m)}</b></p>
+    <p class="small muted">Every savings total here is measured against one baseline: keeping your current loan as it is and making no extra payment. The change in your payment isn't counted in it.</p>`}
     <table style="margin-top:10px;max-width:560px">
       <tr><th></th><th class="num">As now</th><th class="num">New loan</th></tr>
       ${row("Each payment (principal + interest)", m(a.payment), m(b.payment))}
       ${row("Payments left", a.never_ends ? "never" : a.payments_left, b.payments_left)}
       ${row("Interest still to pay", a.never_ends ? "–" : m(a.interest), m(b.interest))}
+      ${row("Total still to pay", a.never_ends ? "–" : m(a.total), m(b.total))}
       ${row(monthly ? "Saving each month" : "Saving with each payment", "", m(r.saving))}
       ${row("Break-even point", "", r.even ? `<span>${monthly ? `At month ${r.even.n}` : `At payment ${r.even.n}`}</span> · <span>${niceDate(r.even.date)}</span>` : "No break-even")}
+      ${r.net == null ? "" : row("Interest saved", "", m(r.saved)) + row("Closing costs", "", m(r.costs)) + row("Total net (interest saved minus closing costs)", "", m(r.net))}
     </table>`;
 }
 

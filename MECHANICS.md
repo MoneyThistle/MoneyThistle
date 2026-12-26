@@ -65,12 +65,22 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   payments a year, to the cent). A one-time extra goes to principal with the first payment on or
   after its date; "extra with every payment" goes with each one. A repeating extra (an amount, a start date, and monthly, quarterly, every 6 months or yearly) follows
   the one-time rule each time it comes due: several due before one payment all go with it, and those
-  due after the loan is paid off never land. The extras filled in apply together.
+  due after the loan is paid off never land. A repeating extra whose start date is already past (before today) counts only from the first
+  payment worked out: what came due before it was never paid, so it's dropped, not added to that payment
+  (Mike's ruling, 2026-12-25). The extras filled in apply together.
   Switching how often: the same amount a year (payment × old ÷ new payments a year), except
   monthly → every other week, which pays half the monthly payment 26 times a year (one extra
   monthly payment a year). The payment can be changed by hand. Escrow is left out. Paying at least
-  as much as now (extra included) keeps to the loan's term, counted in the new payments a year; paying
+  as much as now (extra included) keeps to the loan's term; paying
   less has no term to keep to, so it shows how much longer the loan takes.
+- **Paying at another frequency** (Mike's rulings, 2026-12-25). It ends on or before the payoff date of the
+  loan as it is, whatever the frequency: if something is still owed on that date, a payment on that date
+  clears it. A monthly payment split in halves (twice a month, every other week) is phased so each due date
+  is met in full: the first half lands one split period before the next due date (twice a month: the other
+  day of the loan's pair, 15 days apart; every other week: 14 days before), the other half on it. When that first
+  half's day is already past today, the next payment is the regular full one on its due date, worked with the
+  loan's own rate per payment, and the halves start one split period after it. Interest on every other
+  row is the rate for the new payments a year. Extras go with the first payment of this new series on or after their date.
 - **The final scheduled payment clears the balance** (audit card 31; one rule in the calculator, the
   loan's own schedule and What if…): the term's last payment is whatever is still owed plus its
   interest, so it takes what rounding to the cent left over, and the count, the payoff date and the
@@ -79,7 +89,7 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   payments left are those from its next payment date on. Once the term is over with something still
   owed, the regular payments go on until it's paid. A loan paid ahead still ends early, and so can a
   small one over a very long term, when rounding its payment up to the cent adds up to more than a payment.
-- "Months sooner" = months between the two payoff dates.
+- "Month(s) sooner" = months between the two payoff dates; French, Spanish and Portuguese use the singular for exactly 1.
 - **Refinance Break-Even** (`loans.refinance`): what's owed now at a new rate over a new number of
   payments (the payments left unless changed), paid as often as the loan is, from the same next payment
   date; payment by the amortization formula. Closing costs are paid in cash. Saving = this payment less
@@ -87,6 +97,14 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   shown as a month (a payment, when the loan isn't paid monthly) and its date. No saving, or a
   break-even past the new loan's last payment: it doesn't break even, said in words, figures still
   shown. The interest still to pay on both loans is always shown. Escrow is left out.
+  Savings have one baseline (Mike's rulings, 2026-12-25): this loan kept as it is with no extra payment. Total net =
+  interest saved − closing costs, a gain or a loss; the payment's difference is never part of it. When the
+  new number of payments isn't what this loan has left, both are compared over their whole life, and the
+  difference (closing costs apart) is said beside the payment's.
+- **The closing costs on the principal instead**: with closing costs above zero, a question beside them opens
+  what the same cash saves as a one-time extra with the next payment (What if…'s own math). Its saving is
+  the interest saved, with nothing subtracted (that money was owed anyway); it's shown next to the refinance's
+  total net, with the difference and which comes out ahead.
 - **The loans both tools offer**: every open loan with its terms, in the environment bar's selection,
   that the person may look at, view-only ones included (they change nothing); one shared as an account
   counts when its bills are shared with it. The first is loaded. Opened by a loan's What if…, that loan

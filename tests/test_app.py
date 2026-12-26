@@ -7833,7 +7833,7 @@ class ToolsRoundTwoTests(unittest.TestCase):
     the Loan Calculator's one home. The prompt's worked examples A to I are here, to the cent and the day."""
     setUp, tearDown = OvernightFixTests.setUp, OvernightFixTests.tearDown
 
-    def loan(self, name, owed, payments, env=1, **k):
+    def loan(self, name, owed, payments, env=1, due="2027-02-01", **k):
         """A loan at 6% paying $386.66 a month, its next payment February 1, 2027 whatever today is (its
         scheduled payment says so), with that many payments left."""
         from moneyapp import loans
@@ -7841,15 +7841,21 @@ class ToolsRoundTwoTests(unittest.TestCase):
         pay = next((a["id"] for a in st.accounts() if a["name"] == "Paying"), None) or \
             st.save_account({"name": "Paying", "type": "Checking", "opening_balance": "0", "opening_date": "2026-01-01"})
         lid = loans.save(st, dict({"name": name, "original_amount": owed, "balance_now": owed, "apr": "6", "payments_per_year": 12,
-                                   "num_payments": payments, "first_payment": "2027-02-01", "start_date": "2026-12-01",
+                                   "num_payments": payments, "first_payment": due, "start_date": "2026-12-01",
                                    "payment_mode": "fixed", "payment": "386.66", "pay_from_account_id": pay}, **k))
-        st.db.execute("UPDATE bills SET next_date='2027-02-01' WHERE loan_account_id=?", (lid,))
+        st.db.execute("UPDATE bills SET next_date=? WHERE loan_account_id=?", (due, lid))
         st.db.commit()
         return lid
 
-    def what_if(self, lid, **k):
+    def civic(self):
+        """The car loan of the fix round's examples: $10,365.86 at 6.9%, 32 payments of $355.57 left, the next one
+        December 25, 2026."""
+        return self.loan("Civic", "10365.86", 32, due="2026-12-25", apr="6.9", payment="355.57")
+
+    def what_if(self, lid, today="2026-12-25", **k):
+        """(the day it's asked is fixed: a split payment and a repeating extra depend on it)"""
         from moneyapp import loans
-        return loans.what_if(self.st, lid, k)
+        return loans.what_if(self.st, lid, k, today=dt.date.fromisoformat(today))
 
     @staticmethod
     def figures(x):
@@ -7894,12 +7900,114 @@ class ToolsRoundTwoTests(unittest.TestCase):
                 self.what_if(lid, **bad)
 
     def test_without_a_repeating_extra_the_answers_are_1_0_41s(self):
-        """Figures taken from the what-if as released in 1.0.41, for the same loan and inputs."""
+        """Figures taken from the what-if as released in 1.0.41, for the same loan and inputs. (Paying at another
+        frequency, only the dates have moved since: the halves start before the due date.)"""
         lid = self.loan("Car", "20000", 60)
         for k, pay, want in PINS_1_0_41:
             with self.subTest(k):
                 r = self.what_if(lid, **k)
                 self.assertEqual((r["then"]["payment"],) + self.figures(r["then"]), (pay,) + want)
+
+    def test_a_split_payment_meets_each_due_date(self):
+        """The fix round's examples P and Q (Mike's rulings, 2026-12-25): halves phased to the due dates, and a
+        changed frequency ending on the loan's own payoff date."""
+        rows = lambda r, n: [(s["date"], s["payment"], s["interest"]) for s in r["schedule"][:n]]   # noqa: E731
+        car = self.civic()                                    # P: due today, no room for a first half
+        r = self.what_if(car, payments_per_year="24")
+        self.assertEqual(self.figures(r["now"]), (32, "2029-07-25", 101257))
+        self.assertEqual((r["then"]["payment"],) + self.figures(r["then"]), (17778, 63, "2029-07-25", 99687))
+        self.assertEqual(rows(r, 1), [("2026-12-25", 35557, 5960)])
+        self.assertEqual([s["date"] for s in r["schedule"][1:5]], ["2027-01-10", "2027-01-25", "2027-02-10", "2027-02-25"])
+        self.assertEqual({s["payment"] for s in r["schedule"][1:-1]}, {17778})
+        # (the last one is what's left, a little under a regular half: $11,362.73 in all, principal and interest)
+        self.assertEqual((r["schedule"][-1]["payment"], r["then"]["total"]), (16258, 1036586 + 99687))
+        lid = self.loan("Car", "20000", 60)                   # Q: room for the first half
+        r = self.what_if(lid, today="2027-01-01", payments_per_year="24")
+        self.assertEqual((r["then"]["payment"],) + self.figures(r["then"]), (19333, 120, "2032-01-01", 317047))
+        self.assertEqual(rows(r, 1), [("2027-01-16", 19333, 5000)])
+        self.assertEqual([s["date"] for s in r["schedule"][1:4]], ["2027-02-01", "2027-02-16", "2027-03-01"])
+        self.assertEqual(r["now"]["interest"] - r["then"]["interest"], 2888)
+        # The last day with room, and the first without: the 16th, or 14 days before for every other week.
+        for ppy, last, half, after in (("24", "2027-01-16", "2027-01-16", "2027-02-16"), ("26", "2027-01-18", "2027-01-18", "2027-02-15")):
+            with self.subTest(ppy):
+                self.assertEqual(rows(self.what_if(lid, today=last, payments_per_year=ppy), 1)[0][:2], (half, 19333))
+                late = (dt.date.fromisoformat(last) + dt.timedelta(days=1)).isoformat()
+                r = self.what_if(lid, today=late, payments_per_year=ppy)
+                self.assertEqual(rows(r, 1), [("2027-02-01", 38666, 10000)])
+                self.assertEqual(rows(r, 2)[1][:2], (after, 19333))
+        # Whatever the frequency and the day, by each due date the full payments due have been made.
+        for ppy in ("24", "26"):
+            for today in ("2026-12-25", "2027-01-20", "2027-02-01"):
+                r = self.what_if(lid, today=today, payments_per_year=ppy)
+                due = dt.date(2027, 2, 1)
+                for k in range(1, 50):
+                    paid = sum(s["payment"] for s in r["schedule"] if s["date"] <= due.isoformat())
+                    self.assertGreaterEqual(paid, k * 38666, (ppy, today, due))
+                    due = add_months(due, 1)
+        # A due day at the month's end keeps to it.
+        end = self.loan("Month End", "20000", 60, due="2027-01-31")
+        r = self.what_if(end, today="2027-01-01", payments_per_year="24")
+        self.assertEqual([s["date"] for s in r["schedule"][:5]], ["2027-01-16", "2027-01-31", "2027-02-16", "2027-02-28", "2027-03-16"])
+        # An extra goes with the first payment of the new series on or after its date.
+        r = self.what_if(lid, today="2027-01-01", payments_per_year="24", extra_once="100", extra_once_date="2027-01-10",
+                         extra_every="50", extra_every_date="2027-02-10", extra_every_ppy="12")
+        self.assertEqual([s["extra"] for s in r["schedule"][:5]], [10000, 0, 5000, 0, 5000])
+
+    def test_another_frequency_ends_no_later_than_the_loan(self):
+        car, lid = self.civic(), self.loan("Car", "20000", 60)
+        for loan in (car, lid):
+            for ppy in ("1", "2", "4", "6", "24", "26", "52"):
+                for today in ("2026-12-25", "2027-01-20"):
+                    with self.subTest((loan, ppy, today)):
+                        r = self.what_if(loan, today=today, payments_per_year=ppy)
+                        self.assertLessEqual(r["then"]["payoff_date"], r["now"]["payoff_date"])
+                        self.assertEqual(r["schedule"][-1]["balance"], 0)
+        # Weekly: its last payment is moved to the payoff date and clears what's left.
+        r = self.what_if(car, payments_per_year="52")
+        self.assertEqual([s["date"] for s in r["schedule"][-2:]], ["2029-07-20", "2029-07-25"])
+        # Paying less than the frequency's usual payment still asks how much longer it takes.
+        r = self.what_if(lid, payments_per_year="24", payment="150")
+        self.assertGreater(r["then"]["payoff_date"], r["now"]["payoff_date"])
+
+    def test_a_repeating_extra_counts_from_the_next_payment(self):
+        """The fix round's example R: what came due before the next payment was never paid, so it isn't counted."""
+        lid = self.loan("Car", "20000", 60)
+        r = self.what_if(lid, today="2027-01-01", extra_every="250", extra_every_date="2026-08-01", extra_every_ppy="4")
+        self.assertEqual([s["extra"] for s in r["schedule"][:4]], [25000, 0, 0, 25000])
+        self.assertEqual(self.figures(r["then"]), (48, "2031-01-01", 252137))
+        self.assertEqual(r["now"]["interest"] - r["then"]["interest"], 67798)
+        # Its own dates are kept (the next one is February 28, with the March payment, then March 31).
+        r = self.what_if(lid, today="2027-01-01", extra_every="50", extra_every_date="2026-08-31", extra_every_ppy="12")
+        self.assertEqual([s["extra"] for s in r["schedule"][:3]], [0, 5000, 5000])
+        # A start date still to come is as it was: each one goes with the first payment on or after it.
+        r = self.what_if(lid, today="2027-01-01", extra_every="50", extra_every_date="2027-01-01", extra_every_ppy="12")
+        self.assertEqual([s["extra"] for s in r["schedule"][:2]], [10000, 5000])
+
+    def test_the_refinance_total_and_the_principal_alternative(self):
+        from moneyapp import loans
+        car = self.civic()
+        w = self.what_if(car, extra_once="250")               # the closing costs on the principal, with the next payment
+        saved = w["now"]["interest"] - w["then"]["interest"]
+        self.assertEqual((w["extra_once"], w["schedule"][0]["extra"], saved), (25000, 25000, 4861))
+        self.assertEqual((w["now"]["total"], w["then"]["total"], w["then"]["final_payment"]), (1137843, 1132982, 5715))
+        r = loans.refinance(self.st, car, {"apr": "5.0", "num_payments": "32", "costs": "250"})
+        self.assertEqual((r["then"]["payment"], r["then"]["interest"], r["saved"], r["net"]), (34668, 72796, 28461, 3461))
+        self.assertEqual((r["then"]["total"] + r["costs"], r["even"]), (1134382, {"n": 29, "date": "2029-04-25"}))
+        self.assertEqual((saved - r["net"], r["life"]), (1400, None))
+        r = loans.refinance(self.st, car, {"apr": "4.0", "num_payments": "32", "costs": "250"})
+        self.assertEqual((r["then"]["payment"], r["then"]["interest"], r["saved"], r["net"]), (34206, 57992, 43265, 18265))
+        self.assertEqual(r["net"] - saved, 13404)
+        # W: a longer term, compared over both loans' whole lives.
+        house = self.loan("House", "300000", 240, apr="6.5", payment="1896.20")
+        r = loans.refinance(self.st, house, {"apr": "6.0", "num_payments": "360", "costs": "3000"})
+        self.assertEqual(self.figures(r["now"]) + (r["now"]["total"],), (240, "2047-01-01", 32208598, 62208598))
+        self.assertEqual(self.figures(r["then"]) + (r["then"]["total"],), (360, "2057-01-01", 34751544, 64751544))
+        self.assertEqual((r["then"]["payment"], r["saving"], r["even"]["n"], r["life"]), (179865, 9755, 31, 2542946))
+        self.assertEqual((r["saved"], r["net"]), (-2542946, -2842946))
+        # A loan that would never be paid off as it is has no baseline to measure against.
+        stuck = self.loan("Stuck", "20000", 60, payment="50")
+        r = loans.refinance(self.st, stuck, {"apr": "5", "costs": "100", "num_payments": "60"})
+        self.assertEqual((r["saved"], r["net"], r["life"]), (None, None, None))
 
     def test_the_refinance_worked_examples(self):
         from moneyapp import loans
@@ -7977,6 +8085,7 @@ class ToolsRoundTwoTests(unittest.TestCase):
         self.c.call("PUT", "/api/settings", {"tour_done": True})
         uid = self.c.call("GET", "/api/me")["user"]["id"]
         car, truck = self.loan("Car", "20000", 60), self.loan("Truck", "18000", 54)
+        self.civic()
         home, empty = self.system.create_env(uid, "Household"), self.system.create_env(uid, "Spare")
         house = self.loan("House", "20000", 60, env=home)
         self.system.create_user("bea", "bea-pass-123")
@@ -8004,7 +8113,7 @@ class ToolsRoundTwoTests(unittest.TestCase):
         f = r["f"]
         self.assertEqual((f["rows"]["Paid off"], f["rows"]["Payments left"], f["rows"]["Interest still to pay"]),
                          (["Jan 1, 2032", "Aug 1, 2030"], ["60", "43"], ["$3,199.35", "$2,255.77"]))
-        self.assertIn("17 months sooner", f["verdict"])
+        self.assertIn("17 month(s) sooner", f["verdict"])
         self.assertIn("$943.58 less interest", f["verdict"])
         self.assertTrue(f["open"])
         self.assertEqual(f["sched"][0], ["Date", "Payment", "Principal", "Extra", "Interest", "Balance"])
@@ -8015,7 +8124,7 @@ class ToolsRoundTwoTests(unittest.TestCase):
         self.assertEqual(r["returned"], {"hash": f"#/accounts/{car}", "title": "Car"})   # (the loan that opened it)
         # From Tools: Go to Loan, following the loan picked; view-only loans offered, one shared without its bills not.
         self.assertEqual((r["direct"]["button"], r["direct"]["loan"]), ("Go to Loan", "Car"))
-        self.assertEqual(sorted(r["direct"]["offered"]), ["Car", "House", "Shared Loan", "Truck", "Viewed Loan"])
+        self.assertEqual(sorted(r["direct"]["offered"]), ["Car", "Civic", "House", "Shared Loan", "Truck", "Viewed Loan"])
         self.assertEqual((r["directPicked"]["button"], r["directPicked"]["loan"]), ("Go to Loan", "House"))
         self.assertEqual(r["went"], {"hash": f"#/accounts/{house}", "title": "House"})
         self.assertEqual((r["viewed"]["Payments left"][0], r["shared"]["Payments left"][0]), ("60", "54"))
@@ -8040,6 +8149,35 @@ class ToolsRoundTwoTests(unittest.TestCase):
         self.assertIn("isn't lower than the one you make now", r["worse"]["verdict"])
         self.assertIn("Interest still to pay", r["worse"]["rows"])
         self.assertEqual(r["refiWent"], {"hash": f"#/accounts/{truck}", "title": "Truck"})
+        # The closing costs on the principal instead: nothing at zero, the question once there are some, the
+        # answer when it's tapped (before a rate is in too).
+        a, hidden = r["alt"], {"ask": None, "open": False}
+        for k in ("blank", "zero", "zeroAgain", "cleared"):
+            self.assertEqual({x: a[k][x] for x in hidden}, hidden, k)
+        ask = "What if you applied this amount to the existing principal?"
+        self.assertEqual((a["asked"]["ask"], a["asked"]["open"], a["asked"]["expanded"]), (ask, False, "false"))
+        self.assertTrue(a["asked"]["beside"])
+        lead = "If you apply your closing costs ($250.00) to your principal instead, you could save $48.61 by sticking with your current loan."
+        mine, theirs = "Your principal: interest saved", "The refinance: interest saved minus closing costs"
+        self.assertEqual((a["noRate"]["open"], a["noRate"]["lead"], a["noRate"]["both"]), (True, lead, {mine: "$48.61"}))
+        self.assertEqual(a["noRate"]["expanded"], "true")
+        self.assertEqual(a["noRate"]["diff"], "Fill in the new interest rate to compare this with refinancing.")
+        self.assertEqual((a["five"]["lead"], a["five"]["both"]), (lead, {mine: "$48.61", theirs: "$34.61"}))
+        self.assertEqual(a["five"]["diff"], "Your principal comes out ahead: it saves you $14.00 more than the refinance nets.")
+        self.assertEqual(a["five"]["calc"]["Extra toward principal with the next payment"], ["", "$250.00"])
+        self.assertEqual(a["five"]["calc"]["Interest still to pay"], ["$1,012.57", "$963.96"])
+        self.assertEqual(a["five"]["calc"]["Total still to pay"], ["$11,378.43", "$11,329.82"])
+        self.assertEqual(a["five"]["calc"]["Last payment"][1], "$57.15")
+        self.assertEqual(a["five"]["total"], "In total, refinancing saves you $34.61: $284.61 less interest, minus $250.00 in closing costs.")
+        self.assertEqual(a["five"]["rows"]["Total net (interest saved minus closing costs)"][1], "$34.61")
+        self.assertEqual(a["five"]["rows"]["Break-even point"][1], "At month 29 · Apr 25, 2029")
+        self.assertIsNone(a["five"]["life"])                                       # (the same term)
+        self.assertIn("keeping your current loan as it is and making no extra payment", a["five"]["page"])
+        self.assertEqual((a["four"]["both"], a["four"]["open"]), ({mine: "$48.61", theirs: "$182.65"}, True))
+        self.assertEqual(a["four"]["diff"], "The refinance comes out ahead: it nets you $134.04 more than the principal payment saves.")
+        self.assertRegex(a["longer"]["life"], r"^Your payment would be \$[\d.]+ lower each month\. Over its whole life, the new loan costs you "
+                                              r"\$[\d,.]+ more than your current loan, before closing costs\.$")
+        self.assertRegex(a["longer"]["total"], r"^In total, refinancing loses you \$[\d,.]+: \$[\d,.]+ more interest, plus \$250\.00 in closing costs\.$")
         # No loan in view: said, and no button.
         for tool in ("extra", "refi"):
             self.assertIsNone(r["none"][tool]["button"])
@@ -8064,9 +8202,9 @@ PINS_1_0_41 = [
     ({"extra_each": "100"}, 38666, (47, "2030-12-01", 244435)),
     ({"extra_once": "1000", "extra_once_date": "2027-01-01"}, 38666, (57, "2031-10-01", 286564)),
     ({"extra_once": "2500", "extra_once_date": "2028-06-10", "extra_each": "25"}, 38666, (49, "2031-02-01", 249723)),
-    ({"payments_per_year": "26"}, 19333, (119, "2031-08-11", 287785)),
-    ({"payments_per_year": "24"}, 19333, (120, "2032-01-16", 317047)),
-    ({"payments_per_year": "26", "payment": "200", "extra_each": "10"}, 20000, (108, "2031-03-10", 261041)),
+    ({"payments_per_year": "26"}, 19333, (119, "2031-07-28", 287785)),
+    ({"payments_per_year": "24"}, 19333, (120, "2032-01-01", 317047)),
+    ({"payments_per_year": "26", "payment": "200", "extra_each": "10"}, 20000, (108, "2031-02-24", 261041)),
     ({"payment": "300"}, 30000, (82, "2033-11-01", 438881)),
     ({"payment": "500"}, 50000, (45, "2030-10-01", 237035)),
     ({"extra_once": "50", "extra_once_date": "2040-01-01"}, 38666, (60, "2032-01-01", 319935)),

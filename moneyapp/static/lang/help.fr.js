@@ -378,9 +378,13 @@ I18N.helpText({
         <li><b>Supplément sur le capital, une fois :</b> va avec le premier paiement à sa date ou après.</li>
         <li><b>Supplément sur le capital à chaque paiement :</b> le même montant ajouté chaque fois que vous payez.</li>
         <li><b>Supplément sur le capital, répété :</b> un montant qui revient chaque mois, tous les trois mois, tous les 6 mois ou
-          chaque année à partir de la date donnée, comme une prime annuelle. Chacun va avec le premier paiement à sa date ou après.</li>
+          chaque année à partir de la date donnée, comme une prime annuelle. Chacun va avec le premier paiement à sa date ou après.
+          Une date de début déjà passée compte à partir du prochain paiement, puisque les précédents n'ont jamais été payés.</li>
         <li>Remplissez-en plusieurs et ils comptent tous ensemble.</li>
-        <li><b>À quelle fréquence vous payez</b> et <b>Chaque paiement :</b> essayez deux fois par mois, aux deux semaines, ou un autre montant.</li>
+        <li><b>À quelle fréquence vous payez</b> et <b>Chaque paiement :</b> essayez deux fois par mois, aux deux semaines, ou un autre montant.
+          Un paiement mensuel est divisé en deux moitiés pour que chaque échéance soit quand même payée en entier : une moitié avant l'échéance, l'autre à l'échéance.
+          S'il ne reste pas assez de temps pour la première moitié, votre prochain paiement reste entier et les moitiés commencent après. En payant au moins autant
+          que maintenant, le prêt ne finit jamais plus tard qu'il ne finirait aujourd'hui.</li>
         <li>La réponse montre la date de remboursement, les paiements restants et les intérêts, maintenant et avec vos
           changements, et combien de mois plus tôt. Ouvrez <b>Calendrier des versements</b> pour voir chaque paiement.</li>
       </ul>
@@ -395,7 +399,11 @@ I18N.helpText({
           nouveau.</li>
         <li><b>Seuil de rentabilité :</b> le premier paiement où les économies mensuelles atteignent les frais de clôture. Si le
           nouveau paiement n'est pas plus bas, ou si le nouveau prêt finit avant, il dit que le refinancement n'est jamais rentabilisé.</li>
-        <li><b>Regardez aussi les intérêts.</b> Un prêt plus long peut baisser le paiement et coûter quand même plus d'intérêts en tout.</li>
+        <li><b>Total net :</b> les intérêts économisés moins les frais de clôture, un gain ou une perte. Les économies sont toujours mesurées par rapport à garder
+          votre prêt actuel tel quel, sans paiement supplémentaire.</li>
+        <li><b>Un nombre de paiements différent :</b> un prêt plus long peut baisser le paiement et coûter quand même plus en tout; l'outil montre donc ce que chaque prêt coûte sur toute sa durée.</li>
+        <li><b>Et si vous appliquiez ce montant au capital actuel?</b> apparaît quand vous tapez des frais de clôture. Choisissez-le pour voir ce que le même argent
+          économiserait en paiement supplémentaire sur le prêt que vous avez, à côté de ce que ferait le refinancement.</li>
         <li><b>Aller au prêt</b> ouvre le prêt choisi.</li>
       </ul>
       <p>Seuls le capital et les intérêts comptent, pas l'entiercement, et les prêteurs arrondissent un peu différemment.</p>` },

@@ -16,7 +16,7 @@ import datetime as dt
 import json
 import math
 
-from .store import ApiError, guess_frequency, next_occurrence, parse_date, to_cents, typed_amount
+from .store import ApiError, guess_frequency, next_occurrence, parse_date, prev_occurrence, to_cents, typed_amount
 
 FREQ_BY_PPY = {1: "Yearly", 2: "Twice a year", 4: "Every three months", 6: "Every other month",
                12: "Monthly", 24: "Twice a month", 26: "Every other week", 52: "Weekly"}
@@ -46,23 +46,28 @@ def split_payment(owed, apr, ppy, payment, final=False):
 
 
 def schedule(owed, apr, ppy, payment, start_date, anchor_day, limit=MAX_PAYMENTS,
-             extra_each=0, extra_once=0, extra_once_date=None, term=None, extra_every=None):
+             extra_each=0, extra_once=0, extra_once_date=None, term=None, extra_every=None,
+             until=None, first=None):
     """Payments from start_date until the loan is paid off.
 
     term: how many payments the term still has; that one is the final payment and clears the balance.
     None: no term to keep to, so the regular payments go on until nothing is owed.
+    until: the last date a payment may fall on (another way to end the term): the payment on that
+    date clears the balance, whether or not one was due then.
+    first: (payment, payments a year) of the first payment, when it's still paid the way the loan is
+    paid now and only those after it follow the new `ppy` (see _phase).
     extra_each: more principal paid with every payment; extra_once: more principal paid once,
     with the first payment on or after extra_once_date (the first payment when not given).
-    extra_every: (cents, first date, frequency), more principal paid again and again; each time it
-    comes due it goes with the first payment on or after that date, as extra_once does. All the
-    extras given apply together.
+    extra_every: (cents, first date, frequency, day of the month it keeps to), more principal paid
+    again and again; each time it comes due it goes with the first payment on or after that date, as
+    extra_once does. All the extras given apply together.
     A row's "extra" is that additional principal; "payment" includes it."""
     freq = FREQ_BY_PPY.get(ppy, "Monthly")
     rows, d, n, once_left = [], start_date, 0, extra_once
-    every, due, every_freq = extra_every or (0, None, None)
-    due_day = due.day if due else None
+    every, due, every_freq, due_day = extra_every or (0, None, None, None)
     while owed > 0 and n < limit:
-        principal, interest = split_payment(owed, apr, ppy, payment, final=n + 1 == term)
+        pay, per_year = first if first and not n else (payment, ppy)
+        principal, interest = split_payment(owed, apr, per_year, pay, final=n + 1 == term or d == until)
         extra = extra_each
         if once_left and (extra_once_date is None or d >= extra_once_date):
             extra, once_left = extra + once_left, 0
@@ -76,6 +81,8 @@ def schedule(owed, apr, ppy, payment, start_date, anchor_day, limit=MAX_PAYMENTS
         rows.append({"n": n + 1, "date": d.isoformat(), "principal": principal, "interest": interest,
                      "extra": extra, "payment": principal + interest + extra, "balance": owed})
         d = next_occurrence(d, freq, anchor_day)
+        if until and d > until:
+            d = until
         n += 1
     return rows
 
@@ -93,6 +100,7 @@ def principal_for(payment_cents, apr, ppy, n):
 def _summary(rows, owed):
     """Payments left, payoff date and what is still to be paid, for a schedule."""
     return {"payments_left": len(rows), "payoff_date": rows[-1]["date"] if rows else None,
+            "final_payment": rows[-1]["payment"] if rows else None,
             "interest": sum(r["interest"] for r in rows), "total": sum(r["payment"] for r in rows),
             "never_ends": owed > 0 and (not rows or rows[-1]["balance"] > 0)}
 
@@ -197,9 +205,29 @@ def converted_payment(payment, ppy, new_ppy):
 EVERY_PPY = (12, 4, 2, 1)   # how often a repeating extra can come: times a year
 
 
-def _extra_every(data, start):
+def _phase(start, anchor, ppy, new_ppy, today):
+    """When a loan's next payment is due on `start`, how paying new_ppy times a year begins (Mike's
+    ruling, 2026-12-25): (date of the first payment, whether it's still the loan's regular one).
+
+    Twice a month or every other week splits a monthly payment in halves, and each due date must be
+    met in full: the first half lands one split period before the next due date, the other on it.
+    With no room left for that first half (its day is already past), the next payment is the regular
+    full one on its due date, and the halves follow it. Any other change starts on the due date."""
+    if ppy != 12 or new_ppy not in (24, 26):
+        return start, False
+    freq = FREQ_BY_PPY[new_ppy]
+    half = prev_occurrence(start, freq, anchor)
+    # (a next payment moved off the loan's usual day has no half landing on it: paid in full too)
+    if half < today or next_occurrence(half, freq, anchor) != start:
+        return start, True
+    return half, False
+
+
+def _extra_every(data, start, stream_start, today):
     """The repeating extra of a what-if as schedule() takes it, or None: an amount, the date it
-    starts (the next payment's when left out) and how many times a year it comes."""
+    starts (the next payment's when left out) and how many times a year it comes. Started before
+    today, it counts from the first payment worked out (stream_start) on: what came due before that
+    was never paid, so it's left out (Mike's ruling, 2026-12-25)."""
     amount = typed_amount(data.get("extra_every") or 0, "Extra toward principal, repeating", "+", "An extra payment can't be negative.")
     if not amount:
         return None
@@ -210,11 +238,15 @@ def _extra_every(data, start):
     if times not in EVERY_PPY:
         raise ApiError("A repeating extra comes monthly, quarterly, every 6 months or yearly")
     first = parse_date(data["extra_every_date"], "date the extra starts") if data.get("extra_every_date") else start
-    return amount, first, FREQ_BY_PPY[times]
+    freq, due = FREQ_BY_PPY[times], first
+    while first < today and due < stream_start:
+        due = next_occurrence(due, freq, first.day)
+    return amount, due, freq, first.day
 
 
-def what_if(store, aid, data):
+def what_if(store, aid, data, today=None):
     """The loan as it is against the same loan with other payments; nothing is saved."""
+    today = today or dt.date.today()
     loan, owed, start, anchor, _, left = _plan(store, aid)
     apr, ppy, pay = loan["apr"], loan["payments_per_year"], loan["payment"]
     try:
@@ -229,17 +261,22 @@ def what_if(store, aid, data):
     extra_each = typed_amount(data.get("extra_each") or 0, "Extra toward principal with every payment", "+", "An extra payment can't be negative.")
     extra_once = typed_amount(data.get("extra_once") or 0, "Extra toward principal, once", "+", "An extra payment can't be negative.")
     once_date = parse_date(data["extra_once_date"], "date of the extra payment") if data.get("extra_once_date") else None
-    every = _extra_every(data, start)
+    begin, full = _phase(start, anchor, ppy, new_ppy, today)
+    every = _extra_every(data, start, begin, today)
     now = schedule(owed, apr, ppy, pay, start, anchor, term=left)
-    # Paying at least as much keeps to the loan's term (counted in the new payments a year). Paying
-    # less is asking how much longer it takes, so there the count is an outcome.
-    new_left = math.ceil(left * new_ppy / ppy) if left and new_pay + extra_each >= usual else None
+    was = _summary(now, owed)
+    # Paying at least as much keeps to the loan's term; paid at another frequency, it ends no later than
+    # the loan as it is would. Paying less is asking how much longer it takes, so there it's an outcome.
+    keeps = new_pay + extra_each >= usual
+    term = left if keeps and new_ppy == ppy else None
+    until = dt.date.fromisoformat(was["payoff_date"]) if keeps and new_ppy != ppy and now and not was["never_ends"] else None
     def with_once(once):
-        return schedule(owed, apr, new_ppy, new_pay, start, anchor, extra_each=extra_each,
-                        extra_once=once, extra_once_date=once_date, term=new_left, extra_every=every)
+        return schedule(owed, apr, new_ppy, new_pay, begin, anchor, extra_each=extra_each,
+                        extra_once=once, extra_once_date=once_date, term=term, extra_every=every,
+                        until=until, first=(pay, ppy) if full else None)
     then = with_once(extra_once)
-    return {"owed": owed, "apr": apr, "start": start.isoformat(),
-            "now": {**_summary(now, owed), "payment": pay, "payments_per_year": ppy},
+    return {"owed": owed, "apr": apr, "start": start.isoformat(), "extra_once": extra_once,
+            "now": {**was, "payment": pay, "payments_per_year": ppy},
             "then": {**_summary(then, owed), "payment": new_pay, "payments_per_year": new_ppy,
                      "extra_once_applied": not extra_once or then != with_once(0)},
             "schedule": then[:1200]}
@@ -251,7 +288,12 @@ def refinance(store, aid, data):
     cash. The new loan is paid as often as this one, from the same next payment date.
 
     saving: this payment less the new one. needed: how many payments of saving reach the closing
-    costs (None when there's no saving). even: that payment, when the new loan lasts that long."""
+    costs (None when there's no saving). even: that payment, when the new loan lasts that long.
+
+    saved: the interest saved over the whole life of both loans; net: that less the closing costs
+    (either may be negative). life: how much more (or less, negative) the new loan costs over its
+    life, closing costs apart, when its term isn't what this loan has left. All three are measured
+    against keeping this loan as it is with no extra payment, and None if it would never be paid off."""
     loan, owed, start, anchor, _, left = _plan(store, aid)
     ppy, pay = loan["payments_per_year"], loan["payment"]
     if owed <= 0:
@@ -267,10 +309,15 @@ def refinance(store, aid, data):
     then = schedule(owed, apr, ppy, new_pay, start, anchor, term=n)
     saving = pay - new_pay
     needed = max(1, -(-costs // saving)) if saving > 0 else None
+    was, new = _summary(now, owed), _summary(then, owed)
+    endless = was["never_ends"] or new["never_ends"]
+    saved = None if endless else was["interest"] - new["interest"]
     return {"owed": owed, "costs": costs, "saving": saving, "needed": needed,
+            "saved": saved, "net": None if endless else saved - costs,
+            "life": None if endless or n == len(now) else new["total"] - was["total"],
             "even": {"n": needed, "date": then[needed - 1]["date"]} if needed and needed <= len(then) else None,
-            "now": {**_summary(now, owed), "payment": pay, "payments_per_year": ppy, "apr": loan["apr"]},
-            "then": {**_summary(then, owed), "payment": new_pay, "payments_per_year": ppy, "apr": apr}}
+            "now": {**was, "payment": pay, "payments_per_year": ppy, "apr": loan["apr"]},
+            "then": {**new, "payment": new_pay, "payments_per_year": ppy, "apr": apr}}
 
 
 def payment_dates_until(first, ppy, until):

@@ -370,9 +370,12 @@ I18N.helpText({
         <li><b>Extra no principal, uma vez:</b> vai com o primeiro pagamento na data dele ou depois.</li>
         <li><b>Extra no principal em cada pagamento:</b> o mesmo valor somado toda vez que você paga.</li>
         <li><b>Extra no principal, repetido:</b> um valor que volta todo mês, a cada três meses, a cada 6 meses ou todo ano a partir da
-          data que você der, como um bônus anual. Cada um vai com o primeiro pagamento na data dele ou depois.</li>
+          data que você der, como um bônus anual. Cada um vai com o primeiro pagamento na data dele ou depois.
+          Uma data de início que já passou conta a partir do próximo pagamento, porque os anteriores nunca foram pagos.</li>
         <li>Preencha mais de um e todos contam juntos.</li>
-        <li><b>Com que frequência você paga</b> e <b>Cada pagamento:</b> experimente duas vezes por mês, a cada duas semanas, ou outro valor.</li>
+        <li><b>Com que frequência você paga</b> e <b>Cada pagamento:</b> experimente duas vezes por mês, a cada duas semanas, ou outro valor. Um pagamento
+          mensal é dividido em metades para que cada vencimento continue pago por inteiro: uma metade antes do vencimento e a outra no dia. Se não houver mais tempo
+          para a primeira metade, seu próximo pagamento continua inteiro e as metades começam depois. Pagando pelo menos o mesmo que agora, o empréstimo nunca termina depois do que terminaria hoje.</li>
         <li>A resposta mostra a data de quitação, os pagamentos restantes e os juros, agora e com as suas mudanças, e quantos
           meses antes isso é. Abra o <b>Cronograma de pagamentos</b> para ver cada pagamento.</li>
       </ul>
@@ -386,7 +389,11 @@ I18N.helpText({
         <li>Mostra o novo pagamento, quanto você economizaria a cada mês, e os juros ainda a pagar deste empréstimo ao lado dos do novo.</li>
         <li><b>Ponto de equilíbrio:</b> o primeiro pagamento em que as economias mensais alcançam os custos de fechamento. Se o novo
           pagamento não for menor, ou se o novo empréstimo acabar antes, ele diz que o refinanciamento não se paga.</li>
-        <li><b>Olhe também os juros.</b> Um empréstimo mais longo pode baixar o pagamento e ainda assim custar mais juros no total.</li>
+        <li><b>Total líquido:</b> os juros que você economizaria menos os custos de fechamento, um ganho ou uma perda. A economia é sempre medida contra manter
+          seu empréstimo atual como está e não fazer nenhum pagamento extra.</li>
+        <li><b>Outro número de pagamentos:</b> um empréstimo mais longo pode baixar o pagamento e ainda assim custar mais no total, então ele mostra quanto cada empréstimo custa em toda a sua duração.</li>
+        <li><b>E se você aplicasse este valor no principal atual?</b> aparece quando você digita custos de fechamento. Escolha para ver quanto o mesmo dinheiro economizaria
+          como pagamento extra no empréstimo que você tem, ao lado do que refinanciar economizaria.</li>
         <li><b>Ir para o empréstimo</b> abre o empréstimo escolhido.</li>
       </ul>
       <p>Conta só principal e juros, não o escrow, e os credores arredondam um pouco diferente.</p>` },

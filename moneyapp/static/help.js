@@ -366,9 +366,12 @@ const HELP = {
         <li><b>Extra toward principal, once:</b> goes with the first payment on or after its date.</li>
         <li><b>Extra toward principal with every payment:</b> the same amount added each time you pay.</li>
         <li><b>Extra toward principal, repeating:</b> an amount that comes back monthly, quarterly, every 6 months or yearly
-          from the date you give, such as a yearly bonus. Each one goes with the first payment on or after its date.</li>
+          from the date you give, such as a yearly bonus. Each one goes with the first payment on or after its date.
+          A start date already past counts from the next payment on, since the earlier ones were never paid.</li>
         <li>Fill in more than one and they all count together.</li>
-        <li><b>How often you pay</b> and <b>Each payment:</b> try twice a month, every other week, or another amount.</li>
+        <li><b>How often you pay</b> and <b>Each payment:</b> try twice a month, every other week, or another amount. A monthly payment is split in halves
+          so that each due date is still paid in full: one half goes before the due date, the other on it. If there's no time left for the first half,
+          your next payment stays the full one and the halves start after it. Paying at least as much as now, the loan never ends later than it would today.</li>
         <li>The answer shows the payoff date, the payments left and the interest, now and with your changes, and how many
           months sooner that is. Open <b>Payment schedule</b> for every payment.</li>
       </ul>
@@ -383,7 +386,11 @@ const HELP = {
           new loan's.</li>
         <li><b>Break-even point:</b> the first payment by which the monthly savings add up to the closing costs. If the new
           payment isn't lower, or the new loan ends first, it says the refinance doesn't break even.</li>
-        <li><b>Look at the interest too.</b> A longer loan can lower the payment and still cost more interest in all.</li>
+        <li><b>Total net:</b> the interest you'd save minus the closing costs, a gain or a loss. Savings are always measured against keeping your
+          current loan as it is and making no extra payment.</li>
+        <li><b>A different number of payments:</b> a longer loan can lower the payment and still cost more in all, so it shows what each loan costs over its whole life.</li>
+        <li><b>What if you applied this amount to the existing principal?</b> appears once you type closing costs. Choose it to see what the same money would save as an
+          extra payment on the loan you have, next to what refinancing would.</li>
         <li><b>Go to Loan</b> opens the loan picked.</li>
       </ul>
       <p>It counts principal and interest only, not escrow, and lenders round a little differently.</p>` },

@@ -372,9 +372,12 @@ I18N.helpText({
         <li><b>Extra al capital, una vez:</b> va con el primer pago en su fecha o después.</li>
         <li><b>Extra al capital en cada pago:</b> el mismo monto agregado cada vez que pagas.</li>
         <li><b>Extra al capital, repetido:</b> un monto que vuelve cada mes, cada tres meses, cada 6 meses o cada año desde la fecha
-          que indiques, como un bono anual. Cada uno va con el primer pago en su fecha o después.</li>
+          que indiques, como un bono anual. Cada uno va con el primer pago en su fecha o después.
+          Si la fecha de inicio ya pasó, cuenta desde el próximo pago, porque los anteriores nunca se pagaron.</li>
         <li>Si llenas más de uno, todos cuentan juntos.</li>
-        <li><b>Cada cuánto pagas</b> y <b>Cada pago:</b> prueba dos veces al mes, cada dos semanas, u otro monto.</li>
+        <li><b>Cada cuánto pagas</b> y <b>Cada pago:</b> prueba dos veces al mes, cada dos semanas, u otro monto. Un pago mensual se divide en
+          mitades de modo que cada vencimiento se siga pagando completo: una mitad antes del vencimiento y la otra ese día. Si ya no hay tiempo para la primera
+          mitad, tu próximo pago sigue siendo el completo y las mitades empiezan después. Si pagas al menos lo mismo que ahora, el préstamo nunca termina más tarde de lo que terminaría hoy.</li>
         <li>La respuesta muestra la fecha en que queda pagado, los pagos restantes y los intereses, ahora y con tus cambios, y
           cuántos meses antes es. Abre el <b>Calendario de pagos</b> para ver cada pago.</li>
       </ul>
@@ -388,7 +391,11 @@ I18N.helpText({
         <li>Muestra el pago nuevo, lo que ahorrarías cada mes, y los intereses por pagar de este préstamo junto a los del nuevo.</li>
         <li><b>Punto de equilibrio:</b> el primer pago en que los ahorros mensuales alcanzan los gastos de cierre. Si el pago nuevo no
           es más bajo, o el préstamo nuevo termina antes, dice que el refinanciamiento no llega al punto de equilibrio.</li>
-        <li><b>Mira también los intereses.</b> Un préstamo más largo puede bajar el pago y aun así costar más intereses en total.</li>
+        <li><b>Total neto:</b> los intereses que ahorrarías menos los gastos de cierre, una ganancia o una pérdida. El ahorro siempre se mide contra dejar tu
+          préstamo actual como está y no hacer ningún pago extra.</li>
+        <li><b>Otro número de pagos:</b> un préstamo más largo puede bajar el pago y aun así costar más en total, así que muestra lo que cuesta cada préstamo en toda su vida.</li>
+        <li><b>¿Y si aplicaras este monto al capital actual?</b> aparece cuando escribes gastos de cierre. Elígelo para ver cuánto ahorraría el mismo dinero como
+          pago extra en el préstamo que tienes, junto a lo que ahorraría refinanciar.</li>
         <li><b>Ir al préstamo</b> abre el préstamo elegido.</li>
       </ul>
       <p>Cuenta solo capital e intereses, no el depósito en garantía (escrow), y los prestamistas redondean un poco distinto.</p>` },
