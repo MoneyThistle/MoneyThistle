@@ -19,7 +19,7 @@ async function ev(expr) {
   if (r.exceptionDetails) throw new Error(expr.slice(0, 120) + " :: " + JSON.stringify(r.exceptionDetails).slice(0, 400));
   return r.result.value;
 }
-const { watch, rest, shown, go, resized, signInForm, signedIn } = pageWaits(send, ev);
+const { watch, rest, front, shown, go, resized, signInForm, signedIn } = pageWaits(send, ev);
 const J = JSON.stringify;
 const set = async (sel, v) => { await ev(`(() => { const e = document.querySelector(${J(sel)}); e.value = ${J(v)};
   e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`); await rest(); };
@@ -28,6 +28,18 @@ const setAll = async o => { await ev(`(() => { for (const [k, v] of Object.entri
 const click = async sel => { await ev(`document.querySelector(${J(sel)}).click(); 1`); await rest(); };
 const text = sel => ev(`(e => e ? e.textContent.replace(/\\s+/g, " ").trim() : null)(document.querySelector(${J(sel)}))`);
 const rows = root => ev(`Object.fromEntries([...document.querySelectorAll(${J(root)} + " > table tr")].slice(1).map(tr => [tr.cells[0].textContent.trim(), [tr.cells[1].textContent.trim(), tr.cells[2] ? tr.cells[2].textContent.trim() : ""]]))`);
+// The refinance's figures side by side: each row's texts, and its marks (b: best, w: worst, -: none) as read by a
+// person and by a screen reader; the headings.
+const matrix = () => ev(`(() => { const t = document.querySelector("#rfMatrix"); if (!t) return null;
+  const rows = [...t.rows].slice(1), mark = c => c.classList.contains("best") ? "b" : c.classList.contains("worst") ? "w" : "-";
+  return { heads: [...t.rows[0].cells].slice(1).map(c => c.textContent.trim()), order: rows.map(r => r.cells[0].textContent.trim()),
+    rows: Object.fromEntries(rows.map(r => [r.cells[0].textContent.trim(), [...r.cells].slice(1).map(c => c.querySelector(".v").textContent.trim())])),
+    marks: Object.fromEntries(rows.map(r => [r.cells[0].textContent.trim(), [...r.cells].slice(1).map(mark).join("")])),
+    said: [...t.querySelectorAll(".rf-mark")].every(s => s.textContent.trim() && s.getAttribute("aria-label") && s.getAttribute("role") === "img"
+      && s.textContent.trim() === (s.parentElement.classList.contains("best") ? "✓" : "✗")),
+    unmarked: [...t.querySelectorAll("td.num:not(.best):not(.worst) .rf-mark")].length }; })()`);
+// (what this browser tab remembers of the tools, dropped: the next one opens as in a new tab)
+const forget = () => ev(`Object.keys(sessionStorage).filter(k => k.startsWith("mt-tool-")).forEach(k => sessionStorage.removeItem(k)); 1`);
 const state = () => ev(`({ hash: location.hash, button: (document.querySelector("#loanGo") || {}).textContent || null,
   loan: (s => s ? s.selectedOptions[0].textContent : null)(document.querySelector("#loanPick")),
   offered: [...document.querySelectorAll("#loanPick option")].map(o => o.textContent), dialog: document.getElementById("dlg").open })`);
@@ -41,7 +53,8 @@ const missing = () => ev(`(() => { const n = s => String(s || "").replace(/\\s+/
   return [...I18N_MISSES].filter(m => on.has(m)); })()`);
 const fits = () => ev(`(() => { const c = document.querySelector(".tools-grid > .card"), r = c.getBoundingClientRect();
   return { page: document.documentElement.scrollWidth <= window.innerWidth, card: c.scrollWidth <= c.clientWidth + 1,
-    out: [...c.querySelectorAll("*")].filter(e => !e.closest(".scrollx") && e.getBoundingClientRect().right > r.right + 1).map(e => e.tagName + "#" + e.id) }; })()`);
+    out: [...c.querySelectorAll("*")].filter(e => !e.closest(".scrollx") && e.getBoundingClientRect().right > r.right + 1).map(e => e.tagName + "#" + e.id),
+    cells: [...c.querySelectorAll("#rfMatrix td, #rfMatrix th")].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent.trim()) }; })()`);
 
 (async () => {
   const res = {};
@@ -73,7 +86,7 @@ const fits = () => ev(`(() => { const c = document.querySelector(".tools-grid > 
     res.doorPicked = { ...await state(), now: await text(".loan-now") };
     await click("#loanGo"); res.returned = await landed();
     // 2. From Tools, with everything in view: Go to Loan follows the loan picked, wherever it lives.
-    await bar("all"); await click('#tabs a[data-tab="tools"]'); await go("#/tools/extra"); await shown("#exOut table", "the Explorer's answer");
+    await forget(); await bar("all"); await click('#tabs a[data-tab="tools"]'); await go("#/tools/extra"); await shown("#exOut table", "the Explorer's answer");
     res.direct = await state();
     await pick("House"); await shown("#exOut table", "the Explorer's answer");
     res.directPicked = await state();
@@ -88,30 +101,73 @@ const fits = () => ev(`(() => { const c = document.querySelector(".tools-grid > 
     res.shareOnly = await state(); await click("#loanGo"); await shown("#reg", "the shared register"); res.shareOnlyWent = await ev("location.hash");
     await bar(`e:${W.empty}`); await go(`#/tools/extra/e:${W.car.env}:${W.car.id}`); await shown("#exOut table", "the Explorer's answer");
     res.outside = await state(); await click("#loanGo"); res.outsideReturned = await landed();
+    await forget();
     // 3. Refinance Break-Even: examples G, H and I, and a payment that isn't lower.
     await bar(`e:${W.car.env}`); await go("#/tools/refi"); await shown("#rfOut .notice", "the refinance tool");
     res.refiStart = { ...await state(), out: await text("#rfOut") };
     await pick("Truck"); await shown("#rfOut .notice", "the refinance tool");
     res.refiTerm = await ev(`document.querySelector("#rfTerm").value`);
-    const refi = async (apr, costs) => { await set("#rfApr", apr); await set("#rfCosts", costs); return { rows: await rows("#rfOut"), verdict: await text("#rfVerdict") }; };
+    const refi = async (apr, costs) => { await set("#rfApr", apr); await set("#rfCosts", costs); return { matrix: await matrix(), verdict: await text("#rfVerdict") }; };
     res.G = await refi("4.5", "900"); res.H = await refi("5.9", "900"); res.I = await refi("4.5", "300"); res.worse = await refi("9", "300");
     await click("#loanGo"); res.refiWent = await landed();
     // 3b. The closing costs on the principal instead: asked beside them only once there are some, answered when tapped.
     await go("#/tools/refi"); await shown("#rfOut .notice", "the refinance tool"); await pick("Civic"); await shown("#rfOut .notice", "the refinance tool");
-    const alt = async () => ({ ...await ev(`(() => { const b = document.querySelector("#rfAsk"), p = document.querySelector("#rfAlt"), up = e => e.getClientRects().length > 0;
-      return { ask: up(b) ? b.textContent.trim() : null, expanded: b.getAttribute("aria-expanded"), open: up(p), beside: b.parentElement.contains(document.querySelector("#rfCosts")),
-        both: Object.fromEntries([...document.querySelectorAll("#rfAltBoth tr")].map(tr => [...tr.cells].map(c => c.textContent.trim()))) }; })()`),
-      lead: await text("#rfLead"), diff: await text("#rfAltDiff"), calc: await rows("#rfAlt"), total: await text("#rfTotal"), life: await text("#rfLife"),
-      rows: await rows("#rfOut"), page: await text("#rfOut") });
+    const alt = async () => ({ ...await ev(`(() => { const b = document.querySelector("#rfAsk"), up = e => e.getClientRects().length > 0, c = getComputedStyle(b);
+      return { ask: up(b) ? b.textContent.trim() : null, expanded: b.getAttribute("aria-expanded"), beside: b.parentElement.contains(document.querySelector("#rfCosts")),
+        plain: c.borderTopWidth === "0px" && c.backgroundColor === "rgba(0, 0, 0, 0)", tables: document.querySelectorAll("#refiTool table").length,
+        wide: (t => t ? t.offsetWidth >= document.querySelector("#rfOut").clientWidth - 1 : null)(document.querySelector("#rfMatrix")) }; })()`),
+      diff: await text("#rfAltDiff"), note: await text("#rfNote"), life: await text("#rfLife"), verdict: await text("#rfVerdict"), matrix: await matrix(), page: await text("#rfOut") });
     res.alt = { blank: await alt() };
     await set("#rfCosts", "0"); res.alt.zero = await alt();
     await set("#rfCosts", "250"); res.alt.asked = await alt();
     await click("#rfAsk"); res.alt.noRate = await alt();
-    await set("#rfApr", "5"); res.alt.five = await alt();
+    await click("#rfAsk"); await set("#rfApr", "5"); res.alt.shut = await alt(); await click("#rfAsk");
+    res.alt.five = await alt();
+    await set("#rfTerm", "60"); res.alt.sixty = await alt(); await set("#rfTerm", "32");
     await set("#rfApr", "4"); res.alt.four = await alt();
     await set("#rfApr", "6.5"); await set("#rfTerm", "84"); res.alt.longer = await alt();
     await set("#rfCosts", "0"); res.alt.zeroAgain = await alt();
     await set("#rfCosts", "250"); await set("#rfCosts", ""); res.alt.cleared = await alt();
+    // (example W: a mortgage over a longer term)
+    await pick("Long House"); await shown("#rfOut .notice", "the refinance tool"); await setAll({ "#rfApr": "6", "#rfTerm": "360", "#rfCosts": "3000" }); await click("#rfAsk"); res.alt.W = await alt();
+    // 3c. What was typed stays for the life of this browser tab: each tool left for Accounts and come back to
+    // from the menu shows the entries and their results; a loan's own What if… still opens on that loan.
+    await forget();
+    const away = async () => { await click('#tabs a[data-tab="accounts"]'); res.keep.left = await ev("location.hash"); };
+    const typed = root => ev(`Object.fromEntries([...document.querySelectorAll(${J(root)} + " [name]")].filter(e => e.type !== "radio" || e.checked).map(e => [e.name, e.value]))`);
+    const extra = async () => ({ ...await state(), typed: await typed("#exForm"), rows: await rows("#exOut") });
+    const refiNow = async () => ({ ...await state(), typed: await typed("#rfForm"), ...await alt() });
+    const loanNow = async () => ({ typed: await typed("#loanTool"), out: await text("#ltOut table"), price: await ev(`document.querySelector("#ltPrice").offsetWidth > 0`) });
+    res.keep = {};
+    await go("#/tools/extra"); await shown("#exOut table", "the Explorer's answer"); res.keep.extraNew = await extra();
+    await pick("Truck"); await shown("#exOut table", "the Explorer's answer");
+    await set("#exEvery", "150"); await set("#exEveryDate", "2027-03-15"); await set("#exEveryPpy", "4"); await set("#exPpy", "26");
+    res.keep.extraBefore = await extra(); await away();
+    await click('#tabs a[data-tab="tools"]'); await shown("#exOut table", "the Explorer's answer"); res.keep.extraAfter = await extra();
+    await go("#/tools/refi"); await shown("#rfOut .notice", "the refinance tool"); await pick("Civic"); await shown("#rfOut .notice", "the refinance tool");
+    await setAll({ "#rfApr": "5", "#rfTerm": "60", "#rfCosts": "250" }); await click("#rfAsk");
+    res.keep.refiBefore = await refiNow(); await away();
+    await click('#tabs a[data-tab="tools"]'); await shown("#rfMatrix", "the refinance's figures"); res.keep.refiAfter = await refiNow();
+    await go("#/tools/loan"); await shown("#ltApr", "the Loan Calculator");
+    await click('#loanTool [name=lt_mode][value=amount]'); await setAll({ "#ltPayIn": "386.66", "#ltApr": "6", "#ltYears": "4" }); await set("#ltPpy", "26");
+    res.keep.loanBefore = await loanNow(); await away();
+    await click("#loanCalc"); await shown("#ltOut table", "the calculator's answer"); res.keep.loanAfter = await loanNow();
+    // (a loan's What if…: that loan, as it stands; the entries for the one before don't follow)
+    await go(`#/accounts/${W.car.id}`); await shown("#loanWhatIf", "the loan's What if"); await click("#loanWhatIf"); await shown("#exOut table", "the Explorer's answer");
+    res.keep.door = await extra();
+    // (nothing of it in the server's settings, nor beyond the tab; a new tab starts from the defaults)
+    res.keep.stored = await ev(`({ tab: Object.keys(sessionStorage).filter(k => k.startsWith("mt-tool-")).map(k => k.replace(/\\d+/, "N")).sort(), device: Object.keys(localStorage).filter(k => /tool/.test(k)) })`);
+    const mainWs = ws, port = `http://127.0.0.1:${PORT}`;
+    const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+    const page = (await (await fetch(port + "/json/list")).json()).find(t => t.id === targetId);
+    const listen = async w => { await new Promise(r => w.onopen = r); w.onmessage = mainWs.onmessage; };
+    ws = new WebSocket(page.webSocketDebuggerUrl); await listen(ws);
+    await send("Page.enable"); await send("Runtime.enable"); await watch(); await send("Page.bringToFront");
+    await send("Page.navigate", { url: BASE + "/#/tools/refi" }); await signedIn(); await shown("#rfOut .notice", "the refinance tool"); res.keep.freshRefi = await refiNow();
+    await go("#/tools/extra"); await shown("#exOut table", "the Explorer's answer"); res.keep.freshExtra = await extra();
+    await go("#/tools/loan"); await shown("#ltApr", "the Loan Calculator"); res.keep.freshLoan = await loanNow();
+    ws.close(); ws = mainWs; await send("Target.closeTarget", { targetId }); await front();
+    await forget();
     // 4. Nothing loaded: no button, in either tool.
     await bar(`e:${W.empty}`); await go("#/tools/extra"); await shown("#extraTool .notice", "the empty Explorer");
     res.none = { extra: { ...await state(), text: await text("#extraTool .notice") } };
@@ -126,7 +182,7 @@ const fits = () => ev(`(() => { const c = document.querySelector(".tools-grid > 
     await ev(`localStorage.setItem("hl-i18n-audit", "1"); 1`);
     for (const lang of ["en", "fr", "es", "pt"]) {
       await ev(`api("PUT", "/api/settings", { lang: ${J(lang)} }).then(() => loadBasics()).then(() => render()).then(() => 1)`); await rest();
-      await go("#/tools/extra"); await shown("#exOut table", "the Explorer's answer");
+      await forget(); await go("#/home"); await go("#/tools/extra"); await shown("#exOut table", "the Explorer's answer");
       await set("#exEvery", "150"); await set("#exOnce", "1"); await set("#exOnceDate", "2050-01-01"); await click("#ltSched > summary");
       res.phone[lang] = { extra: await fits(), button: await text("#loanGo") }; res.missing[lang] = lang === "en" ? [] : await missing();
       if (W.shots) fs.writeFileSync(path.join(W.shots, `extra_${lang}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true })).data, "base64"));
@@ -135,14 +191,17 @@ const fits = () => ev(`(() => { const c = document.querySelector(".tools-grid > 
       if (lang !== "en") res.missing[lang].push(...await missing());
       // (the question opened, over every way it can come out)
       await click("#rfAsk"); for (const [apr, term, costs] of [["", "54", "900"], ["4.5", "54", "5"], ["7", "30", "900"], ["5.9", "120", "900"], ["3", "40", "900"], ["9", "54", "900"], ["4.5", "54", "0"], ["9", "54", "0"], ["5.9", "120", "900"]]) {
-        await setAll({ "#rfTerm": term, "#rfCosts": costs, "#rfApr": apr }); if (lang !== "en") res.missing[lang].push(...await missing()); }
-      await click("#rfAsk"); await shown("#rfLead", "the closing costs' answer");
-      res.phone[lang].refi = await fits(); if (lang !== "en") res.missing[lang].push(...await missing());
+        await setAll({ "#rfTerm": term, "#rfCosts": costs, "#rfApr": apr });
+        if (await ev(`document.querySelector("#rfAsk").getClientRects().length > 0 && document.querySelector("#rfAsk").getAttribute("aria-expanded") === "false"`)) await click("#rfAsk"); if (lang !== "en") res.missing[lang].push(...await missing()); }
+      // (the widest figures: a mortgage, all three columns)
+      await pick("Long House"); await shown("#rfOut .notice", "the refinance tool"); await setAll({ "#rfApr": "6", "#rfTerm": "360", "#rfCosts": "3000" }); await click("#rfAsk"); await shown("#rfAltDiff", "the closing costs' answer");
+      res.phone[lang].refi = await fits(); res.phone[lang].columns = (await matrix()).heads.length; if (lang !== "en") res.missing[lang].push(...await missing());
       if (W.shots) fs.writeFileSync(path.join(W.shots, `refi_${lang}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true })).data, "base64"));
       await go(`#/tools/extra/e:${W.car.env}:${W.car.id}`); await shown("#exOut table", "the Explorer's answer"); res.phone[lang].back = await text("#loanGo");
     }
     if (W.shots) {
       await ev(`api("PUT", "/api/settings", { lang: "en" }).then(() => loadBasics()).then(() => render()).then(() => 1)`);
+      await go("#/tools/refi"); await shown("#rfMatrix", "the refinance's figures");
       for (const width of [1400, 800]) {
         await send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false }); await resized(width);
         fs.writeFileSync(path.join(W.shots, `wide_${width}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));

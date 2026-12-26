@@ -560,8 +560,9 @@ async function signOutNow() {
   if (!await entryLeave()) return;
   undoClearAll(); await api("POST", "/api/logout"); S.me = null; S.env = null; S.bar = null; drawCoffeeNote(); drawMenuActions();
   // (this tab's memory of where it was goes with the sign-in: the navigation memory, each strip's last
-  // tab and the bar's selection; the next sign-in here starts from the defaults, like a new tab)
-  try { Object.keys(sessionStorage).filter(k => /^mt-(nav|tabs|bar)-/.test(k)).forEach(k => sessionStorage.removeItem(k)); } catch (e) { }
+  // tab, the bar's selection and what was typed in Tools; the next sign-in here starts from the defaults,
+  // like a new tab)
+  try { Object.keys(sessionStorage).filter(k => /^mt-(nav|tabs|bar|tool)-/.test(k)).forEach(k => sessionStorage.removeItem(k)); } catch (e) { }
   location.hash = "#/home"; renderSignIn(false);
 }
 // Narrow screens (the Menu button showing: header.top has "menu", the one condition both use): Sign out
@@ -3113,12 +3114,34 @@ async function openLoan(at) {
   await goEnv(at.a.share_id ? at.a.into : at.env);
   location.hash = "#/accounts/" + (at.a.share_id ? "s" + at.a.share_id : at.id);
 }
+// What was typed in a tool, for the life of the browser tab (Mike's ruling, 2026-12-25): one entry per tool
+// in its session storage, beside the navigation memory, and gone with it at sign-out. { loan (e:<environment>:
+// <loan>), fields (only what differs from the form as it opens, so a default is never kept stale), open }.
+const toolKey = tool => S.me ? `mt-tool-${S.me.user.id}-${tool}` : null;
+function toolLoad(tool) { try { return JSON.parse(sessionStorage.getItem(toolKey(tool)) || "{}") || {}; } catch (e) { return {}; } }
+function toolSave(tool, v) { const k = toolKey(tool); if (k) try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
+// Puts back what was typed (was: what toolLoad gave) and keeps it from now on, with more()'s own choices.
+// Call it before the form is worked out. Answers the save itself, for a choice that isn't a field.
+function toolKeep(tool, form, was, more) {
+  const els = qa("input[name],select[name]", form), typed = was.fields || {};
+  const usual = e => e.tagName === "SELECT" ? ([...e.options].find(o => o.defaultSelected) || e.options[0]).value : e.defaultValue;
+  for (const e of els) {
+    if (!(e.name in typed)) continue;
+    if (e.type === "radio") e.checked = e.value === typed[e.name];
+    else if (e.tagName !== "SELECT" || [...e.options].some(o => o.value === typed[e.name])) e.value = typed[e.name];
+  }
+  const save = () => toolSave(tool, { ...(more ? more() : {}), fields: Object.fromEntries(els
+    .filter(e => e.type === "radio" ? e.checked && !e.defaultChecked : e.value !== usual(e)).map(e => [e.name, e.value])) });
+  els.forEach(e => { e.addEventListener("input", save); e.addEventListener("change", save); });
+  return save;
+}
 // Such a tool's card: the loan picker, the way to the loan's page, and the tool itself drawn for the loan
-// chosen: o.draw(box, base, ask, account), where base is the loan as it stands and ask(what, fields) asks
-// the server about it. Opened by a loan's What if…, the button returns to that loan whichever is loaded
+// chosen: o.draw(box, base, ask, account, was), where base is the loan as it stands, ask(what, fields) asks
+// the server about it and was is what this tab remembers for that loan. It opens on the loan a What if…
+// names, else the one last used in this tab (while it's offered), else the first. Opened by a loan's What if…, the button returns to that loan whichever is loaded
 // since; opened from the Tools tab, it goes to the loan loaded.
-async function renderOwnLoanTool(box, o, door) {
-  const on = drawing("tools"), head = go => `<div class="head"><h2>${o.title}</h2>${go ? `<button type="button" class="small" id="loanGo">${go}</button>` : ""}</div>
+async function renderOwnLoanTool(box, tool, door) {
+  const o = OWN_LOAN_TOOLS[tool], on = drawing("tools"), head = go => `<div class="head"><h2>${o.title}</h2>${go ? `<button type="button" class="small" id="loanGo">${go}</button>` : ""}</div>
     <p class="small muted" style="margin-top:0">${o.intro}</p>`;
   const scope = await loanScope(door);
   if (!on()) return;
@@ -3127,13 +3150,18 @@ async function renderOwnLoanTool(box, o, door) {
     box.innerHTML = head("") + `<div class="notice">There's no loan in view. Add one on the Accounts page, or choose another environment at the top of the page.</div>`;
     return;
   }
-  const first = from ? pickVal(from.env, from.id) : pickVal(scope[0].env, scope[0].list[0].id);
+  const last = pickOf(scope, toolLoad(tool).loan), start = from || (last && last.a ? last : null);
+  const first = start ? pickVal(start.env, start.id) : pickVal(scope[0].env, scope[0].list[0].id);
   box.innerHTML = head(from ? "Return to Loan" : "Go to Loan") + `<div class="loan-pick"><label for="loanPick">Which loan</label>
       <select id="loanPick">${pickOptions(scope, first)}</select></div><div id="loanBody"></div>`;
   const chosen = () => pickOf(scope, q("#loanPick", box).value);
   let turn = 0;
-  const load = async () => {
-    const mine = ++turn, at = chosen(), body = q("#loanBody", box);
+  // (named: the loan was picked or came from its What if…, so it's the one to remember; another loan's
+  // entries don't carry over to it)
+  const load = async named => {
+    const mine = ++turn, at = chosen(), body = q("#loanBody", box), loan = `e:${at.env}:${at.id}`;
+    if (named && toolLoad(tool).loan !== loan) toolSave(tool, { loan });
+    const mem = toolLoad(tool), was = mem.loan === loan ? mem : { loan };
     const ask = (what, fields) => api("GET", `/api/loans/${at.id}/${what}?` + new URLSearchParams(Object.entries(fields).filter(([, v]) => v !== "")),
       undefined, { env_id: at.env, share_id: at.a.share_id });
     let base = null, err = null;
@@ -3143,11 +3171,11 @@ async function renderOwnLoanTool(box, o, door) {
     if (!base.owed) { body.innerHTML = `<div class="notice">Nothing is owed on this loan.</div>`; return; }
     body.innerHTML = `<p class="small loan-now"><span>Still owed</span> <b>${fmt(base.owed, true, at.a)}</b> · <span>Interest rate</span> <b>${esc(base.apr)}%</b> · <span>Next payment</span> <b>${niceDate(base.start)}</b></p>
       <div id="loanToolBody"></div>`;
-    o.draw(q("#loanToolBody", body), base, ask, at.a);
+    o.draw(q("#loanToolBody", body), base, ask, at.a, was);
   };
   q("#loanGo", box).onclick = () => openLoan(from || chosen());
-  q("#loanPick", box).onchange = load;
-  await load();
+  q("#loanPick", box).onchange = () => load(true);
+  await load(!!from);
 }
 // Figures worked out as the person types: work(fields, current) gives the answer's HTML. Only the newest
 // is shown (current() says whether it still is), and an opened schedule stays open as figures change.
@@ -3173,7 +3201,7 @@ const OWN_LOAN_TOOLS = {
   // that repeats, or paying more often. All the extras filled in apply together.
   extra: { title: "Extra Payment Explorer",
     intro: "Try other payments and see when this loan would be paid off and how much interest it would cost. Nothing here changes the loan or your schedule.",
-    draw(box, base, ask, acc) {
+    draw(box, base, ask, acc, was) {
       const ppy = base.now.payments_per_year, choices = [ppy, ...[12, 24, 26].filter(v => v !== ppy)];
       box.innerHTML = `<div id="exForm">
         <div class="form">
@@ -3197,6 +3225,7 @@ const OWN_LOAN_TOOLS = {
       const pay = q("#exPay", box);
       // A new "how often" starts from its usual payment (the server's suggestion), which can then be changed.
       q("#exPpy", box).addEventListener("change", () => { pay.value = ""; });
+      toolKeep("extra", q("#exForm", box), was, () => ({ loan: was.loan }));
       liveFigures(q("#exForm", box), q("#exOut", box), async (f, current) => {
         const r = await ask("what-if", f);
         // (left empty, the server suggests the payment for this "how often": see loans.converted_payment)
@@ -3207,98 +3236,98 @@ const OWN_LOAN_TOOLS = {
   // What's owed, at a new rate over a new term, and when the lower payment has made up for the closing costs.
   refi: { title: "Refinance Break-Even",
     intro: "See what a new rate would do to this loan's payment and interest, and when the lower payment makes up for the closing costs. Nothing here changes the loan.",
-    draw(box, base, ask, acc) {
+    draw(box, base, ask, acc, was) {
       box.innerHTML = `<div class="form" id="rfForm">
           <div><label for="rfApr">New interest rate (APR %)</label><input id="rfApr" name="apr" class="num" placeholder="6.5" inputmode="decimal"></div>
           <div><label for="rfTerm">Number of payments</label><input id="rfTerm" name="num_payments" class="num" value="${base.now.payments_left || ""}" inputmode="numeric"></div>
           <div><label for="rfCosts">Closing costs, paid in cash</label><input id="rfCosts" name="costs" class="num" placeholder="0.00" inputmode="decimal">
-            <button type="button" class="small" id="rfAsk" aria-expanded="false" aria-controls="rfAlt" hidden>What if you applied this amount to the existing principal?</button></div>
+            <button type="button" class="linkbtn small" id="rfAsk" aria-expanded="false" aria-controls="rfOut" hidden>What if you applied this amount to the existing principal?</button></div>
         </div>
-        <div id="rfAlt" hidden></div>
         <div id="rfOut" style="margin-top:12px"></div>
         <p class="small muted" style="margin-bottom:0">Principal and interest only; escrow isn't included. The new loan is worked out on what's owed now, paid as often as this one,
-        from the same next payment date. The break-even point counts what the lower payment saves, not the interest.</p>`;
-      // The closing costs put on the principal instead: asked beside them once there are some, answered when
-      // tapped. It's the Explorer's own one-time extra, with the next payment.
-      const btn = q("#rfAsk", box), alt = q("#rfAlt", box);
-      const open = on => { alt.hidden = !on; btn.setAttribute("aria-expanded", on); };
-      btn.onclick = () => open(alt.hidden);
-      liveFigures(q("#rfForm", box), q("#rfOut", box), async (f, current) => {
+        from the same next payment date. The break-even point counts what the lower payment saves, not the interest; there's none when the refinance costs you more in total.</p>`;
+      // The closing costs put on the principal instead: asked beside them once there are some, and a column of
+      // its own in the answer when tapped. It's the Explorer's own one-time extra, with the next payment.
+      const btn = q("#rfAsk", box), out = q("#rfOut", box);
+      let open = !!was.open, got = null;   // (got: the last answers, so opening it asks for nothing new)
+      const save = toolKeep("refi", q("#rfForm", box), was, () => ({ loan: was.loan, open }));
+      const show = on => { open = on; btn.setAttribute("aria-expanded", on); };
+      const html = () => refinanceResult(got.r, open ? got.w : null, acc);
+      btn.onclick = () => { show(!open); save(); if (got) out.innerHTML = html(); };
+      liveFigures(q("#rfForm", box), out, async (f, current) => {
         const [p, r] = await Promise.allSettled([f.costs.trim() ? ask("what-if", { extra_once: f.costs }) : null,
           f.apr.trim() ? ask("refinance", f) : null]);
         if (!current()) return "";
         const other = p.value && p.value.extra_once > 0 && !p.value.now.never_ends;
-        btn.hidden = !other;
-        if (other) alt.innerHTML = principalInstead(p.value, r.value, acc); else open(false);
+        btn.hidden = !other; show(!!other && open);
+        got = r.reason ? null : { w: other ? p.value : null, r: r.value };
         if (r.reason) throw r.reason;
-        return r.value ? refinanceResult(r.value, acc) : `<div class="notice">Fill in the new interest rate.</div>`;
+        return html();
       });
     } },
 };
-// The closing costs as a one-time extra (w: the what-if's answer), next to what refinancing (r, when a rate
-// is in) comes to. Both savings are measured against the loan as it is with no extra payment.
-function principalInstead(w, r, cur) {
-  const a = w.now, b = w.then, m = v => fmt(v, true, cur), saved = a.interest - b.interest;
-  const row = (label, x, y) => `<tr><td>${label}</td><td class="num">${x}</td><td class="num"><b>${y}</b></td></tr>`;
-  const sum = (label, v) => `<tr><td>${label}</td><td class="num"><b>${m(v)}</b></td></tr>`;
-  const by = r && r.net != null ? saved - r.net : null;
-  return `<div class="notice" id="rfLead">If you apply your closing costs (${m(w.extra_once)}) to your principal instead, you could save ${m(saved)} by sticking with your current loan.</div>
-    <table id="rfAltCalc">
-      <tr><th></th><th class="num">As now</th><th class="num">With the extra</th></tr>
-      ${row("Extra toward principal with the next payment", "", m(w.schedule.reduce((t, s) => t + s.extra, 0)))}
-      ${row("Payments left", a.payments_left, b.payments_left)}
-      ${row("Last payment", m(a.final_payment), m(b.final_payment))}
-      ${row("Interest still to pay", m(a.interest), m(b.interest))}
-      ${row("Total still to pay", m(a.total), m(b.total))}
+// The loan as it stands, refinanced (r, once a rate is in) and with the closing costs put on its principal
+// instead (w: the what-if's answer, once asked for), side by side. Each row marks its best and its worst for
+// the person: the lowest figure, the earliest date, the most saved. The loan as it stands competes too (it
+// saves nothing, shown as a dash). A tie shares the mark; a row where all are the same has none.
+function refinanceMatrix(r, w, cur) {
+  const a = (r || w).now, m = v => fmt(v, true, cur), end = a.never_ends;
+  const cols = [{ head: "Your loan as it stands", s: a, total: a.total, saved: 0 }];
+  if (r) cols.push({ head: `Refinance at ${esc(r.then.apr)}%`, s: r.then, total: r.then.total + r.costs, saved: r.net });
+  if (w) cols.push({ head: `${m(w.extra_once)} to principal instead`, s: w.then, total: w.then.total, saved: w.now.interest - w.then.interest });
+  const MARK = { best: ["✓", "Best in this row"], worst: ["✗", "Worst in this row"] };
+  // rank: the lower the better; none (null) for a figure that can't be worked out.
+  const row = (label, rank, text) => {
+    const v = cols.map(rank), known = v.filter(x => x != null), lo = Math.min(...known), hi = Math.max(...known);
+    return `<tr role="row"><td role="rowheader">${label}</td>${cols.map((c, i) => {
+      const is = v[i] == null || lo === hi ? "" : v[i] === lo ? "best" : v[i] === hi ? "worst" : "";
+      return `<td role="cell" class="num ${is}">${is ? `<span class="rf-mark" role="img" title="${MARK[is][1]}" aria-label="${MARK[is][1]}">${MARK[is][0]}</span> ` : ""}<span class="v">${text(c)}</span></td>`;
+    }).join("")}</tr>`;
+  };
+  const never = c => c.s.never_ends, sum = (label, of) => row(label, c => never(c) ? null : of(c), c => never(c) ? "–" : m(of(c)));
+  return `<table class="rf-matrix" id="rfMatrix" role="table" style="--cols:${cols.length}">
+      <tr role="row"><th role="columnheader" class="rf-corner"></th>${cols.map(c => `<th role="columnheader" scope="col" class="num">${c.head}</th>`).join("")}</tr>
+      ${row(a.payments_per_year === 12 ? "Monthly payment" : "Each payment", c => c.s.payment, c => m(c.s.payment))}
+      ${row("Payments left", c => never(c) ? Infinity : c.s.payments_left, c => never(c) ? "never" : c.s.payments_left)}
+      ${row("Payoff date", c => never(c) ? Infinity : Date.parse(c.s.payoff_date), c => never(c) ? "never" : niceDate(c.s.payoff_date))}
+      ${sum("Final payment", c => c.s.final_payment)}
+      ${sum("Interest still to pay", c => c.s.interest)}
+      ${sum("Total still to pay", c => c.total)}
+      ${row("Saved vs your loan as it stands", c => end ? null : -c.saved, (c) => end || c === cols[0] ? "–" : m(c.saved))}
     </table>
-    <p class="small" style="margin-bottom:4px">Compared with keeping your current loan as it is and making no extra payment:</p>
-    <table id="rfAltBoth">
-      ${sum("Your principal: interest saved", saved)}
-      ${by == null ? "" : sum("The refinance: interest saved minus closing costs", r.net)}
-    </table>
-    <p class="small muted" style="margin:4px 0">Nothing is subtracted from what the principal payment saves: you owe that money anyway, so it isn't a fee.</p>
-    <p id="rfAltDiff" style="margin:4px 0 0"><b>${by == null ? "Fill in the new interest rate to compare this with refinancing."
+    <p class="small muted" id="rfNote"><span>✓ marks the best in each row, ✗ the worst.</span>
+      ${r && r.costs ? `<span>The refinance's total includes the ${m(r.costs)} in closing costs.</span>` : ""}
+      ${w ? `<span>The principal column's total includes the ${m(w.schedule.reduce((t, s) => t + s.extra, 0))} it repays.</span>
+      <span>Nothing is subtracted from what the principal payment saves: you owe that money anyway, so it isn't a fee.</span>` : ""}</p>`;
+}
+// The answer: the verdict, what a new term changes over both loans' lives, the figures side by side, and,
+// with the principal's column open, which of the two comes out ahead.
+function refinanceResult(r, w, cur) {
+  if (!r && !w) return `<div class="notice">Fill in the new interest rate.</div>`;
+  if (r && r.then.never_ends) return LOAN_NEVER_HTML;
+  const m = v => fmt(v, true, cur), by = r && w ? w.now.interest - w.then.interest - r.net : null;
+  return `${r ? refinanceVerdict(r, m) : ""}
+    ${r && r.net == null ? "" : `<p class="small muted">Every savings total here is measured against one baseline: keeping your current loan as it is and making no extra payment. The change in your payment isn't counted in it.</p>`}
+    ${refinanceMatrix(r, w, cur)}
+    ${w ? `<p id="rfAltDiff"><b>${by == null ? "Fill in the new interest rate to compare this with refinancing."
       : by > 0 ? `Your principal comes out ahead: it saves you ${m(by)} more than the refinance nets.`
       : by < 0 ? `The refinance comes out ahead: it nets you ${m(-by)} more than the principal payment saves.`
-      : "Both come out the same."}</b></p>`;
+      : "Both come out the same."}</b></p>` : ""}`;
 }
-// What a refinance comes to in all: the interest saved minus the closing costs, a gain or a loss.
-function refinanceTotal(r, m) {
-  const { saved, costs, net } = r;
-  if (!net) return "In total, refinancing neither saves you money nor costs you any.";
-  if (!costs) return net > 0 ? `In total, refinancing saves you ${m(net)} in interest.` : `In total, refinancing costs you ${m(-net)} more in interest.`;
-  return net > 0 ? `In total, refinancing saves you ${m(net)}: ${m(saved)} less interest, minus ${m(costs)} in closing costs.`
-    : saved >= 0 ? `In total, refinancing loses you ${m(-net)}: ${m(saved)} less interest, minus ${m(costs)} in closing costs.`
-    : `In total, refinancing loses you ${m(-net)}: ${m(-saved)} more interest, plus ${m(costs)} in closing costs.`;
-}
-function refinanceResult(r, cur) {
-  const a = r.now, b = r.then, monthly = a.payments_per_year === 12, m = v => fmt(v, true, cur);
-  if (b.never_ends) return LOAN_NEVER_HTML;
+function refinanceVerdict(r, m) {
+  const b = r.then, monthly = r.now.payments_per_year === 12;
   const verdict = r.even ? (monthly ? `This refinance breaks even at month ${r.even.n}, with the ${niceDate(r.even.date)} payment.`
       : `This refinance breaks even at payment ${r.even.n}, on ${niceDate(r.even.date)}.`)
     : r.saving <= 0 ? "This refinance doesn't break even: the new payment isn't lower than the one you make now."
-    : `This refinance doesn't break even: it would take ${r.needed} payments to make up for the closing costs, and the new loan has only ${b.payments_left}.`;
-  const row = (label, x, y) => `<tr><td>${label}</td><td class="num">${x}</td><td class="num"><b>${y}</b></td></tr>`;
+    : r.needed > b.payments_left ? `This refinance doesn't break even: it would take ${r.needed} payments to make up for the closing costs, and the new loan has only ${b.payments_left}.`
+    : `This refinance doesn't break even: it costs you ${m(-r.net)} more than your current loan in total.`;
   // (a term that isn't what this loan has left: the payment's difference, and beside it what that costs in the long run)
   const pays = r.saving > 0 ? (monthly ? `Your payment would be ${m(r.saving)} lower each month.` : `Each payment would be ${m(r.saving)} lower.`)
     : r.saving < 0 ? (monthly ? `Your payment would be ${m(-r.saving)} higher each month.` : `Each payment would be ${m(-r.saving)} higher.`)
     : "Your payment would stay the same.";
-  const life = r.life ? `<p id="rfLife"><span>${pays}</span> <b>${r.life > 0
+  return `<div class="notice" id="rfVerdict">${verdict}</div>${r.life ? `<p id="rfLife"><span>${pays}</span> <b>${r.life > 0
     ? `Over its whole life, the new loan costs you ${m(r.life)} more than your current loan, before closing costs.`
-    : `Over its whole life, the new loan saves you ${m(-r.life)} compared with your current loan, before closing costs.`}</b></p>` : "";
-  return `<div class="notice" id="rfVerdict">${verdict}</div>
-    ${life}${r.net == null ? "" : `<p id="rfTotal"><b>${refinanceTotal(r, m)}</b></p>
-    <p class="small muted">Every savings total here is measured against one baseline: keeping your current loan as it is and making no extra payment. The change in your payment isn't counted in it.</p>`}
-    <table style="margin-top:10px;max-width:560px">
-      <tr><th></th><th class="num">As now</th><th class="num">New loan</th></tr>
-      ${row("Each payment (principal + interest)", m(a.payment), m(b.payment))}
-      ${row("Payments left", a.never_ends ? "never" : a.payments_left, b.payments_left)}
-      ${row("Interest still to pay", a.never_ends ? "–" : m(a.interest), m(b.interest))}
-      ${row("Total still to pay", a.never_ends ? "–" : m(a.total), m(b.total))}
-      ${row(monthly ? "Saving each month" : "Saving with each payment", "", m(r.saving))}
-      ${row("Break-even point", "", r.even ? `<span>${monthly ? `At month ${r.even.n}` : `At payment ${r.even.n}`}</span> · <span>${niceDate(r.even.date)}</span>` : "No break-even")}
-      ${r.net == null ? "" : row("Interest saved", "", m(r.saved)) + row("Closing costs", "", m(r.costs)) + row("Total net (interest saved minus closing costs)", "", m(r.net))}
-    </table>`;
+    : `Over its whole life, the new loan saves you ${m(-r.life)} compared with your current loan, before closing costs.`}</b></p>` : ""}`;
 }
 
 // Registers list newest first by default; each person can choose oldest first, like a
@@ -5517,7 +5546,7 @@ async function renderTools(sub, door) {
     ${tabStrip("tools", TOOL_TABS, sub, { label: "Tools", href: k => "#/tools/" + k })}
     <div class="tools-grid"><div class="card" id="${{ promos: "promo" }[sub] || sub}Tool"></div></div>`;
   if (sub === "loan") renderLoanTool();
-  else if (OWN_LOAN_TOOLS[sub]) await renderOwnLoanTool(q(`#${sub}Tool`), OWN_LOAN_TOOLS[sub], door);
+  else if (OWN_LOAN_TOOLS[sub]) await renderOwnLoanTool(q(`#${sub}Tool`), sub, door);
   else await renderPromoTool();
 }
 // The Loan Calculator (Mike's rulings, 2026-12-11): a loan you don't have yet, worked out before you
@@ -5578,6 +5607,7 @@ function renderLoanTool() {
     await createIn(workingIn(), "New loan", () => editLoan(null, "", { original_amount: r.amount, apr: r.apr,
       payments_per_year: r.payments_per_year, num_payments: r.term, payment_mode: "calc" }));
   };
+  toolKeep("loan", box, toolLoad("loan"));
   qa("input,select", box).forEach(el => { el.addEventListener("input", refresh); el.addEventListener("change", refresh); });
   refresh();
 }

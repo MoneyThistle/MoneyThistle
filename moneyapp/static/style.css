@@ -415,11 +415,23 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px
 .loan-pick { max-width: 420px; }
 .loan-pick select { width: 100%; }
 #exForm .form + .form { margin-top: 10px; }
-/* Refinance Break-Even: the question beside the closing costs, and its answer */
-#rfAsk { margin-top: 6px; text-align: left; white-space: normal; }
-#rfAlt { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; max-width: 640px; }
-#rfAlt th.num { white-space: normal; }
-@media (max-width: 480px) { #rfAlt { padding: 8px; } #rfAlt td, #rfAlt th { padding-left: 3px; padding-right: 3px; } }
+/* Refinance Break-Even: the question beside the closing costs, and the loans side by side. Best and worst
+   carry a mark and a weight, not colour alone. On a phone each row's label sits over its figures. */
+#rfAsk { padding: 4px 0 0; text-align: left; white-space: normal; }
+.rf-matrix { margin-top: 10px; }
+.rf-matrix th.num { white-space: normal; }
+.rf-matrix .v { white-space: nowrap; }
+.rf-matrix td.best { font-weight: 700; }
+.rf-matrix td.best .rf-mark { color: var(--green); }
+.rf-matrix td.worst .rf-mark { color: var(--red); }
+@media (max-width: 600px) {
+  .rf-matrix, .rf-matrix tbody { display: block; }
+  .rf-matrix tr { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); border-bottom: 1px solid var(--rowline); padding: 4px 0; }
+  .rf-matrix td, .rf-matrix th { border: none; padding: 2px 3px; }
+  .rf-matrix .rf-corner { display: none; }
+  .rf-matrix td[role="rowheader"] { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+  .rf-matrix td.num { font-size: 13px; }
+}
 /* The loan tools' payment schedule: closed until asked for; a long one scrolls inside */
 .lt-sched { margin-top: 12px; }
 .lt-sched > summary { cursor: pointer; font-weight: 600; }

@@ -96,15 +96,31 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   the new one. Break-even = the first payment at which saving × payments reaches the closing costs,
   shown as a month (a payment, when the loan isn't paid monthly) and its date. No saving, or a
   break-even past the new loan's last payment: it doesn't break even, said in words, figures still
-  shown. The interest still to pay on both loans is always shown. Escrow is left out.
+  shown. A refinance that costs more than doing nothing over the whole payment schedule (a total net below
+  zero) never breaks even, at the same term or a longer one, whatever the monthly payments recover along
+  the way (`even` is None). The verdict names the loss, unless one of the two reasons above already
+  applies (Mike's rulings, 2026-12-25 and 26). A net of zero or more keeps its point. The interest still to pay on both loans is always shown. Escrow is left out.
   Savings have one baseline (Mike's rulings, 2026-12-25): this loan kept as it is with no extra payment. Total net =
   interest saved − closing costs, a gain or a loss; the payment's difference is never part of it. When the
   new number of payments isn't what this loan has left, both are compared over their whole life, and the
   difference (closing costs apart) is said beside the payment's.
 - **The closing costs on the principal instead**: with closing costs above zero, a question beside them opens
-  what the same cash saves as a one-time extra with the next payment (What if…'s own math). Its saving is
-  the interest saved, with nothing subtracted (that money was owed anyway); it's shown next to the refinance's
-  total net, with the difference and which comes out ahead.
+  what the same cash does as a one-time extra with the next payment (What if…'s own math). Its saving is
+  the interest saved, with nothing subtracted (that money was owed anyway); the difference from the refinance's
+  total net, and which comes out ahead, is said under the figures.
+- **The refinance's figures are one matrix** (Mike's ruling, 2026-12-25): the loan as it stands, the refinance,
+  and, once asked for, the closing costs on the principal. Rows: monthly payment, payments left, payoff date,
+  final payment, interest still to pay, total still to pay (the refinance's with its closing costs, the
+  principal's with the amount it repays), saved vs the loan as it stands (the total net; the interest saved).
+  Each row marks its best and its worst with a sign, its words and a weight, never colour alone: the lowest
+  and the earliest win, for Saved the highest. The loan as it stands competes too, its saving a dash that
+  counts as zero. A tie shares the mark; a row where all are the same has none.
+- **What's typed in the tools stays for the life of the browser tab** (Mike's ruling, 2026-12-25): the Loan
+  Calculator, the Extra Payment Explorer and Refinance Break-Even keep their entries, the loan picked and
+  whether the principal's column is open in that tab's session storage (`mt-tool-<person>-<tool>`), and
+  reopen worked out. Only what differs from the form's defaults is kept, for the loan it was typed for;
+  picking another loan starts its form fresh. A loan's What if… opens on that loan. Nothing goes to the
+  server; closing the tab or signing out clears it.
 - **The loans both tools offer**: every open loan with its terms, in the environment bar's selection,
   that the person may look at, view-only ones included (they change nothing); one shared as an account
   counts when its bills are shared with it. The first is loaded. Opened by a loan's What if…, that loan

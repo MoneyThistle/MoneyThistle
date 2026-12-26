@@ -1,17 +1,21 @@
 // The one way the browser checks wait (tests/*_check.js): for a state, never for a fixed time. A busy
 // machine then only makes a check slower, and a state that never comes says so in its own words.
-//   poll(fn, what)      from node: calls fn every 200 ms until it answers something true (30 s at most)
+//   poll(fn, what)      from node: calls fn every 200 ms until it answers something true (30 s at most;
+//                       longer, up to 120 s, while the page is still working on it: see until)
 //   pageWaits(send, ev) for a page: until(expression, what), rest() and the few built on them
 // Not a check itself: nothing here asserts on the app.
 const fs = require("fs");
-const LIMIT = 30000, EVERY = 200, LOOK = 5000;   // (the whole wait, between two looks, one look)
+const LIMIT = 30000, EVERY = 200, LOOK = 5000, LONGEST = 120000;   // (the whole wait, between two looks, one look, the wait for a page still at work)
 const pause = ms => new Promise(r => setTimeout(r, ms));   // (between two looks, in here only)
 
 // what: the state awaited, in words (or a function giving them, asked for only when it never came).
 // A look with no answer after LOOK is given up on and the next one tried, so one that hangs can't use up
 // the whole wait. Its answer or failure, should one still come, goes nowhere (the race is over).
-async function poll(fn, what, every = EVERY) {
-  const end = Date.now() + LIMIT, LATE = {};
+// working: whether the page is known to be still at work (asked when the time is up): then the state may
+// still come, and the wait goes on, a look's time more at once.
+async function poll(fn, what, every = EVERY, working = () => false) {
+  const began = Date.now(), LATE = {};
+  let end = began + LIMIT;
   let seen, silent = 0;   // (silent: looks in a row without an answer, up to now)
   while (true) {
     const left = end - Date.now();
@@ -25,11 +29,13 @@ async function poll(fn, what, every = EVERY) {
       else { seen = undefined; silent = 0; }
     } catch (e) { seen = String(e && e.message || e); silent = 0; }   // (not there yet, or between two pages: look again)
     finally { clearTimeout(timer); }
+    if (Date.now() >= end && !silent && end - began < LONGEST && working()) end += LOOK;
     if (Date.now() >= end) {
+      const waited = `Waited ${Math.round((end - began) / 1000)} s`;
       const state = typeof what === "function" ? what() : what;
       throw new Error(silent
-        ? `Waited ${LIMIT / 1000} s and the page stopped answering (looks in a row without an answer at the end: ${silent}, each given up to ${LOOK / 1000} s). Awaited: ${state}`
-        : `Waited ${LIMIT / 1000} s and this never came: ${state}${seen ? ` (last look: ${seen.slice(0, 300)})` : ""}`);
+        ? `${waited} and the page stopped answering (looks in a row without an answer at the end: ${silent}, each given up to ${LOOK / 1000} s). Awaited: ${state}`
+        : `${waited} and this never came: ${state}${seen ? ` (last look: ${seen.slice(0, 300)})` : ""}`);
     }
     await pause(every);
   }
@@ -40,7 +46,7 @@ async function poll(fn, what, every = EVERY) {
 // run, a dialog's closing until it's announced, and an address change until the app has heard of it.
 const WATCH = `(() => {
   const jobs = new Map(); let n = 0;
-  const w = window.__watch = { last: performance.now(), hash: location.hash };
+  const w = window.__watch = { last: performance.now(), hash: location.hash, failed: "" };
   const touch = () => { w.last = performance.now(); };
   const begin = name => { const id = ++n; jobs.set(id, name); touch(); return () => { if (jobs.delete(id)) touch(); }; };
   const f = window.fetch.bind(window);
@@ -67,6 +73,9 @@ const WATCH = `(() => {
   };
   window.addEventListener("hashchange", () => { w.hash = location.hash; touch(); });
   for (const k of ["replaceState", "pushState"]) { const go = history[k].bind(history); history[k] = (...a) => { go(...a); w.hash = location.hash; }; }
+  // (something the page began and nobody waited for, that failed: a dialog that will now never open)
+  window.addEventListener("unhandledrejection", e => { w.failed = String(e.reason && e.reason.message || e.reason); });
+  w.work = () => document.readyState !== "complete" ? "the page is loading" : [...jobs.values()].join(", ");
   new MutationObserver(touch).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   w.busy = () => {
     if (document.readyState !== "complete") return "the page is loading";
@@ -88,7 +97,18 @@ const REST = `(async () => {
 })()`;
 
 function pageWaits(send, ev) {
-  const until = (expr, what) => poll(() => ev(expr), what);
+  // A state that isn't there yet: what the page is still doing about it is asked too. While it's at work the
+  // state may still come, however slow the machine; once it isn't, 30 s is the end of it, and the message says
+  // what failed in the page meanwhile, if anything did.
+  const until = (expr, what) => {
+    let page = {};
+    return poll(async () => {
+      let v;
+      try { v = await ev(expr); return v; }
+      finally { if (!v) page = await ev(`window.__watch ? { work: __watch.work(), failed: __watch.failed } : {}`).catch(() => ({})) || {}; }
+    }, () => `${typeof what === "function" ? what() : what}${page.work ? ` (the page is still at: ${page.work})` : ""}${page.failed ? ` (failed in the page: ${page.failed})` : ""}`,
+    EVERY, () => page.work);
+  };
   // Everything the last action set off has finished. It's also what a check that something did NOT
   // happen waits for: the page has nothing left that could still make it happen.
   const rest = () => {
@@ -97,7 +117,7 @@ function pageWaits(send, ev) {
       const look = ++looks, now = await ev(REST);
       if (look === looks) why = now;   // (not the late answer of a look given up on, over a newer one's)
       return !now;
-    }, () => `the page at rest (still: ${why})`, 50);
+    }, () => `the page at rest (still: ${why})`, 50, () => /^(a request|a timer|the page is loading)/.test(why));
   };
   const and = async (expr, what) => { await until(expr, what); await rest(); };
   return {

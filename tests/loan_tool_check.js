@@ -72,6 +72,7 @@ const cents = `(t => Math.round(parseFloat(t.replace(/[^0-9.-]/g, "")) * 100))`;
       return r;
     };
     await go("#/tools/loan"); await shown("#ltApr", "the Loan Calculator");
+    await ev(`document.querySelector('#loanTool [name=lt_mode][value=payment]').click(); 1`); await rest();   // (the tab remembers the other one)
     await fill("#ltApr", "6"); await fill("#ltYears", "5"); await fill("#ltPriceIn", "20000"); await shown("#ltOut table tr", "the calculator's answer");
     res.toolBlank = await lines("#ltOut");
     const setT = async (n, v) => { await ev(`(() => { const e = document.querySelector("#loanTool [name=${n}]"); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`); await rest(); };

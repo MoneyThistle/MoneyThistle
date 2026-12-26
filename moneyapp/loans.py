@@ -288,7 +288,8 @@ def refinance(store, aid, data):
     cash. The new loan is paid as often as this one, from the same next payment date.
 
     saving: this payment less the new one. needed: how many payments of saving reach the closing
-    costs (None when there's no saving). even: that payment, when the new loan lasts that long.
+    costs (None when there's no saving). even: that payment, when the new loan lasts that long and the
+    refinance doesn't lose money in all (a net below zero has no break-even point).
 
     saved: the interest saved over the whole life of both loans; net: that less the closing costs
     (either may be negative). life: how much more (or less, negative) the new loan costs over its
@@ -312,10 +313,12 @@ def refinance(store, aid, data):
     was, new = _summary(now, owed), _summary(then, owed)
     endless = was["never_ends"] or new["never_ends"]
     saved = None if endless else was["interest"] - new["interest"]
+    net = None if endless else saved - costs
+    even = needed and needed <= len(then) and not (net is not None and net < 0)
     return {"owed": owed, "costs": costs, "saving": saving, "needed": needed,
-            "saved": saved, "net": None if endless else saved - costs,
+            "saved": saved, "net": net,
             "life": None if endless or n == len(now) else new["total"] - was["total"],
-            "even": {"n": needed, "date": then[needed - 1]["date"]} if needed and needed <= len(then) else None,
+            "even": {"n": needed, "date": then[needed - 1]["date"]} if even else None,
             "now": {**was, "payment": pay, "payments_per_year": ppy, "apr": loan["apr"]},
             "then": {**new, "payment": new_pay, "payments_per_year": ppy, "apr": apr}}
 

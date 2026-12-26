@@ -386,15 +386,18 @@ I18N.helpText({
       <ul>
         <li>Escolha o empréstimo e digite a nova taxa de juros, o número de pagamentos (começa nos que faltam) e os custos de
           fechamento que você pagaria à vista.</li>
-        <li>Mostra o novo pagamento, quanto você economizaria a cada mês, e os juros ainda a pagar deste empréstimo ao lado dos do novo.</li>
-        <li><b>Ponto de equilíbrio:</b> o primeiro pagamento em que as economias mensais alcançam os custos de fechamento. Se o novo
-          pagamento não for menor, ou se o novo empréstimo acabar antes, ele diz que o refinanciamento não se paga.</li>
-        <li><b>Total líquido:</b> os juros que você economizaria menos os custos de fechamento, um ganho ou uma perda. A economia é sempre medida contra manter
-          seu empréstimo atual como está e não fazer nenhum pagamento extra.</li>
+        <li>Coloca lado a lado seu empréstimo como está e o refinanciamento: o pagamento, os pagamentos restantes, a data de quitação, o pagamento
+          final, os juros e o total ainda a pagar, e quanto você economizaria. Em cada linha, ✓ marca o melhor e ✗ o pior.</li>
+        <li><b>Ponto de equilíbrio:</b> o primeiro pagamento em que os pagamentos menores compensam os custos de fechamento. Se o novo pagamento não for
+          menor, se o novo empréstimo acabar antes, ou se refinanciar custar mais no total, ele diz que o refinanciamento não se paga.</li>
+        <li><b>Total e economia:</b> o total do refinanciamento inclui os custos de fechamento, e o que ele economiza são os juros economizados menos esses custos.
+          A economia é sempre medida contra manter seu empréstimo atual como está e não fazer nenhum pagamento extra.</li>
         <li><b>Outro número de pagamentos:</b> um empréstimo mais longo pode baixar o pagamento e ainda assim custar mais no total, então ele mostra quanto cada empréstimo custa em toda a sua duração.</li>
         <li><b>E se você aplicasse este valor no principal atual?</b> aparece quando você digita custos de fechamento. Escolha para ver quanto o mesmo dinheiro economizaria
-          como pagamento extra no empréstimo que você tem, ao lado do que refinanciar economizaria.</li>
+          como pagamento extra no empréstimo que você tem, em uma coluna própria.</li>
         <li><b>Ir para o empréstimo</b> abre o empréstimo escolhido.</li>
+        <li>O que você digita aqui, na Calculadora de empréstimo e no Explorador de pagamentos extras fica enquanto esta aba do navegador
+          estiver aberta: dá para ir ver uma conta e voltar. Fechar a aba ou sair da conta apaga tudo.</li>
       </ul>
       <p>Conta só principal e juros, não o escrow, e os credores arredondam um pouco diferente.</p>` },
     import: { title: "Importar do seu banco", body: `

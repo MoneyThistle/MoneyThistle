@@ -382,16 +382,18 @@ const HELP = {
       <ul>
         <li>Pick the loan, then type the new interest rate, the number of payments (it starts at the payments you have left) and
           the closing costs you'd pay in cash.</li>
-        <li>It shows the new payment, what you'd save each month, and the interest still to pay on this loan next to the
-          new loan's.</li>
-        <li><b>Break-even point:</b> the first payment by which the monthly savings add up to the closing costs. If the new
-          payment isn't lower, or the new loan ends first, it says the refinance doesn't break even.</li>
-        <li><b>Total net:</b> the interest you'd save minus the closing costs, a gain or a loss. Savings are always measured against keeping your
-          current loan as it is and making no extra payment.</li>
+        <li>It puts your loan as it stands and the refinance side by side: the payment, the payments left, the payoff date, the
+          final payment, the interest and the total still to pay, and what you'd save. In each row ✓ marks the best and ✗ the worst.</li>
+        <li><b>Break-even:</b> the first payment by which the lower payments add up to the closing costs. If the new payment isn't lower,
+          the new loan ends first, or the refinance costs you more in total, it says the refinance doesn't break even.</li>
+        <li><b>Total and saved:</b> the refinance's total includes the closing costs, and what it saves is the interest saved minus those costs.
+          Savings are always measured against keeping your current loan as it is and making no extra payment.</li>
         <li><b>A different number of payments:</b> a longer loan can lower the payment and still cost more in all, so it shows what each loan costs over its whole life.</li>
         <li><b>What if you applied this amount to the existing principal?</b> appears once you type closing costs. Choose it to see what the same money would save as an
-          extra payment on the loan you have, next to what refinancing would.</li>
+          extra payment on the loan you have, in a column of its own.</li>
         <li><b>Go to Loan</b> opens the loan picked.</li>
+        <li>What you type here, in the Loan Calculator and in the Extra Payment Explorer stays while this browser tab is open, so you can look at an
+          account and come back to it. Closing the tab or signing out clears it.</li>
       </ul>
       <p>It counts principal and interest only, not escrow, and lenders round a little differently.</p>` },
     { id: "import", title: "Importing from your bank", tab: "accounts", body: `
