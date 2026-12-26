@@ -3116,12 +3116,12 @@ async function openLoan(at) {
 }
 // What was typed in a tool, for the life of the browser tab (Mike's ruling, 2026-12-25): one entry per tool
 // in its session storage, beside the navigation memory, and gone with it at sign-out. { loan (e:<environment>:
-// <loan>), fields (only what differs from the form as it opens, so a default is never kept stale), open }.
+// <loan>), fields (only what differs from the form as it opens, so a default is never kept stale) }.
 const toolKey = tool => S.me ? `mt-tool-${S.me.user.id}-${tool}` : null;
 function toolLoad(tool) { try { return JSON.parse(sessionStorage.getItem(toolKey(tool)) || "{}") || {}; } catch (e) { return {}; } }
 function toolSave(tool, v) { const k = toolKey(tool); if (k) try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
 // Puts back what was typed (was: what toolLoad gave) and keeps it from now on, with more()'s own choices.
-// Call it before the form is worked out. Answers the save itself, for a choice that isn't a field.
+// Call it before the form is worked out.
 function toolKeep(tool, form, was, more) {
   const els = qa("input[name],select[name]", form), typed = was.fields || {};
   const usual = e => e.tagName === "SELECT" ? ([...e.options].find(o => o.defaultSelected) || e.options[0]).value : e.defaultValue;
@@ -3133,7 +3133,6 @@ function toolKeep(tool, form, was, more) {
   const save = () => toolSave(tool, { ...(more ? more() : {}), fields: Object.fromEntries(els
     .filter(e => e.type === "radio" ? e.checked && !e.defaultChecked : e.value !== usual(e)).map(e => [e.name, e.value])) });
   els.forEach(e => { e.addEventListener("input", save); e.addEventListener("change", save); });
-  return save;
 }
 // Such a tool's card: the loan picker, the way to the loan's page, and the tool itself drawn for the loan
 // chosen: o.draw(box, base, ask, account, was), where base is the loan as it stands, ask(what, fields) asks
@@ -3240,53 +3239,45 @@ const OWN_LOAN_TOOLS = {
       box.innerHTML = `<div class="form" id="rfForm">
           <div><label for="rfApr">New interest rate (APR %)</label><input id="rfApr" name="apr" class="num" placeholder="6.5" inputmode="decimal"></div>
           <div><label for="rfTerm">Number of payments</label><input id="rfTerm" name="num_payments" class="num" value="${base.now.payments_left || ""}" inputmode="numeric"></div>
-          <div><label for="rfCosts">Closing costs, paid in cash</label><input id="rfCosts" name="costs" class="num" placeholder="0.00" inputmode="decimal">
-            <button type="button" class="linkbtn small" id="rfAsk" aria-expanded="false" aria-controls="rfOut" hidden>What if you applied this amount to the existing principal?</button></div>
+          <div><label for="rfCosts">Closing costs</label><input id="rfCosts" name="costs" class="num" placeholder="0.00" inputmode="decimal"></div>
         </div>
         <div id="rfOut" style="margin-top:12px"></div>
         <p class="small muted" style="margin-bottom:0">Principal and interest only; escrow isn't included. The new loan is worked out on what's owed now, paid as often as this one,
         from the same next payment date. The break-even point counts what the lower payment saves, not the interest; there's none when the refinance costs you more in total.</p>`;
-      // The closing costs put on the principal instead: asked beside them once there are some, and a column of
-      // its own in the answer when tapped. It's the Explorer's own one-time extra, with the next payment.
-      const btn = q("#rfAsk", box), out = q("#rfOut", box);
-      let open = !!was.open, got = null;   // (got: the last answers, so opening it asks for nothing new)
-      const save = toolKeep("refi", q("#rfForm", box), was, () => ({ loan: was.loan, open }));
-      const show = on => { open = on; btn.setAttribute("aria-expanded", on); };
-      const html = () => refinanceResult(got.r, open ? got.w : null, acc);
-      btn.onclick = () => { show(!open); save(); if (got) out.innerHTML = html(); };
-      liveFigures(q("#rfForm", box), out, async (f, current) => {
+      toolKeep("refi", q("#rfForm", box), was, () => ({ loan: was.loan }));
+      liveFigures(q("#rfForm", box), q("#rfOut", box), async (f, current) => {
+        // (the closing costs put on the principal instead: the Explorer's own one-time extra, with the next payment)
         const [p, r] = await Promise.allSettled([f.costs.trim() ? ask("what-if", { extra_once: f.costs }) : null,
           f.apr.trim() ? ask("refinance", f) : null]);
         if (!current()) return "";
-        const other = p.value && p.value.extra_once > 0 && !p.value.now.never_ends;
-        btn.hidden = !other; show(!!other && open);
-        got = r.reason ? null : { w: other ? p.value : null, r: r.value };
         if (r.reason) throw r.reason;
-        return html();
+        return refinanceResult(r.value, p.value && p.value.extra_once > 0 && !p.value.now.never_ends ? p.value : null, acc);
       });
     } },
 };
-// The loan as it stands, refinanced (r, once a rate is in) and with the closing costs put on its principal
-// instead (w: the what-if's answer, once asked for), side by side. Each row marks its best and its worst for
+// The loan as it stands, refinanced (r, once a rate is in) with the closing costs paid in cash and with them
+// rolled into the new loan, and with them put on its principal instead (w: the what-if's answer), side by
+// side; without closing costs, only the first two. A table too wide for the card scrolls inside it. Each row marks its best and its worst for
 // the person: the lowest figure, the earliest date, the most saved. The loan as it stands competes too (it
 // saves nothing, shown as a dash). A tie shares the mark; a row where all are the same has none.
 function refinanceMatrix(r, w, cur) {
   const a = (r || w).now, m = v => fmt(v, true, cur), end = a.never_ends;
   const cols = [{ head: "Your loan as it stands", s: a, total: a.total, saved: 0 }];
   if (r) cols.push({ head: `Refinance at ${esc(r.then.apr)}%`, s: r.then, total: r.then.total + r.costs, saved: r.net });
+  if (r && r.rolled) cols.push({ head: `Refinance at ${esc(r.then.apr)}%, costs rolled in`, s: r.rolled, total: r.rolled.total, saved: r.rolled.saved });
   if (w) cols.push({ head: `${m(w.extra_once)} to principal instead`, s: w.then, total: w.then.total, saved: w.now.interest - w.then.interest });
   const MARK = { best: ["✓", "Best in this row"], worst: ["✗", "Worst in this row"] };
   // rank: the lower the better; none (null) for a figure that can't be worked out.
   const row = (label, rank, text) => {
     const v = cols.map(rank), known = v.filter(x => x != null), lo = Math.min(...known), hi = Math.max(...known);
-    return `<tr role="row"><td role="rowheader">${label}</td>${cols.map((c, i) => {
+    return `<tr><td role="rowheader">${label}</td>${cols.map((c, i) => {
       const is = v[i] == null || lo === hi ? "" : v[i] === lo ? "best" : v[i] === hi ? "worst" : "";
-      return `<td role="cell" class="num ${is}">${is ? `<span class="rf-mark" role="img" title="${MARK[is][1]}" aria-label="${MARK[is][1]}">${MARK[is][0]}</span> ` : ""}<span class="v">${text(c)}</span></td>`;
+      return `<td class="num ${is}">${is ? `<span class="rf-mark" role="img" title="${MARK[is][1]}" aria-label="${MARK[is][1]}">${MARK[is][0]}</span> ` : ""}<span class="v">${text(c)}</span></td>`;
     }).join("")}</tr>`;
   };
   const never = c => c.s.never_ends, sum = (label, of) => row(label, c => never(c) ? null : of(c), c => never(c) ? "–" : m(of(c)));
-  return `<table class="rf-matrix" id="rfMatrix" role="table" style="--cols:${cols.length}">
-      <tr role="row"><th role="columnheader" class="rf-corner"></th>${cols.map(c => `<th role="columnheader" scope="col" class="num">${c.head}</th>`).join("")}</tr>
+  return `<div class="scrollx"><table class="rf-matrix" id="rfMatrix">
+      <tr><th></th>${cols.map(c => `<th scope="col" class="num">${c.head}</th>`).join("")}</tr>
       ${row(a.payments_per_year === 12 ? "Monthly payment" : "Each payment", c => c.s.payment, c => m(c.s.payment))}
       ${row("Payments left", c => never(c) ? Infinity : c.s.payments_left, c => never(c) ? "never" : c.s.payments_left)}
       ${row("Payoff date", c => never(c) ? Infinity : Date.parse(c.s.payoff_date), c => never(c) ? "never" : niceDate(c.s.payoff_date))}
@@ -3294,24 +3285,27 @@ function refinanceMatrix(r, w, cur) {
       ${sum("Interest still to pay", c => c.s.interest)}
       ${sum("Total still to pay", c => c.total)}
       ${row("Saved vs your loan as it stands", c => end ? null : -c.saved, (c) => end || c === cols[0] ? "–" : m(c.saved))}
-    </table>
+    </table></div>
     <p class="small muted" id="rfNote"><span>✓ marks the best in each row, ✗ the worst.</span>
-      ${r && r.costs ? `<span>The refinance's total includes the ${m(r.costs)} in closing costs.</span>` : ""}
+      ${r && r.costs ? `<span>The refinance's total includes the ${m(r.costs)} in closing costs.</span>
+      <span>The rolled-in column borrows the closing costs as part of the new loan, so its payments repay them with interest.</span>` : ""}
       ${w ? `<span>The principal column's total includes the ${m(w.schedule.reduce((t, s) => t + s.extra, 0))} it repays.</span>
       <span>Nothing is subtracted from what the principal payment saves: you owe that money anyway, so it isn't a fee.</span>` : ""}</p>`;
 }
 // The answer: the verdict, what a new term changes over both loans' lives, the figures side by side, and,
-// with the principal's column open, which of the two comes out ahead.
+// with closing costs, whether the principal or the refinance paid in cash comes out ahead, and from which two
+// figures: a refinance that nets a loss costs that much, so there the gap is their sum.
 function refinanceResult(r, w, cur) {
   if (!r && !w) return `<div class="notice">Fill in the new interest rate.</div>`;
   if (r && r.then.never_ends) return LOAN_NEVER_HTML;
-  const m = v => fmt(v, true, cur), by = r && w ? w.now.interest - w.then.interest - r.net : null;
+  const m = v => fmt(v, true, cur), mine = w ? w.now.interest - w.then.interest : 0, by = r && w ? mine - r.net : null;
   return `${r ? refinanceVerdict(r, m) : ""}
     ${r && r.net == null ? "" : `<p class="small muted">Every savings total here is measured against one baseline: keeping your current loan as it is and making no extra payment. The change in your payment isn't counted in it.</p>`}
     ${refinanceMatrix(r, w, cur)}
     ${w ? `<p id="rfAltDiff"><b>${by == null ? "Fill in the new interest rate to compare this with refinancing."
-      : by > 0 ? `Your principal comes out ahead: it saves you ${m(by)} more than the refinance nets.`
-      : by < 0 ? `The refinance comes out ahead: it nets you ${m(-by)} more than the principal payment saves.`
+      : by > 0 ? (r.net < 0 ? `Your principal comes out ahead by ${m(by)}: it saves you ${m(mine)}, while the refinance costs you ${m(-r.net)}.`
+        : `Your principal comes out ahead by ${m(by)}: it saves you ${m(mine)}, while the refinance saves you ${m(r.net)}.`)
+      : by < 0 ? `The refinance comes out ahead by ${m(-by)}: it saves you ${m(r.net)}, while the principal payment saves you ${m(mine)}.`
       : "Both come out the same."}</b></p>` : ""}`;
 }
 function refinanceVerdict(r, m) {

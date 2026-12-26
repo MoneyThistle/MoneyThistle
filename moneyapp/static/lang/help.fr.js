@@ -394,16 +394,17 @@ I18N.helpText({
       peine. Rien n'est enregistré, et le prêt n'est pas changé.</p>
       <ul>
         <li>Choisissez le prêt, puis tapez le nouveau taux d'intérêt, le nombre de paiements (au départ, ceux qu'il vous reste) et
-          les frais de clôture que vous paieriez comptant.</li>
+          les frais de clôture.</li>
         <li>Il met côte à côte votre prêt tel quel et le refinancement : le paiement, les paiements restants, la date de remboursement final,
           le paiement final, les intérêts et le total encore à payer, et ce que vous économiseriez. Dans chaque ligne, ✓ marque le meilleur et ✗ le pire.</li>
-        <li><b>Seuil de rentabilité :</b> le premier paiement où les paiements plus bas compensent les frais de clôture. Si le nouveau paiement n'est pas
+        <li><b>Frais de clôture :</b> dès que vous en tapez, deux autres colonnes apparaissent. L'une inclut les frais dans le nouveau prêt : vous ne payez rien
+          comptant et vous les remboursez avec intérêts. L'autre met le même argent sur le capital du prêt que vous avez, en paiement supplémentaire. Sous les
+          chiffres, l'outil dit si c'est votre capital ou le refinancement payé comptant qui l'emporte, et de combien.</li>
+        <li><b>Seuil de rentabilité :</b> le premier paiement où les paiements plus bas compensent les frais de clôture, payés comptant. Si le nouveau paiement n'est pas
           plus bas, si le nouveau prêt finit avant, ou si le refinancement vous coûte plus au total, il dit que le refinancement n'est jamais rentabilisé.</li>
-        <li><b>Total et économie :</b> le total du refinancement comprend les frais de clôture, et ce qu'il économise est les intérêts économisés moins ces frais.
+        <li><b>Total et économie :</b> le total du refinancement payé comptant comprend les frais de clôture, et ce qu'il économise est les intérêts économisés moins ces frais.
           Les économies sont toujours mesurées par rapport à garder votre prêt actuel tel quel, sans paiement supplémentaire.</li>
         <li><b>Un nombre de paiements différent :</b> un prêt plus long peut baisser le paiement et coûter quand même plus en tout; l'outil montre donc ce que chaque prêt coûte sur toute sa durée.</li>
-        <li><b>Et si vous appliquiez ce montant au capital actuel?</b> apparaît quand vous tapez des frais de clôture. Choisissez-le pour voir ce que le même argent
-          économiserait en paiement supplémentaire sur le prêt que vous avez, dans une colonne à part.</li>
         <li><b>Aller au prêt</b> ouvre le prêt choisi.</li>
         <li>Ce que vous tapez ici, dans la Calculatrice de prêt et dans l'Explorateur de paiements supplémentaires reste tant que cet onglet du navigateur
           est ouvert : vous pouvez aller voir un compte et y revenir. Fermer l'onglet ou se déconnecter l'efface.</li>

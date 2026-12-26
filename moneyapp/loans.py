@@ -294,7 +294,11 @@ def refinance(store, aid, data):
     saved: the interest saved over the whole life of both loans; net: that less the closing costs
     (either may be negative). life: how much more (or less, negative) the new loan costs over its
     life, closing costs apart, when its term isn't what this loan has left. All three are measured
-    against keeping this loan as it is with no extra payment, and None if it would never be paid off."""
+    against keeping this loan as it is with no extra payment, and None if it would never be paid off.
+
+    rolled: the same refinance with the closing costs borrowed in the new loan instead of paid in
+    cash (Mike's ruling, 2026-12-26), its saved the same measure: this loan's total less its own.
+    None without closing costs. Everything above is about the one paid in cash."""
     loan, owed, start, anchor, _, left = _plan(store, aid)
     ppy, pay = loan["payments_per_year"], loan["payment"]
     if owed <= 0:
@@ -315,7 +319,13 @@ def refinance(store, aid, data):
     saved = None if endless else was["interest"] - new["interest"]
     net = None if endless else saved - costs
     even = needed and needed <= len(then) and not (net is not None and net < 0)
-    return {"owed": owed, "costs": costs, "saving": saving, "needed": needed,
+    rolled = None
+    if costs:
+        roll_pay = calc_payment(owed + costs, apr, ppy, n)
+        roll = _summary(schedule(owed + costs, apr, ppy, roll_pay, start, anchor, term=n), owed + costs)
+        rolled = {**roll, "payment": roll_pay, "payments_per_year": ppy, "apr": apr,
+                  "saved": None if was["never_ends"] or roll["never_ends"] else was["total"] - roll["total"]}
+    return {"owed": owed, "costs": costs, "saving": saving, "needed": needed, "rolled": rolled,
             "saved": saved, "net": net,
             "life": None if endless or n == len(now) else new["total"] - was["total"],
             "even": {"n": needed, "date": then[needed - 1]["date"]} if even else None,

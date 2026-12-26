@@ -7997,6 +7997,19 @@ class ToolsRoundTwoTests(unittest.TestCase):
         r = loans.refinance(self.st, car, {"apr": "4.0", "num_payments": "32", "costs": "250"})
         self.assertEqual((r["then"]["payment"], r["then"]["interest"], r["saved"], r["net"]), (34206, 57992, 43265, 18265))
         self.assertEqual(r["net"] - saved, 13404)
+        # The closing costs rolled into the new loan (Mike's ruling, 2026-12-26), beside the same figures paid in cash.
+        rolled = lambda x: (x["payment"],) + self.figures(x) + (x["final_payment"], x["total"], x["saved"])   # noqa: E731
+        r = loans.refinance(self.st, car, {"apr": "5.0", "num_payments": "32", "costs": "250"})
+        self.assertEqual(rolled(r["rolled"]), (35504, 32, "2029-07-25", 74552, 35514, 1136138, 1705))
+        r = loans.refinance(self.st, car, {"apr": "3.0", "num_payments": "60", "costs": "350"})
+        self.assertEqual(rolled(r["rolled"]), (19255, 60, "2031-11-25", 83714, 19255, 1155300, -17457))
+        self.assertEqual((r["then"]["payment"],) + self.figures(r["then"]) + (r["then"]["final_payment"], r["then"]["total"] + r["costs"], r["net"]),
+                         (18626, 60, "2031-11-25", 80977, 18629, 1152563, -14720))
+        w = self.what_if(car, extra_once="350")
+        self.assertEqual(self.figures(w["then"]) + (w["then"]["final_payment"], w["then"]["total"]), (31, "2029-06-25", 94486, 29362, 1131072))
+        self.assertEqual((w["now"]["interest"] - w["then"]["interest"], w["now"]["interest"] - w["then"]["interest"] - r["net"]), (6771, 21491))
+        for none in ("", "0"):
+            self.assertIsNone(loans.refinance(self.st, car, {"apr": "5", "costs": none})["rolled"])
         # W: a longer term, compared over both loans' whole lives.
         house = self.loan("House", "300000", 240, apr="6.5", payment="1896.20")
         r = loans.refinance(self.st, house, {"apr": "6.0", "num_payments": "360", "costs": "3000"})
@@ -8014,7 +8027,7 @@ class ToolsRoundTwoTests(unittest.TestCase):
         # A loan that would never be paid off as it is has no baseline to measure against.
         stuck = self.loan("Stuck", "20000", 60, payment="50")
         r = loans.refinance(self.st, stuck, {"apr": "5", "costs": "100", "num_payments": "60"})
-        self.assertEqual((r["saved"], r["net"], r["life"]), (None, None, None))
+        self.assertEqual((r["saved"], r["net"], r["life"], r["rolled"]["saved"]), (None, None, None, None))
 
     def test_the_refinance_worked_examples(self):
         from moneyapp import loans
@@ -8162,69 +8175,76 @@ class ToolsRoundTwoTests(unittest.TestCase):
             self.assertEqual([m["marks"][k] for k in ORDER], marks)
             self.assertEqual((m["said"], m["unmarked"]), (True, 0))   # (a sign and its words, never colour alone)
         STANDS = "Your loan as it stands"
-        matrix(r["G"], [STANDS, "Refinance at 4.5%"],
-               [["$386.66", "54", "Jul 1, 2031", r["G"]["matrix"]["rows"]["Final payment"][0], "$2,541.12", "$20,541.12", "–"],
-                ["$368.84", "54", "Jul 1, 2031", r["G"]["matrix"]["rows"]["Final payment"][1], "$1,917.62", "$20,817.62", "-$276.50"]],
-               ["wb", "--", "--", "bw", "wb", "bw", "bw"])
+        g = r["G"]["matrix"]["rows"]
+        self.assertEqual(r["G"]["matrix"]["heads"], [STANDS, "Refinance at 4.5%", "Refinance at 4.5%, costs rolled in", "$900.00 to principal instead"])
+        self.assertEqual([[g[k][i] for k in ORDER if k != "Final payment"] for i in (0, 1)],
+               [["$386.66", "54", "Jul 1, 2031", "$2,541.12", "$20,541.12", "–"],
+                ["$368.84", "54", "Jul 1, 2031", "$1,917.62", "$20,817.62", "-$276.50"]])
         # (G reaches its closing costs at month 51 on the payments, and loses $276.50 in all)
         self.assertEqual(r["G"]["verdict"], "This refinance doesn't break even: it costs you $276.50 more than your current loan in total.")
         self.assertEqual(r["H"]["verdict"], "This refinance doesn't break even: it would take 143 payments to make up for the closing "
                                             "costs, and the new loan has only 54.")
-        self.assertEqual(r["H"]["matrix"]["rows"]["Interest still to pay"], ["$2,541.12", "$2,539.14"])
+        self.assertEqual(r["H"]["matrix"]["rows"]["Interest still to pay"][:2], ["$2,541.12", "$2,539.14"])
         self.assertEqual(r["I"]["verdict"], "This refinance breaks even at month 17, with the Jun 1, 2028 payment.")
         self.assertIn("isn't lower than the one you make now", r["worse"]["verdict"])
-        self.assertEqual(r["worse"]["matrix"]["marks"]["Monthly payment"], "bw")
+        self.assertEqual(r["worse"]["matrix"]["marks"]["Monthly payment"], "b-wb")
         self.assertEqual(r["refiWent"], {"hash": f"#/accounts/{truck}", "title": "Truck"})
-        # The closing costs on the principal instead: nothing at zero, the question once there are some, the
-        # answer when it's tapped (before a rate is in too).
-        a, hidden = r["alt"], {"ask": None, "expanded": "false"}
-        for k in ("blank", "zero", "zeroAgain", "cleared"):
-            self.assertEqual({x: a[k][x] for x in hidden}, hidden, k)
-        ask = "What if you applied this amount to the existing principal?"
-        self.assertEqual((a["asked"]["ask"], a["asked"]["expanded"]), (ask, "false"))
-        self.assertTrue(a["asked"]["beside"])
-        self.assertTrue(a["asked"]["plain"])                                       # (a plain inline control, not a block button)
-        three = [STANDS, "Refinance at 5%", "$250.00 to principal instead"]
+        # The closing costs put to other uses: nothing at zero, both columns once there are some, never a question
+        # (Mike's rulings, 2026-12-26); the principal's stands there before a rate is in too.
+        a = r["alt"]
+        for k, x in a.items():
+            self.assertEqual((x["buttons"], x["label"]), (0, "Closing costs"), k)
+        for k in ("blank", "zero"):
+            self.assertEqual((a[k]["matrix"], a[k]["diff"]), (None, None), k)
+        four = [STANDS, "Refinance at 5%", "Refinance at 5%, costs rolled in", "$250.00 to principal instead"]
         stands = ["$355.57", "32", "Jul 25, 2029", "$355.76", "$1,012.57", "$11,378.43", "–"]
         principal = ["$355.57", "32", "Jul 25, 2029", "$57.15", "$963.96", "$11,329.82", "$48.61"]
-        # Opened before a rate is in: the principal next to the loan as it stands.
-        matrix(a["noRate"], [three[0], three[2]], [stands, principal], ["--", "--", "--", "wb", "wb", "wb", "wb"])
-        self.assertEqual((a["noRate"]["expanded"], a["noRate"]["diff"]), ("true", "Fill in the new interest rate to compare this with refinancing."))
-        # The car loan at 5% over 32 payments: two columns until asked, then three; one table in all, as wide as the card.
-        refi = ["$346.68", "32", "Jul 25, 2029", "$346.74", "$727.96", "$11,343.82", "$34.61"]
-        matrix(a["shut"], three[:2], [stands, refi], ["wb", "--", "--", "wb", "wb", "wb", "wb"])
-        self.assertEqual((a["shut"]["expanded"], a["shut"]["diff"]), ("false", None))
-        self.assertNotIn("principal column", a["shut"]["note"])
+        matrix(a["noRate"], [four[0], four[3]], [stands, principal], ["--", "--", "--", "wb", "wb", "wb", "wb"])
+        self.assertEqual(a["noRate"]["diff"], "Fill in the new interest rate to compare this with refinancing.")
+        self.assertNotIn("rolled-in", a["noRate"]["note"])
+        # The car loan at 5% over 32 payments: four columns, one table in all, as wide as the card.
         five = a["five"]
-        matrix(five, three, [stands, refi, principal], ["wbw", "---", "---", "w-b", "wb-", "w-b", "w-b"])
+        matrix(five, four, [stands, ["$346.68", "32", "Jul 25, 2029", "$346.74", "$727.96", "$11,343.82", "$34.61"],
+                            ["$355.04", "32", "Jul 25, 2029", "$355.14", "$745.52", "$11,361.38", "$17.05"], principal],
+               ["wb-w", "----", "----", "w--b", "wb--", "w--b", "w--b"])
         self.assertEqual((five["tables"], five["wide"]), (1, True))
         self.assertEqual(five["verdict"], "This refinance breaks even at month 29, with the Apr 25, 2029 payment.")
-        self.assertEqual(five["diff"], "Your principal comes out ahead: it saves you $14.00 more than the refinance nets.")
+        self.assertEqual(five["diff"], "Your principal comes out ahead by $14.00: it saves you $48.61, while the refinance saves you $34.61.")
         for said in ("The refinance's total includes the $250.00 in closing costs.", "The principal column's total includes the $250.00 it repays.",
-                     "you owe that money anyway, so it isn't a fee."):
+                     "The rolled-in column borrows the closing costs as part of the new loan", "you owe that money anyway, so it isn't a fee."):
             self.assertIn(said, five["note"])
         self.assertIsNone(five["life"])                                            # (the same term)
         self.assertIn("keeping your current loan as it is and making no extra payment", five["page"])
         self.assertNotIn("In total, refinancing", five["page"])
-        # Over 60 payments it wins only the payment, and there's no break-even point.
+        # At 3% over 60 payments with $350: the refinance costs, so the gap is the two figures' sum.
+        three = a["three"]
+        matrix(three, [STANDS, "Refinance at 3%", "Refinance at 3%, costs rolled in", "$350.00 to principal instead"], [
+            stands, ["$186.26", "60", "Nov 25, 2031", "$186.29", "$809.77", "$11,525.63", "-$147.20"],
+            ["$192.55", "60", "Nov 25, 2031", "$192.55", "$837.14", "$11,553.00", "-$174.57"],
+            ["$355.57", "31", "Jun 25, 2029", "$293.62", "$944.86", "$11,310.72", "$67.71"]],
+            ["wb-w", "-wwb", "-wwb", "wb--", "wb--", "--wb", "--wb"])
+        self.assertEqual(three["verdict"], "This refinance doesn't break even: it costs you $147.20 more than your current loan in total.")
+        self.assertEqual(three["diff"], "Your principal comes out ahead by $214.91: it saves you $67.71, while the refinance costs you $147.20.")
+        # At 5% over 60 payments it wins only the payment, and what it costs over its whole life is said.
         sixty = a["sixty"]
-        matrix(sixty, three, [stands, ["$195.62", "60", "Nov 25, 2031", "$195.37", "$1,371.09", "$11,986.95", "-$608.52"], principal],
-               ["wbw", "bwb", "bwb", "w-b", "-wb", "-wb", "-wb"])
+        self.assertEqual([sixty["matrix"]["rows"][k][1] for k in ORDER], ["$195.62", "60", "Nov 25, 2031", "$195.37", "$1,371.09", "$11,986.95", "-$608.52"])
         self.assertEqual(sixty["verdict"], "This refinance doesn't break even: it costs you $608.52 more than your current loan in total.")
         self.assertRegex(sixty["life"], r"^Your payment would be \$159\.95 lower each month\. Over its whole life, the new loan costs you "
                                         r"\$358\.52 more than your current loan, before closing costs\.$")
-        self.assertEqual(a["four"]["diff"], "The refinance comes out ahead: it nets you $134.04 more than the principal payment saves.")
-        self.assertEqual(a["four"]["matrix"]["marks"]["Saved vs your loan as it stands"], "wb-")
+        self.assertEqual(a["four"]["diff"], "The refinance comes out ahead by $134.04: it saves you $182.65, while the principal payment saves you $48.61.")
+        self.assertEqual(a["four"]["matrix"]["marks"]["Saved vs your loan as it stands"], "wb--")
         # Example W.
-        matrix(a["W"], [STANDS, "Refinance at 6%", "$3,000.00 to principal instead"], [
+        W = a["W"]["matrix"]
+        self.assertEqual(W["heads"], [STANDS, "Refinance at 6%", "Refinance at 6%, costs rolled in", "$3,000.00 to principal instead"])
+        self.assertEqual([[W["rows"][k][i] for k in ORDER] for i in (0, 1, 3)], [
             ["$1,896.20", "240", "Jan 1, 2047", "$168,894.18", "$322,085.98", "$622,085.98", "–"],
             ["$1,798.65", "360", "Jan 1, 2057", "$1,800.09", "$347,515.44", "$650,515.44", "-$28,429.46"],
-            ["$1,896.20", "240", "Jan 1, 2047", "$157,983.65", "$314,175.45", "$614,175.45", "$7,910.53"]],
-            ["wbw", "bwb", "bwb", "wb-", "-wb", "-wb", "-wb"])
+            ["$1,896.20", "240", "Jan 1, 2047", "$157,983.65", "$314,175.45", "$614,175.45", "$7,910.53"]])
         self.assertEqual(a["W"]["verdict"], "This refinance doesn't break even: it costs you $28,429.46 more than your current loan in total.")
-        # With no closing costs: two columns, nothing about the principal.
-        self.assertEqual((a["zeroAgain"]["matrix"]["heads"], a["zeroAgain"]["diff"]), ([STANDS, "Refinance at 6.5%"], None))
-        self.assertNotIn("closing costs", a["zeroAgain"]["note"])
+        # With no closing costs, typed as zero or cleared: two columns, nothing about the other uses.
+        for k in ("zeroAgain", "cleared"):
+            self.assertEqual((a[k]["matrix"]["heads"], a[k]["diff"]), ([STANDS, "Refinance at 6.5%"], None))
+            self.assertNotIn("closing costs", a[k]["note"])
         # What was typed is still there, worked out, on coming back in the same browser tab; not in a new one.
         k = r["keep"]
         self.assertEqual(k["left"][:10], "#/accounts")
@@ -8232,15 +8252,16 @@ class ToolsRoundTwoTests(unittest.TestCase):
         self.assertEqual((k["extraAfter"]["loan"], k["extraAfter"]["typed"]["extra_every"], k["extraAfter"]["typed"]["extra_every_ppy"],
                           k["extraAfter"]["typed"]["payments_per_year"]), ("Truck", "150", "4", "26"))
         self.assertNotEqual(*k["extraAfter"]["rows"]["Interest still to pay"])
-        self.assertEqual((k["refiAfter"]["loan"], k["refiAfter"]["typed"], k["refiAfter"]["expanded"]),
-                         ("Civic", {"apr": "5", "num_payments": "60", "costs": "250"}, "true"))
+        self.assertEqual((k["refiAfter"]["loan"], k["refiAfter"]["typed"]),
+                         ("Civic", {"apr": "5", "num_payments": "60", "costs": "250"}))
+        self.assertEqual(k["refiOld"], [k["refiBefore"]] * 2)
         self.assertEqual(k["refiAfter"]["matrix"], sixty["matrix"])
         self.assertEqual((k["loanAfter"]["typed"]["lt_mode"], k["loanAfter"]["typed"]["payment"], k["loanAfter"]["price"]), ("amount", "386.66", False))
         self.assertIn("Price", k["loanAfter"]["out"])
         self.assertEqual((k["door"]["loan"], k["door"]["button"], k["door"]["typed"]), ("Car", "Return to Loan", dict(k["extraNew"]["typed"])))
         self.assertEqual(k["stored"], {"tab": ["mt-tool-N-extra", "mt-tool-N-loan", "mt-tool-N-refi"], "device": []})
         self.assertEqual((k["freshExtra"]["loan"], k["freshExtra"]["typed"]), (k["extraNew"]["loan"], k["extraNew"]["typed"]))
-        self.assertEqual((k["freshRefi"]["typed"]["apr"], k["freshRefi"]["typed"]["costs"], k["freshRefi"]["matrix"], k["freshRefi"]["ask"]), ("", "", None, None))
+        self.assertEqual((k["freshRefi"]["typed"]["apr"], k["freshRefi"]["typed"]["costs"], k["freshRefi"]["matrix"]), ("", "", None))
         self.assertEqual((k["freshLoan"]["typed"]["lt_mode"], k["freshLoan"]["typed"]["apr"], k["freshLoan"]["out"]), ("payment", "", None))
         # No loan in view: said, and no button.
         for tool in ("extra", "refi"):
@@ -8252,8 +8273,9 @@ class ToolsRoundTwoTests(unittest.TestCase):
         go, back = {}, {}
         for lang, p in r["phone"].items():
             for tool in ("extra", "refi"):
-                self.assertEqual(p[tool], {"page": True, "card": True, "out": [], "cells": []}, (lang, tool))
-            self.assertEqual(p["columns"], 3)
+                table = {"table": True, "inside": True, "scrolls": True, "hidden": [], "moved": 0} if tool == "refi" else None
+                self.assertEqual(p[tool], {"page": True, "card": True, "out": [], "cells": [], "matrix": table}, (lang, tool))
+            self.assertEqual(p["columns"], 4)
             go[lang], back[lang] = p["button"], p["back"]
         self.assertEqual(go, {"en": "Go to Loan", "fr": "Aller au prêt", "es": "Ir al préstamo", "pt": "Ir para o empréstimo"})
         self.assertEqual(back, {"en": "Return to Loan", "fr": "Retour au prêt", "es": "Volver al préstamo", "pt": "Voltar ao empréstimo"})

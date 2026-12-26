@@ -385,16 +385,17 @@ I18N.helpText({
       tem. Nada é salvo, e o empréstimo não muda.</p>
       <ul>
         <li>Escolha o empréstimo e digite a nova taxa de juros, o número de pagamentos (começa nos que faltam) e os custos de
-          fechamento que você pagaria à vista.</li>
+          fechamento.</li>
         <li>Coloca lado a lado seu empréstimo como está e o refinanciamento: o pagamento, os pagamentos restantes, a data de quitação, o pagamento
           final, os juros e o total ainda a pagar, e quanto você economizaria. Em cada linha, ✓ marca o melhor e ✗ o pior.</li>
-        <li><b>Ponto de equilíbrio:</b> o primeiro pagamento em que os pagamentos menores compensam os custos de fechamento. Se o novo pagamento não for
+        <li><b>Custos de fechamento:</b> assim que você digita algum, aparecem mais duas colunas. Uma inclui os custos no novo empréstimo: você não paga nada
+          à vista e os devolve com juros. A outra coloca o mesmo dinheiro no principal do empréstimo que você tem, como pagamento extra. Abaixo dos
+          números, diz se quem sai ganhando é o seu principal ou o refinanciamento pago à vista, e por quanto.</li>
+        <li><b>Ponto de equilíbrio:</b> o primeiro pagamento em que os pagamentos menores compensam os custos de fechamento, pagos à vista. Se o novo pagamento não for
           menor, se o novo empréstimo acabar antes, ou se refinanciar custar mais no total, ele diz que o refinanciamento não se paga.</li>
-        <li><b>Total e economia:</b> o total do refinanciamento inclui os custos de fechamento, e o que ele economiza são os juros economizados menos esses custos.
+        <li><b>Total e economia:</b> o total do refinanciamento pago à vista inclui os custos de fechamento, e o que ele economiza são os juros economizados menos esses custos.
           A economia é sempre medida contra manter seu empréstimo atual como está e não fazer nenhum pagamento extra.</li>
         <li><b>Outro número de pagamentos:</b> um empréstimo mais longo pode baixar o pagamento e ainda assim custar mais no total, então ele mostra quanto cada empréstimo custa em toda a sua duração.</li>
-        <li><b>E se você aplicasse este valor no principal atual?</b> aparece quando você digita custos de fechamento. Escolha para ver quanto o mesmo dinheiro economizaria
-          como pagamento extra no empréstimo que você tem, em uma coluna própria.</li>
         <li><b>Ir para o empréstimo</b> abre o empréstimo escolhido.</li>
         <li>O que você digita aqui, na Calculadora de empréstimo e no Explorador de pagamentos extras fica enquanto esta aba do navegador
           estiver aberta: dá para ir ver uma conta e voltar. Fechar a aba ou sair da conta apaga tudo.</li>

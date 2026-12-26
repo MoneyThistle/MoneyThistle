@@ -387,16 +387,17 @@ I18N.helpText({
       tienes. No se guarda nada, y el préstamo no cambia.</p>
       <ul>
         <li>Elige el préstamo y escribe la nueva tasa de interés, el número de pagos (empieza en los que te quedan) y los gastos de
-          cierre que pagarías en efectivo.</li>
+          cierre.</li>
         <li>Pone lado a lado tu préstamo como está y el refinanciamiento: el pago, los pagos restantes, la fecha de liquidación, el pago final,
           los intereses y el total por pagar, y lo que ahorrarías. En cada fila, ✓ marca lo mejor y ✗ lo peor.</li>
-        <li><b>Punto de equilibrio:</b> el primer pago en que los pagos más bajos compensan los gastos de cierre. Si el pago nuevo no es más bajo,
+        <li><b>Gastos de cierre:</b> en cuanto escribes alguno, aparecen dos columnas más. Una incluye los gastos en el préstamo nuevo: no pagas nada en
+          efectivo y los devuelves con intereses. La otra pone ese mismo dinero en el capital del préstamo que tienes, como pago extra. Debajo de las
+          cifras dice si gana tu capital o el refinanciamiento pagado en efectivo, y por cuánto.</li>
+        <li><b>Punto de equilibrio:</b> el primer pago en que los pagos más bajos compensan los gastos de cierre, pagados en efectivo. Si el pago nuevo no es más bajo,
           el préstamo nuevo termina antes, o refinanciar te cuesta más en total, dice que el refinanciamiento no llega al punto de equilibrio.</li>
-        <li><b>Total y ahorro:</b> el total del refinanciamiento incluye los gastos de cierre, y lo que ahorra son los intereses ahorrados menos esos gastos.
+        <li><b>Total y ahorro:</b> el total del refinanciamiento pagado en efectivo incluye los gastos de cierre, y lo que ahorra son los intereses ahorrados menos esos gastos.
           El ahorro siempre se mide contra dejar tu préstamo actual como está y no hacer ningún pago extra.</li>
         <li><b>Otro número de pagos:</b> un préstamo más largo puede bajar el pago y aun así costar más en total, así que muestra lo que cuesta cada préstamo en toda su vida.</li>
-        <li><b>¿Y si aplicaras este monto al capital actual?</b> aparece cuando escribes gastos de cierre. Elígelo para ver cuánto ahorraría el mismo dinero como
-          pago extra en el préstamo que tienes, en una columna propia.</li>
         <li><b>Ir al préstamo</b> abre el préstamo elegido.</li>
         <li>Lo que escribes aquí, en la Calculadora de préstamos y en el Explorador de pagos extra se queda mientras esta pestaña del navegador
           siga abierta: puedes ir a ver una cuenta y volver. Cerrar la pestaña o cerrar sesión lo borra.</li>

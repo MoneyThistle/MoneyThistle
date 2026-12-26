@@ -92,7 +92,8 @@ split) are used when there are at least two. Worked out by the server (`store.gu
 - "Month(s) sooner" = months between the two payoff dates; French, Spanish and Portuguese use the singular for exactly 1.
 - **Refinance Break-Even** (`loans.refinance`): what's owed now at a new rate over a new number of
   payments (the payments left unless changed), paid as often as the loan is, from the same next payment
-  date; payment by the amortization formula. Closing costs are paid in cash. Saving = this payment less
+  date; payment by the amortization formula. Its closing costs are paid in cash: the verdict, the
+  break-even and the whole-life sentence are about this refinance. Saving = this payment less
   the new one. Break-even = the first payment at which saving × payments reaches the closing costs,
   shown as a month (a payment, when the loan isn't paid monthly) and its date. No saving, or a
   break-even past the new loan's last payment: it doesn't break even, said in words, figures still
@@ -104,20 +105,28 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   interest saved − closing costs, a gain or a loss; the payment's difference is never part of it. When the
   new number of payments isn't what this loan has left, both are compared over their whole life, and the
   difference (closing costs apart) is said beside the payment's.
-- **The closing costs on the principal instead**: with closing costs above zero, a question beside them opens
-  what the same cash does as a one-time extra with the next payment (What if…'s own math). Its saving is
-  the interest saved, with nothing subtracted (that money was owed anyway); the difference from the refinance's
-  total net, and which comes out ahead, is said under the figures.
-- **The refinance's figures are one matrix** (Mike's ruling, 2026-12-25): the loan as it stands, the refinance,
-  and, once asked for, the closing costs on the principal. Rows: monthly payment, payments left, payoff date,
-  final payment, interest still to pay, total still to pay (the refinance's with its closing costs, the
-  principal's with the amount it repays), saved vs the loan as it stands (the total net; the interest saved).
+- **The closing costs rolled in** (Mike's ruling, 2026-12-26): with closing costs above zero, a column beside
+  that refinance borrows them instead. The new loan starts at what's owed + the closing costs, at the same
+  rate, number of payments and next payment date, with nothing paid in cash. Its total is its payments
+  alone; its saving = this loan's total − its total.
+- **The closing costs on the principal instead**: with closing costs above zero (nothing to ask or open since
+  2026-12-26), a column shows what the same cash does as a one-time extra with the next payment (What if…'s
+  own math), before a rate is typed too. Its saving is the interest saved, with nothing subtracted (that money
+  was owed anyway). Under the figures, which of it and the refinance paid in cash comes out ahead, with both
+  figures: the refinance's is a saving when its total net is positive and a cost when negative (it "costs", it
+  never "loses"), so the gap is their difference when both save and their sum when the refinance costs.
+- **The refinance's figures are one matrix** (Mike's rulings, 2026-12-25 and 26): the loan as it stands and the
+  refinance, then, with closing costs, the costs rolled in and the costs on the principal. Rows: monthly
+  payment, payments left, payoff date, final payment, interest still to pay, total still to pay (the
+  refinance's with its closing costs, the principal's with the amount it repays), saved vs the loan as it
+  stands (the total net; the total's difference; the interest saved).
   Each row marks its best and its worst with a sign, its words and a weight, never colour alone: the lowest
   and the earliest win, for Saved the highest. The loan as it stands competes too, its saving a dash that
-  counts as zero. A tie shares the mark; a row where all are the same has none.
+  counts as zero. A tie shares the mark; a row where all are the same has none. Where it can't fit the card
+  it stays a table and scrolls inside the card; the page never scrolls sideways.
 - **What's typed in the tools stays for the life of the browser tab** (Mike's ruling, 2026-12-25): the Loan
-  Calculator, the Extra Payment Explorer and Refinance Break-Even keep their entries, the loan picked and
-  whether the principal's column is open in that tab's session storage (`mt-tool-<person>-<tool>`), and
+  Calculator, the Extra Payment Explorer and Refinance Break-Even keep their entries and the loan picked
+  in that tab's session storage (`mt-tool-<person>-<tool>`), and
   reopen worked out. Only what differs from the form's defaults is kept, for the loan it was typed for;
   picking another loan starts its form fresh. A loan's What if… opens on that loan. Nothing goes to the
   server; closing the tab or signing out clears it.
