@@ -825,6 +825,12 @@ class System:
         rows = self.q(f"SELECT * FROM links WHERE env_a IN ({marks}) OR env_b IN ({marks}) ORDER BY id DESC", mine + mine)
         return [self._link_view(l, uid) for l in rows]
 
+    def _refuse_physical_ends(self, *ends):
+        """Refuse a connection with a physical asset at either end: (environment, account) pairs."""
+        for env_id, account_id in ends:
+            for name in self.store(env_id).physical_assets([account_id]):
+                raise ApiError(f"{name} is a physical asset, so it holds no money and can't be connected.")
+
     def request_link(self, uid, env_a, account_a, env_b, account_b=None, note=""):
         self.require(uid, env_a, "owner")
         env_a, env_b, account_a = int(env_a), int(env_b), int(account_a)
@@ -839,6 +845,7 @@ class System:
             self.require(uid, env_b, "viewer")
             if not self.account_name(env_b, int(account_b)):
                 raise ApiError("No such account in the other environment")
+        self._refuse_physical_ends((env_a, account_a), (env_b, account_b))
         if self.q1("SELECT 1 FROM links WHERE status IN ('pending','active') AND ((env_a=? AND account_a=? AND env_b=?) "
                    "OR (env_b=? AND account_b=? AND env_a=?))", (env_a, account_a, env_b, env_a, account_a, env_b)):
             raise ApiError("That account already has a connection (or a request) to that environment")
@@ -856,6 +863,8 @@ class System:
         acct = int(account_b or l["account_b"] or 0)
         if not self.account_name(l["env_b"], acct):
             raise ApiError("Choose which of your accounts to connect")
+        # (the asking side too: the request may be from before this rule, or its account made one since)
+        self._refuse_physical_ends((l["env_b"], acct), (l["env_a"], l["account_a"]))
         self.exec("UPDATE links SET status='active', account_b=?, approved_b_by=?, approved=? WHERE id=?",
                   (acct, uid, _now(), lid))
 

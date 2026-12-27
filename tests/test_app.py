@@ -11272,6 +11272,39 @@ class BrowserCheckWaitTests(unittest.TestCase):
         self.assertIn("stopped answering", r["error"])
         self.assertTrue(r["error"].endswith("the page at rest (still: new)"), r["error"])
 
+    def test_a_page_that_cannot_say_adds_nothing(self):
+        # Asked for its notices when the wait is over, the page fails, or hangs: the message is as it was.
+        for answer in ("Promise.reject(new Error('gone'))", "never()"):
+            r = self.wait("run(() => pageWaits(null, expr => expr.includes('.notice.err') ? %s : after(0, false)).until('there', 'it'));" % answer)
+            self.assertEqual(r["error"], "Waited 30 s and this never came: it", answer)
+
+
+class CheckFailureNoticeTests(unittest.TestCase):
+    """A browser check's wait that gives up quotes the error notices showing on the page (Mike, 2026-12-26)."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    serve = RegisterActionTests.serve
+
+    def test_a_failed_wait_quotes_the_page(self):
+        _node_and_chrome(self)
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        r = _run_check(self, "failure_notice_check.js", "alex", "correct-horse")
+        plain = "Waited 30 s and this never came: something else on the page (#never)"
+        # No error notice showing (the sign-in form's is there, hidden): the message as it always was.
+        self.assertEqual(r["quiet"], plain)
+        # The app's own: a wrong password, then a dialog's error, whichever way the check waits.
+        self.assertTrue(r["wrong"])
+        self.assertEqual(r["signIn"], f"{plain} (the page says: {r['wrong']})")
+        said = " (the page says: The name is taken)"
+        self.assertEqual(r["dialog"], plain + said)
+        self.assertEqual(r["fromNode"], "Waited 30 s and this never came: a new file" + said)
+        self.assertTrue(r["rest"].startswith("Waited 30 s and this never came: the page at rest (still: "), r["rest"])
+        self.assertTrue(r["rest"].endswith(said), r["rest"])
+        # Two at once: both.
+        self.assertEqual(r["two"], plain + " (the page says: No such account / The name is taken)")
+        # The dialog closed and the notice gone: nothing added again.
+        self.assertEqual(r["after"], plain)
+
 
 class LoansAndPaystubsTests(unittest.TestCase):
     """The loans and paystubs package (audit cards 19, 21-26, 30 and 31)."""
@@ -12474,6 +12507,52 @@ class PhysicalAssetTests(unittest.TestCase):
             self.assertEqual(code, 400, r)
             self.assertIn("holds no money", r["error"])
         self.assertEqual(self.counts(), before)
+
+    def links(self):
+        return self.system.q("SELECT * FROM links ORDER BY id")
+
+    def refused_link(self, name, path, body):
+        """The connection is refused, naming the asset, and no request is made or changed."""
+        before = self.links()
+        code, r = self.ask("POST", path, body)
+        self.assertEqual((code, r["error"]), (400, f"{name} is a physical asset, so it holds no money and can't be connected."))
+        self.assertEqual(self.links(), before)
+
+    def test_a_connection_to_one_is_not_made(self):
+        self.world()
+        body = {"env_id": 1, "account_id": self.p_chk, "other_env_id": self.biz}
+        for aid, name in ((self.car, "Car"), (self.house, "House"), (self.ring, "Ring")):
+            self.refused_link(name, "/api/links", dict(body, account_id=aid))
+            self.refused_link(name, "/api/links", dict(body, account_id=aid, other_account_id=self.b_chk))
+        self.refused_link("Biz Van", "/api/links", dict(body, other_account_id=self.van))
+        self.assertEqual(self.links(), [])
+
+    def test_a_connection_to_one_is_not_approved(self):
+        self.world()
+        body = {"env_id": 1, "account_id": self.p_chk, "other_env_id": self.biz}
+        # The approving side picks one.
+        lid = self.c.call("POST", "/api/links", body)["id"]
+        self.refused_link("Biz Van", f"/api/links/{lid}/approve", {"account_id": self.van})
+        # A request from before the rule, naming one on either side.
+        for account_a, account_b, name in ((self.car, self.b_chk, "Car"), (self.sav, self.van, "Biz Van")):
+            old = self.system.exec("INSERT INTO links(env_a,account_a,env_b,account_b,status,created_by,created,approved_a_by) "
+                                   "VALUES(1,?,?,?,'pending',?,'2026-12-01',?)", (account_a, self.biz, account_b, self.me, self.me))
+            self.refused_link(name, f"/api/links/{old}/approve", {})
+        self.assertEqual({x["status"] for x in self.links()}, {"pending"})
+
+    def test_a_connection_between_money_accounts_still_works(self):
+        self.world()
+        for account, other in ((self.p_chk, None), (self.bond, self.b_chk)):   # (a financial asset takes money)
+            lid = self.c.call("POST", "/api/links", {"env_id": 1, "account_id": account, "other_env_id": self.biz,
+                                                     "other_account_id": other})["id"]
+            self.c.call("POST", f"/api/links/{lid}/approve", {"account_id": self.b_chk})
+            usable = self.c.call("GET", f"/api/links/usable?account={account}", env=1)
+            self.assertEqual([(x["link_id"], x["account_id"]) for x in usable], [(lid, self.b_chk)])
+        biz = self.system.store(self.biz)
+        was = biz.account(self.b_chk)["balance"]
+        self.c.call("POST", "/api/transactions", {"account_id": self.p_chk, "date": self.day(-1), "payment": "5",
+                                                  "transfer_account_id": self.b_chk, "transfer_env_id": self.biz}, env=1)
+        self.assertEqual(biz.account(self.b_chk)["balance"], was + 500)
 
     def test_what_takes_money_still_does(self):
         self.world()

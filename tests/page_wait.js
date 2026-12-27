@@ -3,17 +3,35 @@
 //   poll(fn, what)      from node: calls fn every 200 ms until it answers something true (30 s at most;
 //                       longer, up to 120 s, while the page is still working on it: see until)
 //   pageWaits(send, ev) for a page: until(expression, what), rest() and the few built on them
+// A wait that gives up also quotes the error notices showing on the page at that moment.
 // Not a check itself: nothing here asserts on the app.
 const fs = require("fs");
 const LIMIT = 30000, EVERY = 200, LOOK = 5000, LONGEST = 120000;   // (the whole wait, between two looks, one look, the wait for a page still at work)
 const pause = ms => new Promise(r => setTimeout(r, ms));   // (between two looks, in here only)
+
+// The error notices showing on a page, each text once: a .notice.err, and any role="alert" (a dialog's own
+// error, #dlgErr, is one). One that's hidden or empty isn't showing.
+const NOTICES = `[...new Set([...document.querySelectorAll('.notice.err, [role="alert"]')]
+  .filter(e => e.checkVisibility({ visibilityProperty: true })).map(e => e.innerText.replace(/\\s+/g, " ").trim()).filter(Boolean))]`;
+let first = async () => [];   // (the check's own page, for a wait from node: the first pageWaits was made for)
+// Asked once, when a wait has given up; a page that can't answer, or not in time, adds nothing.
+async function saying(notices) {
+  let timer;
+  const late = new Promise(r => { timer = setTimeout(r, LOOK); });
+  try {
+    const said = await Promise.race([notices(), late]);
+    return Array.isArray(said) && said.length ? ` (the page says: ${said.join(" / ").slice(0, 600)})` : "";
+  } catch (e) { return ""; }
+  finally { clearTimeout(timer); }
+}
 
 // what: the state awaited, in words (or a function giving them, asked for only when it never came).
 // A look with no answer after LOOK is given up on and the next one tried, so one that hangs can't use up
 // the whole wait. Its answer or failure, should one still come, goes nowhere (the race is over).
 // working: whether the page is known to be still at work (asked when the time is up): then the state may
 // still come, and the wait goes on, a look's time more at once.
-async function poll(fn, what, every = EVERY, working = () => false) {
+// notices: how to ask the page for the error notices showing on it.
+async function poll(fn, what, every = EVERY, working = () => false, notices = first) {
   const began = Date.now(), LATE = {};
   let end = began + LIMIT;
   let seen, silent = 0;   // (silent: looks in a row without an answer, up to now)
@@ -33,9 +51,10 @@ async function poll(fn, what, every = EVERY, working = () => false) {
     if (Date.now() >= end) {
       const waited = `Waited ${Math.round((end - began) / 1000)} s`;
       const state = typeof what === "function" ? what() : what;
-      throw new Error(silent
+      const said = await saying(notices);
+      throw new Error((silent
         ? `${waited} and the page stopped answering (looks in a row without an answer at the end: ${silent}, each given up to ${LOOK / 1000} s). Awaited: ${state}`
-        : `${waited} and this never came: ${state}${seen ? ` (last look: ${seen.slice(0, 300)})` : ""}`);
+        : `${waited} and this never came: ${state}${seen ? ` (last look: ${seen.slice(0, 300)})` : ""}`) + said);
     }
     await pause(every);
   }
@@ -96,7 +115,10 @@ const REST = `(async () => {
   return __watch.busy();
 })()`;
 
+let pages = 0;
 function pageWaits(send, ev) {
+  const notices = async () => ev(NOTICES);
+  if (!pages++) first = notices;
   // A state that isn't there yet: what the page is still doing about it is asked too. While it's at work the
   // state may still come, however slow the machine; once it isn't, 30 s is the end of it, and the message says
   // what failed in the page meanwhile, if anything did.
@@ -107,7 +129,7 @@ function pageWaits(send, ev) {
       try { v = await ev(expr); return v; }
       finally { if (!v) page = await ev(`window.__watch ? { work: __watch.work(), failed: __watch.failed } : {}`).catch(() => ({})) || {}; }
     }, () => `${typeof what === "function" ? what() : what}${page.work ? ` (the page is still at: ${page.work})` : ""}${page.failed ? ` (failed in the page: ${page.failed})` : ""}`,
-    EVERY, () => page.work);
+    EVERY, () => page.work, notices);
   };
   // Everything the last action set off has finished. It's also what a check that something did NOT
   // happen waits for: the page has nothing left that could still make it happen.
@@ -117,7 +139,7 @@ function pageWaits(send, ev) {
       const look = ++looks, now = await ev(REST);
       if (look === looks) why = now;   // (not the late answer of a look given up on, over a newer one's)
       return !now;
-    }, () => `the page at rest (still: ${why})`, 50, () => /^(a request|a timer|the page is loading)/.test(why));
+    }, () => `the page at rest (still: ${why})`, 50, () => /^(a request|a timer|the page is loading)/.test(why), notices);
   };
   const and = async (expr, what) => { await until(expr, what); await rest(); };
   return {

@@ -829,7 +829,8 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   Move to another account), as where a file's entries go when moving in, or as either end of a connection
   between environments. Its page has no Balance account button, and its own register's new-entry line has
   only the date and the value. The
-  store refuses it too, whichever way the request comes. A money entry already in one from before this
+  store refuses it too, whichever way the request comes, and so does the server a connection with one at
+  either end, both when it's asked for and when it's approved (connections already active stay). A money entry already in one from before this
   rule can have its status changed (so it can be unlocked) and be deleted, nothing else. A financial
   asset, an asset whose kind was never chosen, and Investment and Retirement accounts are not
   physical: they take money and transfers as before.

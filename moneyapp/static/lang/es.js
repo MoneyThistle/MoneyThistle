@@ -2976,6 +2976,7 @@ I18N.add("es", {
 "{} has entries dated before {}, so the sale can't move to that day": "{} tiene movimientos con fecha anterior al {}, así que la venta no puede pasar a ese día",
 "{} income {}": "{} ingresos {}",
 "{} interest": "{} intereses",
+"{} is a physical asset, so it holds no money and can't be connected.": "{} es un bien físico, así que no contiene dinero y no se puede conectar.",
 "{} is a physical asset, so it holds no money. Use Update value to record what it's worth.": "{} es un bien físico, así que no contiene dinero. Usa Actualizar valor para anotar lo que vale.",
 "{} is already scheduled ({}, next {}). Schedule another one?": "{} ya está programado ({}, el próximo {}). ¿Programar otro?",
 "{} is already sold: open its sale to change it": "{} ya está vendido: abre su venta para cambiarla",
