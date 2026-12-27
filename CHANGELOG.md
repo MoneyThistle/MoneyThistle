@@ -3,6 +3,22 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.43 (2026-12-27)
+
+- **Fixed: restoring a backup works again when you have more than one environment.** Since 1.0.35,
+  restoring failed with "That backup could not be read" on any install with a second environment.
+  Your backups were complete all along, and this release restores backups made by the affected
+  versions, encrypted ones included.
+- A restore no longer leaves a removed environment's money where a new environment could open it, and
+  environment numbers are never handed out twice, so a new environment never inherits another one's
+  history.
+- The safety copy made before a restore is now encrypted when backup encryption is on, like every
+  other backup. If you use encryption and restored a backup with an earlier version, look in your
+  backup folder (and anywhere it syncs to) for plain .zip safety copies from those restores and
+  delete any you find.
+- If the safety copy can't be saved in the backup folder, it is saved in the data folder's own
+  backups folder instead; if neither can be written, nothing is restored and the message says why.
+
 ## 1.0.42 (2026-12-26)
 
 - **Two new tools for a loan you already have**, under Tools: the Extra Payment Explorer and
