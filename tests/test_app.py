@@ -8995,9 +8995,12 @@ class PhoneScrollTests(unittest.TestCase):
         self.c.call("PUT", "/api/settings", {"tour_done": True})
         self.c.call("POST", "/api/sample", {}, env=1)
         r = _run_check(self, "phone_scroll_check.js", "alex", "correct-horse")
-        for page, y in (("home", 600), ("bills", 353)):
-            self.assertGreater(r[page].pop("room"), y + 60, page)   # (room to scroll, at either height)
-            self.assertEqual(r[page], {"start": y, "resizes": y, "shrunk": y, "grown": y}, page)
+        for page in ("home", "bills"):
+            with self.subTest(page):
+                y = r[page]["y"]
+                self.assertGreater(y, 250)   # (well down the page: a jump would show)
+                self.assertEqual({k: r[page][k] for k in ("start", "resizes", "shrunk", "grown")},
+                                 {"start": y, "resizes": y, "shrunk": y, "grown": y}, r[page])
         # A new width still changes the header's stage, both ways.
         self.assertEqual(r["menu"], {"phone": True, "wide": False, "phoneAgain": True})
 

@@ -25,11 +25,12 @@ const tall = async height => { await size(390, height); await settled(`innerHeig
 const at = () => ev(`Math.round(scrollY)`);
 const menu = () => ev(`document.querySelector("header.top").classList.contains("menu")`);
 
-// Scrolled down to y: where the page is after a small upward scroll, resizes that change nothing, the
+// Scrolled down to y (or near the end of a page too short for it: fonts differ between systems): where the page is after a small upward scroll, resizes that change nothing, the
 // height shrinking (the toolbar back) and growing again.
 async function place(hash, sel, y) {
   await go(hash); await shown(sel, "the page");
   const out = { room: await ev(`document.documentElement.scrollHeight - innerHeight`) };
+  y = Math.min(y, out.room - 5); out.y = y;
   await ev(`scrollTo(0, ${y + 5}); 1`); await rest();
   await ev(`scrollBy(0, -5); 1`); await rest(); out.start = await at();
   for (let i = 0; i < 3; i++) { await ev(`dispatchEvent(new Event("resize")); 1`); await rest(); }
