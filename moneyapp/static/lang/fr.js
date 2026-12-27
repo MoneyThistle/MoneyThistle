@@ -198,6 +198,7 @@ I18N.add("fr", {
 "A purchase is entered with a new loan and a new asset": "Un achat se saisit avec un nouveau prêt et un nouveau bien",
 "A quick look around: about a minute. Skip any time; you can take the tour again from Help.": "Un petit tour : environ une minute. Passez quand vous voulez; vous pouvez refaire la visite depuis l'Aide.",
 "A repeating extra comes monthly, quarterly, every 6 months or yearly": "Un supplément répété revient chaque mois, tous les trois mois, tous les 6 mois ou chaque année",
+"A safety copy of what's here now couldn't be saved, so nothing was restored. Check the backup folder in Settings, then try again.": "La copie de sécurité de ce qui est ici maintenant n'a pas pu être enregistrée, donc rien n'a été restauré. Vérifiez le dossier de sauvegarde dans Paramètres, puis réessayez.",
 "A sale can only be dated today or earlier": "Une vente ne peut être datée que d'aujourd'hui ou avant",
 "A sale price can't be negative.": "Un prix de vente ne peut pas être négatif.",
 "A sale's amounts can't be negative.": "Les montants d'une vente ne peuvent pas être négatifs.",

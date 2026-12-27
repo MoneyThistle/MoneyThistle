@@ -120,14 +120,17 @@ def check_password(pw, stored):
 DUMMY_HASH = hash_password(secrets.token_urlsafe(32))
 
 
+# The only database names a backup can hold: system.db, money.db and envs/env-<number>.db.
+BACKUP_DB = re.compile(r"system\.db|money\.db|envs/env-[0-9]+\.db")
+
+
 def check_databases(files):
     """Card 16: every money file (and system.db) in a backup opens as a database and passes SQLite's
     integrity check, before anything here is touched. files: {name: bytes}. Each is written to a
     temporary file of its own (never one of the live ones) and opened there. Raises ApiError naming
     no internals when one doesn't."""
     for name, data in files.items():
-        if not data.startswith(b"SQLite format 3\x00") or ".." in name or name.startswith(("/", "\\")) \
-                or os.path.basename(name) != name:
+        if not data.startswith(b"SQLite format 3\x00") or not BACKUP_DB.fullmatch(name):
             raise ApiError("That backup could not be read")
         fd, tmp = tempfile.mkstemp(prefix=".restore-check-", suffix=".db")
         try:
@@ -193,6 +196,13 @@ def write_backup_files(data_dir, files, att):
         p = attachments.path_for(data_dir, sha)
         if not os.path.exists(p):
             _write_atomic(p, b)
+    # Environment files the backup doesn't have (made since) step aside: a later environment must
+    # never open one of them.
+    envs = os.path.join(data_dir, "envs")
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    for n in sorted(os.listdir(envs)) if os.path.isdir(envs) else []:
+        if n.endswith(".db") and "envs/" + n not in files:
+            os.replace(os.path.join(envs, n), os.path.join(envs, f"{n}.before-restore-{stamp}"))
     for n, b in files.items():
         _write_atomic(os.path.join(data_dir, n), b)
 
@@ -686,14 +696,27 @@ class System:
     def all_env_names(self):
         return self.q("SELECT id, name FROM environments ORDER BY name")
 
+    def _next_env_id(self):
+        """The next environment number: above every one ever used here, going by the environments,
+        the change history, connections, shares and the files in envs/ (deleted, reset and
+        set-aside ones included), so a new environment never inherits another's file or history."""
+        used = [self.q1(sql)["n"] or 0 for sql in (
+            "SELECT MAX(id) n FROM environments", "SELECT MAX(env_id) n FROM changes",
+            "SELECT MAX(MAX(env_a, env_b)) n FROM links", "SELECT MAX(MAX(env_a, env_b)) n FROM shares")]
+        for f in os.listdir(os.path.join(self.data_dir, "envs")):
+            m = re.match(r"env-([0-9]+)\.db", f)
+            if m:
+                used.append(int(m.group(1)))
+        return max(used) + 1
+
     def create_env(self, uid, name):
         name = (name or "").strip()
         if not name:
             raise ApiError("Give the environment a name")
         with self.lock:
-            eid = self.db.execute("INSERT INTO environments(name,file,created) VALUES(?,?,?)",
-                                  (name, "pending", _now())).lastrowid
-            self.db.execute("UPDATE environments SET file=? WHERE id=?", (f"envs/env-{eid}.db", eid))
+            eid = self._next_env_id()
+            self.db.execute("INSERT INTO environments(id,name,file,created) VALUES(?,?,?,?)",
+                            (eid, name, f"envs/env-{eid}.db", _now()))
             self.db.execute("INSERT INTO members(env_id,user_id,role) VALUES(?,?,'owner')", (eid, uid))
             self.db.commit()
             self.changed()
@@ -720,6 +743,7 @@ class System:
             self.db.execute("UPDATE shares SET status='ended', ended=? WHERE (env_a=? OR env_b=?) AND status IN ('pending','active')",
                             (_now(), env_id, env_id))
             self.db.execute("DELETE FROM environments WHERE id=?", (env_id,))
+            self.db.execute("DELETE FROM changes WHERE env_id=?", (env_id,))   # (its history goes with it, as in reset_env)
             self.db.commit()
             self.changed()
         try:

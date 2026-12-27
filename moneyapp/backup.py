@@ -70,6 +70,14 @@ def check_backup(blob, password=None):
     return data
 
 
+def check_restorable(blob, password=None):
+    """check_backup, then the very checks a restore makes, so "verified" means it will restore."""
+    from .system import backup_files
+    data = check_backup(blob, password)
+    backup_files(data)
+    return data
+
+
 def _gunzip(blob):
     """Older .db.gz backups, unpacked; anything else as it is."""
     if blob[:2] != b"\x1f\x8b":
@@ -437,7 +445,7 @@ class BackupManager:
                         got = t.get(name)
                         if hashlib.sha256(got).hexdigest() != sha:
                             raise ApiError("the copy read back differs from what was sent")
-                        check_backup(got, s.get("backup_password"))
+                        check_restorable(got, s.get("backup_password"))
                     except Exception as e:
                         try:
                             t.delete(name)   # never leave a bad copy to restore from
@@ -486,13 +494,25 @@ class BackupManager:
 
     def _safety_copy(self, folder):
         """A safety copy of everything as it is now (before a restore), named on the UTC clock."""
+        s = self.settings()
+        enc = bool(s.get("encrypt") and s.get("backup_password"))   # (as every other backup)
         when = utc_now()
-        name = backup_name("manual", True, when)
-        while os.path.exists(os.path.join(folder, name)):   # (never over another copy made the same second)
-            when += dt.timedelta(seconds=1)
-            name = backup_name("manual", True, when)
-        LocalTarget(folder).put(name, self.store.snapshot_bytes(True, made=when))
-        self._mark_utc(name)
+        data = self.store.snapshot_bytes(True, made=when)
+        if enc:
+            data = crypt.encrypt(data, s["backup_password"])
+        for place in dict.fromkeys((folder, self.default_dir)):   # (the data folder's own when that one fails)
+            name = backup_name("manual", True, when, encrypted=enc)
+            while os.path.exists(os.path.join(place, name)):   # (never over another copy made the same second)
+                when += dt.timedelta(seconds=1)
+                name = backup_name("manual", True, when, encrypted=enc)
+            try:
+                LocalTarget(place).put(name, data)
+            except OSError:
+                continue
+            self._mark_utc(name)
+            return
+        raise ApiError("A safety copy of what's here now couldn't be saved, so nothing was restored. "
+                       "Check the backup folder in Settings, then try again.")
 
     def _prune(self, target, kind, s):
         """Delete automatic backups no tier keeps (manual ones are never deleted)."""
@@ -600,7 +620,7 @@ class BackupManager:
         blob = target.get(name)
         if name.endswith(".gz"):
             blob = gzip.decompress(blob)
-        check_backup(blob, password or self.settings().get("backup_password"))
+        check_restorable(blob, password or self.settings().get("backup_password"))
         return {"name": name, "destination": destination, "bytes": len(blob),
                 "sha256": hashlib.sha256(blob).hexdigest(), "encrypted": crypt.is_encrypted(blob), "ok": True}
 
@@ -614,7 +634,7 @@ class BackupManager:
         if name.endswith(".gz"):
             data = _gunzip(data)
         # Encrypted: the password given, else the saved one; checked before anything changes.
-        data = check_backup(data, password or self.settings().get("backup_password"))
+        data = check_restorable(data, password or self.settings().get("backup_password"))
         # Safety copy of everything as it is now, then put the backup back.
         s = self.settings()
         self._safety_copy(s["local_dir"])
@@ -649,7 +669,7 @@ class BackupManager:
         every file in it); a safety copy is made when there's anything here to keep."""
         blob = _gunzip(blob)   # (older .db.gz backups)
         typed = password or None
-        data = check_backup(blob, typed or self.settings().get("backup_password"))
+        data = check_restorable(blob, typed or self.settings().get("backup_password"))
         if self.store.has_users():
             self._safety_copy(self.settings()["local_dir"])
         self.store.restore_bytes(data)

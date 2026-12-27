@@ -1074,6 +1074,16 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   restores first and opens after: the backup gets the same checks, the folder's damaged databases
   (and any journal beside them) are moved into damaged-<UTC time>/ beside them (kept, never deleted)
   as the safety copy, and the backup's files are put in their place; only then is the folder opened.
+  A backup's databases can only be named system.db, money.db and envs/env-<number>.db; any other name
+  is refused. "Verified" means it will restore (NEW, 2026-12-27): the check after each backup, Verify
+  and every restore make the same checks (check_restorable()), and a restore makes them before the
+  safety copy, so a refused one leaves no copy behind. The safety copy is encrypted with the backup
+  password when encryption is on; it goes to the backup folder, or to the data folder's own backups
+  folder when that one can't be written, and when neither can, nothing is restored.
+- Environment numbers (NEW, 2026-12-27): a number is never used twice. A new environment's is one above
+  every number in the environments, the change history, connections, shares and the files in envs/
+  (System._next_env_id()). A restore sets aside the environment files its backup doesn't have, renamed
+  "<file>.before-restore-<UTC time>", never deleted. Deleting an environment deletes its change history.
 - Entries before an account opened (audit card 14): an account's opening balance covers everything up
   to its opening date, so an entry dated before it is refused, by the money file itself, whichever
   screen it comes from: a new entry, an entry's date moved back, and a transfer dated before either
