@@ -3,6 +3,27 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.42 (2026-12-26)
+
+- **Two new tools for a loan you already have**, under Tools: the Extra Payment Explorer and
+  Refinance Break-Even.
+- The Explorer tries extra payments on your loan: a one-time extra, an extra with every payment, a
+  repeating extra (every payment, monthly, quarterly, every six months or yearly), paying more or
+  less often, or a different payment amount. It shows the new payoff date and the interest saved,
+  measured against the loan as it stands.
+- Refinance Break-Even compares, side by side, your loan as it stands, a refinance with the closing
+  costs paid in cash, the same refinance with the costs rolled into the new loan, and paying the
+  closing costs into your current loan's principal instead. Totals cover each loan's whole life, and
+  a break-even point is shown only when the refinance comes out ahead overall.
+- "What if..." on a loan opens the Explorer with that loan loaded, and a button takes you back to
+  the loan. The Loan calculator in the Accounts sidebar now opens the one in Tools, so there is one
+  calculator, not two.
+- The Tools forms keep what you typed while your tab stays open, like the rest of the app's in-tab
+  memory.
+- Fixed: on a phone, scrolling back up no longer jumps to the top of the page.
+- A physical asset no longer shows a Balance button, is not offered where money accounts are picked
+  for importing or connecting, and the server refuses a connection to one.
+
 ## 1.0.41 (2026-12-25)
 
 - **Physical assets hold value only.** An asset that is a property, a vehicle or another physical
