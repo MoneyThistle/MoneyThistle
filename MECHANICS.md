@@ -826,7 +826,9 @@ split) are used when there are at least two. Worked out by the server (`store.gu
 - A physical asset holds no money (Mike's ruling, 2026-12-24): an Asset whose kind is property,
   vehicle or other physical takes value entries only. No picker offers it for a money entry or as
   either side of a transfer (register, scheduled items, Quick add, paychecks, loan and card payments,
-  Move to another account), and its own register's new-entry line has only the date and the value. The
+  Move to another account), as where a file's entries go when moving in, or as either end of a connection
+  between environments. Its page has no Balance account button, and its own register's new-entry line has
+  only the date and the value. The
   store refuses it too, whichever way the request comes. A money entry already in one from before this
   rule can have its status changed (so it can be unlocked) and be deleted, nothing else. A financial
   asset, an asset whose kind was never chosen, and Investment and Retirement accounts are not

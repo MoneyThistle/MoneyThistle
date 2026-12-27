@@ -8984,6 +8984,24 @@ def _run_check(test, name, *args):
     return r
 
 
+class PhoneScrollTests(unittest.TestCase):
+    """A phone's toolbar coming back changes only the window's height: the page keeps its place (Mike, 2026-12-26)."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    serve = RegisterActionTests.serve
+
+    def test_a_height_only_resize_keeps_the_place(self):
+        _node_and_chrome(self)
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        self.c.call("POST", "/api/sample", {}, env=1)
+        r = _run_check(self, "phone_scroll_check.js", "alex", "correct-horse")
+        for page, y in (("home", 600), ("bills", 353)):
+            self.assertGreater(r[page].pop("room"), y + 60, page)   # (room to scroll, at either height)
+            self.assertEqual(r[page], {"start": y, "resizes": y, "shrunk": y, "grown": y}, page)
+        # A new width still changes the header's stage, both ways.
+        self.assertEqual(r["menu"], {"phone": True, "wide": False, "phoneAgain": True})
+
+
 class DuetPackageFiveTests(unittest.TestCase):
     """Duet Package 5 (2026-12-15): one row for every due list and a phone-width sweep (finding 61),
     account names unique in an environment (finding 75), spending outside the budget (finding 81),
@@ -12508,8 +12526,19 @@ class PhysicalAssetTests(unittest.TestCase):
         _node_and_chrome(self)
         self.world()
         val = self.st1.update_value(self.car, self.day(-3), "18000")["id"]
+        # (two of Ana's accounts shared in for entering, and a connection waiting for Business to approve)
+        anas, shared = self.system.store(self.anacards), []
+        for name, typ, det in (("Ana's Car", "Asset", {"asset_kind": "vehicle"}), ("Ana's Checking", "Checking", {})):
+            aid = anas.save_account({"name": name, "type": typ, "opening_balance": "700", "opening_date": self.day(-60), "details": det})
+            shared.append(self.ana.call("POST", "/api/shares", {"env_id": self.anacards, "account_id": aid, "to_user": "alex",
+                                                                "access": "edit"})["id"])
+            self.c.call("POST", f"/api/shares/{shared[-1]}/approve", {"env_id": 1})
+        link = self.system.request_link(self.me, 1, self.sav, self.biz)
         r = _run_check(self, "physical_asset_check.js", "alex", "correct-horse", json.dumps(
-            {"chk": self.p_chk, "car": self.car, "val": val, "day": self.day(-1)}))
+            {"chk": self.p_chk, "car": self.car, "val": val, "day": self.day(-1), "biz": self.biz, "link": link,
+             "sharedCar": shared[0], "sharedChk": shared[1],
+             "names": {"car": "Car", "checking": "Personal Checking", "shared car": "Ana's Car", "shared checking": "Ana's Checking"},
+             "file": "Account,Date,Payee,Category,Amount\nCar,2026-01-05,Shop,Groceries,-5.00\nSavings,2026-01-06,Shop,Groceries,-6.00\n"}))
         no, yes = {"Car", "House", "Ring", "Biz Van"}, {"My 401k", "Bond", "Unsorted", "Savings"}
         self.assertEqual(set(r["pickers"]), {"entry from", "entry to", "bill account", "bill from", "bill to", "quick out", "quick in",
                                              "quick from", "quick to", "move", "paycheck into"})
@@ -12527,6 +12556,18 @@ class PhysicalAssetTests(unittest.TestCase):
         # An existing value entry opens, and edits, as before.
         self.assertEqual(r["existing"], {"kinds": 0, "value": "18000.00", "edit": True, "saved": True})
         self.assertEqual(r["financial"], {"kinds": 3, "stub": True})
+        # Nothing to balance in a physical asset, its own or shared in; money accounts keep the button, and it opens.
+        self.assertEqual(r["balance"], {"car": False, "checking": True, "shared car": False, "shared checking": True, "opens": True})
+        # A file's entries never go into one, not even one with the same name.
+        self.assertEqual([x["chosen"] for x in r["into"]], ["new", str(self.sav)])
+        for x in r["into"]:
+            self.assertEqual({"Into " + n for n in no} & set(x["names"]), set())
+            self.assertLessEqual({"Into " + n for n in yes}, set(x["names"]))
+        # Nor is one an end of a connection.
+        self.assertEqual(no & set(r["connect"]["from"]), set())
+        self.assertLessEqual(yes, set(r["connect"]["from"]))
+        self.assertEqual(r["connect"]["to"], ["(let their owner pick)", "Biz Account"])
+        self.assertEqual(r["connect"]["approve"], ["Biz Account"])
 
 
 class PurchaseTests(unittest.TestCase):

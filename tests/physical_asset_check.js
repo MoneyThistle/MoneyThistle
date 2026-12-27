@@ -75,6 +75,36 @@ async function look(res) {
   res.financial = { kinds: await kinds(), stub: await ev(`!!document.querySelector("#e_stub")`) };
 }
 
+// Where money goes in without an entry: Balance account, moving in from a file, and connections.
+async function places(res) {
+  const names = sel => ev(`[...document.querySelectorAll(${J(sel)} + " option")].map(o => o.textContent.trim())`);
+  const b = res.balance = {};
+  await ev(`barPick("all").then(() => goEnv(1)).then(() => 1)`); await rest();   // (what Ana shares is in view too)
+  for (const [k, where] of [["car", W.car], ["checking", W.chk], ["shared car", "s" + W.sharedCar], ["shared checking", "s" + W.sharedChk]]) {
+    await go("#/accounts/" + where);
+    await settled(`[...document.querySelectorAll("#view .toolbar h1")].some(h => h.firstChild.textContent.trim() === ${J(W.names[k])})`, "the page of " + k);
+    await shown("#reg", "its register");
+    b[k] = await ev(`[...document.querySelectorAll("#view .toolbar button")].some(x => x.textContent.trim() === "Balance account")`);
+  }
+  await click("#recon"); await dialogOpen("Balance"); b.opens = true; await clickBtn("Cancel"); await dialogShut();
+  await go("#/accounts/" + W.chk); await shown("#recon", "the button on a money account");
+  await ev(`migrateDialog(); 1`); await dialogOpen("Move in");
+  await ev(`(() => { const t = new DataTransfer(); t.items.add(new File([${J(W.file)}], "old.csv")); const f = document.querySelector("#migFile");
+    f.files = t.files; f.dispatchEvent(new Event("change")); return 1; })()`);
+  await shown("[data-migto]", "what's in the file");
+  res.into = await ev(`[...document.querySelectorAll("[data-migto]")].map(s => ({ chosen: s.value, names: [...s.options].map(o => o.textContent.trim()) }))`);
+  await clickBtn("Cancel"); await dialogShut();
+  await go("#/settings/people"); await shown("#newLink", "the connections");
+  await click("#newLink"); await dialogOpen("Connect an account");
+  const c = res.connect = {};
+  await set("#dlgBody [name=env_id]", 1); await set("#dlgBody [name=other_env_id]", W.biz);
+  c.from = await names("#dlgBody [name=account_id]"); c.to = await names("#dlgBody [name=other_account_id]");
+  await clickBtn("Cancel"); await dialogShut();
+  await click(`[data-approve="${W.link}"]`); await dialogOpen("Approve connection");
+  c.approve = await names("#dlgBody [name=account_id]");
+  await clickBtn("Cancel"); await dialogShut();
+}
+
 (async () => {
   const res = {};
   try {
@@ -86,6 +116,7 @@ async function look(res) {
     await ev(`(() => { const f = document.querySelector("#signForm"); f.querySelector("[name=username]").value = ${J(USER)}; f.querySelector("[name=password]").value = ${J(PASS)}; f.querySelector("button.primary").click(); return 1; })()`);
     await signedIn();
     await look(res);
+    await places(res);
   } catch (e) { res.error = String(e && e.stack || e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }

@@ -4578,7 +4578,7 @@ async function renderShared(sid) {
   view().innerHTML = `<div class="grid side">${list}<div>
     <div class="toolbar"><h1 style="margin:0">${esc(acc.name)}</h1><span class="pill">${esc(acc.type)}</span>
       <span class="pill green">shared by ${esc(sh.shared_by)}</span>${sh.can_edit ? "" : '<span class="pill">view only</span>'}<span class="grow"></span>
-      ${sh.can_edit ? '<button id="recon">Balance account</button>' : ""}</div>
+      ${sh.can_edit && !acc.no_money ? '<button id="recon">Balance account</button>' : ""}</div>
     <div class="toolbar small"><span>Balance <b>${fmt(acc.balance, false, acc)}</b></span><span class="muted">Cleared ${fmt(acc.cleared_balance, true, acc)}</span>${BAL_HELP}
       <span class="muted">This account lives in ${esc(sh.shared_by)}'s ${esc(sh.env_name)}; you see the same register and its categories.</span></div>
     <div class="card flush"><div class="register"><table id="reg" class="noreorder">
@@ -4690,7 +4690,7 @@ async function renderAccounts(id, sub) {
     <div class="toolbar"><h1 style="margin:0">${esc(acc.name)}</h1><span class="pill">${esc(acc.type)}</span><span class="grow"></span>
       ${clearFiltersButton("regClear", !!search || filtering)}<input id="search" placeholder="Search payee, memo…" value="${esc(search)}" style="width:200px">
       <button type="button" class="small colfilters${filtering ? " primary" : ""}" id="regFiltersBtn" title="Filter by a column">${FILTER_ICON} ${tr("Filters")}</button>
-      <button id="editAcct">Account details</button>${CARD_TYPES.includes(acc.type) && cardMode(acc.details) === "statement" && !acc._shared ? '<button id="stmtBtn" title="Enter the balance from this card\'s statement">Enter statement</button>' : ""}${VALUE_TYPES.includes(acc.type) && !acc.sale_id && !acc._shared ? '<button id="valBtn" title="Type in what it\'s worth now, from its statement or website">Update value</button>' : ""}${acc.sale_id && !acc._shared ? '<button id="saleBtn">Open the sale</button>' : acc.no_money && !acc.closed && !acc._shared && canEdit() ? '<button id="saleBtn" title="Record its sale or trade-in: the price, where it goes, and what you buy with it">Sell it…</button>' : ""}<button id="recon">Balance account</button>
+      <button id="editAcct">Account details</button>${CARD_TYPES.includes(acc.type) && cardMode(acc.details) === "statement" && !acc._shared ? '<button id="stmtBtn" title="Enter the balance from this card\'s statement">Enter statement</button>' : ""}${VALUE_TYPES.includes(acc.type) && !acc.sale_id && !acc._shared ? '<button id="valBtn" title="Type in what it\'s worth now, from its statement or website">Update value</button>' : ""}${acc.sale_id && !acc._shared ? '<button id="saleBtn">Open the sale</button>' : acc.no_money && !acc.closed && !acc._shared && canEdit() ? '<button id="saleBtn" title="Record its sale or trade-in: the price, where it goes, and what you buy with it">Sell it…</button>' : ""}${acc.no_money ? "" : '<button id="recon">Balance account</button>'}
       <button id="import">Import file</button><a class="btn" href="/api/export.csv?account=${id}&env=${S.env}">Export CSV</a>${regOrderButton()}
       <button id="acctFiles" title="Receipts and papers kept with this account (not one entry): a purchase on a card, a warranty, a contract">${CLIP_ICON} Papers<span id="acctFilesN"></span></button></div>
     <div class="toolbar small"><span>Balance <b>${fmt(acc.balance, false, acc)}</b></span><span class="muted">Cleared ${fmt(acc.cleared_balance, true, acc)}</span>${BAL_HELP}
@@ -4710,7 +4710,7 @@ async function renderAccounts(id, sub) {
   if (q("#stmtBtn")) q("#stmtBtn").onclick = () => statementDialog(acc);
   if (q("#valBtn")) q("#valBtn").onclick = () => valueDialog(acc);
   if (q("#saleBtn")) q("#saleBtn").onclick = () => acc.sale_id ? saleView(acc.sale_id) : saleDialog(acc);
-  q("#recon").onclick = () => reconcile(acc);
+  if (q("#recon")) q("#recon").onclick = () => reconcile(acc);
   q("#import").onclick = () => importFile(acc);
   const filesCount = () => GET(`/api/accounts/${acc.id}/attachments`).then(l => {
     const n = q("#acctFilesN"); if (n) n.textContent = l.length ? ` (${l.length})` : "";
@@ -8754,7 +8754,7 @@ async function migrateDialog() {
       <div style="max-height:320px;overflow:auto"><table class="migtable"><tr><th>Account in the file</th><th>Bring it in as</th><th class="num">Entries</th><th class="num">Balance</th></tr>
       ${prev.accounts.map(a => `<tr><td><b>${esc(a.name)}</b><div class="small muted">${a.first ? niceDate(a.first) + " – " + niceDate(a.last) : ""}${a.transfers ? ` · ${a.transfers} transfers` : ""}${a.splits ? ` · ${a.splits} splits` : ""}</div></td>
         <td><select data-migto="${esc(a.key)}"><option value="new">A new account</option>
-            ${S.accounts.map(x => `<option value="${x.id}" ${a.same_name_id === x.id ? "selected" : ""}>Into ${esc(x.name)}</option>`).join("")}
+            ${S.accounts.filter(x => !x.no_money).map(x => `<option value="${x.id}" ${a.same_name_id === x.id ? "selected" : ""}>Into ${esc(x.name)}</option>`).join("")}
             <option value="skip">Leave it out</option></select>
           <div data-migtypebox="${esc(a.key)}" style="margin-top:4px">${typeSel(a.key, a.type)}</div></td>
         <td class="num">${a.count}</td><td class="num">${fmt(a.balance, false, a)}</td></tr>`).join("")}</table></div>
@@ -9286,7 +9286,7 @@ async function renderPeople(noEnv) {
   });
   qa("[data-approve]").forEach(b => b.onclick = async () => {
     const l = links.find(x => x.id == b.dataset.approve);
-    const accts = await GET(`/api/envs/${l.env_b}/accounts`);
+    const accts = (await GET(`/api/envs/${l.env_b}/accounts`)).filter(a => !a.no_money);
     dialog("Approve connection", `<p><b>${esc(l.account_a_name)}</b> (${esc(l.env_a_name)}) asks to connect with <b>${esc(l.env_b_name)}</b>.
       Once approved, people who can edit either side can move money between the two accounts.</p>
       <label>Connect it with</label><select name="account_id">${accts.map(a => `<option value="${a.id}" ${a.id === l.account_b ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>`,
@@ -9347,7 +9347,7 @@ async function renderPeople(noEnv) {
     } }]);
     const root = q("#dlgBody");
     const fillMine = async () => {
-      const a = await GET(`/api/envs/${q("[name=env_id]", root).value}/accounts`);
+      const a = (await GET(`/api/envs/${q("[name=env_id]", root).value}/accounts`)).filter(x => !x.no_money);
       q("[name=account_id]", root).innerHTML = a.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join("");
       const mine = q("[name=env_id]", root).value;
       qa("[name=other_env_id] option", root).forEach(o => o.disabled = o.value === mine);
@@ -9360,7 +9360,7 @@ async function renderPeople(noEnv) {
       const member = S.me.envs.some(e => e.id === id);
       const sel = q("[name=other_account_id]", root);
       if (!member) { sel.innerHTML = `<option value="">(their owner picks it)</option>`; sel.disabled = true; return; }
-      const a = await GET(`/api/envs/${id}/accounts`);
+      const a = (await GET(`/api/envs/${id}/accounts`)).filter(x => !x.no_money);
       sel.disabled = false;
       sel.innerHTML = `<option value="">(let their owner pick)</option>` + a.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join("");
     };
@@ -9659,7 +9659,9 @@ window.addEventListener("hashchange", async () => {
 });
 // The header: what fits, measured from the real widths (the tabs' names change with the
 // language). Stages: one row; no coffee cup; tabs on a row of their own; the Menu button.
+let headerWidth = 0;   // (the document's width when it last ran, whoever asked)
 function layoutHeader() {
+  headerWidth = document.documentElement.clientWidth;
   fitReportTabs();
   fitScopeNotes();
   layoutBillGroups();
@@ -9681,8 +9683,13 @@ function layoutHeader() {
   top.classList.add(...cls);
   if (!cls.includes("menu")) top.classList.remove("open");
 }
+// Only a new width can change what fits. A phone's toolbar coming back on an upward scroll resizes the
+// height alone, and laying the header out again then would lose the place scrolled to.
 let headerFrame = 0;
-window.addEventListener("resize", () => { cancelAnimationFrame(headerFrame); headerFrame = requestAnimationFrame(layoutHeader); });
+window.addEventListener("resize", () => {
+  if (document.documentElement.clientWidth === headerWidth) return;
+  cancelAnimationFrame(headerFrame); headerFrame = requestAnimationFrame(layoutHeader);
+});
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(layoutHeader);
 // Narrow screens: the tabs fold into a Menu button; picking a tab closes it again.
 (function () {
