@@ -2890,7 +2890,13 @@ def make_handler(app):
     return Handler
 
 
-class _Server6(ThreadingHTTPServer):
+class _Server(ThreadingHTTPServer):
+    # How many new connections can wait to be accepted. Python's default is 5: when more than that
+    # arrived while the server was too busy to accept them, Windows refused some.
+    request_queue_size = 128
+
+
+class _Server6(_Server):
     address_family = socket.AF_INET6
 
     def server_bind(self):
@@ -2903,7 +2909,7 @@ class _Server6(ThreadingHTTPServer):
 
 
 def make_server(app, host, port):
-    cls = _Server6 if ":" in host else ThreadingHTTPServer
+    cls = _Server6 if ":" in host else _Server
     httpd = cls((host.strip("[]"), port), make_handler(app))
     httpd.daemon_threads = True
     if getattr(app, "bound_port", None) is None:   # (the port it really listens on, for /api/meta: finding 83)

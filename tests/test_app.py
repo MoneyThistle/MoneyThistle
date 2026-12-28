@@ -4,11 +4,13 @@ import base64
 import datetime as dt
 import gzip
 import hashlib
+import http.client
 import json
 import os
 import re
 import secrets
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -13189,6 +13191,66 @@ class OverlappingSettingsTests(unittest.TestCase):
         self.assertEqual(self.kept(self.c), {"theme"})
         self.c.call("PUT", "/api/tabs", self.PUT["tab"][1])   # (a request of its own thread: the lock is free)
         self.assertEqual(self.kept(self.c), {"theme", "tab"})
+
+
+class ConnectionQueueTests(unittest.TestCase):
+    """A burst of new connections while the server is too busy to accept any: all of them wait in line,
+    none is refused (connection queue, 2026-12-27). With Python's default line of 5, Windows refused some
+    in every round: it retries a refused connection for about 2 seconds, then gives up, so the stall is
+    longer than that. (Linux makes the caller wait and try again instead, so only Windows can show the fault.)"""
+    setUp, tearDown = OvernightFixTests.setUp, OvernightFixTests.tearDown
+    PAGE = ("/", "/style.css", "/i18n.js", "/help.js", "/app.js", "/api/meta")   # (six at once, as a browser asks)
+    TABS, ROUNDS, STALL = 4, 2, 3
+
+    def burst(self, host):
+        bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
+        httpd = make_server(App(self.system, bm), host, 0)
+        self.addCleanup(httpd.server_close)
+        accept, free = httpd.get_request, threading.Event()
+
+        def busy_accept():
+            free.wait(30)
+            return accept()
+        httpd.get_request = busy_accept
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.shutdown)
+        self.addCleanup(free.set)   # (runs first: a held accept would keep shutdown waiting)
+        answers = []
+
+        def ask(path):
+            conn = http.client.HTTPConnection(host, httpd.server_address[1], timeout=60)
+            try:
+                conn.request("GET", path)
+                r = conn.getresponse()
+                r.read()
+                answers.append(r.status)
+            except OSError as e:
+                answers.append(type(e).__name__)
+            finally:
+                conn.close()
+
+        for _ in range(self.ROUNDS):
+            free.clear()
+            asks = [threading.Thread(target=ask, args=(p,)) for p in self.PAGE * self.TABS]
+            for t in asks:
+                t.start()
+            time.sleep(self.STALL)
+            free.set()
+            for t in asks:
+                t.join()
+        lost = [a for a in answers if a != 200]
+        self.assertEqual(lost, [], f"{len(lost)} of {len(answers)} connections lost")
+
+    def test_a_burst_loses_no_connection(self):
+        self.burst("127.0.0.1")
+
+    def test_a_burst_loses_no_connection_on_ipv6(self):
+        try:
+            with socket.socket(socket.AF_INET6) as s:
+                s.bind(("::1", 0))
+        except OSError:
+            self.skipTest("no IPv6 on this computer")
+        self.burst("::1")
 
 
 if __name__ == "__main__":
