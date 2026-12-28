@@ -12629,6 +12629,212 @@ class PhysicalAssetTests(unittest.TestCase):
         self.assertEqual(r["connect"]["approve"], ["Biz Account"])
 
 
+class CloseDeleteTests(unittest.TestCase):
+    """Closing an account drops the bills and promotions connected to it; deleting one asks (Mike, 2026-12-28)."""
+    setUp, tearDown, day, cat, acct, bill, history = (
+        OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day, OvernightFixTests.cat,
+        OvernightFixTests.acct, OvernightFixTests.bill, OvernightFixTests.history)
+    serve = RegisterActionTests.serve
+
+    def raw(self, bid):
+        return self.st.q1("SELECT * FROM bills WHERE id=?", (bid,))
+
+    def points(self, bid):
+        r = self.raw(bid)
+        return r["kind"], r["active"], r["to_account_id"], r["card_account_id"], r["loan_account_id"]
+
+    def card(self, name, promos=1):
+        """A card paid by itself from checking, also paid by a transfer from savings, with promotions; one
+        payment of each is already made. (the card, its own bill, the transfer)"""
+        st = self.st
+        aid = st.save_account(self.form(name))
+        own = st.q1("SELECT id FROM bills WHERE card_account_id=?", (aid,))["id"]
+        extra = st.save_bill({"kind": "transfer", "payee": name + " extra", "account_id": self.sav, "to_account_id": aid,
+                              "amount": "25", "next_date": self.day(3)})
+        for bid in (own, extra):
+            st.enter_bill(bid, {})
+        for i in range(promos):
+            st.save_promo({"name": f"{name} promo {i}", "balance": "600", "end_date": self.day(200), "account_id": aid})
+        return aid, own, extra
+
+    def form(self, name, **k):
+        return dict({"name": name, "type": "Credit Card", "opening_balance": "-500", "opening_date": self.day(-60),
+                     "details": {"auto_pay": True, "due_day": 15, "pay_mode": "fixed", "pay_amount": "50", "pay_from_account_id": self.chk}}, **k)
+
+    def world(self):
+        self.chk, self.sav = self.acct("Checking"), self.acct("Savings", "Savings")
+        self.power = self.st.save_bill({"kind": "bill", "payee": "Electric", "account_id": self.chk, "amount": "80", "next_date": self.day(4)})
+        self.st.save_promo({"name": "Sofa", "balance": "900", "end_date": self.day(200), "section_name": "Store card"})
+
+    def promos(self):
+        return sorted((s["name"], s["account_id"], p["name"]) for s in self.st.promotions()["sections"] for p in s["promos"])
+
+    def test_closing_drops_what_is_connected(self):
+        self.world()
+        st = self.st
+        aid, own, extra = self.card("Visa")
+        self.assertEqual(st.connected(aid), {"bills": 2, "promos": 1})
+        paid, power = [self.history(b) for b in (own, extra)], self.raw(self.power)
+        self.assertEqual([len(h) for h in paid], [1, 1])
+        entries = st.q("SELECT * FROM transactions ORDER BY id")
+        # From its form, with auto-pay still ticked there: the payment isn't scheduled again by the same save.
+        st.save_account(self.form("Visa", closed=True), aid)
+        self.assertEqual((st.account(aid)["closed"], self.raw(own)["active"], self.raw(extra)["active"]), (1, 0, 0))
+        self.assertEqual([self.history(b) for b in (own, extra)], paid)
+        self.assertEqual(self.promos(), [("Store card", None, "Sofa")])
+        self.assertEqual(st.connected(aid), {"bills": 0, "promos": 0})
+        # The bill paid from checking, and every entry: as they were.
+        self.assertEqual((self.raw(self.power), st.q("SELECT * FROM transactions ORDER BY id")), (power, entries))
+        # Saved again while closed: still nothing scheduled.
+        st.save_account(self.form("Visa", closed=True, notes="old card"), aid)
+        self.assertEqual((self.raw(own)["active"], self.raw(extra)["active"]), (0, 0))
+        # Closing the account bills are paid from leaves them alone.
+        st.set_closed(self.chk, True)
+        self.assertEqual(self.raw(self.power), power)
+
+    def test_closing_with_nothing_connected_changes_only_that(self):
+        self.world()
+        cash = self.acct("Wallet", "Cash")
+        before = [self.st.q("SELECT * FROM bills"), self.promos()]
+        self.assertEqual(self.st.connected(cash), {"bills": 0, "promos": 0})
+        self.st.save_account({"name": "Wallet", "type": "Cash", "opening_balance": "1000", "opening_date": self.day(-60), "closed": True}, cash)
+        self.assertEqual([self.st.q("SELECT * FROM bills"), self.promos()], before)
+        self.assertEqual(self.st.account(cash)["closed"], 1)
+
+    def test_reopening_restores_nothing(self):
+        self.world()
+        aid, own, extra = self.card("Visa")
+        self.st.set_closed(aid, True)
+        self.st.set_closed(aid, False)
+        self.assertEqual((self.st.account(aid)["closed"], self.raw(own)["active"], self.raw(extra)["active"]), (0, 0, 0))
+        self.assertEqual(self.promos(), [("Store card", None, "Sofa")])
+        # (its details saved open with auto-pay on: the card's own payment is scheduled, as ever; nothing else)
+        self.st.save_account(self.form("Visa"), aid)
+        self.assertEqual((self.raw(own)["active"], self.raw(extra)["active"]), (1, 0))
+
+    def test_a_refused_close_drops_nothing(self):
+        self.world()
+        aid, own, extra = self.card("Visa")
+        with self.assertRaises(ApiError):
+            self.st.save_account(self.form("Checking", closed=True), aid)
+        self.assertEqual((self.st.account(aid)["closed"], self.st.connected(aid)), (0, {"bills": 2, "promos": 1}))
+
+    def test_deleting_and_keeping(self):
+        self.world()
+        st = self.st
+        aid, own, extra = self.card("Visa", promos=2)
+        paid = [[h["amount"] for h in self.history(b)] for b in (own, extra)]
+        st.delete_account(aid)
+        for bid, payee, source in ((own, "Visa payment", self.chk), (extra, "Visa extra", self.sav)):
+            self.assertEqual(self.points(bid), ("bill", 1, None, None, None))
+            b = self.bill(bid)
+            self.assertEqual((b["payee"], b["account_id"]), (payee, source))
+        self.assertEqual([[h["amount"] for h in self.history(b)] for b in (own, extra)], paid)
+        self.assertEqual(self.promos(), [("Store card", None, "Sofa"), ("Visa", None, "Visa promo 0"), ("Visa", None, "Visa promo 1")])
+        # A kept one is entered like any bill.
+        st.enter_bill(extra, {})
+        self.assertEqual(st.q1("SELECT amount, transfer_id FROM transactions WHERE account_id=? ORDER BY id DESC", (self.sav,)),
+                         {"amount": -2500, "transfer_id": None})
+        self.assertEqual(st.q("PRAGMA foreign_key_check"), [])
+
+    def test_deleting_and_dropping(self):
+        self.world()
+        aid, own, extra = self.card("Visa")
+        self.st.delete_account(aid, drop=True)
+        for bid in (own, extra):
+            self.assertEqual(self.points(bid), ("bill", 0, None, None, None))
+            self.assertEqual(len(self.history(bid)), 1)
+        self.assertEqual(self.promos(), [("Store card", None, "Sofa")])
+        self.assertIsNotNone(self.bill(self.power))
+
+    def test_closed_then_deleted_keeps_the_history(self):
+        self.world()
+        aid, own, extra = self.card("Visa")
+        self.st.set_closed(aid, True)
+        self.st.delete_account(aid)
+        self.assertEqual([(self.raw(b)["active"], len(self.history(b))) for b in (own, extra)], [(0, 1), (0, 1)])
+
+    def loan(self, owed="9000"):
+        from moneyapp import loans
+        return loans.save(self.st, {"name": "Car loan", "original_amount": "10000", "balance_now": owed, "apr": "6", "payments_per_year": 12,
+                                    "num_payments": 60, "first_payment": self.day(10), "pay_from_account_id": self.chk, "payee": "Lender"})
+
+    def test_a_loan(self):
+        self.world()
+        st, one = self.st, lambda lid: st.q1("SELECT id FROM bills WHERE loan_account_id=?", (lid,))["id"]
+        # Kept: a plain bill that can be entered. (nothing left to point its payment at)
+        lid = self.loan()
+        bid = one(lid)
+        self.assertEqual(st.connected(lid), {"bills": 1, "promos": 0})
+        st.delete_account(lid)
+        self.assertEqual(self.points(bid), ("bill", 1, None, None, None))
+        st.enter_bill(bid, {})
+        self.assertEqual(len(self.history(bid)), 1)
+        # Dropped: stopped, never erased.
+        lid = self.loan()
+        bid = one(lid)
+        st.delete_account(lid, drop=True)
+        self.assertEqual(self.raw(bid)["active"], 0)
+        # Closed: its payment stops, and changing its terms doesn't schedule it again.
+        from moneyapp import loans
+        lid = self.loan()
+        bid = one(lid)
+        st.set_closed(lid, True)
+        loans.save(st, {"name": "Car loan", "original_amount": "10000", "apr": "5", "payments_per_year": 12, "num_payments": 60,
+                        "first_payment": self.day(10), "pay_from_account_id": self.chk}, lid)
+        self.assertEqual((st.account(lid)["closed"], self.raw(bid)["active"]), (1, 0))
+
+    def test_a_paid_off_loan_is_not_asked_about(self):
+        self.world()
+        lid = self.loan()
+        bid = self.st.q1("SELECT id FROM bills WHERE loan_account_id=?", (lid,))["id"]
+        extra = self.st.save_bill({"kind": "transfer", "payee": "Extra", "account_id": self.sav, "to_account_id": lid, "amount": "5"})
+        self.st.save_transaction({"account_id": lid, "date": self.day(0), "payee": "Paid off", "amount": "9000"})
+        self.assertEqual(self.st.connected(lid)["bills"], 1)   # (its payment isn't scheduled any more)
+        self.st.delete_account(lid)
+        self.assertEqual((self.raw(bid)["active"], self.raw(extra)["active"]), (0, 1))
+
+    def test_over_http(self):
+        self.serve()
+        self.world()
+        (a, own_a, _), (b, own_b, _) = self.card("Visa"), self.card("Amex")
+        self.assertEqual(self.c.call("GET", f"/api/accounts/{a}/connected", env=1), {"bills": 2, "promos": 1})
+        self.c.call("DELETE", f"/api/accounts/{a}?drop=1", env=1)
+        self.c.call("DELETE", f"/api/accounts/{b}?drop=0", env=1)
+        self.assertEqual((self.raw(own_a)["active"], self.raw(own_b)["active"]), (0, 1))
+        self.assertEqual(self.promos(), [("Amex", None, "Amex promo 0"), ("Store card", None, "Sofa")])
+
+    def test_the_dialogs_in_a_browser(self):
+        _node_and_chrome(self)
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        self.world()
+        cards = {k: self.card(n, p) for k, n, p in (("visa", "Visa", 1), ("keep", "Amex", 2), ("drop", "Discover", 1), ("last", "Mastercard", 1))}
+        plain, loan = self.acct("Wallet", "Cash"), self.loan()
+        loan_bill = self.st.q1("SELECT id FROM bills WHERE loan_account_id=?", (loan,))["id"]
+        r = _run_check(self, "close_delete_check.js", "alex", "correct-horse", json.dumps(
+            dict({k: v[0] for k, v in cards.items()}, plain=plain, loan=loan, loanTitle="Loan details")))
+        says = "Closing this account will also drop 2 scheduled bills and 1 promotion connected to it."
+        self.assertEqual(r["close"], {"before": "", "ticked": says, "unticked": "", "again": ""})
+        self.assertEqual(r["quiet"], "")
+        ask, yes = ["Cancel", "Delete and drop", "Delete and keep"], ["Cancel", "Yes"]
+        two = {"asked": "Connected to it: 2 scheduled bills and 2 promotions. Keep or drop?", "buttons": ask}
+        self.assertEqual((r["off"], r["still"], r["keep"]), (two, True, two))
+        self.assertEqual(r["drop"], {"asked": "Connected to it: 2 scheduled bills and 1 promotion. Keep or drop?", "buttons": ask})
+        self.assertEqual(r["none"], {"asked": "", "buttons": yes})
+        self.assertEqual(r["loan"], {"asked": "Connected to it: 1 scheduled bill. Keep or drop?", "buttons": ask})
+        # What each answer did.
+        self.assertEqual([self.raw(b)["active"] for k in ("visa", "keep", "drop") for b in cards[k][1:]], [0, 0, 1, 1, 0, 0])
+        self.assertEqual(self.points(loan_bill), ("bill", 1, None, None, None))
+        self.assertEqual({p[0] for p in self.promos()}, {"Store card", "Amex", "Mastercard"})
+        # On a phone, in each language: it all fits, in that language.
+        for lang, p in r["phone"].items():
+            self.assertTrue(p["noticeFits"] and p["fits"], (lang, p))
+            if lang != "en":
+                for en in ("Closing", "scheduled", "Connected", "Keep", "drop", "plain", "tracker"):
+                    self.assertNotIn(en, " ".join([p["notice"], p["body"], *p["buttons"]]), lang)
+
+
 class PurchaseTests(unittest.TestCase):
     """A loan made with what it buys (Mike's design, 2026-12-24): one total, or a price and named fees;
     a down payment; and one existing loan's balance rolled in."""
@@ -12883,6 +13089,25 @@ class AssetSaleTests(unittest.TestCase):
         self.assertEqual((self.worth() - was, self.by_name("New Loan")["balance"], self.bal(self.old)), (-288000, -3120000, 0))
         self.assertEqual(self.c.call("GET", f"/api/loans/{ids['New Loan']}", env=1)["original_amount"], 3120000)
         self.assertEqual(len(self.st.q("SELECT id FROM transactions WHERE account_id=?", (self.rogue,))), 2)
+
+    def test_a_rolled_in_loan_gets_its_schedule_and_promotions_back(self):
+        """Closed by the sale, what's connected to it is dropped; the sale deleted, that's taken back too (2026-12-28)."""
+        self.world()
+        extra = self.st.save_bill({"kind": "transfer", "payee": "Extra", "account_id": self.chk, "to_account_id": self.old, "amount": "5"})
+        look = lambda: self.st.q("SELECT p.name, p.balance, p.balance_date, p.end_date, s.account_id FROM promos p "
+                                 "JOIN promo_sections s ON s.id=p.section_id")
+        self.st.db.execute("INSERT INTO promo_sections(id,name,account_id) VALUES(50,'',?)", (self.old,))
+        self.st.db.execute("INSERT INTO promos(section_id,name,balance,balance_date,end_date) VALUES(50,'Roof',50000,?,?)",
+                           (self.day(-20), self.day(100)))
+        self.st.db.commit()
+        bills, promos = self.st.q("SELECT id, active FROM bills ORDER BY id"), look()
+        sid = self.rolled()
+        self.assertEqual((self.st.q1("SELECT active FROM bills WHERE id=?", (extra,))["active"], look()), (0, []))
+        self.c.call("DELETE", f"/api/sales/{sid}", env=1)
+        got = {b["id"]: b["active"] for b in self.st.q("SELECT id, active FROM bills")}
+        self.assertEqual({b["id"]: got[b["id"]] for b in bills}, {b["id"]: b["active"] for b in bills})
+        self.assertEqual([b for b in got if got[b] and b not in {x["id"] for x in bills}], [])
+        self.assertEqual(look(), promos)
 
     # ----- changing it -----
     def test_an_edit_moves_dates_and_legs(self):

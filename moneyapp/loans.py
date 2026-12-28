@@ -569,7 +569,9 @@ def save(store, data, aid=None, opening=None):
                          [aid] + [t[c] for c in cols])
         if opening:
             store.db.execute("UPDATE loans SET purchase=? WHERE account_id=?", (json.dumps(opening), aid))
-        _sync_bill(store, aid, t, nxt)
+        # (a closed loan's payment isn't scheduled again)
+        if not store.account(aid)["closed"] or store.q1("SELECT 1 FROM bills WHERE loan_account_id=? AND active=1", (aid,)):
+            _sync_bill(store, aid, t, nxt)
         store._commit()
         store.changed()
     return aid

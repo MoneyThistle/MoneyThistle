@@ -735,6 +735,19 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   a restart. No home set: shares on any network, as before. --host, HOST and Docker: unaffected.
 - Deleting an account: the other side of each of its transfers stays in the surviving account as an
   ordinary entry (same date, amount and direction), labelled "Transfer to/from <name> (deleted)".
+- Closing drops, deleting asks (RULES ADDED, Mike's decision 2026-12-28, every account type). Connected
+  to an account: the scheduled items that pay it (its card payment, its loan payment, a transfer into
+  it) and its promotions in the tracker; not the bills only paid from it. Closing says how many go, once
+  "Account is closed" is ticked and before saving (nothing connected, nothing said), then in one step
+  stops those items (inactive, their history kept), removes the promotions and closes. Reopening
+  restores nothing; a closed account's payment is never scheduled again by a save, and a card's own is
+  scheduled again when its details are saved open with auto-pay on. Deleting asks, in the same dialog and only
+  when something is connected: keep (each item stays as a plain bill pointing at no account; promotions
+  stay under the account's name) or drop (as on closing). Either way no history of a connected item is
+  erased. A paid-off loan's payment isn't counted or kept: it isn't scheduled. A balance rolled into a
+  new loan closes its account the same way; deleting that sale brings back what closing it dropped.
+  Not covered: a payment kept in another environment, and bills paid from a deleted account, which are
+  still erased with it.
 - What a scheduled item remembers as entered (its history: Bills & Deposits, the budget, averages)
   follows the register: an entry deleted is no longer entered (and that occurrence is due again
   when nothing was entered for it since); one edited, moved to another day or moved to another

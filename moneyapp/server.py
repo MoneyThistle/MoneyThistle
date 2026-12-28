@@ -223,6 +223,7 @@ class App:
         r("POST", r"/api/accounts", lambda q, b: {"id": self.save_account(b)})
         r("PUT", r"/api/accounts/(\d+)", lambda q, b, i: {"id": self.save_account(b, int(i))})
         r("DELETE", r"/api/accounts/(\d+)", self.delete_account)
+        r("GET", r"/api/accounts/(\d+)/connected", lambda q, b, i: self.store.connected(int(i)))
         r("POST", r"/api/accounts/(\d+)/value", lambda q, b, i: self.store.update_value(
             int(i), b.get("date"), b.get("value")), share="write")
         r("POST", r"/api/accounts/(\d+)/reconcile", self.reconcile, share="write")
@@ -2493,7 +2494,8 @@ class App:
 
     def delete_account(self, q, b, i):
         """Delete an account with its entries and schedule. Connected to or shared with another
-        environment, it says so first; asked again with end=1, those end and it goes."""
+        environment, it says so first; asked again with end=1, those end and it goes. drop=1: the bills
+        and promotions connected to it go too (else they're kept, no longer pointing at it)."""
         aid = int(i)
         links = self.system.q("SELECT id FROM links WHERE status IN ('pending','active') AND "
                               "((env_a=? AND account_a=?) OR (env_b=? AND account_b=?))",
@@ -2512,7 +2514,7 @@ class App:
         # A card paid from another environment: its payment there stops.
         if a["details"].get("pay_from_env_id"):
             self.system.stop_card_payment(a["details"]["pay_from_env_id"], self.env_id, aid)
-        self.store.delete_account(aid)
+        self.store.delete_account(aid, drop=q.get("drop") == "1")
 
     def pay_loan(self, aid, b):
         """A payment made from the loan screen; if it's the scheduled one, move the schedule on."""

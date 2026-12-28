@@ -1277,10 +1277,51 @@ class Store:
         if a["currency"] != currency:
             raise ApiError(f"Only an account in the same currency ({currency})", field=field)
 
+    # What's connected to an account (Mike's ruling, 2026-12-28): the scheduled items that pay it or
+    # move money into it, and its promotions in the tracker. A bill only paid FROM it isn't.
+    CONNECTED = "(card_account_id=:a OR loan_account_id=:a OR to_account_id=:a)"
+
+    def _connected_bills(self, aid):
+        """The connected items as Bills & Deposits shows them (a paid-off loan's payment isn't scheduled)."""
+        return [b["id"] for b in self.bills() if aid in (b["card_account_id"], b["loan_account_id"], b["to_account_id"])]
+
+    def connected(self, aid):
+        """How much is connected to an account: what closing it drops, and deleting it asks about."""
+        self.account(aid)
+        return {"bills": len(self._connected_bills(aid)),
+                "promos": len(self.promos_on(aid))}
+
+    def promos_on(self, aid):
+        """An account's promotions in the tracker, as they're typed."""
+        return self.q("SELECT p.name, p.balance, p.balance_date, p.end_date FROM promos p JOIN promo_sections s "
+                      "ON s.id=p.section_id WHERE s.account_id=? ORDER BY p.id", (aid,))
+
+    def restore_promos(self, aid, promos):
+        """Put back the promotions closing an account took out (see promos_on), when that close is taken back."""
+        if promos:
+            sid = self._new_promo_section(self.account(aid)["name"], aid)
+            self.db.executemany("INSERT INTO promos(section_id,name,balance,balance_date,end_date) "
+                                f"VALUES({sid},:name,:balance,:balance_date,:end_date)", promos)
+
+    def _drop_connected(self, aid):
+        """Stop every item connected to an account (kept inactive, so what was paid stays) and take its
+        promotions out of the tracker. Part of the caller's change."""
+        self.db.execute(f"UPDATE bills SET active=0 WHERE {self.CONNECTED}", {"a": aid})
+        self.db.execute("DELETE FROM promos WHERE section_id IN (SELECT id FROM promo_sections WHERE account_id=?)", (aid,))
+        self._prune_promo_sections()
+
+    def _disconnect_bills(self, aid):
+        """Before an account is deleted: every item connected to it, stopped or not, becomes a plain bill
+        pointing at nothing. Left pointing at it, it would be erased with it, history and all."""
+        self.db.execute("UPDATE bills SET kind='bill', to_account_id=NULL, card_account_id=NULL, loan_account_id=NULL, "
+                        f"received=NULL WHERE {self.CONNECTED}", {"a": aid})
+
     def set_closed(self, aid, closed):
-        """Close or reopen an account, leaving everything else about it."""
-        with self.lock:
+        """Close or reopen an account. Closing drops what's connected to it; reopening restores nothing."""
+        with self.atomic():
             before = self._snap("accounts", aid)
+            if closed:
+                self._drop_connected(aid)
             self.db.execute("UPDATE accounts SET closed=? WHERE id=?", (int(bool(closed)), aid))
             self._commit()
             self.changed()
@@ -1911,7 +1952,7 @@ class Store:
             opening = to_cents(data.get("opening_balance"), "Opening balance")
         with about("opening_date"):
             odate = parse_date(data.get("opening_date") or today().isoformat(), "As of").isoformat()
-        with self.lock:
+        with self.atomic():
             # Its name: free in this environment when it's new, renamed, or reopened (an account
             # sharing its name from before this rule keeps it while nothing changes that).
             was_row = self.q1("SELECT name, closed FROM accounts WHERE id=?", (aid,)) if aid else None
@@ -1959,15 +2000,22 @@ class Store:
                     (name, typ, opening, odate, int(bool(data.get("favorite"))),
                      data.get("notes") or "", json.dumps(det), currency)).lastrowid
             self._fx = None
-            if typ in self.CARD_TYPES or self.q1("SELECT 1 FROM bills WHERE card_account_id=?", (aid,)):
+            closed = bool(was_row and data.get("closed"))
+            # (a closed card's details never schedule its payment again)
+            if (typ in self.CARD_TYPES and not closed) or \
+                    self.q1("SELECT 1 FROM bills WHERE card_account_id=? AND (active=1 OR ?)", (aid, not closed)):
                 self._sync_card_bill(aid, name, det if typ in self.CARD_TYPES else {})
+            if closed and not was_row["closed"]:
+                self._drop_connected(aid)
             self._commit()
             self.changed()
         return aid
 
-    def delete_account(self, aid, own=False):
-        """Delete an account with its entries. own: a sale taking back an account it made."""
-        with self.lock:
+    def delete_account(self, aid, own=False, drop=False):
+        """Delete an account with its entries. What's connected to it is kept, no longer pointing at it
+        (its bills as plain ones, its promotions under its name), or with `drop` goes as on closing.
+        own: a sale taking back an account it made (with the payment it scheduled)."""
+        with self.atomic():
             if not own:
                 from . import sales
                 sales.forget(self, [aid], " (deleted)")
@@ -1976,7 +2024,14 @@ class Store:
             name = (self.q1("SELECT name FROM accounts WHERE id=?", (aid,)) or {}).get("name") or "?"
             self.db.execute("UPDATE transactions SET transfer_id=NULL, gone_transfer=? WHERE transfer_id IN "
                             "(SELECT id FROM transactions WHERE account_id=?)", (name + " (deleted)", aid))
-            self.db.execute("DELETE FROM bills WHERE loan_account_id=?", (aid,))
+            if own:   # (only ever an unused account: the payment scheduled with it was never made)
+                self.db.execute("DELETE FROM bills WHERE loan_account_id=?", (aid,))
+            elif drop:
+                self._drop_connected(aid)
+            else:   # (a paid-off loan's payment, not scheduled any more, doesn't come back as a plain bill)
+                kept = ",".join(str(i) for i in self._connected_bills(aid))
+                self.db.execute(f"UPDATE bills SET active=0 WHERE {self.CONNECTED} AND id NOT IN ({kept})", {"a": aid})
+            self._disconnect_bills(aid)
             self._drop_promo_pointers([aid])   # (the tracker keeps its promotions, under the card's name)
             self.db.execute("DELETE FROM accounts WHERE id=?", (aid,))
             self._drop_asset_links([aid])   # (a link to it goes with it; the other side stays as it is)
@@ -2266,8 +2321,7 @@ class Store:
 
     def retire_debt(self, aid):
         """A loan or line of credit whose balance went into a new loan: closed, and nothing more is
-        scheduled to pay it (a loan at zero has no payments due as it is; a card's own payment stops)."""
-        self.db.execute("UPDATE bills SET active=0 WHERE card_account_id=?", (aid,))
+        scheduled to pay it."""
         self.set_closed(aid, True)
 
     # ----- balance checkpoints ---------------------------------------------------------------

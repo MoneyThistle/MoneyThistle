@@ -2040,6 +2040,22 @@ async function customizeHome() {
 }
 
 // ---------- ACCOUNTS ----------
+// What's connected to an account, in words: "2 scheduled bills and 1 promotion" ("" for nothing).
+function connectedWords(n) {
+  return [n.bills && tr(n.bills === 1 ? "1 scheduled bill" : `${n.bills} scheduled bills`),
+    n.promos && tr(n.promos === 1 ? "1 promotion" : `${n.promos} promotions`)].filter(Boolean).join(` ${tr("and")} `);
+}
+// Before an account is deleted: "keep" or "drop" what's connected to it (asked only when something
+// is), or nothing when it's called off.
+async function askDeleteAccount(a, text) {
+  const n = await GET(`/api/accounts/${a.id}/connected`), what = connectedWords(n);
+  if (!what) return (await confirmBox(text)) ? "keep" : null;
+  return dialog("Please confirm", `<p>${esc(text)}</p>
+    <p id="delConnected"><b>${esc(tr(`Connected to it: ${what}. Keep or drop?`))}</b></p>
+    <ul class="small muted">${n.bills ? `<li>${esc(tr("A bill you keep stays scheduled as a plain bill. One you drop stops, and what you paid stays on record."))}</li>` : ""}
+    ${n.promos ? `<li>${esc(tr("A promotion you keep stays in the tracker under this account's name. One you drop is removed."))}</li>` : ""}</ul>`,
+  [{ label: "Cancel", value: null }, { label: "Delete and drop", cls: "danger", value: "drop" }, { label: "Delete and keep", cls: "primary", value: "keep" }]);
+}
 // opts (Package G): { pendingAsset } an asset to make together with this line of credit;
 // { linkAsset } an asset to attach it to (made from the asset's settings); { asset } a new asset's
 // details filled in (its kind).
@@ -2054,6 +2070,8 @@ async function editAccount(acc, newType, opts) {
   const xsrc = envRole() === "owner" && !S.shareCtx ? await Promise.all((S.me.envs || []).filter(e => e.role === "owner" && e.id !== S.env)
     .map(e => GET(`/api/envs/${e.id}/accounts`).then(list => ({ e, list: list.filter(x => !isLiab(x.type) && (!x.no_money || x.id == (a.details || {}).pay_from_account_id)) })).catch(() => ({ e, list: [] }))))
     .then(r => r.filter(x => x.list.length)) : [];
+  // Closing drops what's connected to the account: said as soon as "Account is closed" is ticked.
+  const drops = acc && !a.closed ? connectedWords(await GET(`/api/accounts/${a.id}/connected`)) : "";
   const body = `<div class="form">
     <div class="wide"><label class="req">Account name</label><input name="name" value="${esc(a.name)}" required${acc ? "" : ` placeholder="${esc(tr("State Bank Checking - 1234"))}"`}></div>
     <div><label>Type</label><select name="type">${S.meta.account_types.map(t => `<option ${t === a.type ? "selected" : ""}>${t}</option>`).join("")}</select></div>
@@ -2064,7 +2082,8 @@ async function editAccount(acc, newType, opts) {
     <div><label>Currency</label><select name="currency" title="The money this account is kept in">${curOptions(a.currency || homeCur())}</select></div>
     <div class="wide"><label>Notes</label><input name="notes" value="${esc(a.notes || "")}"></div>
     <input type="hidden" name="favorite" value="${a.favorite ? "1" : ""}">
-    ${acc ? `<div><label class="check"><input type="checkbox" name="closed" ${a.closed ? "checked" : ""}> Account is closed</label></div>` : ""}
+    ${acc ? `<div><label class="check"><input type="checkbox" name="closed" ${a.closed ? "checked" : ""}> Account is closed</label></div>
+    ${drops ? `<div class="notice wide" id="closeDrops" style="grid-column:1/-1" hidden>${esc(tr(`Closing this account will also drop ${drops} connected to it.`))}</div>` : ""}` : ""}
     ${assetLinkHtml((a.details || {}).asset_id, opts.pendingAsset)}
     ${acc && acc.sale_id ? "" : assetLoansHtml(acc || {})}
   </div><p class="small muted">For credit cards and loans, enter what you owe as a positive number. <span class="req-note"><b>*</b> must be filled in.</span></p>
@@ -2076,13 +2095,14 @@ async function editAccount(acc, newType, opts) {
     label: "Move to another environment…", action: async () => { setTimeout(() => moveAccountsDialog(acc.id), 0); return true; } });
   if (acc) btns.unshift({
     label: "Delete account", cls: "danger", action: async () => {
-      if (!(await confirmBox(`Delete "${a.name}" and all of its transactions? Close it instead to keep its history.`))) return false;
+      const how = await askDeleteAccount(a, `Delete "${a.name}" and all of its transactions? Close it instead to keep its history.`);
+      if (!how) return false;
       // (the question took the window over: what follows is said in toasts and questions of its own)
-      try { await api("DELETE", "/api/accounts/" + a.id); }
+      try { await api("DELETE", `/api/accounts/${a.id}?drop=${how === "drop" ? 1 : 0}`); }
       catch (e) {
         if (e.field !== "connected") { toast(e.message, true); return true; }
         if (!(await confirmBox(e.message + " Delete it anyway?"))) return true;
-        try { await api("DELETE", `/api/accounts/${a.id}?end=1`); } catch (e2) { toast(e2.message, true); return true; }
+        try { await api("DELETE", `/api/accounts/${a.id}?end=1&drop=${how === "drop" ? 1 : 0}`); } catch (e2) { toast(e2.message, true); return true; }
       }
       await loadBasics(); location.hash = "#/accounts"; render(); toast("Account deleted"); return true;
     }
@@ -2136,6 +2156,8 @@ async function editAccount(acc, newType, opts) {
   };
   sel.onchange = upd; upd();
   wireDetailsForm();
+  const cd = q("#closeDrops");
+  if (cd) q("#dlgBody [name=closed]").addEventListener("change", e => { cd.hidden = !e.target.checked; });
   // Linked assets: the kind drives the asset's fields; a line of credit's asset; an asset's loans.
   const root = q("#dlgBody");
   const kindSel = q("[name=d_asset_kind]", root);
@@ -2739,8 +2761,9 @@ async function editLoan(acc, presetName, preset) {
   <p class="small muted" style="margin-bottom:0">The loan counts in your balances, net worth and equity from its <b>Start date</b>: today for a balance you type, or the day before the first payment for a new loan. Change it to the day you took the loan out, or a closing date still to come.</p>`;
   const btns = [{ label: "Cancel" }];
   if (info) btns.unshift({ label: "Delete loan", cls: "danger", action: async () => {
-    if (!(await confirmBox(`Delete "${acc.name}" and its history? Payments already recorded in other accounts stay there.`))) return false;
-    await api("DELETE", "/api/accounts/" + acc.id); await loadBasics(); location.hash = "#/accounts"; render(); } });
+    const how = await askDeleteAccount(acc, `Delete "${acc.name}" and its history? Payments already recorded in other accounts stay there.`);
+    if (!how) return false;
+    await api("DELETE", `/api/accounts/${acc.id}?drop=${how === "drop" ? 1 : 0}`); await loadBasics(); location.hash = "#/accounts"; render(); } });
   const collect = root => {
     const f = formData(root);
     loanTermsRead(f, root);

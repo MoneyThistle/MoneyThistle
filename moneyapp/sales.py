@@ -173,13 +173,14 @@ def _state_value(store, sid, aid, date, price):
 
 def _unroll(store, s, undo):
     """Give a balance that was rolled in back to its loan or line of credit: open again, its own
-    scheduled payment back (the entry that moved it is removed by the caller)."""
+    scheduled payments and promotions back (the entry that moved it is removed by the caller)."""
     rid = undo.pop("roll", None)
-    bills = undo.pop("bills", [])
+    bills, promos = undo.pop("bills", []), undo.pop("promos", [])
     if rid and store.q1("SELECT 1 FROM accounts WHERE id=?", (rid,)):
         for i in bills:
-            store.db.execute("UPDATE bills SET active=1 WHERE id=? AND card_account_id=?", (i, rid))
+            store.db.execute(f"UPDATE bills SET active=1 WHERE id=:i AND {store.CONNECTED}", {"i": i, "a": rid})
         store.set_closed(rid, False)
+        store.restore_promos(rid, promos)
 
 
 def _not_used(store, aid, sid, what, tied=()):
@@ -235,7 +236,8 @@ def _replace(store, s, b, date, toward, currency, undo, tied):
     if form:
         if rolls and undo.get("roll") != rolls:
             undo["roll"] = rolls
-            undo["bills"] = [x["id"] for x in store.q("SELECT id FROM bills WHERE card_account_id=? AND active=1", (rolls,))]
+            undo["bills"] = [x["id"] for x in store.q(f"SELECT id FROM bills WHERE active=1 AND {store.CONNECTED}", {"a": rolls})]
+            undo["promos"] = store.promos_on(rolls)
         nid, lid, fig = loans.buy(store, dict(form, purchase=p), asset, nid, lid, toward,
                                   lambda wanted: _sync(store, sid, wanted, mine), skip)
     else:
