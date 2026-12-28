@@ -6373,17 +6373,11 @@ class PromoInlineTests(unittest.TestCase):
     def test_on_the_screen_in_a_browser(self):
         """Typing, highlights, Escape, tabbing away, Enter and icon saves, the section save, zero, empty,
         layout weights, sizes and banding, in a real headless Chrome (skipped where there isn't one)."""
-        node = shutil.which("node")
-        chrome = os.environ.get("CHROME") or next((p for p in (
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
-        if not node or not chrome:
-            self.skipTest("node and Chrome are needed for the screen check")
+        _node_and_chrome(self)
         st = self.st
         self.bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
         _app, base = MoneyTests._serve(self)
-        c = Client(base)
+        c = self.c = Client(base)
         c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
         c.call("PUT", "/api/settings", {"tour_done": True})   # (no first-run tour over the page)
         visa = self.card("Visa")
@@ -6397,11 +6391,7 @@ class PromoInlineTests(unittest.TestCase):
         for pid in (a2, a3, b1, b2):
             self.old_date(pid)
         before = self.snap()
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "promo_screen_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, base, chrome, "alex", "correct-horse"],
-                             capture_output=True, text=True, timeout=300)
-        r = json.loads(out.stdout.strip().splitlines()[-1])
-        self.assertNotIn("error", r, r.get("error"))
+        r = _run_check(self, "promo_screen_check.js", "alex", "correct-horse")
         old, today = self.day(-40), self.day(0)
         self.assertEqual(r["sections"], [["Visa", ["Couch", "Phone", "Television"]], ["Store card", ["Bed frame", "Rug"]]])
         c = r["controls"]
@@ -6714,13 +6704,7 @@ class SplitsRoundTests(unittest.TestCase):
         self.assertIn('splitEditorHtml("editSplit", tr("Still to place"), lines, true)', js)
 
     def test_on_the_screen_in_a_browser(self):
-        node = shutil.which("node")
-        chrome = os.environ.get("CHROME") or next((p for p in (
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
-        if not node or not chrome:
-            self.skipTest("node and Chrome are needed for the screen check")
+        _node_and_chrome(self)
         self.serve()
         self.c.call("PUT", "/api/settings", {"tour_done": True})
         st = self.st
@@ -6734,12 +6718,8 @@ class SplitsRoundTests(unittest.TestCase):
                                                "num_payments": 48, "first_payment": self.day(-5), "pay_from_account_id": self.chk})[0]["id"]
         pay = self.req("POST", f"/api/loans/{loan}/pay", {"account_id": self.chk})[0]
         lgid = self.row(pay["ids"][0])["group_id"]
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "splits_screen_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
-                              str(self.chk), str(gid), str(bgid), str(self.house), self.day(-5), str(lgid)],
-                             capture_output=True, text=True, encoding="utf-8", timeout=300)
-        r = json.loads(out.stdout.strip().splitlines()[-1])
-        self.assertNotIn("error", r, r.get("error"))
+        r = _run_check(self, "splits_screen_check.js", "alex", "correct-horse",
+                              str(self.chk), str(gid), str(bgid), str(self.house), self.day(-5), str(lgid))
         # Item 1: the pill alone on a register split; its parts in the ▸ rows; an entered bill keeps its list.
         self.assertEqual(r["row"], {"summary": "Split", "pill": True, "partsShown": 2})
         self.assertIn(" · ", r["billRow"])
@@ -6837,24 +6817,14 @@ class PromoEnvTests(unittest.TestCase):
         self.assertNotIn("TV", [p[0] for p in self.promos(1)])
 
     def test_the_dialog_in_a_browser(self):
-        node = shutil.which("node")
-        chrome = os.environ.get("CHROME") or next((p for p in (
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
-        if not node or not chrome:
-            self.skipTest("node and Chrome are needed for the screen check")
+        _node_and_chrome(self)
         self.world()
         st1 = self.system.store(1)
         pid = st1.save_promo({"name": "TV", "balance": "1100", "end_date": self.day(350), "account_id": self.visa1})
         st1.db.execute("UPDATE promos SET balance_date=? WHERE id=?", (self.day(-40), pid))
         st1.db.commit()
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "promo_env_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
-                              f"c:{self.home}:{self.rewards}", f"c:{self.home}:{self.visa2}", str(pid)],
-                             capture_output=True, text=True, encoding="utf-8", timeout=300)
-        r = json.loads(out.stdout.strip().splitlines()[-1])
-        self.assertNotIn("error", r, r.get("error"))
+        r = _run_check(self, "promo_env_check.js", "alex", "correct-horse",
+                              f"c:{self.home}:{self.rewards}", f"c:{self.home}:{self.visa2}", str(pid))
         self.assertEqual(r["env"], 1)
         texts = dict(r["addOptions"])
         # Both editable environments' cards, told apart; none from the view-only one.
@@ -6999,13 +6969,7 @@ class TrackerMergeTests(unittest.TestCase):
         self.assertEqual(self.c.status("PUT", f"/api/tracker/promos/{self.anas}/999", {"balance": "1"}, env=1), 403)
 
     def test_in_a_browser(self):
-        node = shutil.which("node")
-        chrome = os.environ.get("CHROME") or next((p for p in (
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
-        if not node or not chrome:
-            self.skipTest("node and Chrome are needed for the screen check")
+        _node_and_chrome(self)
         self.world()
         sysm = self.system
         # (since the environment bar decides what's visible, 2026-12-10: Alex's starred view holds Personal,
@@ -7015,13 +6979,9 @@ class TrackerMergeTests(unittest.TestCase):
         for key in (f"e:{self.home}", f"s:{self.sids['edit']}"):
             self.c.call("PUT", "/api/envbar", {"op": "members", "view": vid, "key": key, "on": True})
         self.c.call("PUT", "/api/envbar", {"op": "star", "key": f"v:{vid}"})
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker_merge_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
+        r = _run_check(self, "tracker_merge_check.js", "alex", "correct-horse",
                               json.dumps({"home": self.home, "anas": self.anas, "anacards": self.anacards, "sofa": self.p_sofa,
-                                          "rewards": self.rewards, "end": self.day(220)})],
-                             capture_output=True, text=True, encoding="utf-8", timeout=300)
-        r = json.loads(out.stdout.strip().splitlines()[-1])
-        self.assertNotIn("error", r, r.get("error"))
+                                          "rewards": self.rewards, "end": self.day(220)}))
         # Personal's tracker: its own section first, then Household's and the shared card, each labeled; nothing
         # from the view-only environment or the view share.
         self.assertEqual(r["personal"]["heads"], ["Visa card", "Rewards Card card (Household)", "Ana Visa card (shared by Ana)"])
@@ -7068,26 +7028,16 @@ class MenuActionsTests(unittest.TestCase):
         self.assertIn('const kids = [...tabs.children].filter(k => k.tagName === "A");', js)   # (the header's fit measures tabs only)
 
     def test_in_a_browser(self):
-        node = shutil.which("node")
-        chrome = os.environ.get("CHROME") or next((p for p in (
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
-        if not node or not chrome:
-            self.skipTest("node and Chrome are needed for the screen check")
+        _node_and_chrome(self)
         self.bm = BackupManager(self.system, os.path.join(self.dir, "backups"), os.path.join(self.dir, "settings.json"))
         app, base = MoneyTests._serve(self)
         stopped = []
         app.request_stop = lambda why="": stopped.append(why)   # (shutting down is available, as from main.py)
         app.in_docker = False
-        c = Client(base)
+        c = self.c = Client(base)
         c.call("POST", "/api/setup", {"username": "alex", "password": "correct-horse"})
         c.call("PUT", "/api/settings", {"tour_done": True})
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "menu_actions_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, base, chrome, "alex", "correct-horse"],
-                             capture_output=True, text=True, encoding="utf-8", timeout=300)
-        r = json.loads(out.stdout.strip().splitlines()[-1])
-        self.assertNotIn("error", r, r.get("error"))
+        r = _run_check(self, "menu_actions_check.js", "alex", "correct-horse")
         d = r["desktop"]
         self.assertEqual((d["menuMode"], d["menuBtn"], d["barSignOut"], d["barShutDown"], d["menuSignOut"], d["menuShutDown"]),
                          (False, False, True, True, False, False), d)
@@ -7346,13 +7296,7 @@ class EnvBarTests(unittest.TestCase):
                          ["Ana Visa", "Biz Card", "Visa"])
 
     def test_in_a_browser(self):
-        node = shutil.which("node")
-        chrome = os.environ.get("CHROME") or next((p for p in (
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
-        if not node or not chrome:
-            self.skipTest("node and Chrome are needed for the screen check")
+        _node_and_chrome(self)
         self.world()
         # (a second account shared directly, so the "Shared with me" line can be ordered)
         amex = self.system.store(self.anacards).save_account({"name": "Ana Amex", "type": "Credit Card", "opening_balance": "0",
@@ -7361,13 +7305,9 @@ class EnvBarTests(unittest.TestCase):
         self.c.call("POST", f"/api/shares/{sid2}/approve", {"env_id": self.home})
         self.system.create_user("solo", "solo-pass-123")
         self.system.create_env(self.system.q1("SELECT id FROM users WHERE username='solo'")["id"], "Solo")
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "env_bar_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
+        r = _run_check(self, "env_bar_check.js", "alex", "correct-horse",
                               json.dumps({"home": self.home, "biz": self.biz, "sid": self.sid, "sid2": sid2, "hchk": self.h_chk,
-                                          "solo": ["solo", "solo-pass-123"]})],
-                             capture_output=True, text=True, encoding="utf-8", timeout=600)
-        r = json.loads(out.stdout.strip().splitlines()[-1])
-        self.assertNotIn("error", r, r.get("error"))
+                                          "solo": ["solo", "solo-pass-123"]}))
         u = r["upgrade"]   # (the upgrade: where they were, starred; everything as before)
         self.assertEqual((u["button"], u["starred"], u["underlined"], u["ticks"]), ("Personal", ["Personal"], ["Personal"], 0))
         self.assertEqual(u["heads"], ["Views", "Shared with me"])
@@ -7680,13 +7620,7 @@ class AverageCardTests(unittest.TestCase):
     setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
 
     def test_in_a_browser(self):
-        node = shutil.which("node")
-        chrome = os.environ.get("CHROME") or next((p for p in (
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
-        if not node or not chrome:
-            self.skipTest("node and Chrome are needed for the screen check")
+        _node_and_chrome(self)
         RegisterActionTests.serve(self)
         self.c.call("PUT", "/api/settings", {"tour_done": True})
         st = self.system.store(1)
@@ -7699,11 +7633,7 @@ class AverageCardTests(unittest.TestCase):
             st.enter_bill(bid, {"amount": amt})
         st.save_transaction({"account_id": chk, "date": self.day(-3), "payee": "The Extraordinarily Long Name Hardware Emporium and Garden Centre",
                              "memo": "Shelves, brackets, paint, brushes and a very long list of other things", "amount": "-987654.32"})
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "avg_card_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse", str(bid), str(chk)],
-                             capture_output=True, text=True, encoding="utf-8", timeout=300)
-        r = json.loads(out.stdout.strip().splitlines()[-1])
-        self.assertNotIn("error", r, r.get("error"))
+        r = _run_check(self, "avg_card_check.js", "alex", "correct-horse", str(bid), str(chk))
         d = r["desktop"]
         self.assertTrue(d["rows"] >= 2, d)
         self.assertTrue(all(x["oneLine"] for x in d["cells"]), d)       # (a full date and a full amount, one line each row)
@@ -7767,24 +7697,14 @@ class LoanToolTests(unittest.TestCase):
                          "total"} <= set(r))
 
     def test_in_a_browser(self):
-        node = shutil.which("node")
-        chrome = os.environ.get("CHROME") or next((p for p in (
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
-        if not node or not chrome:
-            self.skipTest("node and Chrome are needed for the screen check")
+        _node_and_chrome(self)
         RegisterActionTests.serve(self)
         self.c.call("PUT", "/api/settings", {"tour_done": True})
         from moneyapp import loans
         from moneyapp.store import add_months
         first = add_months(dt.date.today(), 1).isoformat()
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "loan_tool_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
-                              json.dumps({"first": first, "shot": os.environ.get("LOAN_SHOT")})],
-                             capture_output=True, text=True, encoding="utf-8", timeout=300)
-        r = json.loads(out.stdout.strip().splitlines()[-1])
-        self.assertNotIn("error", r, r.get("error"))
+        r = _run_check(self, "loan_tool_check.js", "alex", "correct-horse",
+                              json.dumps({"first": first, "shot": os.environ.get("LOAN_SHOT")}))
         self.assertEqual(r["tools"], ["Promotional Balances Tracker", "Loan Calculator", "Extra Payment Explorer", "Refinance Break-Even"])   # (a tab each, since 2026-12-11)
         self.assertEqual(r["cards"], ["Loan Calculator"])
         p = r["price"]
@@ -8129,8 +8049,9 @@ class ToolsRoundTwoTests(unittest.TestCase):
             self.c.call("POST", f"/api/shares/{sid}/approve", {"env_id": 1})
             lent_sid = sid if bills else lent_sid
         before = [loans.get(self.st, i) for i in (car, truck)]
+        names = {"en": "Go to Loan", "fr": "Aller au prêt", "es": "Ir al préstamo", "pt": "Ir para o empréstimo"}
         r = _run_check(self, "loan_explorer_check.js", "alex", "correct-horse", json.dumps(
-            {"car": {"env": 1, "id": car}, "empty": empty, "share": lent_sid, "shots": os.environ.get("EXPLORER_SHOTS")}))
+            {"car": {"env": 1, "id": car}, "empty": empty, "share": lent_sid, "go": names, "shots": os.environ.get("EXPLORER_SHOTS")}))
         # The loan's What if…: its name and place kept, the Explorer opened with that loan, and the way back.
         self.assertEqual(r["whatIfName"], "What if…")
         d = r["door"]
@@ -8277,7 +8198,7 @@ class ToolsRoundTwoTests(unittest.TestCase):
                 self.assertEqual(p[tool], {"page": True, "card": True, "out": [], "cells": [], "matrix": table}, (lang, tool))
             self.assertEqual(p["columns"], 4)
             go[lang], back[lang] = p["button"], p["back"]
-        self.assertEqual(go, {"en": "Go to Loan", "fr": "Aller au prêt", "es": "Ir al préstamo", "pt": "Ir para o empréstimo"})
+        self.assertEqual(go, names)
         self.assertEqual(back, {"en": "Return to Loan", "fr": "Retour au prêt", "es": "Volver al préstamo", "pt": "Voltar ao empréstimo"})
         self.assertEqual(r["missing"], {"en": [], "fr": [], "es": [], "pt": []})
         self.assertEqual([loans.get(self.st, i) for i in (car, truck)], before)   # (nothing on the loans changed)
@@ -8376,13 +8297,7 @@ class TabStripTests(unittest.TestCase):
         self.assertEqual(Client(c.base).status("PUT", "/api/tabs", {"area": "tools", "op": "star", "tab": "loan"}), 401)
 
     def test_in_a_browser(self):
-        node = shutil.which("node")
-        chrome = os.environ.get("CHROME") or next((p for p in (
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
-        if not node or not chrome:
-            self.skipTest("node and Chrome are needed for the screen check")
+        _node_and_chrome(self)
         RegisterActionTests.serve(self)
         self.c.call("PUT", "/api/settings", {"tour_done": True})
         self.system.create_user("bea", "bea-pass-123")
@@ -8392,12 +8307,8 @@ class TabStripTests(unittest.TestCase):
         b.call("POST", "/api/login", {"username": "bea", "password": "bea-pass-123"})
         b.call("PUT", "/api/settings", {"tour_done": True})
         home = self.system.create_env(self.c.call("GET", "/api/me")["user"]["id"], "Household")
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tab_strip_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse", "bea", "bea-pass-123",
-                              json.dumps({"home": home})],
-                             capture_output=True, text=True, encoding="utf-8", timeout=600)
-        r = json.loads(out.stdout.strip().splitlines()[-1])
-        self.assertNotIn("error", r, r.get("error"))
+        r = _run_check(self, "tab_strip_check.js", "alex", "correct-horse", "bea", "bea-pass-123",
+                              json.dumps({"home": home}))
         tracker = {"tracker": True, "loan": False, "on": "Promotional Balances Tracker"}
         loan = {"tracker": False, "loan": True, "on": "Loan Calculator"}
         self.assertEqual(r["strip"], ["Promotional Balances Tracker", "Loan Calculator", "Extra Payment Explorer", "Refinance Break-Even"])
@@ -8537,23 +8448,13 @@ class DuetPackageOneTests(unittest.TestCase):
         self.assertEqual(self.c.status("PUT", f"/api/tracker/promos/1/{made['id']}", dict(far, confirmed=True), env=1), 200)
 
     def test_the_long_promotion_dialog_in_a_browser(self):
-        node = shutil.which("node")
-        chrome = os.environ.get("CHROME") or next((p for p in (
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
-        if not node or not chrome:
-            self.skipTest("node and Chrome are needed for the screen check")
+        _node_and_chrome(self)
         RegisterActionTests.serve(self)
         self.c.call("PUT", "/api/settings", {"tour_done": True})
         st, cid = self.card()
         short = st.save_promo({"name": "Desk", "balance": "300", "end_date": self.day(200), "account_id": cid})
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "promo_long_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse",
-                              json.dumps({"end": self.day(400), "later": self.day(430), "card": f"c:1:{cid}", "short": f"1:{short}"})],
-                             capture_output=True, text=True, encoding="utf-8", timeout=300)
-        r = json.loads(out.stdout.strip().splitlines()[-1])
-        self.assertNotIn("error", r, r.get("error"))
+        r = _run_check(self, "promo_long_check.js", "alex", "correct-horse",
+                              json.dumps({"end": self.day(400), "later": self.day(430), "card": f"c:1:{cid}", "short": f"1:{short}"}))
         months = st.promo_math(100, self.day(400))["months"]
         self.assertEqual(months, 13)
         self.assertEqual(r["asked"], f"This promotion has 13 months left, ending {r['endShown']}. Is that right?")
@@ -8894,20 +8795,10 @@ class DuetPackageFourTests(unittest.TestCase):
         self.assertEqual(self.c.status("POST", "/api/import", {"account_id": self.chk, "text": other, "filename": "c.csv"}, env=1), 400)
 
     def test_the_mapping_screen_in_a_browser(self):
-        node = shutil.which("node")
-        chrome = os.environ.get("CHROME") or next((p for p in (
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
-        if not node or not chrome:
-            self.skipTest("node and Chrome are needed for the screen check")
+        _node_and_chrome(self)
         self.ready()
         self.c.call("PUT", "/api/settings", {"tour_done": True})
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "import_map_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse", str(self.chk)],
-                             capture_output=True, text=True, encoding="utf-8", timeout=300)
-        r = json.loads(out.stdout.strip().splitlines()[-1])
-        self.assertNotIn("error", r, r.get("error"))
+        r = _run_check(self, "import_map_check.js", "alex", "correct-horse", str(self.chk))
         self.assertEqual(r["fields"], ["Date", "Amount", "Debit (money out)", "Credit (money in)", "Payee or description", "Memo", "Category", "Number",
                                        "Status", "Split group", "Dates are written"])   # (audit cards 7 and 1)
         self.assertTrue(r["twiceFlagged"] and r["blocked"])                     # (one column for two fields: flagged, the import waits)
@@ -8928,20 +8819,10 @@ class DialogEnterTests(unittest.TestCase):
                       '      if (p && !p.disabled) p.click();', js)
 
     def test_in_a_browser(self):
-        node = shutil.which("node")
-        chrome = os.environ.get("CHROME") or next((p for p in (
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
-        if not node or not chrome:
-            self.skipTest("node and Chrome are needed for the screen check")
+        _node_and_chrome(self)
         self.serve()
         self.c.call("PUT", "/api/settings", {"tour_done": True})
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dialog_enter_check.js")
-        out = subprocess.run([node, "--experimental-websocket", script, self.c.base, chrome, "alex", "correct-horse"],
-                             capture_output=True, text=True, encoding="utf-8", timeout=300)
-        r = json.loads(out.stdout.strip().splitlines()[-1])
-        self.assertNotIn("error", r, r.get("error"))
+        r = _run_check(self, "dialog_enter_check.js", "alex", "correct-horse")
         # New environment: name typed, Enter: created, dialog closed.
         self.assertFalse(r["create"]["open"])
         self.assertIn("Cabin", r["create"]["envs"])
@@ -8974,13 +8855,39 @@ def _node_and_chrome(test):
     return node, chrome
 
 
+def _answering(base, limit=120):
+    """The test server answers: asked until it does, so no check starts before it. Only a dead one uses up the limit."""
+    end = time.monotonic() + limit
+    while True:
+        try:
+            with urllib.request.urlopen(base + "/healthz", timeout=5) as r:
+                r.read()
+                return
+        except OSError as e:
+            if time.monotonic() >= end:
+                raise AssertionError(f"The test server at {base} didn't answer in {limit} s: {e}") from e
+        time.sleep(0.2)
+
+
 def _run_check(test, name, *args):
+    """A browser check (tests/<name>) against the test's own server, once that answers: what it observed. One that
+    fails, or prints nothing that can be read, fails the test with its error and the end of what it wrote to stderr."""
     node, chrome = _node_and_chrome(test)
+    _answering(test.c.base)
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
-    out = subprocess.run([node, "--experimental-websocket", script, test.c.base, chrome, *map(str, args)],
-                         capture_output=True, text=True, encoding="utf-8", timeout=600)
-    r = json.loads(out.stdout.strip().splitlines()[-1])
-    test.assertNotIn("error", r, r.get("error"))
+    text = lambda b: (b or b"").decode("utf-8", "replace").strip()
+    try:
+        out = subprocess.run([node, "--experimental-websocket", script, test.c.base, chrome, *map(str, args)],
+                             capture_output=True, timeout=600)
+    except subprocess.TimeoutExpired as e:
+        test.fail(f"{name} hadn't finished after {e.timeout:.0f} s; its stderr ends: {text(e.stderr)[-2000:] or '(empty)'}")
+    said = f"; its stderr ends: {text(out.stderr)[-2000:] or '(empty)'}"
+    try:
+        r = json.loads(text(out.stdout).splitlines()[-1])
+    except (IndexError, ValueError):
+        test.fail(f"{name} printed no answer to read (exit {out.returncode}): {text(out.stdout)[-300:] or '(nothing)'}{said}")
+    if "error" in r:
+        test.fail(f"{name}: {r['error']}{said}")
     return r
 
 
@@ -11280,7 +11187,8 @@ class BrowserCheckWaitTests(unittest.TestCase):
 
 
 class CheckFailureNoticeTests(unittest.TestCase):
-    """A browser check's wait that gives up quotes the error notices showing on the page (Mike, 2026-12-26)."""
+    """A browser check that fails says what the page showed: its error notices (Mike, 2026-12-26), the last error
+    toasts and the start of its text; a page that couldn't reach the server is reloaded (Mike, 2026-12-27)."""
     setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
     serve = RegisterActionTests.serve
 
@@ -11289,21 +11197,88 @@ class CheckFailureNoticeTests(unittest.TestCase):
         self.serve()
         self.c.call("PUT", "/api/settings", {"tour_done": True})
         r = _run_check(self, "failure_notice_check.js", "alex", "correct-horse")
+        # Each message ends in the start of the page's text.
+        texts = {}
+        def said(k):
+            m = re.fullmatch(r'(.*?) \(the page shows: "(.*)"\)', r[k], re.S)
+            self.assertTrue(m, r[k])
+            texts[k] = m[2]
+            self.assertLessEqual(len(m[2]), 300)
+            return m[1]
         plain = "Waited 30 s and this never came: something else on the page (#never)"
-        # No error notice showing (the sign-in form's is there, hidden): the message as it always was.
-        self.assertEqual(r["quiet"], plain)
+        # No error notice showing (the sign-in form's is there, hidden): only that text is added.
+        self.assertEqual(said("quiet"), plain)
+        self.assertIn("Keep me signed in", texts["quiet"])
         # The app's own: a wrong password, then a dialog's error, whichever way the check waits.
         self.assertTrue(r["wrong"])
-        self.assertEqual(r["signIn"], f"{plain} (the page says: {r['wrong']})")
-        said = " (the page says: The name is taken)"
-        self.assertEqual(r["dialog"], plain + said)
-        self.assertEqual(r["fromNode"], "Waited 30 s and this never came: a new file" + said)
-        self.assertTrue(r["rest"].startswith("Waited 30 s and this never came: the page at rest (still: "), r["rest"])
-        self.assertTrue(r["rest"].endswith(said), r["rest"])
+        self.assertEqual(said("signIn"), f"{plain} (the page says: {r['wrong']})")
+        name = " (the page says: The name is taken)"
+        self.assertEqual(said("dialog"), plain + name)
+        self.assertEqual(said("fromNode"), "Waited 30 s and this never came: a new file" + name)
+        rest = said("rest")
+        self.assertTrue(rest.startswith("Waited 30 s and this never came: the page at rest (still: "), rest)
+        self.assertTrue(rest.endswith(name), rest)
         # Two at once: both.
-        self.assertEqual(r["two"], plain + " (the page says: No such account / The name is taken)")
+        self.assertEqual(said("two"), plain + " (the page says: No such account / The name is taken)")
         # The dialog closed and the notice gone: nothing added again.
-        self.assertEqual(r["after"], plain)
+        self.assertEqual(said("after"), plain)
+        # Error toasts, gone from the page: the last five, newest last. One that says it worked isn't an error.
+        self.assertEqual(said("worked"), plain)
+        self.assertEqual(said("toast"), plain + " (error toasts before that: That didn't work)")
+        self.assertEqual(said("toasts"), plain + " (error toasts before that: Refused 1 / Refused 2 / Refused 3 / Refused 4 / Refused 5)")
+        # An error that isn't a wait's says what the page showed too; a wait's says it once.
+        self.assertTrue(said("other").startswith("Error: Something broke\n"), r["other"])
+        self.assertEqual(r["once"].count("the page shows"), 1)
+        # Words not there yet (another language's): awaited by name.
+        self.assertTrue(r["words"].startswith('Waited 30 s and this never came: "Accueil" on the page (#tabs a[data-tab="home"])'), r["words"])
+        # A page that couldn't reach the server: reloaded, before the sign-in and just after it; three times at most.
+        self.assertEqual((r["reloaded"], r["kept"], r["signedIn"]), (True, True, True))
+        self.assertIn("the sign-in form (reloaded 3 times: the page couldn't reach the server)", r["unreached"])
+        self.assertIn("(the page says: Can't reach MoneyThistle.", r["unreached"])
+
+
+class CheckHarnessTests(unittest.TestCase):
+    """What stands between a test and its browser check (_run_check): the server answers first, and a check that
+    fails or prints nothing says why (Mike, 2026-12-27)."""
+
+    def test_a_server_that_starts_late_is_waited_for(self):
+        class Late(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200); self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Late, bind_and_activate=False)
+        self.addCleanup(srv.server_close)
+        srv.server_bind()   # (its address is known; it doesn't listen yet)
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        with self.assertRaisesRegex(AssertionError, "didn't answer in 0 s"):
+            _answering(base, limit=0)
+        def start():
+            srv.server_activate(); srv.serve_forever()
+        later = threading.Timer(0.5, start); later.daemon = True; later.start()
+        _answering(base, limit=60)
+        srv.shutdown()
+
+    def test_a_failed_check_brings_its_stderr(self):
+        node, chrome = _node_and_chrome(self)
+        here = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, here, True)
+        self.dir = here
+        self.system = System(here)
+        self.addCleanup(self.system.close)
+        self.bm = BackupManager(self.system, os.path.join(here, "backups"), os.path.join(here, "settings.json"))
+        self.c = Client(MoneyTests._serve(self)[1])
+        for js, says in (('console.error("why it broke"); console.log(JSON.stringify({ error: "it broke" }));', "it broke; its stderr ends: "),
+                         ('console.error("why it broke"); console.log("not an answer");', "printed no answer to read (exit 0): not an answer; its stderr ends: "),
+                         ('console.error("why it broke"); process.exit(3);', "printed no answer to read (exit 3): (nothing); its stderr ends: ")):
+            script = os.path.join(here, "it.js")
+            with open(script, "w", encoding="utf-8") as f:
+                f.write(js)
+            with self.assertRaises(AssertionError) as e:
+                _run_check(self, script)   # (a whole path stands for itself)
+            self.assertIn(says, str(e.exception))
+            self.assertIn("why it broke", str(e.exception))
 
 
 class LoansAndPaystubsTests(unittest.TestCase):

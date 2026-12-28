@@ -5,7 +5,7 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const { pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
+const { failed, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
 const [BASE, CHROME, USER, PASS, ACCT, ENTRY] = process.argv.slice(2);
 const PORT = 9800 + Math.floor(Math.random() * 90);
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), "mt_payee_"));
@@ -81,7 +81,7 @@ const PAST = "2026-09-11";
     res.editBefore = await form();
     await payee("Paypal - Chewy"); await rest();   // (nothing should happen)
     res.editAfter = await form();
-  } catch (e) { res.error = String(e && e.stack || e); }
+  } catch (e) { res.error = await failed(e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

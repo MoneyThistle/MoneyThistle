@@ -5,7 +5,7 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const { pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
+const { failed, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
 const [BASE, CHROME, USER, PASS, CHK, INV, VALUE, SAMPLE] = process.argv.slice(2);
 const PORT = 8900 + Math.floor(Math.random() * 90);
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), "mt_words_"));
@@ -19,7 +19,7 @@ async function ev(expr) {
   if (r.exceptionDetails) throw new Error(expr.slice(0, 120) + " :: " + JSON.stringify(r.exceptionDetails).slice(0, 400));
   return r.result.value;
 }
-const { watch, rest, shown, settled, go, leave, dialogOpen, dialogShut, signInForm, signedIn } = pageWaits(send, ev);
+const { watch, rest, shown, says, settled, go, leave, dialogOpen, dialogShut, signInForm, signedIn } = pageWaits(send, ev);
 const click = sel => ev(`document.querySelector(${JSON.stringify(sel)}).click(); 1`);
 
 // Each visible control of the entry line: its name as a screen reader gets it (Chrome's own accessibility
@@ -70,10 +70,11 @@ const foot = label => ev(`(() => { [...document.querySelectorAll("#dlgFoot butto
     await click("#e_edit"); await shown("#e_cancel", "the value entry, being edited");
     res.names.value = await names();
     // 2. Another language: the names follow the labels.
-    const lang = async l => { await ev(`api("PUT", "/api/settings", { lang: "${l}" }).then(loadBasics).then(() => 1)`); await go("#/home"); };
-    await lang("fr"); await go("#/accounts/" + CHK); await shown("#entry #e_payee", "the entry line");
+    // (words the entry line draws anew: the top tabs, there from the start, turn back to English only when the page is loaded again)
+    const lang = async (l, category) => { await ev(`api("PUT", "/api/settings", { lang: "${l}" }).then(loadBasics).then(() => 1)`); await go("#/home"); await go("#/accounts/" + CHK); await says('#entry label[for="e_cat"]', category); };
+    await lang("fr", "Catégorie"); await go("#/accounts/" + CHK); await shown("#entry #e_payee", "the entry line");
     res.names.french = await names();
-    await lang("en");
+    await lang("en", "Category");
     // 3. The Budget's month buttons in both styles, and Schedule's first date, east and west of UTC.
     for (const zone of ["Europe/Paris", "Pacific/Auckland", "America/Chicago"]) {
       await send("Emulation.setTimezoneOverride", { timezoneId: zone });
@@ -108,7 +109,7 @@ const foot = label => ev(`(() => { [...document.querySelectorAll("#dlgFoot butto
     await ev(`document.querySelector("#dlgBody [name=confirm]").value = curEnv().name; 1`); await foot("Start fresh"); await dialogShut();
     await settled(`!curEnv().sample_data`, "the environment started over");
     res.fresh.left = await ev(`GET("/api/accounts").then(a => a.length)`);
-  } catch (e) { res.error = String(e && e.stack || e); }
+  } catch (e) { res.error = await failed(e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

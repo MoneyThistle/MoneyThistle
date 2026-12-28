@@ -4,7 +4,7 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const { pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
+const { failed, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
 const [BASE, CHROME, USER, PASS, JS] = process.argv.slice(2);
 const W = JSON.parse(JS);   // (car, eighteen, empty, house: { env, id })
 const PORT = 8700 + Math.floor(Math.random() * 90);
@@ -19,7 +19,7 @@ async function ev(expr) {
   if (r.exceptionDetails) throw new Error(expr.slice(0, 120) + " :: " + JSON.stringify(r.exceptionDetails).slice(0, 400));
   return r.result.value;
 }
-const { watch, rest, front, shown, go, resized, signInForm, signedIn } = pageWaits(send, ev);
+const { watch, rest, front, shown, says, go, resized, signInForm, signedIn } = pageWaits(send, ev);
 const J = JSON.stringify;
 const set = async (sel, v) => { await ev(`(() => { const e = document.querySelector(${J(sel)}); e.value = ${J(v)};
   e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`); await rest(); };
@@ -194,7 +194,7 @@ const fits = () => ev(`(() => { const c = document.querySelector(".tools-grid > 
     await ev(`localStorage.setItem("hl-i18n-audit", "1"); 1`);
     for (const lang of ["en", "fr", "es", "pt"]) {
       await ev(`api("PUT", "/api/settings", { lang: ${J(lang)} }).then(() => loadBasics()).then(() => render()).then(() => 1)`); await rest();
-      await forget(); await go("#/home"); await go("#/tools/extra"); await shown("#exOut table", "the Explorer's answer");
+      await forget(); await go("#/home"); await go("#/tools/extra"); await shown("#exOut table", "the Explorer's answer"); await says("#loanGo", W.go[lang]);
       await set("#exEvery", "150"); await set("#exOnce", "1"); await set("#exOnceDate", "2050-01-01"); await click("#ltSched > summary");
       res.phone[lang] = { extra: await fits(), button: await text("#loanGo") }; res.missing[lang] = lang === "en" ? [] : await missing();
       if (W.shots) fs.writeFileSync(path.join(W.shots, `extra_${lang}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true })).data, "base64"));
@@ -219,7 +219,7 @@ const fits = () => ev(`(() => { const c = document.querySelector(".tools-grid > 
         fs.writeFileSync(path.join(W.shots, `wide_${width}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
       }
     }
-  } catch (e) { res.error = String(e && e.stack || e); }
+  } catch (e) { res.error = await failed(e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

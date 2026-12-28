@@ -3,7 +3,7 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const { pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
+const { failed, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
 const [BASE, CHROME, USER, PASS, PART, WORLD] = process.argv.slice(2);
 const W = JSON.parse(WORLD);
 const PORT = 9000 + Math.floor(Math.random() * 90);
@@ -229,7 +229,7 @@ const PARTS = { bills, form, progress };
     await ev(`(() => { const f = document.querySelector("#signForm"); f.querySelector("[name=username]").value = ${J(USER)}; f.querySelector("[name=password]").value = ${J(PASS)}; f.querySelector("button.primary").click(); return 1; })()`);
     await signedIn();
     await PARTS[PART](res);
-  } catch (e) { res.error = String(e && e.stack || e); }
+  } catch (e) { res.error = await failed(e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

@@ -4,7 +4,7 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const { pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
+const { failed, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
 const [BASE, CHROME, USER, PASS, USER2, PASS2, JS] = process.argv.slice(2);
 const W2 = JSON.parse(JS || "{}");
 const PORT = 9400 + Math.floor(Math.random() * 90);
@@ -107,7 +107,7 @@ const stars = area => ev(`Object.fromEntries([...document.querySelectorAll('nav.
       await s2("Page.enable"); await s2("Runtime.enable"); await p2.watch();
       await s2("Emulation.setDeviceMetricsOverride", { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
       await s2("Page.navigate", { url: BASE + "/" + hash });
-      await p2.settled(`!!document.querySelector("#signForm, #signOut")`, "the new tab's page");
+      await p2.opened();
       const top = async tab => { await p2.front(); await e2(`document.querySelector('#tabs a[data-tab="${tab}"]').click(); 1`); await p2.settled(`location.hash.startsWith("#/${tab}")`, `the ${tab} tab`); };
       return { e2, p2, top, w };
     };
@@ -147,7 +147,7 @@ const stars = area => ev(`Object.fromEntries([...document.querySelectorAll('nav.
     await topTab("tools");
     res.other = { tools: await tools(), stars: await stars("tools") };
     await topTab("reports"); res.other.reports = await ev("location.hash");
-  } catch (e) { res.error = String(e && e.stack || e); }
+  } catch (e) { res.error = await failed(e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

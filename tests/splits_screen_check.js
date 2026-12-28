@@ -4,7 +4,7 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const { pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
+const { failed, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
 const [BASE, CHROME, USER, PASS, ACCT, GID, BGID, HOUSE, NEWDATE, LGID] = process.argv.slice(2);
 const PORT = 9950 + Math.floor(Math.random() * 40);
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), "mt_splits_"));
@@ -93,7 +93,7 @@ const editor = () => ev(`(() => { const b = document.querySelector("#editSplit")
     const ed = await editor();
     res.sameAmount = { editor: !!ed, date: await ev(`GET("/api/transactions?account=${ACCT}").then(l => l.find(t => t.group_id == ${GID}).date)`),
       sum: (await amounts()).reduce((s, a) => s + a, 0) };
-  } catch (e) { res.error = String(e && e.stack || e); }
+  } catch (e) { res.error = await failed(e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

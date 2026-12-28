@@ -3,7 +3,7 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const { pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
+const { failed, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
 const [BASE, CHROME, USER, PASS, ACCT] = process.argv.slice(2);
 const PORT = 9200 + Math.floor(Math.random() * 90);
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), "mt_imap_"));
@@ -50,7 +50,7 @@ const pick = (key, v) => ev(`(() => { const s = document.querySelector('[data-ma
     await clickBtn("Continue"); await dialogOpen("Review import"); await shown(".imp-review tr", "the review's rows");
     res.review = await ev(`[...document.querySelectorAll(".imp-review tr td:nth-child(2)")].map(t => t.textContent.trim().split("\\n")[0].trim())`);
     await clickBtn("Import these"); await dialogOpen("Import finished");
-  } catch (e) { res.error = String(e && e.stack || e); }
+  } catch (e) { res.error = await failed(e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

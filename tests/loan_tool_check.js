@@ -4,7 +4,7 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const { pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
+const { failed, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
 const [BASE, CHROME, USER, PASS, JS] = process.argv.slice(2);
 const W = JSON.parse(JS || "{}");
 const PORT = 9300 + Math.floor(Math.random() * 90);
@@ -96,7 +96,7 @@ const cents = `(t => Math.round(parseFloat(t.replace(/[^0-9.-]/g, "")) * 100))`;
     await fill("#ltApr", "");
     await fill("#ltDown", "0");
     res.toolBlankRate = await ev(`document.querySelector("#ltOut").textContent.trim()`);
-  } catch (e) { res.error = String(e && e.stack || e); }
+  } catch (e) { res.error = await failed(e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

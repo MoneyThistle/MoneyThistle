@@ -4,7 +4,7 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const { poll, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
+const { poll, failed, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
 const [BASE, CHROME, USER, PASS, JS] = process.argv.slice(2);
 const W = JSON.parse(JS);
 const PORT = 9600 + Math.floor(Math.random() * 90);
@@ -80,7 +80,7 @@ const said = async text => { await poll(async () => (await toastText()).includes
     await ev(`barPick("e:${W.anas}").then(() => { location.hash = "#/home"; return 1; })`); await rest();
     await go("#/tools"); await shown(".promo-sec", "the tracker");
     res.viewOnly = { heads: await heads(), inputs: await ev(`document.querySelector(".promo-sec").querySelectorAll("input, [data-pedit]").length`) };
-  } catch (e) { res.error = String(e && e.stack || e); }
+  } catch (e) { res.error = await failed(e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

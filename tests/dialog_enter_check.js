@@ -4,7 +4,7 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const { poll, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
+const { poll, failed, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
 const [BASE, CHROME, USER, PASS] = process.argv.slice(2);
 const PORT = 9800 + Math.floor(Math.random() * 90);
 const prof = fs.mkdtempSync(path.join(os.tmpdir(), "mt_enter_"));
@@ -94,7 +94,7 @@ const envNames = () => ev(`fetch("/api/me").then(r => r.json()).then(m => m.envs
     await ev(`document.querySelector("#dlgClose").click(); 1`);
     await settled(`!!(document.getElementById("dlgAsk") && document.getElementById("dlgAsk").open)`, "the question about unsaved changes");
     res.guard = { asked: await ev(`!!(document.getElementById("dlgAsk") && document.getElementById("dlgAsk").open)`) };
-  } catch (e) { res.error = String(e && e.stack || e); }
+  } catch (e) { res.error = await failed(e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

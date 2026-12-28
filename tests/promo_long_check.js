@@ -4,7 +4,7 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const { pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
+const { failed, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
 const [BASE, CHROME, USER, PASS, JS] = process.argv.slice(2);
 const W = JSON.parse(JS);
 const PORT = 9500 + Math.floor(Math.random() * 90);
@@ -75,7 +75,7 @@ const promos = () => ev(`fetch("/api/tracker?envs=" + S.env, { headers: { "X-Hom
     await edit(); await fill("#dlgBody [name=end_date]", W.later); await clickBtn("Save"); await settled(ASKING, "the question about a long promotion");
     res.dateAsked = await asking();
     await ev(`document.querySelector('#dlgAsk [data-pick="yes"]').click(); 1`); await answered(); await dialogShut();
-  } catch (e) { res.error = String(e && e.stack || e); }
+  } catch (e) { res.error = await failed(e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

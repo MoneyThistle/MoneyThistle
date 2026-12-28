@@ -3,26 +3,36 @@
 //   poll(fn, what)      from node: calls fn every 200 ms until it answers something true (30 s at most;
 //                       longer, up to 120 s, while the page is still working on it: see until)
 //   pageWaits(send, ev) for a page: until(expression, what), rest() and the few built on them
-// A wait that gives up also quotes the error notices showing on the page at that moment.
+//   failed(e)           what a check prints when it ends in an error
+// A wait that gives up, and any other error a check ends in, also says what the page showed at that moment: the
+// error notices showing, the last error toasts (gone from the page after 4.5 s) and the start of its text.
 // Not a check itself: nothing here asserts on the app.
 const fs = require("fs");
 const LIMIT = 30000, EVERY = 200, LOOK = 5000, LONGEST = 120000;   // (the whole wait, between two looks, one look, the wait for a page still at work)
 const pause = ms => new Promise(r => setTimeout(r, ms));   // (between two looks, in here only)
 
-// The error notices showing on a page, each text once: a .notice.err, and any role="alert" (a dialog's own
-// error, #dlgErr, is one). One that's hidden or empty isn't showing.
-const NOTICES = `[...new Set([...document.querySelectorAll('.notice.err, [role="alert"]')]
-  .filter(e => e.checkVisibility({ visibilityProperty: true })).map(e => e.innerText.replace(/\\s+/g, " ").trim()).filter(Boolean))]`;
-let first = async () => [];   // (the check's own page, for a wait from node: the first pageWaits was made for)
+// What a page shows. said: its error notices, each text once: a .notice.err, and any role="alert" (a dialog's own
+// error, #dlgErr, is one); one that's hidden or empty isn't showing. toasts: the last error toasts, newest last
+// (see WATCH). text: the start of what's to be read on it.
+const SEEN = `(() => { const flat = s => String(s || "").replace(/\\s+/g, " ").trim(); return {
+  said: [...new Set([...document.querySelectorAll('.notice.err, [role="alert"]')]
+    .filter(e => e.checkVisibility({ visibilityProperty: true })).map(e => flat(e.innerText)).filter(Boolean))],
+  toasts: window.__watch ? __watch.toasts : [], text: flat(document.body && document.body.innerText).slice(0, 300) }; })()`;
+let first = async () => ({});   // (the check's own page, for a wait from node: the first pageWaits was made for)
 // Asked once, when a wait has given up; a page that can't answer, or not in time, adds nothing.
-async function saying(notices) {
+async function showing(seen) {
   let timer;
   const late = new Promise(r => { timer = setTimeout(r, LOOK); });
   try {
-    const said = await Promise.race([notices(), late]);
-    return Array.isArray(said) && said.length ? ` (the page says: ${said.join(" / ").slice(0, 600)})` : "";
+    const { said, toasts, text } = await Promise.race([seen(), late]) || {};
+    const list = (name, a) => Array.isArray(a) && a.length ? ` (${name}: ${a.join(" / ").slice(0, 600)})` : "";
+    return list("the page says", said) + list("error toasts before that", toasts) + (text ? ` (the page shows: "${text}")` : "");
   } catch (e) { return ""; }
   finally { clearTimeout(timer); }
+}
+// A check's error, in full: a wait that gave up already says what the page showed; any other is told it here.
+async function failed(e) {
+  return String(e && e.stack || e) + (e && e.told ? "" : await showing(first));
 }
 
 // what: the state awaited, in words (or a function giving them, asked for only when it never came).
@@ -30,11 +40,11 @@ async function saying(notices) {
 // the whole wait. Its answer or failure, should one still come, goes nowhere (the race is over).
 // working: whether the page is known to be still at work (asked when the time is up): then the state may
 // still come, and the wait goes on, a look's time more at once.
-// notices: how to ask the page for the error notices showing on it.
-async function poll(fn, what, every = EVERY, working = () => false, notices = first) {
+// seen: how to ask the page what it shows.
+async function poll(fn, what, every = EVERY, working = () => false, seen = () => first()) {
   const began = Date.now(), LATE = {};
   let end = began + LIMIT;
-  let seen, silent = 0;   // (silent: looks in a row without an answer, up to now)
+  let last, silent = 0;   // (silent: looks in a row without an answer, up to now)
   while (true) {
     const left = end - Date.now();
     let timer;
@@ -44,17 +54,17 @@ async function poll(fn, what, every = EVERY, working = () => false, notices = fi
       // (a look the end of the wait cut short had less than its time: alone, it doesn't make a stall)
       if (v === LATE) { if (silent || left >= LOOK) silent++; }
       else if (v) return v;
-      else { seen = undefined; silent = 0; }
-    } catch (e) { seen = String(e && e.message || e); silent = 0; }   // (not there yet, or between two pages: look again)
+      else { last = undefined; silent = 0; }
+    } catch (e) { last = String(e && e.message || e); silent = 0; }   // (not there yet, or between two pages: look again)
     finally { clearTimeout(timer); }
     if (Date.now() >= end && !silent && end - began < LONGEST && working()) end += LOOK;
     if (Date.now() >= end) {
       const waited = `Waited ${Math.round((end - began) / 1000)} s`;
       const state = typeof what === "function" ? what() : what;
-      const said = await saying(notices);
-      throw new Error((silent
+      const shows = await showing(seen);
+      throw Object.assign(new Error((silent
         ? `${waited} and the page stopped answering (looks in a row without an answer at the end: ${silent}, each given up to ${LOOK / 1000} s). Awaited: ${state}`
-        : `${waited} and this never came: ${state}${seen ? ` (last look: ${seen.slice(0, 300)})` : ""}`) + said);
+        : `${waited} and this never came: ${state}${last ? ` (last look: ${last.slice(0, 300)})` : ""}`) + shows), { told: true });
     }
     await pause(every);
   }
@@ -65,7 +75,7 @@ async function poll(fn, what, every = EVERY, working = () => false, notices = fi
 // run, a dialog's closing until it's announced, and an address change until the app has heard of it.
 const WATCH = `(() => {
   const jobs = new Map(); let n = 0;
-  const w = window.__watch = { last: performance.now(), hash: location.hash, failed: "" };
+  const w = window.__watch = { last: performance.now(), hash: location.hash, failed: "", toasts: [] };
   const touch = () => { w.last = performance.now(); };
   const begin = name => { const id = ++n; jobs.set(id, name); touch(); return () => { if (jobs.delete(id)) touch(); }; };
   const f = window.fetch.bind(window);
@@ -96,6 +106,10 @@ const WATCH = `(() => {
   window.addEventListener("unhandledrejection", e => { w.failed = String(e.reason && e.reason.message || e.reason); });
   w.work = () => document.readyState !== "complete" ? "the page is loading" : [...jobs.values()].join(", ");
   new MutationObserver(touch).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  // (an error toast is gone after 4.5 s, long before a wait gives up: the last five are remembered)
+  new MutationObserver(list => {
+    for (const m of list) if (m.target.id === "toast" && m.target.classList.contains("err")) w.toasts = [...w.toasts, m.target.textContent.trim()].slice(-5);
+  }).observe(document, { subtree: true, attributes: true, attributeFilter: ["class"] });
   w.busy = () => {
     if (document.readyState !== "complete") return "the page is loading";
     if (w.hash !== location.hash) return "the address changed to " + location.hash;
@@ -117,19 +131,21 @@ const REST = `(async () => {
 
 let pages = 0;
 function pageWaits(send, ev) {
-  const notices = async () => ev(NOTICES);
-  if (!pages++) first = notices;
+  const seen = async () => ev(SEEN);
+  if (!pages++) first = seen;
   // A state that isn't there yet: what the page is still doing about it is asked too. While it's at work the
   // state may still come, however slow the machine; once it isn't, 30 s is the end of it, and the message says
   // what failed in the page meanwhile, if anything did.
+  // (expr: what to look for in the page, or a function looking for it)
   const until = (expr, what) => {
+    const look = typeof expr === "function" ? expr : () => ev(expr);
     let page = {};
     return poll(async () => {
       let v;
-      try { v = await ev(expr); return v; }
+      try { v = await look(); return v; }
       finally { if (!v) page = await ev(`window.__watch ? { work: __watch.work(), failed: __watch.failed } : {}`).catch(() => ({})) || {}; }
     }, () => `${typeof what === "function" ? what() : what}${page.work ? ` (the page is still at: ${page.work})` : ""}${page.failed ? ` (failed in the page: ${page.failed})` : ""}`,
-    EVERY, () => page.work, notices);
+    EVERY, () => page.work, seen);
   };
   // Everything the last action set off has finished. It's also what a check that something did NOT
   // happen waits for: the page has nothing left that could still make it happen.
@@ -139,9 +155,22 @@ function pageWaits(send, ev) {
       const look = ++looks, now = await ev(REST);
       if (look === looks) why = now;   // (not the late answer of a look given up on, over a newer one's)
       return !now;
-    }, () => `the page at rest (still: ${why})`, 50, () => /^(a request|a timer|the page is loading)/.test(why), notices);
+    }, () => `the page at rest (still: ${why})`, 50, () => /^(a request|a timer|the page is loading)/.test(why), seen);
   };
   const and = async (expr, what) => { await until(expr, what); await rest(); };
+  // Right after the page is opened or signed in to: it may show only the app's notice that the server can't be
+  // reached (one request lost on a busy machine is enough). As a person would, reload: three times at most, within
+  // the one wait. A page is asked to reload once; the page that comes after it is a new one.
+  const reached = async (expr, what) => {
+    let reloads = 0;
+    await until(async () => {
+      const now = await ev(`(${expr}) ? "there" : !document.querySelector("#signForm") && !window.__reloading
+        && [...document.querySelectorAll("#view .notice.err")].some(e => e.textContent.includes("Can't reach MoneyThistle")) ? "unreached" : ""`);
+      if (now === "unreached" && reloads < 3) { reloads++; await ev("window.__reloading = true; 1"); await send("Page.reload"); }
+      return now === "there";
+    }, () => what + (reloads ? ` (reloaded ${reloads} time${reloads === 1 ? "" : "s"}: the page couldn't reach the server)` : ""));
+    await rest();
+  };
   return {
     until, rest,
     watch: () => send("Page.addScriptToEvaluateOnNewDocument", { source: WATCH }),   // (before the page is opened)
@@ -159,8 +188,11 @@ function pageWaits(send, ev) {
     dialogOpen: title => and(`document.getElementById("dlg").open && document.querySelector("#dlgTitle").textContent.trim().startsWith(${JSON.stringify(title || "")})`,
       `the dialog${title ? ` "${title}"` : ""} open`),
     dialogShut: () => and(`!document.getElementById("dlg").open`, "the dialog closed"),
-    signInForm: () => and(`!!document.querySelector("#signForm")`, "the sign-in form"),
-    signedIn: () => and(`!document.querySelector("#signForm") && !!document.querySelector("#signOut")`, "signed in (the bar with Sign out)"),
+    // (a language is switched once the words are there: its file arrives as a script, which rest() knows nothing of)
+    says: (sel, words) => and(`(e => !!e && e.textContent.replace(/\\s+/g, " ").trim() === ${JSON.stringify(words)})(document.querySelector(${JSON.stringify(sel)}))`, `"${words}" on the page (${sel})`),
+    opened: () => reached(`!!document.querySelector("#signForm, #signOut")`, "the app's page, signed in or not"),
+    signInForm: () => reached(`!!document.querySelector("#signForm")`, "the sign-in form"),
+    signedIn: () => reached(`!document.querySelector("#signForm") && !!document.querySelector("#signOut")`, "signed in (the bar with Sign out)"),
   };
 }
 
@@ -172,4 +204,4 @@ async function closeBrowser(chrome, prof) {
   try { await poll(() => chrome.exitCode !== null || chrome.signalCode !== null, "Chrome closed"); } catch (e) { }
   try { fs.rmSync(prof, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch (e) { }
 }
-module.exports = { poll, pageWaits, browserPage, closeBrowser };
+module.exports = { poll, failed, pageWaits, browserPage, closeBrowser };

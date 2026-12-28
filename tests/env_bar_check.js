@@ -4,7 +4,7 @@
 // Prints one JSON object of observations; the Python test asserts on them.
 const { spawn } = require("child_process");
 const fs = require("fs"), path = require("path"), os = require("os");
-const { pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
+const { failed, pageWaits, browserPage, closeBrowser } = require("./page_wait.js");
 const [BASE, CHROME, USER, PASS, JS] = process.argv.slice(2);
 const W = JSON.parse(JS);
 const PORT = 9700 + Math.floor(Math.random() * 90);
@@ -210,7 +210,7 @@ const tick = async k => { await click(`.envmenu [data-barmember="${k}"]`); await
     const hasMenu = await ev(`!!document.querySelector("#envSel")`);
     if (hasMenu) await open();
     res.solo = { views: hasMenu ? (await menu()).heads.includes("Views") : false };
-  } catch (e) { res.error = String(e && e.stack || e); }
+  } catch (e) { res.error = await failed(e); }
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);
