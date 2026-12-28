@@ -1099,15 +1099,17 @@ class System:
         keeps its past). Not between accounts in two currencies: the figures aren't comparable."""
         st, ost = self.store(env_id), self.store(to_env)
         new = ost.q1("SELECT account_id FROM bills WHERE id=?", (to_bid,))
-        if st.account(bill["account_id"])["currency"] != ost.account(new["account_id"])["currency"]:
+        # (one that only reminds is in its environment's main currency)
+        cur = lambda s, b: s.account(b["account_id"])["currency"] if b["account_id"] else s.money_settings()["home"]   # noqa: E731
+        if cur(st, bill) != cur(ost, new):
             return
         for h in st.q("SELECT * FROM bill_history WHERE bill_id=? ORDER BY id", (bill["id"],)):
             t = st.q1("SELECT xtx_id FROM transactions WHERE id=? AND xlink_id=?",
                       (h["transaction_id"], bill.get("x_link_id") or 0))
             tid = t["xtx_id"] if t and ost.q1("SELECT 1 FROM transactions WHERE id=? AND xlink_id=?",
                                               (t["xtx_id"], bill["x_link_id"])) else None
-            ost.db.execute("INSERT INTO bill_history(bill_id,date,amount,transaction_id,occurrence) VALUES(?,?,?,?,?)",
-                           (to_bid, h["date"], h["amount"], tid, h["occurrence"] or h["date"]))
+            ost.db.execute("INSERT INTO bill_history(bill_id,date,amount,transaction_id,occurrence,by_hand) VALUES(?,?,?,?,?,?)",
+                           (to_bid, h["date"], h["amount"], tid, h["occurrence"] or h["date"], h["by_hand"]))
 
     def save_scheduled(self, uid, env_id, b, bid=None):
         """Save a scheduled item where its account says it belongs: {"id", "env_id"}. The screens send
@@ -1525,7 +1527,7 @@ class System:
     @staticmethod
     def bill_accounts(b):
         """Every account a scheduled item touches (paying account, transfer target, loan)."""
-        ids = {b["account_id"]}
+        ids = {b["account_id"]} - {None}   # (one that only reminds has no paying account)
         if b.get("kind") == "transfer" and b.get("to_account_id"):
             ids.add(b["to_account_id"])
         if b.get("kind") == "loan" and b.get("loan_account_id"):
@@ -1706,7 +1708,8 @@ class System:
         data = dict(data or {})
         st = self.store(env_id)
         bill = st.q1("SELECT * FROM bills WHERE id=?", (bid,))
-        card = self.statement_card(env_id, bill) if bill and data.get("statement_balance") not in (None, "") else None
+        card = self.statement_card(env_id, bill) \
+            if bill and not st.reminder_only(bill) and data.get("statement_balance") not in (None, "") else None
         if card:
             # A card kept by statement balance: the statement goes in first (dated its
             # closing day), then the payment, which defaults to the statement balance. The
@@ -1768,7 +1771,7 @@ class System:
             t = dt.date.today().isoformat()
             skip = set()   # items it can't record (no amount to go by): left for the person
             for _ in range(24):   # several missed occurrences are caught up, but not forever
-                due = [b for b in st.bills() if b.get("auto_enter") and b["next_date"] <= t and b["id"] not in skip]
+                due = [b for b in st.bills() if b.get("auto_enter") and not b["reminder"] and b["next_date"] <= t and b["id"] not in skip]
                 if not due:
                     break
                 for b in due:

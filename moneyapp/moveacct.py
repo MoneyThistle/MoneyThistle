@@ -262,6 +262,8 @@ def move(system, uid, src, dst, account_ids, drop_escrow=False):
                 move_bills.append((b, None))
             elif acct_in:
                 move_bills.append((b, b["to_account_id"]))   # moved -> staying: a transfer between environments
+            elif to_in and not b["account_id"]:
+                move_bills.append((b, None))                  # (only a reminder: it goes with the account it pays into)
             elif to_in:
                 cross_here.append(b)                          # staying -> moved: stays here, across environments
             elif (b["card_account_id"] or 0) in ids:
@@ -282,8 +284,8 @@ def move(system, uid, src, dst, account_ids, drop_escrow=False):
             nb = _insert(d, "bills", row)
             bmap[b["id"]] = nb
             for h in s.q("SELECT * FROM bill_history WHERE bill_id=?", (b["id"],)):
-                d.db.execute("INSERT INTO bill_history(bill_id,date,amount,transaction_id) VALUES(?,?,?,?)",
-                             (nb, h["date"], h["amount"], tmap.get(h["transaction_id"])))
+                d.db.execute("INSERT INTO bill_history(bill_id,date,amount,transaction_id,by_hand) VALUES(?,?,?,?,?)",
+                             (nb, h["date"], h["amount"], tmap.get(h["transaction_id"]), h["by_hand"]))
         for b in cross_here:
             lid = link(b["to_account_id"], b["account_id"])
             s.db.execute("UPDATE bills SET to_account_id=NULL, card_account_id=NULL, x_link_id=?, x_dir='out', x_label=? "

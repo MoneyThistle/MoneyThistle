@@ -279,6 +279,8 @@ def undo(system, uid, op):
                 if fields:
                     st.db.execute(f"UPDATE {table} SET {','.join(k + '=?' for k in fields)} WHERE id=?",
                                   [(c["before"] or {}).get(k) for k in fields] + [c["object_id"]])
+                if (c["after"] or {}).get("_paid"):   # (a reminder marked paid: what it recorded goes too)
+                    st.db.execute("DELETE FROM bill_history WHERE id=? AND bill_id=?", (c["after"]["_paid"], c["object_id"]))
             else:
                 row = {k: v for k, v in (c["before"] or {}).items() if k in cols}
                 row["id"] = c["object_id"]   # (its number, if it came back under a new one since)

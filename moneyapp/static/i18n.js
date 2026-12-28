@@ -72,7 +72,7 @@ const I18N_DATA_FIELDS = new Set(["name", "full_name", "parent_name", "payee", "
   "employer", "shared_by", "note", "x_label", "title", "institution", "contact", "number"]);
 // (paystub line names aren't here: most are MoneyThistle's own, "Gross pay", "Other deductions")
 // (notes MoneyThistle itself writes in those fields: these are translated)
-const I18N_SERVER_TEXT = new Set(["made when the account moved", "made through a shared account (ends when the share ends)"]);
+const I18N_SERVER_TEXT = new Set(["No account", "made when the account moved", "made through a shared account (ends when the share ends)"]);
 function keepFromAnswer(data, depth) {
   depth = depth || 0;
   if (!data || typeof data !== "object" || depth > 6) return;

@@ -1508,8 +1508,8 @@ function formData(root) {
   }
   return o;
 }
-function confirmBox(text) {
-  return dialog("Please confirm", `<p>${esc(text)}</p>`, [{ label: "Cancel", value: false }, { label: "Yes", cls: "primary", value: true }]);
+function confirmBox(text, more) {   // (more: what else to say, as HTML)
+  return dialog("Please confirm", `<p>${esc(text)}</p>${more || ""}`, [{ label: "Cancel", value: false }, { label: "Yes", cls: "primary", value: true }]);
 }
 
 // ---------- charts ----------
@@ -2045,12 +2045,18 @@ function connectedWords(n) {
   return [n.bills && tr(n.bills === 1 ? "1 scheduled bill" : `${n.bills} scheduled bills`),
     n.promos && tr(n.promos === 1 ? "1 promotion" : `${n.promos} promotions`)].filter(Boolean).join(` ${tr("and")} `);
 }
-// Before an account is deleted: "keep" or "drop" what's connected to it (asked only when something
-// is), or nothing when it's called off.
+// Before an account is deleted: what happens to the bills it pays and the deposits into it, then "keep"
+// or "drop" what's connected to it (asked only when something is), or nothing when it's called off.
 async function askDeleteAccount(a, text) {
   const n = await GET(`/api/accounts/${a.id}/connected`), what = connectedWords(n);
-  if (!what) return (await confirmBox(text)) ? "keep" : null;
-  return dialog("Please confirm", `<p>${esc(text)}</p>
+  const also = [
+    n.reminders && (n.reminders === 1 ? "1 scheduled bill is paid from this account. It will become a reminder, so you can point it at another account later."
+      : `${n.reminders} scheduled bills are paid from this account. They will become reminders, so you can point them at another account later.`),
+    n.deposits && (n.deposits === 1 ? "1 scheduled deposit goes into this account and will be deleted with it."
+      : `${n.deposits} scheduled deposits go into this account and will be deleted with it.`),
+  ].filter(Boolean).map(x => `<p class="delalso">${esc(tr(x))}</p>`).join("");
+  if (!what) return (await confirmBox(text, also)) ? "keep" : null;
+  return dialog("Please confirm", `<p>${esc(text)}</p>${also}
     <p id="delConnected"><b>${esc(tr(`Connected to it: ${what}. Keep or drop?`))}</b></p>
     <ul class="small muted">${n.bills ? `<li>${esc(tr("A bill you keep stays scheduled as a plain bill. One you drop stops, and what you paid stays on record."))}</li>` : ""}
     ${n.promos ? `<li>${esc(tr("A promotion you keep stays in the tracker under this account's name. One you drop is removed."))}</li>` : ""}</ul>`,
@@ -6841,6 +6847,8 @@ async function editBill(bill, kind, start) {
     return `${/ selected /.test(kept + opts) ? "" : '<option value="" selected>(choose the account)</option>'}${kept}${opts}${!f || f.env === S.env ? shOptions("") : ""}`;
   };
   const firstTo = await toOpts(fromV, toV);
+  // No account: only a reminder. Offered for a bill, and for what is one already.
+  const noneOpt = b.reminder || !S.shareCtx ? `<option value="" id="noAcct" ${fromV ? "" : "selected"}>${esc(tr("No account (reminder only)"))}</option>` : "";
   // Categories are each environment's own: the ones offered are those of the account's environment.
   let cats = S.cats, catEnv = (pickOf(scope, fromV) || {}).env || S.env;
   const catsOf = async env => env === S.env || S.shareCtx ? S.cats : api("GET", "/api/categories", undefined, { env_id: env });
@@ -6854,12 +6862,13 @@ async function editBill(bill, kind, start) {
     <div class="top"><label id="amtLabel">${varies ? "Starting estimate (optional)" : "Amount"}</label>
       <input name="amount" class="num" value="${est ? dollars(est) : ""}" placeholder="${varies ? "none yet" : "0.00"}">
       <div class="small muted" id="avgNote" style="margin-top:3px">${varies && hist.length ? `Average of the last ${hist.length}: <a href="#" class="avglink" id="avgOpen">${fmt(b.amount, true)}</a>` :(varies ? "Used until the first payment is recorded; after that the average takes over." : "")}</div></div>
-    ${card ? `<div class="top"><label>Pay from</label><select name="account_id">${fromOpts(fromV)}</select></div>
+    ${card ? `<div class="top"><label>Pay from</label><select name="account_id">${b.reminder ? noneOpt : ""}${fromOpts(fromV)}</select></div>
       <div class="top"><label>To the card</label><div style="padding:6px 0"><b>${esc(cardName)}</b></div></div>
       <div class="wide small muted" style="grid-column:1/-1;margin-bottom:4px">The card's monthly payment: what you change here (where it comes from, the amount, the day) changes the card's details too.</div>`
     : xb ? `<div class="wide" style="grid-column:1/-1"><label>Between</label><div style="padding:6px 0"><b>${esc(S.accounts.find(a => a.id === b.account_id)?.name || "")}</b>
         ${b.x_dir === "out" ? "→" : "←"} <b>${esc(b.to_account_name || "")}</b> <span class="small muted">(the accounts of a transfer with another environment can't be changed; delete it and schedule a new one instead)</span></div></div>`
-      : `<div class="top"><label>Account</label><select name="account_id">${fromOpts(fromV)}${shOptions("")}</select></div>
+      : `<div class="top"><label>Account</label><select name="account_id">${noneOpt}${fromOpts(fromV)}${shOptions("")}</select>
+      <div class="small muted" id="noAcctNote" style="margin-top:3px" hidden>It comes due and keeps what you paid. Nothing is added to any account.</div></div>
     <div class="xfer top"><label>To account</label><select name="to_account_id">${firstTo}</select></div>
     <div class="xcur top" style="display:none"><label id="xcurLabel">Usually arrives</label><input name="received" class="num" placeholder="optional" value="${arrives ? dollars(arrives) : ""}">
       <div class="small muted">The two accounts are in different currencies: what usually arrives (you can change it each time).</div></div>
@@ -6971,6 +6980,14 @@ async function editBill(bill, kind, start) {
   }
   if (xb) { ks.value = "transfer"; ks.disabled = true; }
   const upd = () => {
+    // "No account" is a bill's (or that of a transfer whose account was deleted): any other kind needs one.
+    const as = q("#dlgBody [name=account_id]"), no = q("#noAcct");
+    if (as && no) {
+      no.hidden = no.disabled = !(card || ks.value === "bill" || (b.reminder && b.kind === ks.value));
+      if (no.disabled && !as.value) { const o = [...as.options].find(y => y.value); if (o) { as.value = o.value; as.dispatchEvent(new Event("change")); return; } }
+      const note = q("#noAcctNote"); if (note) note.hidden = !!as.value;
+      qa("#dlgBody .autoenterf").forEach(y => { y.style.display = as.value ? "" : "none"; });
+    }
     const x = q("#dlgBody .xfer"); if (x) x.style.display = ks.value === "transfer" ? "" : "none";
     q("#dlgBody .catf").style.display = ks.value === "transfer" ? "none" : "";
     q("#dlgBody .paycheckf").style.display = ks.value === "deposit" ? "" : "none";
@@ -6985,11 +7002,11 @@ async function editBill(bill, kind, start) {
       const two = ks.value === "transfer" && fa && ta && fa.currency !== ta.currency;
       xc.style.display = two ? "" : "none";
       if (two) q("#xcurLabel").textContent = `${tr("Usually arrives")} (${ta.currency})`;
-      else q("#dlgBody [name=received]").value = "";
+      else if (fa || ks.value !== "transfer") q("#dlgBody [name=received]").value = "";
     }
     payLabel();
   };
-  ["account_id", "to_account_id"].forEach(n => { const s = q(`#dlgBody [name=${n}]`); if (s) s.addEventListener("change", () => upd()); });
+  ["account_id", "to_account_id"].forEach(n => { const s = q(`#dlgBody [name=${n}]`); if (s) s.addEventListener("change", () => { upd(); hint(); }); });
   const mainSel = q("#dlgBody [name=account_id]"), toSel = q("#dlgBody [name=to_account_id]"), catSel = q("#dlgBody [name=category_id]");
   if (mainSel) mainSel.addEventListener("change", async () => {
     const v = mainSel.value, env = (pickOf(scope, v) || {}).env || S.env, moved = !S.shareCtx && env !== catEnv;
@@ -7024,6 +7041,7 @@ async function editBill(bill, kind, start) {
     const varies = (q("#dlgBody [name=amount_mode]:checked") || {}).value === "average";
     const noEst = varies && !(parseAmount(q("#dlgBody [name=amount]").value) > 0) && !hist.length;
     if (k === "transfer" || k === "loan") { h.textContent = ""; return; }
+    if (!(q("#dlgBody [name=account_id]") || { value: 1 }).value) { h.textContent = "Not counted in your Budget: nothing is added to any account."; return; }
     if (c && c.kind === want) {
       h.textContent = `Counts toward ${k === "deposit" ? "expected income" : "planned spending"} in your Budget` +
         (noEst ? " once the first one is entered (or give a starting estimate)." : ".");
@@ -7069,8 +7087,8 @@ async function editBill(bill, kind, start) {
 function autoFields(b) {
   return `<div class="wide auto-box" style="grid-column:1/-1">
     <label class="check"><input type="checkbox" name="auto" ${b.auto ? "checked" : ""}> It happens automatically <span class="small muted">(autopay, automatic transfer, direct deposit)</span></label>
-    <label class="check" style="margin-left:24px"><input type="checkbox" name="auto_enter" ${b.auto_enter ? "checked" : ""}> Record it in the register for me on its date</label>
-    <div class="small muted" style="margin-left:24px">Entered at the expected amount (an amount that varies uses its average); change it in the register if the real amount differs.</div></div>`;
+    <label class="check autoenterf" style="margin-left:24px"><input type="checkbox" name="auto_enter" ${b.auto_enter ? "checked" : ""}> Record it in the register for me on its date</label>
+    <div class="small muted autoenterf" style="margin-left:24px">Entered at the expected amount (an amount that varies uses its average); change it in the register if the real amount differs.</div></div>`;
 }
 function wireAutoFields() {
   const a = q("#dlgBody [name=auto]"), e = q("#dlgBody [name=auto_enter]");
@@ -7081,6 +7099,13 @@ function wireAutoFields() {
 function autoPill(b) {
   if (!b.auto) return "";
   return ` <span class="pill auto" title="${b.auto_enter ? "Happens automatically; MoneyThistle records it on its date" : "Happens automatically (you still record it)"}"><span aria-hidden="true">⟳</span> automatic${b.auto_enter ? ", recorded for you" : ""}</span>`;
+}
+
+// An item with no paying account only reminds (the server says so: "reminder"): it's marked paid, and
+// nothing is added anywhere.
+const itsAccount = b => b.reminder ? tr("No account") : b.account_name || "";
+function reminderPill(b) {
+  return b.reminder ? ` <span class="pill plain" title="No account pays it here: mark it paid and nothing is added to any account">reminder</span>` : "";
 }
 
 // How often, saying so when it falls on the last day of the month.
@@ -7131,8 +7156,27 @@ function occAccountPicker(occ) {
   return `<div><label>Account</label><select name="account_id">${list.map(a =>
     `<option value="${a.id}" ${a.id == occ.account_id ? "selected" : ""} translate="no">${esc(a.name)}</option>`).join("")}</select></div>`;
 }
+// An amount that varies, in a record dialog: where the figure filled in comes from.
+function variesNote(occ) {
+  return occ.amount_mode === "average" ? `<p class="small muted">This amount varies. ${(occ.history || []).length
+      ? `Filled in with the average of the last ${occ.history.length} (${occ.history.map(h => fmt(h.amount, true)).join(", ")}).`
+      : (occ.amount ? "Filled in with your starting estimate." : "")} Type what you actually paid; it goes into the average for next time.</p>` : "";
+}
+// A reminder's Enter: how much and when, for its history and its average. Nothing is posted.
+function markPaid(id, occ) {
+  return dialog("Mark paid: " + (occ.payee || tr("Transfer")), `<p>This keeps what you paid and moves the schedule to the next date. Nothing is added to any account.</p>
+    <div class="form"><div><label>Date</label><input type="date" name="date" value="${occ.date || occ.next_date}"></div>
+    <div><label>Amount${occ.amount_mode === "average" ? " this time" : ""}</label><input name="amount" class="num" value="${occ.amount ? dollars(occ.amount) : ""}" placeholder="0.00"></div></div>
+    ${variesNote(occ)}`, [...bankButton(occ), { label: "Cancel" }, ...skipButton(occ), {
+    label: "Mark paid", cls: "primary", action: async root => {
+      await api("POST", `/api/bills/${id}/enter`, formData(root));
+      toast("Marked paid"); render();
+    }
+  }]);
+}
 async function enterBill(id, occ) {
   if (!occ) { const all = await GET("/api/bills"); occ = all.bills.find(b => b.id == id); }
+  if (occ.reminder) return markPaid(id, occ);
   if (occ.kind === "loan") return payLoan(occ.loan_account_id, occ);
   const payAcc = S.accounts.find(a => a.id == occ.account_id);
   if (occ.kind === "deposit" && occ.paycheck && payAcc && !occ._sh && !occ._env) return enterPaycheck(id, occ, payAcc);
@@ -7172,9 +7216,7 @@ async function enterBill(id, occ) {
     ${splitInputs(occ)}
     <div><label>Number</label><input name="number"></div></div>
     ${catSplit ? splitEditorHtml("billSplit", catLabel(occ.category_id), memory.map(c => ({ category_id: c, amount: "" })), memory.length > 0) : ""}
-    ${occ.amount_mode === "average" ? `<p class="small muted">This amount varies. ${(occ.history || []).length
-      ? `Filled in with the average of the last ${occ.history.length} (${occ.history.map(h => fmt(h.amount, true)).join(", ")}).`
-      : (occ.amount ? "Filled in with your starting estimate." : "")} Type what you actually paid; it goes into the average for next time.</p>` : ""}
+    ${variesNote(occ)}
     ${heldFilesHtml("ba")}`, [...bankButton(occ), { label: "Cancel" }, ...skipButton(occ), {
     label: "Record", cls: "primary", action: async root => {
       const f = formData(root);
@@ -7299,7 +7341,7 @@ async function loadBillData(days) {
   const sharedData = await Promise.all(shares.map(sh => api("GET", "/api/bills?days=" + days, undefined, sh)
     .then(d => ({ sh, d })).catch(() => ({ sh, d: { bills: [], upcoming: [] } }))));
   const tag = (x, sh) => ({ ...x, _sh: sh || null, _key: sh ? "s" + sh.share_id : "a" + x.account_id,
-    _acct: sh ? `${sh.name} · shared by ${sh.shared_by}` : x.account_name });
+    _acct: sh ? `${sh.name} · shared by ${sh.shared_by}` : itsAccount(x) });
   // A transfer between two shared accounts comes back through both shares: keep it once,
   // under the account the money leaves from.
   const pickShared = list => {
@@ -7312,8 +7354,8 @@ async function loadBillData(days) {
     return [...best.values()].map(({ sh, x }) => tag(x, sh));
   };
   const here = all ? ((S.me.envs.find(e => e.id === S.env) || {}).name || "") : "";
-  const tagEnv = (x, e) => ({ ...x, _env: e, env_id: e.id, env_name: e.name, _key: `e${e.id}-a${x.account_id}`, _acct: `${x.account_name} · ${e.name}` });
-  const hereTag = x => all ? { ...tag(x), env_id: S.env, env_name: here, _acct: `${x.account_name} · ${here}` } : tag(x);
+  const tagEnv = (x, e) => ({ ...x, _env: e, env_id: e.id, env_name: e.name, _key: `e${e.id}-a${x.account_id}`, _acct: `${itsAccount(x)} · ${e.name}` });
+  const hereTag = x => all ? { ...tag(x), env_id: S.env, env_name: here, _acct: `${itsAccount(x)} · ${here}` } : tag(x);
   // Items kept in another of my environments that pay an account here (a card here paid from
   // Household's checking): shown with that environment, acted on there.
   const rel = own.related || { bills: [], upcoming: [] };
@@ -7387,7 +7429,7 @@ function bankButton(occ) {
 // Every list of upcoming bills and deposits draws its rows here: Bills & Deposits' Coming up, the
 // Home due card (its own items and its Shared accounts block) and Quick add's Due today. The row is
 // the same everywhere: the date (with Overdue or Today beside it), the payee with its tags, what it
-// is, the amount, and Enter alone, which opens the record dialog (where Skip, Pay this bill and View
+// is, the amount, and Enter alone (Mark paid on a reminder), which opens the record dialog (where Skip, Pay this bill and View
 // account now are, so every row is the same height). Clicking the payee opens the item's editor. What
 // a list adds is its own: `account` puts the account on the detail line (lists not grouped by
 // account), `freq` the frequency line.
@@ -7396,10 +7438,10 @@ function bankButton(occ) {
 // row inside a skinny one (a phone, or a narrow column on a wide screen) the same way everywhere.
 function dueRow(u, ref, o = {}) {
   const what = billWhat(u);
-  const detail = o.account ? [(u.account_name || "") + (u._sh ? " · " + tr("shared") : ""), what].filter(Boolean).join(" · ") : what;
+  const detail = o.account ? [itsAccount(u) + (u._sh ? " · " + tr("shared") : ""), what].filter(Boolean).join(" · ") : what;
   return `<tr class="duerow ${u.overdue ? "overdue " : ""}k-${kindOf(u)}">
     <td class="small"><span class="bdate">${esc(niceDate(u.date)).replace(/ (?=.* )/g, "&nbsp;")}</span> ${u.overdue ? '<span class="pill red">Overdue</span>' : (u.date === todayISO() ? '<span class="pill amber">Today</span>' : "")}</td>
-    <td class="click duewhat" data-open="${esc(ref)}">${esc(u.payee || "Transfer")}${o.account ? envTag(u) : ""}<div class="tagrow">${kindPill(u)}${autoPill(u)}</div>
+    <td class="click duewhat" data-open="${esc(ref)}">${esc(u.payee || "Transfer")}${o.account ? envTag(u) : ""}<div class="tagrow">${kindPill(u)}${reminderPill(u)}${autoPill(u)}</div>
       ${detail ? `<div class="small muted">${esc(detail)}</div>` : ""}${o.freq && u.frequency ? `<div class="small muted billfreq">${esc(freqLabel(u))}</div>` : ""}</td>
     <td class="num">${billAmount(u)}</td>
     <td class="num">${dueActions(u, ref)}</td></tr>`;
@@ -7407,7 +7449,7 @@ function dueRow(u, ref, o = {}) {
 // A due row's action: Enter alone; for a shared item that can't be recorded from here, "view only".
 function dueActions(u, ref) {
   if (!u.first) return "";
-  return billEditable(u) ? `<span class="billbtns"><button class="small primary" data-enter="${esc(ref)}">Enter</button></span>`
+  return billEditable(u) ? `<span class="billbtns"><button class="small primary" data-enter="${esc(ref)}">${u.reminder ? "Mark paid" : "Enter"}</button></span>`
     : (u._sh ? '<span class="small muted" title="Recorded in its own environment">view only</span>' : "");
 }
 // The rows in their list: the size container the row's narrow form keys off.
@@ -7578,7 +7620,7 @@ function drawAllBills(data) {
     rows.sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * s.dir);
     q("#allTable").innerHTML = `<table><tr>${cols.map(([k, l]) => `<th class="sortable ${k === "amount" ? "num" : ""}" data-sort="${k}">${l}${s.sort === k ? (s.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr>
       ${rows.map((b, i) => `<tr class="click k-${kindOf(b)}" data-row="${i}"><td>${esc(b.payee || "Transfer")}<div class="small muted">${esc(billWhat(b))}</div></td>
-        <td><div class="tagrow">${kindPill(b)}${autoPill(b)}${b.amount_mode === "average" ? '<span class="pill" title="Amount varies: average of past payments">≈ avg</span>' : ""}</div></td>
+        <td><div class="tagrow">${kindPill(b)}${reminderPill(b)}${autoPill(b)}${b.amount_mode === "average" ? '<span class="pill" title="Amount varies: average of past payments">≈ avg</span>' : ""}</div></td>
         <td class="small">${esc(b._acct)}${b._sh ? ' <span class="pill plain">shared</span>' : ""}</td>
         <td class="small">${esc(freqLabel(b))}</td><td class="small" style="white-space:nowrap">${niceDate(b.next_date)}</td><td class="num">${billAmount(b)}</td></tr>`).join("")}</table>
       ${rows.length ? "" : `<div class="empty">${bills.length ? "Nothing matches these filters." : "No bills or deposits scheduled yet."}</div>`}

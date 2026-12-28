@@ -8981,8 +8981,8 @@ class DuetPackageFiveTests(unittest.TestCase):
 
     def test_skip_is_in_the_record_dialog(self):
         js = RegisterFilterTests.app_js(self)
-        # The three record dialogs a row's Enter opens offer it; nothing else does.
-        self.assertEqual(js.count("...skipButton(occ)"), 3)
+        # The four record dialogs a row's button opens offer it (a reminder's Mark paid is one); nothing else does.
+        self.assertEqual(js.count("...skipButton(occ)"), 4)
         self.assertIn('label: "Skip this occurrence"', js)
         self.assertIn('u = { ...u, _skip: !!u.first };', js)
         # The request is the one Skip made: the item moves to its next date.
@@ -9950,9 +9950,9 @@ class CombinedLookingAheadDialogTests(unittest.TestCase):
 
     def test_pay_and_view_are_in_the_record_dialog(self):
         js = self.js()
-        # The three dialogs a row's Enter opens (an item, a paycheck, a loan payment) carry the link,
+        # The four dialogs a row's button opens (an item, a paycheck, a loan payment, a reminder) carry the link,
         # on the same conditions as the rows had it.
-        self.assertEqual(js.count("[...bankButton(occ), { label: \"Cancel\" }, ...skipButton(occ)"), 3)
+        self.assertEqual(js.count("[...bankButton(occ), { label: \"Cancel\" }, ...skipButton(occ)"), 4)
         self.assertIn('return { label: "Pay this bill ↗", href: u.pay_url, key: "pay" };', js)
         self.assertIn('return { label: "View account ↗", href: u.account_url, key: "view" };', js)
         # A link in the dialog opens a new tab; the dialog is left open and unchanged.
@@ -12833,6 +12833,292 @@ class CloseDeleteTests(unittest.TestCase):
             if lang != "en":
                 for en in ("Closing", "scheduled", "Connected", "Keep", "drop", "plain", "tracker"):
                     self.assertNotIn(en, " ".join([p["notice"], p["body"], *p["buttons"]]), lang)
+
+
+class ReminderBillTests(unittest.TestCase):
+    """Bills outlive the account that paid them: with no paying account, a bill only reminds (Mike, 2026-12-28)."""
+    setUp, tearDown, day, cat, acct, bill, history = (
+        OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day, OvernightFixTests.cat,
+        OvernightFixTests.acct, OvernightFixTests.bill, OvernightFixTests.history)
+    serve, req, raw = RegisterActionTests.serve, RegisterActionTests.req, CloseDeleteTests.raw
+
+    def item(self, payee, account=None, amount="80", **k):
+        return self.st.save_bill(dict({"kind": "bill", "payee": payee, "account_id": account, "amount": amount,
+                                       "frequency": "Monthly", "next_date": self.day(0)}, **k))
+
+    def world(self):
+        """Old checking pays a bill that varies (paid twice), one that pays itself and a transfer to savings
+        (made once); a paycheck goes into it."""
+        self.old, self.new, self.sav = self.acct("Old checking"), self.acct("New checking"), self.acct("Savings", "Savings")
+        self.power = self.item("Electric", self.old, amount_mode="average", category_id=self.cat("Bills : Electricity"), next_date=self.day(-40))
+        self.gym = self.item("Gym", self.old, "30", auto=True, auto_enter=True, next_date=self.day(9))
+        self.move = self.item("To savings", self.old, "25", kind="transfer", to_account_id=self.sav, next_date=self.day(-20))
+        self.pay = self.item("Work", self.old, "900", kind="deposit", next_date=self.day(3))
+        for amount in ("70", "90"):
+            self.st.enter_bill(self.power, {"amount": amount})
+        self.st.enter_bill(self.move, {})
+
+    def money(self):
+        return self.st.q("SELECT * FROM transactions ORDER BY id"), {a["id"]: a["balance"] for a in self.st.accounts()}
+
+    def paid(self, bid):
+        return [(h["date"], h["amount"]) for h in self.history(bid)]
+
+    def reopen(self):
+        self.st.close()
+        self.st.reopen()
+
+    def test_deleting_the_paying_account(self):
+        self.world()
+        st, kept = self.st, (self.power, self.gym, self.move)
+        stopped = self.item("Stopped", self.old, frequency="Only once")
+        st.enter_bill(stopped, {})
+        self.assertEqual(st.connected(self.old), {"bills": 0, "promos": 0, "reminders": 3, "deposits": 1})
+        rows, paid = [self.raw(b) for b in kept], [self.paid(b) for b in kept]
+        self.assertEqual([len(p) for p in paid], [2, 0, 1])
+        st.delete_account(self.old)
+        # All they were, but the account (and the autopay that went with it).
+        self.assertEqual([self.raw(b) for b in kept], [dict(r, account_id=None, auto=0, auto_enter=0) for r in rows])
+        self.assertEqual([self.paid(b) for b in kept], paid)
+        self.assertEqual((self.raw(self.move)["to_account_id"], self.raw(self.move)["kind"]), (self.sav, "transfer"))
+        self.assertEqual((self.raw(self.pay), self.raw(stopped)), (None, None))
+        self.assertEqual(st.q("PRAGMA foreign_key_check"), [])
+        for b in kept:
+            self.assertEqual((self.bill(b)["reminder"], self.bill(b)["account_name"]), (True, "No account"))
+        self.assertEqual(self.bill(self.power)["amount"], 8000)
+        # Opening the file again sweeps none of it away, nor moves a date back.
+        after = [self.raw(b) for b in kept]
+        self.reopen()
+        self.assertEqual(([self.raw(b) for b in kept], [self.paid(b) for b in kept]), (after, paid))
+
+    def test_a_bill_moved_to_another_account_first_keeps_its_past_too(self):
+        self.world()
+        self.st.save_bill({"kind": "bill", "payee": "Electric", "account_id": self.new, "amount": "80", "amount_mode": "average",
+                           "next_date": self.raw(self.power)["next_date"]}, self.power)
+        row, paid = self.raw(self.power), self.paid(self.power)
+        self.st.delete_account(self.old)
+        self.reopen()
+        self.assertEqual((self.raw(self.power), self.paid(self.power)), (row, paid))
+
+    def test_marking_paid(self):
+        self.world()
+        st = self.st
+        st.delete_account(self.old)
+        for bid in (self.power, self.move):
+            before, due, n = self.money(), self.raw(bid)["next_date"], len(self.paid(bid))
+            self.assertIsNone(st.enter_bill(bid, {"amount": "110", "date": self.day(-1), "account_id": self.new}))
+            self.assertEqual(self.money(), before)
+            self.assertGreater(self.raw(bid)["next_date"], due)
+            self.assertEqual(self.history(bid)[n:], [{"date": self.day(-1), "amount": 11000, "transaction_id": None}])
+        # The average follows what was marked, and is what's marked when no amount is given.
+        self.assertEqual(self.bill(self.power)["amount"], 9000)
+        st.enter_bill(self.power, {})
+        self.assertEqual(self.paid(self.power)[-1][1], 9000)
+        # Skipping records nothing.
+        due, n = self.raw(self.power)["next_date"], len(self.paid(self.power))
+        st.skip_bill(self.power)
+        self.assertGreater(self.raw(self.power)["next_date"], due)
+        self.assertEqual(len(self.paid(self.power)), n)
+        for bad in ({"amount": "x"}, {"date": "soon"}, {"amount": "0"}):
+            with self.assertRaises(ApiError):
+                st.enter_bill(self.power, bad)
+        self.assertEqual(len(self.paid(self.power)), n)
+
+    def test_a_transfer_pointed_at_an_account_again(self):
+        self.world()
+        st = self.st
+        st.delete_account(self.old)
+        form = lambda **k: dict({"kind": "transfer", "payee": "To savings", "to_account_id": self.sav, "amount": "35",
+                                 "next_date": self.day(0)}, **k)
+        st.save_bill(form(), self.move)   # (changed while it only reminds)
+        self.assertTrue(self.bill(self.move)["reminder"])
+        n = len(self.paid(self.move))
+        st.save_bill(form(account_id=self.new), self.move)
+        tid = st.enter_bill(self.move, {})
+        t = st.q1("SELECT * FROM transactions WHERE id=?", (tid,))
+        o = st.q1("SELECT * FROM transactions WHERE id=?", (t["transfer_id"],))
+        self.assertEqual((t["account_id"], t["amount"], o["account_id"], o["amount"]), (self.new, -3500, self.sav, 3500))
+        self.assertEqual(len(self.paid(self.move)), n + 1)
+        with self.assertRaises(ApiError):   # (an ordinary transfer can't lose its account by hand)
+            st.save_bill(form(), self.move)
+
+    def test_a_reminder_from_the_start_and_back(self):
+        self.world()
+        st = self.st
+        water = self.item("Water", amount="40", amount_mode="average", auto=True, auto_enter=True)
+        self.assertEqual((self.raw(water)["account_id"], self.raw(water)["auto_enter"]), (None, 0))
+        self.assertFalse(st.set_bill_auto(water, True, True)["auto_enter"])
+        self.assertEqual(self.system.enter_automatic(1), [])
+        st.enter_bill(water, {"amount": "50"})
+        nd = self.raw(water)["next_date"]
+        st.save_bill({"kind": "bill", "payee": "Water", "account_id": self.new, "amount": "40", "amount_mode": "average", "next_date": nd}, water)
+        # Entered the same day the last one was marked paid: both stay, also once the file is opened again.
+        tid = st.enter_bill(water, {"amount": "60", "date": self.day(0)})
+        self.assertEqual(st.q1("SELECT account_id, amount FROM transactions WHERE id=?", (tid,)), {"account_id": self.new, "amount": -6000})
+        self.reopen()
+        self.assertEqual(([a for _, a in self.paid(water)], self.bill(water)["amount"]), ([5000, 6000], 5500))
+        # Its account cleared: a reminder again.
+        st.save_bill({"kind": "bill", "payee": "Water", "account_id": "", "amount": "40", "next_date": nd}, water)
+        self.assertTrue(self.bill(water)["reminder"])
+        for kind in ("deposit", "transfer"):
+            with self.assertRaises(ApiError):
+                self.item("Nowhere", kind=kind, to_account_id=self.sav)
+
+    def test_no_money_moves(self):
+        """Not in the budget by schedule, the categories' scheduled amounts or Looking ahead."""
+        self.world()
+        st, power, m = self.st, self.cat("Bills : Electricity"), self.day(0)[:7]
+        look = lambda: (st.schedule_lines(m), st._scheduled_rows(m), st.forecast(60))
+        quiet = look()
+        water = self.item("Water", amount="40", category_id=power)
+        self.assertEqual(look(), quiet)
+        st.enter_bill(water, {"amount": "50"})
+        self.assertEqual((look(), st.entered_ahead(m)), (quiet, []))
+        # Pointed at an account: what was marked paid before still isn't money that moved.
+        st.save_bill({"kind": "bill", "payee": "Water", "account_id": self.new, "amount": "40", "category_id": power,
+                      "next_date": self.raw(water)["next_date"]}, water)
+        self.assertEqual([l["actual"] for l in st.schedule_lines(m) if l["bill_id"] == water], [])
+        self.assertNotEqual(st.forecast(60), quiet[2])
+        st.delete_account(self.old)
+        self.assertEqual({l["payee"] for l in st.schedule_lines(m)} & {"Electric", "Gym", "To savings"}, set())
+        # Still due, everywhere what's due is listed.
+        self.assertIn("Electric", {u["payee"] for u in st.summary(60, 5)["upcoming"]})
+
+    def test_the_daily_summary_names_it(self):
+        self.item("Water", amount="40")
+        from moneyapp.notify import Notifier
+        n = Notifier(self.system, self.dir)
+        s = dict(n.settings("admin"), due_days=5, overdue=True)
+        self.assertIn("Water $40.00 (No account)", n.summary(s))
+
+    def test_undo_takes_a_mark_back(self):
+        self.serve()
+        water = self.item("Water", amount="40")
+        due = self.raw(water)["next_date"]
+        out, op = self.req("POST", f"/api/bills/{water}/enter", {"amount": "44"})
+        self.assertEqual((out["id"], len(self.paid(water))), (None, 1))
+        self.assertTrue(op)
+        self.req("POST", "/api/history/undo", {"op": op})
+        self.assertEqual((self.raw(water)["next_date"], self.paid(water)), (due, []))
+
+    def test_a_card_payment(self):
+        """Its card's own payment, the paying account gone: marked paid it touches nothing, statement included; given
+        an account, it and the card's details follow."""
+        self.serve()
+        self.world()
+        card = self.st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "-500", "opening_date": self.day(-60), "details": {
+            "auto_pay": True, "due_day": 15, "statement_day": 1, "card_mode": "statement", "pay_mode": "fixed", "pay_amount": "50", "pay_from_account_id": self.old}})
+        own = self.st.q1("SELECT id FROM bills WHERE card_account_id=?", (card,))["id"]
+        self.c.call("DELETE", f"/api/accounts/{self.old}", env=1)
+        self.assertEqual((self.raw(own)["account_id"], self.raw(own)["to_account_id"], self.raw(own)["active"]), (None, card, 1))
+        before = self.money()
+        self.c.call("POST", f"/api/bills/{own}/enter", {"amount": "50", "statement_balance": "300"}, env=1)
+        self.assertEqual(self.money(), before)
+        form = {"kind": "transfer", "payee": "Visa payment", "amount": "60", "next_date": self.raw(own)["next_date"], "account_env_id": 1}
+        self.c.call("PUT", f"/api/bills/{own}", dict(form, account_id=None), env=1)
+        self.assertEqual((self.raw(own)["account_id"], self.raw(own)["amount"]), (None, 6000))
+        self.c.call("PUT", f"/api/bills/{own}", dict(form, account_id=self.new), env=1)
+        self.assertEqual((self.raw(own)["account_id"], self.st.account(card)["details"]["pay_from_account_id"]), (self.new, self.new))
+        self.c.call("POST", f"/api/bills/{own}/enter", {"amount": "60"}, env=1)
+        self.assertEqual(self.st.account(card)["balance"], -44000)
+
+    def test_with_another_environment(self):
+        self.serve()
+        two = self.c.call("POST", "/api/envs", {"name": "Second"})["id"]
+        there = self.system.store(two)
+        acct = there.save_account({"name": "Far checking", "type": "Checking", "opening_balance": "100", "opening_date": self.day(-60)})
+        water = self.item("Water", amount="40")
+        self.st.enter_bill(water, {"amount": "50"})
+        form = {"kind": "bill", "payee": "Water", "amount": "40", "next_date": self.day(9), "account_env_id": two, "account_id": acct}
+        got = self.c.call("PUT", f"/api/bills/{water}", form, env=1)
+        self.assertEqual((got["env_id"], self.raw(water)), (two, None))
+        self.assertEqual(there.q("SELECT amount, by_hand FROM bill_history WHERE bill_id=?", (got["id"],)), [{"amount": 5000, "by_hand": 1}])
+        # A reminder to pay into an account goes with that account when it moves.
+        self.world()
+        self.st.delete_account(self.old)
+        from moneyapp import moveacct
+        moveacct.move(self.system, self.system.q1("SELECT id FROM users")["id"], 1, two, [self.sav])
+        b = there.q1("SELECT * FROM bills WHERE payee='To savings'")
+        self.assertEqual((b["account_id"], there.account(b["to_account_id"])["name"], self.raw(self.move)), (None, "Savings", None))
+        self.assertEqual(there.q("SELECT amount, by_hand FROM bill_history WHERE bill_id=?", (b["id"],)), [{"amount": 2500, "by_hand": 1}])
+
+    def test_a_file_from_before_opens_with_its_bills(self):
+        self.world()
+        st = self.st
+        child = self.item("Work", self.old, "900", kind="deposit", splits=[{"account_id": self.sav, "amount": "50"}])
+        st.close()
+        # The table as it was: an account needed, no by_hand, plus an index of its own.
+        import sqlite3
+        db = sqlite3.connect(st.path)
+        db.executescript("PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;")
+        sql = db.execute("SELECT sql FROM sqlite_master WHERE name='bills'").fetchone()[0]
+        was = re.sub(r"\baccount_id INTEGER REFERENCES", "account_id INTEGER NOT NULL REFERENCES", sql, count=1)
+        self.assertNotEqual(was, sql)
+        db.executescript(re.sub(r'^CREATE TABLE "?bills"?', "CREATE TABLE b2", was) + ";INSERT INTO b2 SELECT * FROM bills;DROP TABLE bills;"
+                         "ALTER TABLE b2 RENAME TO bills;ALTER TABLE bill_history DROP COLUMN by_hand;CREATE INDEX mine ON bills(payee);")
+        read = lambda d: [d.execute(q).fetchall() for q in (
+            "SELECT * FROM bills ORDER BY id", "SELECT id,bill_id,date,amount,transaction_id,occurrence,account_id FROM bill_history ORDER BY id",
+            "SELECT * FROM transactions ORDER BY id", "SELECT name, type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name")]
+        cols = lambda d: [tuple(r)[1:3] + tuple(r)[4:] for r in d.execute("PRAGMA table_info(bills)")]
+        before, names, keys = read(db), cols(db), sorted(db.execute("PRAGMA foreign_key_list(bills)").fetchall())
+        self.assertEqual(len(before[1]), 3)
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("UPDATE bills SET account_id=NULL")
+        db.rollback()
+        db.close()
+        for _ in range(2):   # (and again: nothing left to do)
+            st.reopen()
+            self.assertEqual([[tuple(r) for r in x] for x in read(st.db)], before)
+            self.assertEqual((cols(st.db), sorted(tuple(r) for r in st.db.execute("PRAGMA foreign_key_list(bills)"))), (names, keys))
+            self.assertEqual((st.db.execute("PRAGMA foreign_keys").fetchone()[0], st.q("PRAGMA foreign_key_check")), (1, []))
+            st.close()
+        st.reopen()
+        self.assertEqual(len(st.split_bills(child)), 1)
+        st.delete_account(self.old)
+        self.assertIsNone(self.raw(self.power)["account_id"])
+        self.assertIsNone(self.raw(child))
+
+    def test_the_screens_in_a_browser(self):
+        _node_and_chrome(self)
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        self.world()
+        self.st.save_bill({"kind": "bill", "payee": "Electric", "account_id": self.old, "amount": "80", "amount_mode": "average",
+                           "next_date": self.day(0)}, self.power)
+        visa = self.acct("Visa", "Credit Card", "-500")
+        both = self.acct("Both")
+        self.item("Visa extra", self.new, "5", kind="transfer", to_account_id=visa)
+        self.item("Into both", self.new, "5", kind="transfer", to_account_id=both)
+        self.item("From both", both, "5", next_date=self.day(20))
+        before = len(self.st.q("SELECT id FROM transactions WHERE account_id!=?", (self.old,)))
+        r = _run_check(self, "reminder_bill_check.js", "alex", "correct-horse", json.dumps(
+            {"old": self.old, "new": self.new, "both": both, "visa": visa, "power": self.power}))
+        self.assertEqual(r["delete"], ["3 scheduled bills are paid from this account. They will become reminders, so you can point them at another account later.",
+                                       "1 scheduled deposit goes into this account and will be deleted with it."])
+        self.assertEqual(r["deleteButtons"], ["Cancel", "Yes"])
+        self.assertEqual(r["one"], ["1 scheduled bill is paid from this account. It will become a reminder, so you can point it at another account later."])
+        self.assertEqual((r["oneAsked"], r["neither"]), ("Connected to it: 1 scheduled bill. Keep or drop?", []))
+        for size in ("desktop", "phone"):
+            v = r[size]
+            for page in ("bills", "home", "all"):
+                self.assertIn("No account", v[page]["text"], (size, page))
+                self.assertIn("reminder", v[page]["text"], (size, page))
+                self.assertTrue(v[page]["fits"], (size, page, v[page]))
+                for bad in ("null", "undefined", "NaN"):
+                    self.assertNotIn(bad, v[page]["text"], (size, page))
+            self.assertEqual((v["button"], v["title"], v["buttons"]), ("Mark paid", "Mark paid: Electric", ["Skip this occurrence", "Cancel", "Mark paid"]))
+            self.assertEqual((v["amount"], v["fields"], v["dialogFits"]), ("80.00" if size == "desktop" else "86.67", ["date", "amount"], True))
+        self.assertEqual([a for _, a in self.paid(self.power)][2:], [10000, 12000])
+        # Made in the form: a reminder from the start, then given an account there.
+        self.assertEqual(r["form"], {"note": True, "hint": "Not counted in your Budget: nothing is added to any account.", "autoEnter": False,
+                                     "deposit": {"offered": False, "chosen": True}, "opened": ""})
+        b = self.st.q1("SELECT * FROM bills WHERE payee='Trash pickup'")
+        self.assertEqual((b["account_id"], b["kind"], b["amount"]), (self.new, "bill", 1200))
+        self.assertEqual(len(self.st.q("SELECT id FROM transactions")), before)
+        for lang, p in r["languages"].items():
+            self.assertTrue(p["fits"], lang)
+            for en in ("No account", "reminder", "Mark paid", "Nothing is added", "keeps what"):
+                self.assertNotIn(en, p["text"], lang)
 
 
 class PurchaseTests(unittest.TestCase):

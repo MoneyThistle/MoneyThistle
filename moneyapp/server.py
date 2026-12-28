@@ -548,7 +548,7 @@ class App:
         det = dict(cst.account(card_id)["details"])
         terms["pay_mode"] = "fixed" if mode == "fixed" else ("full" if det.get("pay_mode") == "full" else "varies")
         terms["pay_amount"] = amt
-        new_from = int(b.get("account_id") or old["account_id"])
+        new_from = int(b.get("account_id") or old["account_id"] or 0)   # (0: still only a reminder)
         new_env = int(b.pop("account_env_id", 0) or self.env_id)
         for k in ("to_env_id", "splits"):
             b.pop(k, None)
@@ -560,7 +560,8 @@ class App:
             for k in ("x_link_id", "x_account_id", "x_dir", "x_label"):
                 b.pop(k, None)
             bid = self.store.save_bill(b, old["id"])
-            terms.update(pay_from_account_id=new_from)
+            if new_from:
+                terms.update(pay_from_account_id=new_from)
             cst.set_details(card_id, terms, remove=("pay_from_env_id",))
             return {"id": bid, "env_id": self.env_id}
         # The card is in another environment, paid from here: another account here makes a new

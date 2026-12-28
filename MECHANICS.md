@@ -746,8 +746,20 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   stay under the account's name) or drop (as on closing). Either way no history of a connected item is
   erased. A paid-off loan's payment isn't counted or kept: it isn't scheduled. A balance rolled into a
   new loan closes its account the same way; deleting that sale brings back what closing it dropped.
-  Not covered: a payment kept in another environment, and bills paid from a deleted account, which are
-  still erased with it.
+  Not covered: a payment kept in another environment.
+- Bills outlive their paying account (RULES ADDED, Mike's decision 2026-12-28). A scheduled item with no
+  paying account only reminds, by that fact alone: there is no flag, and `Store.reminder_only` is the one
+  place that decides it. It comes due like any other, but its Enter is Mark paid: the amount and date go
+  into its history (its average reads them), the schedule moves on, and nothing is posted anywhere.
+  Marking paid can be undone. It is never recorded by itself, and it isn't in Looking ahead or in
+  either budget's scheduled amounts; nor is a payment marked paid once its bill has an account again.
+  Deleting an account turns the active bills and transfers paid from it into reminders (a transfer
+  keeps where it goes; "automatic" is taken off, since that account paid it), and deletes the deposits
+  into it; the question says how many of each. What was paid stays on record for every surviving item
+  once entered in that account, with its amount and date. Choosing an account makes a reminder an
+  ordinary item again from its next entry; clearing a bill's makes it a reminder. A new bill can have no
+  account; a deposit and a new transfer need one. Still erased with the account that pays it: a loan's
+  payment (its loan stays; choosing another paying account in the loan schedules it again).
 - What a scheduled item remembers as entered (its history: Bills & Deposits, the budget, averages)
   follows the register: an entry deleted is no longer entered (and that occurrence is due again
   when nothing was entered for it since); one edited, moved to another day or moved to another

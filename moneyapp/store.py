@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS bills (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL,              -- bill | deposit | transfer
     payee TEXT NOT NULL DEFAULT '',
-    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE,  -- none: only a reminder (see Store.reminder_only)
     to_account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE,
     category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
     amount INTEGER NOT NULL,         -- always positive
@@ -837,6 +837,11 @@ class Store:
         # entered (JSON list of category ids), offered again next time with blank amounts.
         if "split_cats" not in cols("bills"):
             self.db.execute("ALTER TABLE bills ADD COLUMN split_cats TEXT NOT NULL DEFAULT '[]'")
+        # Paid with no entry of ours behind it: marked paid on a reminder-only bill, or its entry went
+        # with a deleted account. It counts for averages, never as money moved here.
+        if "by_hand" not in cols("bill_history"):
+            self.db.execute("ALTER TABLE bill_history ADD COLUMN by_hand INTEGER NOT NULL DEFAULT 0")
+        self._bills_without_account()
         # Entries deleted before this was kept in step leave rows behind: they go now, and the
         # occurrence they stood for is due again when nothing was entered after it.
         orphans = self.q("SELECT h.* FROM bill_history h LEFT JOIN transactions x ON x.id=h.transaction_id "
@@ -884,6 +889,42 @@ class Store:
         from . import timez
         timez.migrate(self.db, lambda: self.get_setting(timez.DONE_KEY),
                       lambda: self.set_setting(timez.DONE_KEY, True))
+
+    def _bills_without_account(self):
+        """Files from before a bill could have no paying account: the table is made again without that
+        rule, every other column, index and row as it was. SQLite can't change it in place, and
+        dropping the old table with foreign keys on would erase every item's history with it."""
+        if not any(r[1] == "account_id" and r[3] for r in self.db.execute("PRAGMA table_info(bills)")):
+            return
+        self.db.commit()   # (the switches below do nothing inside a transaction)
+        sql = self.q1("SELECT sql FROM sqlite_master WHERE type='table' AND name='bills'")["sql"]
+        sql, named = re.subn(r'^CREATE TABLE\s+["\[`]?bills["\]`]?', "CREATE TABLE bills_new", sql, count=1)
+        sql, freed = re.subn(r"\b(account_id\s+INTEGER)\s+NOT\s+NULL", r"\1", sql, count=1)
+        if not (named and freed):
+            raise RuntimeError("The scheduled items table isn't as expected, so it was left alone")
+        extras = [r["sql"] for r in self.q("SELECT sql FROM sqlite_master WHERE tbl_name='bills' AND "
+                                           "type IN ('index','trigger') AND sql IS NOT NULL")]
+        count = lambda: [self.q1(f"SELECT COUNT(*) n FROM {t}")["n"] for t in ("bills", "bill_history")]
+        before = count()
+        self.db.execute("PRAGMA foreign_keys = OFF")
+        self.db.execute("PRAGMA legacy_alter_table = ON")   # (other tables and triggers keep naming "bills")
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute(sql)
+            self.db.execute("INSERT INTO bills_new SELECT * FROM bills")
+            self.db.execute("DROP TABLE bills")
+            self.db.execute("ALTER TABLE bills_new RENAME TO bills")
+            for x in extras:
+                self.db.execute(x)
+            if count() != before:
+                raise RuntimeError("The scheduled items didn't all come across, so nothing was changed")
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
+        finally:
+            self.db.execute("PRAGMA legacy_alter_table = OFF")
+            self.db.execute("PRAGMA foreign_keys = ON")
 
     def _values_to_snapshots(self):
         """The one-time conversion of delta "Change in Value" entries into snapshots."""
@@ -1288,8 +1329,15 @@ class Store:
     def connected(self, aid):
         """How much is connected to an account: what closing it drops, and deleting it asks about."""
         self.account(aid)
-        return {"bills": len(self._connected_bills(aid)),
-                "promos": len(self.promos_on(aid))}
+        out = {"bills": len(self._connected_bills(aid)), "promos": len(self.promos_on(aid))}
+        # What deleting it does to the items that use it as their own account, when there are any:
+        # bills and transfers become reminders, deposits go with it.
+        mine = [b for b in self.bills() if b["account_id"] == aid and not b.get("x_link_id")]
+        for key, kinds in (("reminders", ("bill", "transfer")), ("deposits", ("deposit",))):
+            n = sum(b["kind"] in kinds for b in mine)
+            if n:
+                out[key] = n
+        return out
 
     def promos_on(self, aid):
         """An account's promotions in the tracker, as they're typed."""
@@ -1315,6 +1363,17 @@ class Store:
         pointing at nothing. Left pointing at it, it would be erased with it, history and all."""
         self.db.execute("UPDATE bills SET kind='bill', to_account_id=NULL, card_account_id=NULL, loan_account_id=NULL, "
                         f"received=NULL WHERE {self.CONNECTED}", {"a": aid})
+
+    def _keep_as_reminders(self, aid):
+        """Before an account is deleted (Mike's ruling, 2026-12-28): the active bills and transfers paid
+        from it stay, with no paying account, so they only remind until pointed at another one. Nothing
+        pays them by itself any more. What was paid is kept, for these and for any other item once
+        entered there: its record lets go of the entry that goes with the account (left pointing at it,
+        it would be swept away the next time the file is opened)."""
+        self.db.execute("UPDATE bills SET account_id=NULL, auto=0, auto_enter=0 WHERE account_id=? AND active=1 "
+                        "AND kind IN ('bill','transfer') AND x_link_id IS NULL", (aid,))
+        self.db.execute("UPDATE bill_history SET transaction_id=NULL, by_hand=1 WHERE transaction_id IN "
+                        "(SELECT id FROM transactions WHERE account_id=?)", (aid,))
 
     def set_closed(self, aid, closed):
         """Close or reopen an account. Closing drops what's connected to it; reopening restores nothing."""
@@ -2014,6 +2073,7 @@ class Store:
     def delete_account(self, aid, own=False, drop=False):
         """Delete an account with its entries. What's connected to it is kept, no longer pointing at it
         (its bills as plain ones, its promotions under its name), or with `drop` goes as on closing.
+        The bills it pays become reminders; deposits into it go with it (see _keep_as_reminders).
         own: a sale taking back an account it made (with the payment it scheduled)."""
         with self.atomic():
             if not own:
@@ -2032,6 +2092,7 @@ class Store:
                 kept = ",".join(str(i) for i in self._connected_bills(aid))
                 self.db.execute(f"UPDATE bills SET active=0 WHERE {self.CONNECTED} AND id NOT IN ({kept})", {"a": aid})
             self._disconnect_bills(aid)
+            self._keep_as_reminders(aid)
             self._drop_promo_pointers([aid])   # (the tracker keeps its promotions, under the card's name)
             self.db.execute("DELETE FROM accounts WHERE id=?", (aid,))
             self._drop_asset_links([aid])   # (a link to it goes with it; the other side stays as it is)
@@ -2629,7 +2690,7 @@ class Store:
                 # entry exists (looked at after the clean-up above, so one whose only sibling just went
                 # stays). Otherwise it may be the only record of an old occurrence and is never touched.
                 twins = [dict(r) for r in self.db.execute(
-                    "SELECT h.* FROM bill_history h WHERE h.transaction_id IS NULL AND EXISTS ("
+                    "SELECT h.* FROM bill_history h WHERE h.transaction_id IS NULL AND h.by_hand=0 AND EXISTS ("
                     "SELECT 1 FROM bill_history l JOIN transactions x ON x.id=l.transaction_id "
                     "WHERE l.bill_id=h.bill_id AND l.date=h.date)")]
                 if twins:
@@ -2696,8 +2757,8 @@ class Store:
             b = self.q1("SELECT * FROM bills WHERE id=?", (bid,))
             if not b or b.get("split_of"):
                 continue   # (a deposit's other accounts move with the main one)
-            live = self.q("SELECT h.date, h.occurrence FROM bill_history h JOIN transactions x ON x.id=h.transaction_id "
-                          "WHERE h.bill_id=?", (bid,))
+            live = self.q("SELECT h.date, h.occurrence FROM bill_history h LEFT JOIN transactions x ON x.id=h.transaction_id "
+                          "WHERE h.bill_id=? AND (x.id IS NOT NULL OR h.by_hand=1)", (bid,))
             nd = dt.date.fromisoformat(b["next_date"])
             if next_occurrence(nd, b["frequency"], b["anchor_day"]) is None:
                 # Only once: entering it ended it; with its entry gone it's due again.
@@ -3550,10 +3611,19 @@ class Store:
                 "card_owed": max(0, -card.get("balance_today", card["balance"])),
                 "last_statement": cd.get("last_statement")}
 
+    NO_ACCOUNT = "No account"
+
+    @staticmethod
+    def reminder_only(b):
+        """Whether a scheduled item only reminds (Mike's ruling, 2026-12-28): it has no paying account,
+        and that alone decides it. It comes due and records what was paid, and posts nothing. Every
+        screen reads it from here (bills() says it as "reminder")."""
+        return not b["account_id"]
+
     def bills(self):
         rows = self.q("SELECT b.*, a.name AS account_name, COALESCE(ta.name, la.name) AS to_account_name, "
                       "c.name AS category_name, p.name AS parent_category_name FROM bills b "
-                      "JOIN accounts a ON a.id=b.account_id LEFT JOIN accounts ta ON ta.id=b.to_account_id "
+                      "LEFT JOIN accounts a ON a.id=b.account_id LEFT JOIN accounts ta ON ta.id=b.to_account_id "
                       "LEFT JOIN accounts la ON la.id=b.loan_account_id "
                       "LEFT JOIN categories c ON c.id=b.category_id LEFT JOIN categories p ON p.id=c.parent_id "
                       "WHERE b.active=1 ORDER BY b.next_date, b.payee")
@@ -3583,6 +3653,9 @@ class Store:
             if w:
                 sites[a["id"]] = w
         for r in rows:
+            r["reminder"] = self.reminder_only(r)
+            if r["reminder"]:
+                r["account_name"] = self.NO_ACCOUNT
             r["pay_url"] = r.get("pay_url") or (sites.get(r["loan_account_id"], "") if r["kind"] == "loan" else "")
             to_card = r.get("card_account_id") or (r["kind"] == "transfer" and r.get("to_account_id") in card_ids
                                                    and r.get("to_account_id"))
@@ -3649,9 +3722,12 @@ class Store:
         kind = data.get("kind") or "bill"
         if kind not in ("bill", "deposit", "transfer"):
             raise ApiError("kind must be bill, deposit or transfer")
-        aid = int(data.get("account_id") or 0)
-        if not aid:
-            raise ApiError("Choose an account")
+        aid = int(data.get("account_id") or 0) or None
+        # (a bill can be only a reminder, with no paying account; a transfer only while it's one already,
+        # its account deleted)
+        if not aid and kind != "bill" and not (kind == "transfer" and bid and self.q1(
+                "SELECT 1 FROM bills WHERE id=? AND kind='transfer' AND account_id IS NULL", (bid,))):
+            raise ApiError("Choose an account", field="account_id")
         to_aid = int(data.get("to_account_id") or 0) or None
         x_link = int(data.get("x_link_id") or 0) or None
         if x_link and kind == "transfer":
@@ -3713,6 +3789,8 @@ class Store:
                 auto = bool(data.get("auto"))
                 self.db.execute("UPDATE bills SET auto=?, auto_enter=? WHERE id=?",
                                 (int(auto), int(auto and bool(data.get("auto_enter"))), bid))
+            if not aid:   # (a reminder has no register to be recorded in)
+                self.db.execute("UPDATE bills SET auto_enter=0 WHERE id=?", (bid,))
             if "paycheck" in data:
                 # A paycheck: its amount is the take-home pay; entering it can bring a paystub.
                 self.db.execute("UPDATE bills SET paycheck=? WHERE id=?",
@@ -3790,8 +3868,10 @@ class Store:
         register on its date (only an automatic item can be)."""
         auto = bool(auto)
         with self.lock:
-            if not self.q1("SELECT 1 FROM bills WHERE id=?", (bid,)):
+            b = self.q1("SELECT account_id FROM bills WHERE id=?", (bid,))
+            if not b:
                 raise ApiError("No such scheduled item", 404)
+            auto_enter = auto_enter and not self.reminder_only(b)   # (a reminder has no register)
             self.db.execute("UPDATE bills SET auto=?, auto_enter=? WHERE id=?",
                             (int(auto), int(auto and bool(auto_enter)), bid))
             self._commit()
@@ -3886,6 +3966,21 @@ class Store:
                             (b["id"], self.q1("SELECT date FROM transactions WHERE id=?", (res["ids"][0],))["date"],
                              res.get("total") or 0, res["ids"][0]))
 
+    def _mark_paid(self, b, data):
+        """A reminder-only bill's Enter: what was paid and when goes into its history (its average reads
+        it) and the schedule moves on. No entry, in any account. Undo takes both back."""
+        amount = typed_amount(data["amount"], "Amount", *KIND_SIGN.get(b["kind"], (None, None))) \
+            if data.get("amount") not in (None, "") else self.expected_amount(b)
+        if not amount:
+            raise ApiError("Enter the amount for this time", field="amount")
+        date = parse_date(data.get("date") or b["next_date"], "Date").isoformat()
+        hid = self.db.execute("INSERT INTO bill_history(bill_id,date,amount,by_hand) VALUES(?,?,?,1)",
+                              (b["id"], date, amount)).lastrowid
+        self._advance_bill(b)
+        self.changed()
+        self._log_row("bill", b["id"], b, dict(self._snap("bills", b["id"]), _paid=hid),
+                      f"Marked paid: {b['payee'] or b['kind'].title()} · {amount / 100:,.2f} · {date}")
+
     def enter_bill(self, bid, data=None):
         """Record this occurrence of a bill as a transaction and move to the next date. A bill or
         deposit can be split by category this time (data["split"]: the parts carved out of its own
@@ -3896,6 +3991,8 @@ class Store:
             b = self.q1("SELECT * FROM bills WHERE id=?", (bid,))
             if not b:
                 raise ApiError("No such bill", 404)
+            if self.reminder_only(b):
+                return self._mark_paid(b, data)
             split = [x for x in (data.get("split") or []) if isinstance(x, dict) and x.get("amount") not in (None, "")]
             if split and (b["kind"] not in ("bill", "deposit") or b.get("paycheck") or b.get("x_link_id")):
                 raise ApiError("Only a bill or a deposit is split by category (not a transfer, a card or loan "
@@ -4009,9 +4106,9 @@ class Store:
     def forecast(self, days=90):
         """Each account's balance day by day for `days` ahead, from its balance at the end of
         today ("now"), plus the entries already in its register for later dates, each on its own
-        date, plus every scheduled bill, deposit, transfer and loan payment not entered yet, at
-        its expected amount (bills whose amount varies use their running average). Overdue items
-        count today. An occurrence already entered isn't counted again: entering one moves its
+        date, plus every scheduled bill, deposit, transfer and loan payment not entered yet (not
+        one that only reminds: it moves no money here), at its expected amount (bills whose amount
+        varies use their running average). Overdue items count today. An occurrence already entered isn't counted again: entering one moves its
         schedule on, and an occurrence whose own date is already in its history is left out."""
         days = max(7, min(366, int(days)))
         t = today()
@@ -4058,7 +4155,7 @@ class Store:
         done = {(h["bill_id"], h["date"]) for h in self.q(
             "SELECT h.bill_id, h.date FROM bill_history h JOIN transactions x ON x.id=h.transaction_id WHERE h.date>?", (ts,))}
         for o in self.upcoming(days):
-            if (o["id"], o["date"]) in done:
+            if o["reminder"] or (o["id"], o["date"]) in done:
                 continue
             d = max(dt.date.fromisoformat(o["date"]), t)
             i = (d - t).days
@@ -4151,15 +4248,17 @@ class Store:
     def _scheduled_rows(self, month=None, account_ids=None):
         """(category id, kind, cents) for each bill or deposit occurrence in a month:
         those already entered (at the amount entered) and those still to come,
-        overdue ones included (at the expected amount). Positive amounts."""
+        overdue ones included (at the expected amount). Positive amounts. Not one that only
+        reminds, nor a payment with no entry here: no money moved."""
         m, start, end = self.month_range(month)
         extra, ids = self._acct_filter(account_ids, "b.account_id")
         out = [(r["category_id"], r["kind"], r["amount"]) for r in self.q(
             "SELECT b.category_id, b.kind, h.amount FROM bill_history h JOIN bills b ON b.id=h.bill_id "
-            "WHERE b.kind IN ('bill','deposit') AND b.category_id IS NOT NULL AND h.date>=? AND h.date<=?" + extra,
+            "WHERE b.kind IN ('bill','deposit') AND b.account_id IS NOT NULL AND h.by_hand=0 "
+            "AND b.category_id IS NOT NULL AND h.date>=? AND h.date<=?" + extra,
             [start.isoformat(), end.isoformat()] + ids)]
         for b in self.bills():
-            if b["kind"] not in ("bill", "deposit") or not b["category_id"]:
+            if b["reminder"] or b["kind"] not in ("bill", "deposit") or not b["category_id"]:
                 continue
             if account_ids is not None and b["account_id"] not in ids:
                 continue
@@ -4218,12 +4317,13 @@ class Store:
         entered from the schedule so far. `side`: in (deposits), out (bills, loan
         payments, transfers paying a credit card or loan) or move (transfers between
         your own accounts, e.g. to savings, which aren't spending).
+        One that only reminds isn't listed, nor is a payment with no entry here counted: no money moved.
         `account_ids` limits it to items of those accounts (shared ones)."""
         m, start, end = self.month_range(month)
         s, e = start.isoformat(), end.isoformat()
         hist = {r["bill_id"]: r for r in self.q(
-            "SELECT bill_id, SUM(amount) s, COUNT(*) n FROM bill_history WHERE date>=? AND date<=? GROUP BY bill_id", (s, e))}
-        active = self.bills()
+            "SELECT bill_id, SUM(amount) s, COUNT(*) n FROM bill_history WHERE by_hand=0 AND date>=? AND date<=? GROUP BY bill_id", (s, e))}
+        active = [b for b in self.bills() if not b["reminder"]]
         seen = {b["id"] for b in active}
         gone = [dict(b, amount=0, next_date="9999-12-31") for b in self.q(
             "SELECT b.*, a.name AS account_name, ta.name AS to_account_name FROM bills b "
@@ -4356,7 +4456,7 @@ class Store:
         out = [{"payee": r["payee"], "date": r["date"], "amount": r["amount"], "account_id": r["account_id"],
                 "kind": r["kind"]} for r in self.q(
             "SELECT b.payee, b.kind, h.date, h.amount, t.account_id FROM bill_history h JOIN bills b ON b.id=h.bill_id "
-            "LEFT JOIN transactions t ON t.id=h.transaction_id WHERE b.kind<>'loan' AND h.date>? AND h.date<=?" + extra,
+            "LEFT JOIN transactions t ON t.id=h.transaction_id WHERE b.kind<>'loan' AND h.by_hand=0 AND h.date>? AND h.date<=?" + extra,
             [e, until] + ids)]
         # Loan payments (linked to their schedule too, but counted here): the whole payment, one row each.
         extra, ids = self._acct_filter(account_ids, "p.account_id")
