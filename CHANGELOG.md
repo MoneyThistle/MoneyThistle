@@ -3,6 +3,13 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.44 (2026-12-27)
+
+- **Fixed: pages could fail to load on a busy Windows machine.** When several pages or devices loaded
+  MoneyThistle at the same moment the computer was busy, some connections were refused before the app
+  ever saw them, and the page showed "Can't reach MoneyThistle" or arrived partly in the wrong
+  language. The server now lets far more connections wait their turn instead of turning them away.
+
 ## 1.0.43 (2026-12-27)
 
 - **Fixed: restoring a backup works again when you have more than one environment.** Since 1.0.35,
