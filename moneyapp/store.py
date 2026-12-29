@@ -841,6 +841,10 @@ class Store:
         # with a deleted account. It counts for averages, never as money moved here.
         if "by_hand" not in cols("bill_history"):
             self.db.execute("ALTER TABLE bill_history ADD COLUMN by_hand INTEGER NOT NULL DEFAULT 0")
+        # The escrow a loan payment marked paid put into its account, beside the principal (transaction_id):
+        # the two are taken back together.
+        if "escrow_tx_id" not in cols("bill_history"):
+            self.db.execute("ALTER TABLE bill_history ADD COLUMN escrow_tx_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL")
         self._bills_without_account()
         # Entries deleted before this was kept in step leave rows behind: they go now, and the
         # occurrence they stood for is due again when nothing was entered after it.
@@ -1331,9 +1335,9 @@ class Store:
         self.account(aid)
         out = {"bills": len(self._connected_bills(aid)), "promos": len(self.promos_on(aid))}
         # What deleting it does to the items that use it as their own account, when there are any:
-        # bills and transfers become reminders, deposits go with it.
+        # bills, transfers and loan payments become reminders, deposits go with it.
         mine = [b for b in self.bills() if b["account_id"] == aid and not b.get("x_link_id")]
-        for key, kinds in (("reminders", ("bill", "transfer")), ("deposits", ("deposit",))):
+        for key, kinds in (("reminders", ("bill", "transfer", "loan")), ("deposits", ("deposit",))):
             n = sum(b["kind"] in kinds for b in mine)
             if n:
                 out[key] = n
@@ -1365,13 +1369,15 @@ class Store:
                         f"received=NULL WHERE {self.CONNECTED}", {"a": aid})
 
     def _keep_as_reminders(self, aid):
-        """Before an account is deleted (Mike's ruling, 2026-12-28): the active bills and transfers paid
-        from it stay, with no paying account, so they only remind until pointed at another one. Nothing
+        """Before an account is deleted (Mike's ruling, 2026-12-28): the active bills, transfers and loan
+        payments paid from it stay, with no paying account, so they only remind until pointed at another
+        one (not a paid-off loan's payment, which isn't scheduled: see bills()). Nothing
         pays them by itself any more. What was paid is kept, for these and for any other item once
         entered there: its record lets go of the entry that goes with the account (left pointing at it,
         it would be swept away the next time the file is opened)."""
+        loans = ",".join(str(b["id"]) for b in self.bills() if b["kind"] == "loan" and b["account_id"] == aid)
         self.db.execute("UPDATE bills SET account_id=NULL, auto=0, auto_enter=0 WHERE account_id=? AND active=1 "
-                        "AND kind IN ('bill','transfer') AND x_link_id IS NULL", (aid,))
+                        f"AND (kind IN ('bill','transfer') OR id IN ({loans})) AND x_link_id IS NULL", (aid,))
         self.db.execute("UPDATE bill_history SET transaction_id=NULL, by_hand=1 WHERE transaction_id IN "
                         "(SELECT id FROM transactions WHERE account_id=?)", (aid,))
 
@@ -2618,7 +2624,10 @@ class Store:
             if bill and months and bill["frequency"] == "Monthly":
                 later = self.q1("SELECT 1 FROM transactions p JOIN transactions q ON q.id=p.transfer_id "
                                 "WHERE q.account_id=? AND p.date>? AND COALESCE(p.group_id,0)<>?",
-                                (loan["account_id"], old.isoformat(), gid))
+                                (loan["account_id"], old.isoformat(), gid)) or \
+                    self.q1("SELECT 1 FROM bill_history h JOIN transactions x ON x.id=h.transaction_id WHERE h.bill_id=? "
+                            "AND h.date>? AND x.transfer_id IS NULL AND x.group_id IS NULL",   # (one marked paid)
+                            (bill["id"], old.isoformat()))
                 if not later:
                     nd = add_months(dt.date.fromisoformat(bill["next_date"]), -months, bill["anchor_day"])
                     self.db.execute("UPDATE bills SET next_date=? WHERE id=?", (nd.isoformat(), bill["id"]))
@@ -2657,7 +2666,8 @@ class Store:
             x = self.q1("SELECT account_id, date, amount, group_id FROM transactions WHERE id=?", (h["transaction_id"],))
             if not x:
                 gone.append(h)
-            elif x["group_id"]:   # (a paystub keeps its own figure: what reached the account)
+            elif x["group_id"] or self.q1("SELECT 1 FROM bills WHERE id=? AND kind='loan'", (h["bill_id"],)):
+                # (a paystub keeps its own figure: what reached the account; a loan payment its total)
                 self.db.execute("UPDATE bill_history SET date=? WHERE id=?", (x["date"], h["id"]))
             else:
                 self.db.execute("UPDATE bill_history SET date=?, amount=?, account_id=? WHERE id=?",
@@ -2837,7 +2847,10 @@ class Store:
         reconciled entry (or transfer side) is refused, and one that's part of a sale (own: by it)."""
         if not own:
             self.refuse_sale([tid])
-        self.assert_unlocked([tid])
+        # A loan payment marked paid: its escrow entry is taken back with its principal.
+        escrow = [] if keep_history else [h["escrow_tx_id"] for h in self.q(
+            "SELECT escrow_tx_id FROM bill_history WHERE transaction_id=? AND escrow_tx_id IS NOT NULL", (tid,))]
+        self.assert_unlocked([tid] + escrow)
         with self.lock:
             r = self._snap("transactions", tid)
             p = self._snap("transactions", r["transfer_id"]) if r and r["transfer_id"] else None
@@ -2866,6 +2879,8 @@ class Store:
         self._log_row("transaction", tid, r, None)
         if p:
             self._log_row("transaction", p["id"], p, None)
+        for i in escrow:   # (after its principal: an undo brings it back first, for the record to name)
+            self.delete_transaction(i)
 
     def _side_of(self, tid):
         """What else makes an entry what it is: its scheduled item's record of it (bill_history)
@@ -2903,6 +2918,8 @@ class Store:
                 continue   # (its scheduled item was deleted since)
             row = {k: v for k, v in h.items() if k in cols}
             row["transaction_id"] = tid
+            if row.get("escrow_tx_id") and not self.q1("SELECT 1 FROM transactions WHERE id=?", (row["escrow_tx_id"],)):
+                row["escrow_tx_id"] = None
             cur = self.q1("SELECT bill_id, transaction_id FROM bill_history WHERE id=?", (h["id"],))
             if cur and (cur["bill_id"], cur["transaction_id"]) not in ((h["bill_id"], tid), (h["bill_id"], h["transaction_id"])):
                 row.pop("id")   # (its number went to another record since: a new one)
@@ -3968,18 +3985,30 @@ class Store:
 
     def _mark_paid(self, b, data):
         """A reminder-only bill's Enter: what was paid and when goes into its history (its average reads
-        it) and the schedule moves on. No entry, in any account. Undo takes both back."""
+        it) and the schedule moves on. No entry, in any account, except a loan payment's: the loan is an
+        account here, so its principal and escrow are entered (see loans.pay_outside) and the record
+        points at them. Undo takes it all back. Returns the entry's id, if there is one."""
+        if b["kind"] == "loan":
+            from . import loans
+            date = parse_date(data.get("date") or b["next_date"], "Date").isoformat()
+            res = loans.pay_outside(self, b["loan_account_id"], dict(data, date=date))
+            return self._record_paid(b, date, res["total"], res["principal_id"] or res["escrow_id"],
+                                     res["escrow_id"] if res["principal_id"] else None)
         amount = typed_amount(data["amount"], "Amount", *KIND_SIGN.get(b["kind"], (None, None))) \
             if data.get("amount") not in (None, "") else self.expected_amount(b)
         if not amount:
             raise ApiError("Enter the amount for this time", field="amount")
         date = parse_date(data.get("date") or b["next_date"], "Date").isoformat()
-        hid = self.db.execute("INSERT INTO bill_history(bill_id,date,amount,by_hand) VALUES(?,?,?,1)",
-                              (b["id"], date, amount)).lastrowid
+        return self._record_paid(b, date, amount)
+
+    def _record_paid(self, b, date, amount, tid=None, escrow=None):
+        hid = self.db.execute("INSERT INTO bill_history(bill_id,date,amount,transaction_id,escrow_tx_id,by_hand) VALUES(?,?,?,?,?,?)",
+                              (b["id"], date, amount, tid, escrow, int(not tid))).lastrowid
         self._advance_bill(b)
         self.changed()
         self._log_row("bill", b["id"], b, dict(self._snap("bills", b["id"]), _paid=hid),
                       f"Marked paid: {b['payee'] or b['kind'].title()} · {amount / 100:,.2f} · {date}")
+        return tid
 
     def enter_bill(self, bid, data=None):
         """Record this occurrence of a bill as a transaction and move to the next date. A bill or
@@ -4298,7 +4327,7 @@ class Store:
             upcoming = 0
             bill = None if loan["closed"] else self.q1(
                 "SELECT * FROM bills WHERE kind='loan' AND loan_account_id=? AND active=1", (aid,))
-            if bill and (from_account_ids is None or bill["account_id"] in from_account_ids):
+            if bill and not self.reminder_only(bill) and (from_account_ids is None or bill["account_id"] in from_account_ids):
                 d, n = dt.date.fromisoformat(bill["next_date"]), 0
                 while d and d <= end and n < 400:
                     if d >= start:

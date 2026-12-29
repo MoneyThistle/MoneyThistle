@@ -578,19 +578,22 @@ def save(store, data, aid=None, opening=None):
 
 
 def _sync_bill(store, aid, t, next_date):
-    """Keep one scheduled 'loan payment' item for the loan (shown in Bills and Home)."""
+    """Keep one scheduled 'loan payment' item for the loan (shown in Bills and Home), paid from the account
+    the loan says. With none it only reminds (see Store.reminder_only): a schedule there is never erased
+    here (Mike's ruling, 2026-12-28), and none is made."""
     bill = store.q1("SELECT * FROM bills WHERE kind='loan' AND loan_account_id=?", (aid,))
-    if not t["pay_from_account_id"]:
-        if bill:
-            store.db.execute("DELETE FROM bills WHERE id=?", (bill["id"],))
+    if not bill and not t["pay_from_account_id"]:
         return
     name = store.q1("SELECT name FROM accounts WHERE id=?", (aid,))["name"]
     vals = (t["payee"] or name, t["pay_from_account_id"], t["payment"] + t["escrow"],
             FREQ_BY_PPY[t["payments_per_year"]], dt.date.fromisoformat(t["first_payment"]).day)
     if bill:
         # Keep the bill's own next date (it moves as payments are recorded).
-        store.db.execute("UPDATE bills SET payee=?, account_id=?, amount=?, frequency=?, anchor_day=?, active=1 "
+        store.db.execute("UPDATE bills SET payee=?, account_id=?, amount=?, frequency=?, anchor_day=? "
                          "WHERE id=?", vals + (bill["id"],))
+        # (a stopped one is scheduled again only by an account to pay it; a reminder has no register to be recorded in)
+        store.db.execute("UPDATE bills SET active=1 WHERE id=?" if t["pay_from_account_id"] else
+                         "UPDATE bills SET auto_enter=0 WHERE id=?", (bill["id"],))
     else:
         store.db.execute("INSERT INTO bills(kind,payee,account_id,amount,frequency,next_date,anchor_day,"
                          "loan_account_id,memo) VALUES('loan',?,?,?,?,?,?,?,'')",
@@ -679,7 +682,8 @@ def get(store, aid):
         (loan["interest_category_id"], loan["interest_category_id"], aid))
     names = {a["id"]: a["name"] for a in store.accounts()}
     cats = {c["id"]: c["full_name"] for c in store.categories()}
-    return {**loan, "purchase": json.loads(loan["purchase"]) if loan["purchase"] else None, "account": acc, "owed": owed, "bill": bill,
+    return {**loan, "purchase": json.loads(loan["purchase"]) if loan["purchase"] else None, "account": acc, "owed": owed,
+            "bill": bill and dict(bill, reminder=store.reminder_only(bill)),
             "next": {"date": start.isoformat(), "principal": principal, "interest": interest,
                      "escrow": loan["escrow"] if owed else 0,
                      "total": principal + interest + (loan["escrow"] if owed else 0)},
@@ -694,6 +698,40 @@ def get(store, aid):
             "interest_category_name": cats.get(loan["interest_category_id"])}
 
 
+def _amounts(info, data):
+    """One payment's principal, interest and escrow (cents): what's typed, else the next payment's own."""
+    def amount(key):
+        v = data.get(key)
+        return typed_amount(v, key.capitalize(), "+", "Payment amounts can't be negative.") if v not in (None, "") else info["next"][key]
+    principal = amount("principal")
+    if principal > info["owed"]:   # (only a typed one can be: the default is capped; audit card 25)
+        raise ApiError(f"This loan owes {info['owed'] / 100:,.2f}, so the principal can't be more than that", field="principal")
+    interest, escrow = amount("interest"), amount("escrow")
+    if principal + interest + escrow == 0:
+        raise ApiError("Nothing to pay")
+    return principal, interest, escrow
+
+
+def pay_outside(store, aid, data):
+    """A payment made with money that isn't in any account here (a loan payment that only reminds, marked
+    paid; Mike's ruling, 2026-12-28): the principal lowers what's owed, in the loan's own register, and the
+    escrow goes into its account when one is set. Interest, and escrow with no account, are only in the
+    total. data: as pay()'s, with its date. Run inside store.atomic()."""
+    info = get(store, aid)
+    principal, interest, escrow = _amounts(info, data)
+    payee = (data.get("payee") or info["payee"] or info["account"]["name"]).strip()
+    memo = (data.get("memo") or "").strip()
+
+    def entry(account_id, cents, part):
+        return store.save_transaction({"account_id": account_id, "date": data["date"], "payee": payee, "amount_cents": cents,
+                                       "memo": part + (f" · {memo}" if memo else "")})
+    to = info["escrow_account_id"] if escrow else None
+    # (an escrow account in another currency is refused, as pay() refuses it)
+    credit = store._received(aid, to, -escrow, None) if to else 0
+    return {"principal_id": entry(aid, principal, "Principal") if principal else None,
+            "escrow_id": entry(to, credit, "Escrow") if to else None, "total": principal + interest + escrow}
+
+
 def pay(store, aid, data=None):
     """Record one payment: principal to the loan, interest and escrow as expenses,
     all from the paying account, kept together as one group."""
@@ -706,16 +744,7 @@ def pay(store, aid, data=None):
     if not src or src == aid:
         raise ApiError("Choose the account the payment comes from")
     store.refuse_physical([src])
-    def amount(key, default):
-        v = data.get(key)
-        return typed_amount(v, key.capitalize(), "+", "Payment amounts can't be negative.") if v not in (None, "") else default
-    principal = amount("principal", info["next"]["principal"])
-    if principal > info["owed"]:   # (only a typed one can be: the default is capped; audit card 25)
-        raise ApiError(f"This loan owes {info['owed'] / 100:,.2f}, so the principal can't be more than that", field="principal")
-    interest = amount("interest", info["next"]["interest"])
-    escrow = amount("escrow", info["next"]["escrow"])
-    if principal + interest + escrow == 0:
-        raise ApiError("Nothing to pay")
+    principal, interest, escrow = _amounts(info, data)
     if escrow:   # (before any part is written)
         store.refuse_physical([loan["escrow_account_id"]])
     date = data.get("date") or info["next"]["date"]

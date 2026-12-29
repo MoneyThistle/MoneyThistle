@@ -750,16 +750,28 @@ split) are used when there are at least two. Worked out by the server (`store.gu
 - Bills outlive their paying account (RULES ADDED, Mike's decision 2026-12-28). A scheduled item with no
   paying account only reminds, by that fact alone: there is no flag, and `Store.reminder_only` is the one
   place that decides it. It comes due like any other, but its Enter is Mark paid: the amount and date go
-  into its history (its average reads them), the schedule moves on, and nothing is posted anywhere.
-  Marking paid can be undone. It is never recorded by itself, and it isn't in Looking ahead or in
+  into its history (its average reads them), the schedule moves on, and nothing is posted anywhere
+  (except a loan's payment, below). Marking paid can be undone. It is never recorded by itself, and it isn't in Looking ahead or in
   either budget's scheduled amounts; nor is a payment marked paid once its bill has an account again.
-  Deleting an account turns the active bills and transfers paid from it into reminders (a transfer
+  Deleting an account turns the active bills, transfers and loan payments paid from it into reminders (a transfer
   keeps where it goes; "automatic" is taken off, since that account paid it), and deletes the deposits
   into it; the question says how many of each. What was paid stays on record for every surviving item
   once entered in that account, with its amount and date. Choosing an account makes a reminder an
   ordinary item again from its next entry; clearing a bill's makes it a reminder. A new bill can have no
-  account; a deposit and a new transfer need one. Still erased with the account that pays it: a loan's
-  payment (its loan stays; choosing another paying account in the loan schedules it again).
+  account; a deposit and a new transfer need one. Still erased with the account that pays it: an item
+  not scheduled any more (a stopped one, a paid-off loan's payment).
+- A loan's payment outlives its paying account too (RULES ADDED, Mike's decisions 2026-12-28). The loan's
+  "Pay from" and its scheduled payment's account always agree, and saving a loan never erases its schedule:
+  with "Pay from" cleared, or its account deleted, the payment only reminds, keeping its history and next
+  date; choosing an account makes it post again. (A loan that never had a paying account has no scheduled
+  payment.) Marking it paid applies the payment, because the loan is an account here and only the money
+  came from outside: principal, interest and escrow are worked out as for any loan payment and can be
+  changed, the principal never more than what's owed. The principal is entered in the loan's register, and
+  the escrow in its account when one is set; interest, and escrow with no account, are only in the total
+  the history keeps. Nothing is taken from any account and no spending is recorded. So what's owed, and
+  the loan's schedule with it, stay true. The history points at the principal's entry: deleting that entry
+  takes the escrow entry back with it and makes the payment due again (refused while either is cleared or
+  reconciled). Changing the entry's amount leaves the total as it was paid.
 - What a scheduled item remembers as entered (its history: Bills & Deposits, the budget, averages)
   follows the register: an entry deleted is no longer entered (and that occurrence is due again
   when nothing was entered for it since); one edited, moved to another day or moved to another

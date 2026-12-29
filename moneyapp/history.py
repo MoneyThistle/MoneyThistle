@@ -321,6 +321,10 @@ def undo(system, uid, op):
             continue
         st = system.store(env)
         with st.lock:
+            for h in (before.get("_side") or {}).get("bill_history", []):   # (a loan payment marked paid: its escrow)
+                if (env, table, h.get("escrow_tx_id")) in idmap:
+                    st.db.execute("UPDATE bill_history SET escrow_tx_id=? WHERE bill_id=? AND transaction_id=?",
+                                  (idmap[(env, table, h["escrow_tx_id"])], h["bill_id"], final))
             p = before.get("transfer_id")
             if p and (env, table, p) in idmap:
                 st.db.execute("UPDATE transactions SET transfer_id=? WHERE id=?", (idmap[(env, table, p)], final))

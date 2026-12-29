@@ -2856,10 +2856,12 @@ async function payLoan(loanId, occ) {
   const L = await GET("/api/loans/" + loanId);
   const n = L.next;
   const from = occ ? occ.account_id : L.pay_from_account_id;
-  const body = `<div class="form">
-    <div class="wide"><label>Pay from</label><select name="account_id">${acctOptions(from, loanId)}</select></div>
+  // No account here pays it (see Store.reminder_only): marked paid, the loan and its escrow account follow.
+  const outside = !!(occ && occ.reminder);
+  const body = `${outside ? "<p>This lowers what you owe on the loan, adds any escrow to its account and moves the schedule to the next date. Nothing is taken from any account.</p>" : ""}<div class="form">
+    ${outside ? "" : `<div class="wide"><label>Pay from</label><select name="account_id">${acctOptions(from, loanId)}</select></div>`}
     <div><label>Date</label><input type="date" name="date" value="${occ ? (occ.date || occ.next_date) : n.date}"></div>
-    <div><label>Check / confirmation #</label><input name="number"></div>
+    ${outside ? "" : '<div><label>Check / confirmation #</label><input name="number"></div>'}
   </div>
   <table style="margin-top:12px;max-width:420px">
     <tr><td>Principal <span class="small muted">(lowers what you owe)</span></td><td class="num"><input name="principal" class="num lp" value="${dollars(n.principal)}"></td></tr>
@@ -2870,11 +2872,11 @@ async function payLoan(loanId, occ) {
   <div class="form" style="margin-top:10px"><div class="wide" style="grid-column:1/-1"><label>Memo</label><input name="memo"></div></div>
   <p class="small muted">Owed before this payment: ${fmt(L.owed, true)}. Interest is the balance × ${esc(L.apr)}% ÷ ${L.payments_per_year}; change any amount to match your statement.</p>
   ${heldFilesHtml("lp")}`;
-  const p = dialog("Loan payment: " + L.account.name, body, [...bankButton(occ), { label: "Cancel" }, ...skipButton(occ), { label: "Record payment", cls: "primary", action: async root => {
+  const p = dialog((outside ? "Mark paid: " : "Loan payment: ") + L.account.name, body, [...bankButton(occ), { label: "Cancel" }, ...skipButton(occ), { label: outside ? "Mark paid" : "Record payment", cls: "primary", action: async root => {
     const f = formData(root);
     const r = occ && occ.id ? await api("POST", `/api/bills/${occ.id}/enter`, f) : await api("POST", `/api/loans/${loanId}/pay`, f);
     const n = await held.send(r && (r.id || (r.ids && r.ids[0])));
-    toast("Payment recorded" + filesNote(n)); await loadBasics(); render();
+    toast((outside ? "Marked paid" : "Payment recorded") + filesNote(n)); await loadBasics(); render();
   } }]);
   const root = q("#dlgBody");
   const held = holdFiles("lp", root);
@@ -7105,7 +7107,8 @@ function autoPill(b) {
 // nothing is added anywhere.
 const itsAccount = b => b.reminder ? tr("No account") : b.account_name || "";
 function reminderPill(b) {
-  return b.reminder ? ` <span class="pill plain" title="No account pays it here: mark it paid and nothing is added to any account">reminder</span>` : "";
+  return b.reminder ? ` <span class="pill plain" title="${b.kind === "loan" ? "No account pays it here: mark it paid and only the loan and its escrow account change"
+    : "No account pays it here: mark it paid and nothing is added to any account"}">reminder</span>` : "";
 }
 
 // How often, saying so when it falls on the last day of the month.
@@ -7176,8 +7179,8 @@ function markPaid(id, occ) {
 }
 async function enterBill(id, occ) {
   if (!occ) { const all = await GET("/api/bills"); occ = all.bills.find(b => b.id == id); }
-  if (occ.reminder) return markPaid(id, occ);
   if (occ.kind === "loan") return payLoan(occ.loan_account_id, occ);
+  if (occ.reminder) return markPaid(id, occ);
   const payAcc = S.accounts.find(a => a.id == occ.account_id);
   if (occ.kind === "deposit" && occ.paycheck && payAcc && !occ._sh && !occ._env) return enterPaycheck(id, occ, payAcc);
   const picker = occAccountPicker(occ);

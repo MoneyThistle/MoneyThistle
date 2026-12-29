@@ -13121,6 +13121,261 @@ class ReminderBillTests(unittest.TestCase):
                 self.assertNotIn(en, p["text"], lang)
 
 
+class LoanReminderTests(unittest.TestCase):
+    """A loan's payment outlives the account that paid it; marked paid, it still pays the loan (Mike, 2026-12-28)."""
+    setUp, tearDown, day, cat, acct, bill, history = (
+        OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day, OvernightFixTests.cat,
+        OvernightFixTests.acct, OvernightFixTests.bill, OvernightFixTests.history)
+    serve, req, raw = RegisterActionTests.serve, RegisterActionTests.req, CloseDeleteTests.raw
+    money, paid, reopen = ReminderBillTests.money, ReminderBillTests.paid, ReminderBillTests.reopen
+
+    def form(self, **k):
+        return dict({"name": "Car", "payee": "Auto Bank", "original_amount": "1200", "apr": "6", "payments_per_year": 12, "num_payments": 12,
+                     "first_payment": self.day(0), "start_date": self.day(-1), "escrow": "20", "escrow_account_id": self.esc,
+                     "pay_from_account_id": self.old}, **k)
+
+    def world(self, paid=1, **k):
+        from moneyapp import loans
+        self.loans = loans
+        self.old, self.new, self.esc = self.acct("Old checking"), self.acct("New checking"), self.acct("Escrow", "Savings", "0")
+        self.lid = loans.save(self.st, self.form(**k))
+        self.bid = self.sched()["id"]
+        for _ in range(paid):
+            self.st.enter_bill(self.bid, {})
+
+    def sched(self):
+        rows = self.st.q("SELECT * FROM bills WHERE loan_account_id=?", (self.lid,))
+        self.assertLessEqual(len(rows), 1)
+        return rows[0] if rows else None
+
+    def agree(self):
+        self.assertEqual(self.st.q1("SELECT pay_from_account_id FROM loans")["pay_from_account_id"], self.sched()["account_id"])
+
+    def balance(self, aid):
+        return self.st.account(aid)["balance"]
+
+    def test_deleting_the_paying_account(self):
+        self.world(auto=True)
+        st = self.st
+        st.set_bill_auto(self.bid, True, True)
+        self.assertEqual(st.connected(self.old), {"bills": 0, "promos": 0, "reminders": 1})
+        row, paid, owed = self.raw(self.bid), self.paid(self.bid), self.balance(self.lid)
+        self.assertEqual(paid, [(self.day(0), 12328)])
+        st.delete_account(self.old)
+        self.assertEqual(self.raw(self.bid), dict(row, account_id=None, auto=0, auto_enter=0))
+        self.assertEqual((row["kind"], row["loan_account_id"], row["active"]), ("loan", self.lid, 1))
+        self.assertEqual((self.paid(self.bid), self.balance(self.lid), st.q("PRAGMA foreign_key_check")), (paid, owed, []))
+        self.assertTrue(self.bill(self.bid)["reminder"])
+        self.assertTrue(self.loans.get(st, self.lid)["bill"]["reminder"])
+        self.agree()
+        # Saved again (nothing changed, then its terms), and the file opened again: still there, still a reminder.
+        after = self.raw(self.bid)
+        self.loans.save(st, self.form(pay_from_account_id=""), self.lid)
+        self.assertEqual(self.raw(self.bid), after)
+        self.reopen()
+        self.assertEqual((self.raw(self.bid), self.paid(self.bid)), (after, paid))
+        self.loans.save(st, self.form(pay_from_account_id="", escrow="30"), self.lid)
+        self.assertEqual(self.raw(self.bid), dict(after, amount=13328))
+        self.assertEqual(self.system.enter_automatic(1), [])
+
+    def test_what_goes_with_the_account(self):
+        """A paid-off loan's payment and a stopped one aren't scheduled: not counted, and gone with it."""
+        self.world(paid=0)
+        st = self.st
+        self.loans.pay(st, self.lid, {"principal": "1200", "interest": "0"})
+        self.assertEqual((self.raw(self.bid)["active"], self.bill(self.bid)), (1, None))
+        shut = self.loans.save(st, self.form(name="Shut"))
+        st.set_closed(shut, True)
+        self.assertEqual(st.connected(self.old), {"bills": 0, "promos": 0})
+        st.delete_account(self.old)
+        self.assertEqual(st.q("SELECT id FROM bills"), [])
+
+    def test_marking_paid_pays_the_loan(self):
+        self.world()
+        st = self.st
+        st.delete_account(self.old)
+        before, terms, due = self.loans.get(st, self.lid), st.q("SELECT * FROM loans"), self.raw(self.bid)["next_date"]
+        n, new = before["next"], self.balance(self.new)
+        self.assertEqual((n["escrow"], n["principal"] + n["interest"]), (2000, 10328))
+        had = {t["id"] for t in st.q("SELECT id FROM transactions")}
+        tid = st.enter_bill(self.bid, {"account_id": self.new})   # (an account given is not used: none pays it)
+        made = [t for t in st.q("SELECT * FROM transactions ORDER BY id") if t["id"] not in had]
+        self.assertEqual([(t["id"] == tid, t["account_id"], t["amount"], t["date"], t["payee"], t["memo"], t["category_id"], t["transfer_id"]) for t in made],
+                         [(True, self.lid, n["principal"], due, "Auto Bank", "Principal", None, None),
+                          (False, self.esc, 2000, due, "Auto Bank", "Escrow", None, None)])
+        self.assertEqual(self.history(self.bid)[-1], {"date": due, "amount": 12328, "transaction_id": tid})
+        self.assertGreater(self.raw(self.bid)["next_date"], due)
+        after = self.loans.get(st, self.lid)
+        self.assertEqual((self.balance(self.new), st.q("SELECT * FROM loans"), after["owed"]), (new, terms, before["owed"] - n["principal"]))
+        # The loan's schedule goes on as it would have: one payment fewer, the same end and the same last payment.
+        self.assertEqual(after["schedule"][-1]["payment"], before["schedule"][-1]["payment"])
+        self.assertEqual((after["payments_left"], after["payoff_date"]), (before["payments_left"] - 1, before["payoff_date"]))
+        kept = self.paid(self.bid)
+        self.reopen()
+        self.assertEqual(self.paid(self.bid), kept)
+        # All the way: the last one pays it off, and nothing is scheduled any more.
+        for _ in range(after["payments_left"]):
+            st.enter_bill(self.bid, {})
+        self.assertEqual((self.balance(self.lid), self.bill(self.bid)), (0, None))
+
+    def test_amounts_typed(self):
+        self.world(paid=0)
+        st = self.st
+        st.delete_account(self.old)
+        was = (self.raw(self.bid), self.money())
+        for bad in ({"principal": "1200.01"}, {"principal": "-5"}, {"interest": "x"}, {"principal": "0", "interest": "0", "escrow": "0"},
+                    {"date": "soon"}, {"date": self.day(-300)}):
+            with self.assertRaises(ApiError, msg=str(bad)):
+                st.enter_bill(self.bid, bad)
+            self.assertEqual((self.raw(self.bid), self.money(), self.paid(self.bid)), (*was, []))
+        st.enter_bill(self.bid, {"principal": "200", "interest": "7", "escrow": "0", "date": self.day(1), "memo": "by phone"})
+        self.assertEqual((self.paid(self.bid), self.balance(self.lid), self.balance(self.esc)), ([(self.day(1), 20700)], -100000, 0))
+        self.assertEqual(st.q1("SELECT memo FROM transactions ORDER BY id DESC")["memo"], "Principal · by phone")
+        # Interest only: no entry anywhere, the record alone. Escrow the lender holds is only in the total.
+        n = len(st.q("SELECT id FROM transactions"))
+        self.assertIsNone(st.enter_bill(self.bid, {"principal": "0", "interest": "9", "escrow": "0"}))
+        self.loans.save(st, self.form(pay_from_account_id="", escrow_account_id=None), self.lid)
+        self.assertEqual(len(st.q("SELECT id FROM transactions")), n)
+        st.enter_bill(self.bid, {"principal": "50", "interest": "5", "escrow": "20"})
+        self.assertEqual((len(st.q("SELECT id FROM transactions")), self.paid(self.bid)[-1][1], self.balance(self.esc)), (n + 1, 7500, 0))
+        self.reopen()
+        self.assertEqual([a for _, a in self.paid(self.bid)], [20700, 900, 7500])
+
+    def test_deleting_its_entry_makes_it_due_again(self):
+        self.serve()
+        self.world()
+        st = self.st
+        st.delete_account(self.old)
+        row, paid, money = self.raw(self.bid), self.paid(self.bid), self.money()
+        tid = st.enter_bill(self.bid, {})
+        full = (self.raw(self.bid), st.q("SELECT * FROM bill_history"), self.money())
+        esc = st.q1("SELECT id FROM transactions WHERE account_id=? ORDER BY id DESC", (self.esc,))["id"]
+        st.set_status(esc, "C")
+        with self.assertRaises(ApiError):
+            st.delete_transaction(tid)
+        st.set_status(esc, "", confirm=True)
+        self.assertEqual((st.q("SELECT * FROM bill_history"), self.money()), full[1:])
+        _, op = self.req("DELETE", f"/api/transactions/{tid}")
+        self.assertEqual((self.raw(self.bid), self.paid(self.bid), self.money()), (row, paid, money))
+        # Undone: both entries, their record and the schedule are back, and still go together.
+        self.req("POST", "/api/history/undo", {"op": op})
+        self.assertEqual((self.raw(self.bid), st.q("SELECT * FROM bill_history"), self.money()), full)
+        # Its amount changed: the total stays what was paid.
+        t = st.q1("SELECT * FROM transactions WHERE id=?", (tid,))
+        st.save_transaction({"account_id": self.lid, "date": self.day(1), "payee": t["payee"], "memo": t["memo"], "amount_cents": t["amount"] - 100}, tid)
+        self.assertEqual(self.paid(self.bid)[-1], (self.day(1), 12328))
+        # Deleting the escrow's entry alone leaves the payment as it is; the principal's then goes alone.
+        other = self.acct("Bystander")
+        st.delete_transaction(esc)
+        st.save_transaction({"account_id": other, "date": self.day(0), "payee": "Shop", "amount_cents": -500})   # (may take its number)
+        self.assertEqual(len(self.paid(self.bid)), 2)
+        st.delete_transaction(tid)
+        self.assertEqual((self.raw(self.bid), self.paid(self.bid), self.balance(other)), (row, paid, 99500))
+
+    def test_undo_takes_a_mark_back(self):
+        self.serve()
+        self.world()
+        self.st.delete_account(self.old)
+        was = (self.raw(self.bid), self.paid(self.bid), self.money())
+        out, op = self.req("POST", f"/api/bills/{self.bid}/enter", {"principal": "50"})
+        self.assertTrue(out["id"] and op)
+        self.req("POST", "/api/history/undo", {"op": op})
+        self.assertEqual((self.raw(self.bid), self.paid(self.bid), self.money()), was)
+
+    def test_the_loan_form(self):
+        """Pay from cleared: a reminder, not erased; chosen again: it posts, its past kept."""
+        self.world()
+        st = self.st
+        row, paid = self.raw(self.bid), self.paid(self.bid)
+        self.loans.save(st, self.form(pay_from_account_id=""), self.lid)
+        self.assertEqual((self.raw(self.bid), self.paid(self.bid)), (dict(row, account_id=None), paid))
+        self.agree()
+        st.enter_bill(self.bid, {})
+        nd = self.raw(self.bid)["next_date"]
+        self.loans.save(st, self.form(pay_from_account_id=self.new), self.lid)
+        self.assertEqual((self.raw(self.bid)["account_id"], self.raw(self.bid)["next_date"], len(self.paid(self.bid))), (self.new, nd, 2))
+        self.agree()
+        owed, n = self.balance(self.lid), self.loans.get(st, self.lid)["next"]
+        tid = st.enter_bill(self.bid, {})
+        t = st.q1("SELECT * FROM transactions WHERE id=?", (tid,))
+        self.assertEqual((t["account_id"], t["amount"], bool(t["transfer_id"]), bool(t["group_id"])), (self.new, -n["principal"], True, True))
+        self.assertEqual((self.balance(self.new), self.balance(self.lid)), (100000 - n["total"], owed + n["principal"]))
+        # One with no paying account from the start has no schedule, as before.
+        none = self.loans.save(st, self.form(name="By hand", pay_from_account_id=""))
+        self.assertEqual(st.q("SELECT id FROM bills WHERE loan_account_id=?", (none,)), [])
+
+    def test_a_stopped_payment_stays_stopped(self):
+        self.world()
+        st = self.st
+        st.set_closed(self.lid, True)
+        st.set_closed(self.lid, False)
+        self.loans.save(st, self.form(pay_from_account_id=""), self.lid)
+        self.assertEqual((self.sched()["active"], len(self.paid(self.bid))), (0, 1))
+        self.loans.save(st, self.form(pay_from_account_id=self.new), self.lid)
+        self.assertEqual((self.sched()["active"], self.sched()["account_id"]), (1, self.new))
+
+    def test_no_spending_and_nothing_scheduled(self):
+        self.world(paid=0)
+        st, m = self.st, self.day(0)[:7]
+        self.assertEqual(st.loan_lines(m)[0]["scheduled"], 12328)
+        st.delete_account(self.old)
+        look = lambda: (st.loan_lines(m), st.schedule_lines(m), st._scheduled_rows(m), st._actuals(self.day(-40), self.day(40)), st.entered_ahead(m))
+        self.assertEqual(look(), ([], [], [], {}, []))
+        self.assertEqual([e for e in st.forecast(60)["events"] if e["kind"] == "loan"], [])
+        self.assertIn(self.bid, {u["id"] for u in st.summary(60, 5)["upcoming"]})
+        st.enter_bill(self.bid, {})
+        self.assertEqual(look(), ([], [], [], {}, []))
+
+    def test_an_earlier_payment_moved_keeps_the_schedule(self):
+        self.world()
+        st = self.st
+        gid = st.q1("SELECT MAX(group_id) g FROM transactions")["g"]
+        self.loans.save(st, self.form(pay_from_account_id=""), self.lid)
+        st.enter_bill(self.bid, {})
+        nd = self.raw(self.bid)["next_date"]
+        st.db.execute("UPDATE accounts SET opening_date=?", (self.day(-90),))
+        st.set_group_date(gid, self.day(-40))
+        self.assertEqual(self.raw(self.bid)["next_date"], nd)
+
+    def test_moving_the_loan_to_another_environment(self):
+        self.serve()
+        self.world()
+        two = self.c.call("POST", "/api/envs", {"name": "Second"})["id"]
+        self.st.delete_account(self.old)
+        self.st.enter_bill(self.bid, {})
+        nd = self.raw(self.bid)["next_date"]
+        from moneyapp import moveacct
+        moveacct.move(self.system, self.system.q1("SELECT id FROM users")["id"], 1, two, [self.lid, self.esc])
+        there = self.system.store(two)
+        b = there.q1("SELECT * FROM bills WHERE kind='loan'")
+        self.assertEqual((self.raw(self.bid), b["account_id"], b["next_date"], there.account(b["loan_account_id"])["name"]), (None, None, nd, "Car"))
+        h = there.q("SELECT * FROM bill_history ORDER BY id")
+        self.assertEqual([x["amount"] for x in h], [12328, 12328])
+        there.delete_transaction(h[1]["transaction_id"])
+        esc = there.q1("SELECT id FROM accounts WHERE name='Escrow'")["id"]
+        self.assertEqual(there.account(esc)["balance"], 2000)
+
+    def test_the_screens_in_a_browser(self):
+        _node_and_chrome(self)
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        self.world(payments_per_year=52)   # (weekly: the next one is always among what's coming up)
+        r = _run_check(self, "loan_reminder_check.js", "alex", "correct-horse", json.dumps({"old": self.old, "loan": self.lid}))
+        self.assertEqual(r["delete"], ["1 scheduled bill is paid from this account. It will become a reminder, so you can point it at another account later."])
+        for size in ("desktop", "phone"):
+            v = r[size]
+            self.assertEqual((v["button"], v["title"], v["buttons"]), ("Mark paid", "Mark paid: Car", ["Skip this occurrence", "Cancel", "Mark paid"]), size)
+            self.assertEqual((v["fields"], v["fits"]), (["date", "principal", "interest", "escrow", "memo"], True), size)
+        self.assertEqual((r["loanPage"]["title"], r["loanPage"]["fields"]), ("Mark paid: Car", ["date", "principal", "interest", "escrow", "memo"]))
+        self.assertEqual([a for _, a in self.paid(self.bid)][1:], [5000 + r["desktop"]["rest"], 6000 + r["phone"]["rest"]])
+        self.assertEqual(self.balance(self.esc), 6000)
+        self.assertIn("Principal", r["register"])
+        for lang, p in r["languages"].items():
+            self.assertTrue(p["fits"], lang)
+            for en in ("This lowers", "Mark paid", "Nothing is taken", "No account pays"):
+                self.assertNotIn(en, p["text"], lang)
+
+
 class PurchaseTests(unittest.TestCase):
     """A loan made with what it buys (Mike's design, 2026-12-24): one total, or a price and named fees;
     a down payment; and one existing loan's balance rolled in."""
