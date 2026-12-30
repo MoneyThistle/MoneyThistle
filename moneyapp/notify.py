@@ -562,8 +562,13 @@ class Notifier:
                     lines.append(f"Due {when}: {u['payee'] or u['kind']} {money(u['amount'])}"
                                  f"{' (automatic)' if u.get('auto') else ''} ({u['account_name']})")
             if s["statements"]:
-                for d in st.statements_due():
-                    if d.get("kind") == "value":
+                # (what someone put off isn't in their summary; the administrators' leaves out what one of them did)
+                people = [int(who)] if who != ADMIN else [u["id"] for u in self.system.users() if u["is_admin"]]
+                for d in st.statements_due(people):
+                    if d.get("kind") == "expiry":
+                        lines.append(f"{d['name']} expires this month ({d['expiry']})" if d["stage"] == "soon" else
+                                     f"The card details on file for {d['name']} are out of date (expired {d['expiry']})")
+                    elif d.get("kind") == "value":
                         lines.append(f"Update the {d['name']} value (last updated {d['last_date']})")
                     else:
                         lines.append(f"Enter the {d['name']} statement (closed {d['closing_date']})")

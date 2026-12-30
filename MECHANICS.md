@@ -772,6 +772,42 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   the loan's schedule with it, stay true. The history points at the principal's entry: deleting that entry
   takes the escrow entry back with it and makes the payment due again (refused while either is cleared or
   reconciled). Changing the entry's amount leaves the total as it was paid.
+- Cards kept as details only (RULES ADDED, Mike's decisions 2026-12-28 and 2026-12-29). "How do you keep this
+  card?" has a third answer, Details only, for a credit card alone (never a line of credit): the card is on file
+  with no register and no balance. It's asked for no opening balance, statement day or automatic payment, only
+  its details, credit limit, due day, expiry and name on card (those two on every card, however it's kept).
+  It has a folded section of its own on the Accounts page, under the accounts, with no balance column ($0.00
+  would read as paid off), and a page with its details; "Find an account by name" on the Accounts page finds it.
+  The fence is on the server, marked like a physical asset's (`no_money`, and `details_only`): no list, total,
+  net worth, report account filter, forecast, recent entries, picker, connection, share, import or promotion has
+  it, and money sent to or from it is refused whichever way it's asked. Two things may name it:
+  - A bill can pay it ("Card this pays"): an ordinary bill (`card_account_id`, or `x_card` for a card in another
+    environment). Entered, it's one entry in the paying account, with a category or split. It links to the card's
+    website and details. A card with a register is still paid by a transfer into it, never this way.
+  - A bill can be charged to it: it only reminds, by the same rule as a bill with no account
+    (`Store.reminder_only`: no paying account, or one kept as details only). A deposit or a new transfer can't use it.
+- Changing how a card is kept (same decisions) is a save of the same account: same entries, same scheduled
+  items with their history and average. To Details only: what was scheduled into it (its own payment, transfers,
+  and those from another environment, where they are) becomes plain bills that pay it; its promotions stay in the
+  tracker under its name, no longer tied to the account; active scheduled deposits into it, and transfers out of it to another
+  environment, refuse the change, by name, until moved or deleted. Its statement day, automatic payment and
+  opening balance stay stored and do nothing (a deliberate exception: new ones are refused meanwhile). Its entries
+  stay, out of sight, and still count in the spending reports of their months. Back to tracked: the bills that pay it
+  become transfers into it again, and its details manage only the payment that was theirs (`bills.card_auto`),
+  or, with none, one already named "<card> payment". A card never tracked starts like a new one.
+- Net worth over time and details only: the card's details list the periods it was kept that way
+  (`details_only_periods`: from, to). A month leaves the card out when it was details only at the month's end
+  (today, for this month); the other months are as they were.
+- Card expiry reminders (same decisions): a card works through the last day of its expiry month. From the 1st
+  of that month Home and Bills & Deposits say it expires this month; from the 1st of the next, that the details
+  on file are out of date, until a new expiry is saved or the card is closed or deleted. Every card with an
+  expiry, however it's kept; none without one.
+- Snooze (same decisions): every reminder of that list (statement to enter, value to update, card expiring) can be
+  put off 1 week, 2 weeks or 1 month, and shows again on that day if it's still true. It's each person's own, kept
+  in the environment's file, by the kind of reminder (an expiry's two stages are two), its account and what it's
+  about (the statement's closing date, the last value's date, the expiry): the next statement, or the next stage,
+  shows on its own date. A summary by email or phone leaves out what its person put off. Someone who can only look may snooze too.
+- The Accounts page's New menu offers a line of credit too (2026-12-28).
 - What a scheduled item remembers as entered (its history: Bills & Deposits, the budget, averages)
   follows the register: an entry deleted is no longer entered (and that occurrence is due again
   when nothing was entered for it since); one edited, moved to another day or moved to another

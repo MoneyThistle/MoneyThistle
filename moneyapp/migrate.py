@@ -610,7 +610,7 @@ def _file_balance(a):
 def preview(store, files, aliases=None, hints=None):
     p = read(files, hints)
     _apply_aliases(p, aliases)
-    mine = {a["name"].lower(): a for a in store.accounts()}
+    mine = {a["name"].lower(): a for a in store.accounts() if not a["details_only"]}
     accounts = []
     for key, a in p["accounts"].items():
         dates = [r["date"] for r in a["rows"]]
@@ -684,6 +684,7 @@ def bring_in(store, files, choices, aliases=None, hints=None):
             target[key] = (aid, True)
         else:
             store.account(int(to))
+            store.refuse_details_only([to])
             target[key] = (int(to), False)
     by_name = {k.lower(): v for k, v in target.items()}
     used = _categories_used(p)

@@ -765,6 +765,15 @@ class Store:
         if "x_card" not in cols("bills"):
             # A card in another environment paid from here: "<its environment>:<its account>".
             self.db.execute("ALTER TABLE bills ADD COLUMN x_card TEXT")
+        if "card_auto" not in cols("bills"):
+            # While a card is kept as details only, its payment is a plain bill: 1 marks the one the
+            # card's own details scheduled, so they manage that one (and no other) again afterwards.
+            self.db.execute("ALTER TABLE bills ADD COLUMN card_auto INTEGER NOT NULL DEFAULT 0")
+        # Reminders put off for a while, each person's own. The reminders themselves are worked out, not
+        # stored: `ref` names one (see _with_refs), and one whose account goes takes this with it.
+        self.db.execute("CREATE TABLE IF NOT EXISTS snoozes (user_id INTEGER NOT NULL, ref TEXT NOT NULL, "
+                        "account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, "
+                        "until TEXT NOT NULL, PRIMARY KEY(user_id, ref))")
         if "x_pair" not in cols("bills"):
             # A scheduled transfer between environments kept as two halves, one in each: the money
             # leaving ('out') and arriving ('in'). Both carry the same x_link_id and this same mark.
@@ -1208,7 +1217,8 @@ class Store:
                 r["details"] = json.loads(r.get("details") or "{}")
             except ValueError:
                 r["details"] = {}
-            r["no_money"] = self.holds_no_money(r["type"], r["details"])   # (the pickers leave these out)
+            r["details_only"] = self.is_details_only(r["type"], r["details"])
+            r["no_money"] = r["details_only"] or self.holds_no_money(r["type"], r["details"])   # (the pickers leave these out)
             if r["id"] in snap:   # (snapshots or balance checkpoints: the balance walk, worked out now)
                 r["balance"] = self.balance_walk(r["id"], None, opening=r)
                 r["cleared_balance"] = self.balance_walk(r["id"], t, cleared=True, opening=r)
@@ -1250,7 +1260,7 @@ class Store:
     # Account details: all optional. Text fields are kept as typed (trimmed, bounded);
     # numbers are checked. Card fields only apply to credit cards and lines of credit.
     DETAIL_TEXT = {"institution": 120, "account_number": 40, "routing_number": 20, "website": 300,
-                   "phone": 40, "contact": 300}
+                   "phone": 40, "contact": 300, "name_on_card": 100}
     CARD_TYPES = ("Credit Card", "Line of Credit")
     # Accounts whose value moves with what they hold: their value is typed in now and then
     # ("Update value"); investment and retirement accounts are reminded about monthly.
@@ -1279,11 +1289,33 @@ class Store:
         return [r["name"] for r in self.q(f"SELECT name, type, details FROM accounts WHERE id IN ({','.join('?' * len(ids))})", ids)
                 if self.holds_no_money(r["type"], json.loads(r["details"] or "{}"))]
 
+    # A credit card kept as details only (Mike's rulings, 2026-12-28): on file, with no register and no
+    # balance. No money goes through it and no total counts it; a bill can pay it (one entry, in the
+    # paying account) or be charged to it (a reminder). Never a line of credit.
+    @staticmethod
+    def is_details_only(typ, details):
+        return typ == "Credit Card" and (details or {}).get("card_mode") == "details"
+
+    def details_only_cards(self):
+        """The cards kept as details only: {id: name}."""
+        return {r["id"]: r["name"] for r in self.q("SELECT id, name, type, details FROM accounts WHERE type='Credit Card' "
+                                                   "AND details LIKE '%card_mode%'")
+                if self.is_details_only(r["type"], json.loads(r["details"] or "{}"))}
+
+    def refuse_details_only(self, aids, field=None):
+        kept = self.details_only_cards()
+        for a in aids:
+            if a and int(a) in kept:
+                raise ApiError(f"{kept[int(a)]} is kept as details only, so it has no register. To use it here, change how "
+                               "you keep it in its account details.", field=field)
+
     def refuse_physical(self, aids, field=None):
-        """Refuse money going in, out or through a physical asset."""
+        """Refuse money going in, out or through an account that holds none: a physical asset, or a
+        card kept as details only."""
         for name in self.physical_assets(aids):
             raise ApiError(f"{name} is a physical asset, so it holds no money. Use Update value to record what it's worth.",
                            field=field)
+        self.refuse_details_only(aids, field)
 
     def sold(self, aid):
         """An asset's sale (its date and the asset's name); None when it isn't sold."""
@@ -1462,9 +1494,52 @@ class Store:
             other = save_other(asset_id)
         return asset_id, other
 
-    def _clean_details(self, typ, d):
+    DETAILS_ONLY_CARD = "Only a credit card can be kept as details only"
+
+    # What a card's details hold for its register, its statements and its scheduled payment. While it's
+    # kept as details only these stay as they were, read by nothing, for when it's tracked again.
+    CARD_SETUP = ("purpose_category_id", "statement_day", "auto_pay", "pay_from_account_id", "pay_from_env_id",
+                  "pay_mode", "pay_amount", "last_statement")
+
+    def _keep_card_setup(self, d, out, prev):
+        """A details-only save: the card's setup stays as stored, and new setup is refused."""
+        for k in self.CARD_SETUP:
+            v, was = d.get(k), prev.get(k)
+            same = v == was or str(v) == str(was)
+            if k == "pay_amount" and v and not same:
+                with about(k):
+                    same = to_cents(v) == was
+            if v not in (None, "", 0, "0", False) and not same and k != "purpose_category_id":
+                raise ApiError("A card kept as details only has no statements and no automatic payment to set up", field=k)
+            out.pop(k, None)
+            if k in prev:
+                out[k] = prev[k]
+        if "due_day" not in d and prev.get("due_day"):
+            out["due_day"] = prev["due_day"]
+
+    @staticmethod
+    def _card_expiry(d):
+        """A card's expiry (it works through the last day of that month), or {} when none is given."""
+        m, y = (str(d.get(k) if d.get(k) is not None else "").strip() for k in ("expiry_month", "expiry_year"))
+        if not m and not y:
+            return {}
+        if not m.isdigit() or not 1 <= int(m) <= 12:
+            raise ApiError("The expiry month must be a month (1-12)", field="expiry_month")
+        year = int(y) if y.isdigit() else 0
+        year += 2000 if y and year < 100 else 0
+        if not 2000 <= year <= 2099:
+            raise ApiError("Enter the expiry year, like 2030", field="expiry_year")
+        return {"expiry_month": int(m), "expiry_year": year}
+
+    def _clean_details(self, typ, d, prev=None):
+        """prev: the account's details as stored, for what a details-only card keeps."""
         if not isinstance(d, dict):
             raise ApiError("Account details must be an object")
+        prev = prev or {}
+        if self.is_details_only("Credit Card", prev) and typ == "Credit Card" and d.get("card_mode") in ("purchases", "statement"):
+            # (tracked again: what was kept takes effect, unless this says otherwise)
+            d = {**{k: f"{v / 100:.2f}" if k == "pay_amount" else v for k, v in prev.items()
+                    if k in self.CARD_SETUP + ("due_day",)}, **d}
         out = {}
         for k, n in self.DETAIL_TEXT.items():
             v = str(d.get(k) or "").strip()
@@ -1484,6 +1559,8 @@ class Store:
             if not 0 <= rate <= 100:
                 raise ApiError("Interest rate must be between 0 and 100", field="interest_rate")
             out["interest_rate"] = rate
+        if typ not in self.CARD_TYPES:
+            out.pop("name_on_card", None)
         if typ not in defaults.LIABILITY_TYPES and d.get("hsa"):
             # A Health Savings Account: its money in and out is gathered for the tax report.
             # Who puts money in decides how it's taxed: you, after tax (you deduct it), or
@@ -1517,16 +1594,21 @@ class Store:
                     if not 1 <= day <= 31:
                         raise ApiError(f"{label} must be a day of the month (1-31)", field=k)
                     out[k] = day
-            # How the card is kept: each purchase entered, or one statement balance a month.
+            out.update(self._card_expiry(d))
+            # How the card is kept: each purchase entered, one statement balance a month, or its details only.
             mode = d.get("card_mode") or ("purchases" if d.get("track_purchases") else "statement")
-            if mode not in ("purchases", "statement"):
-                raise ApiError("A card is kept by purchases or by statement balance", field="card_mode")
+            if mode not in ("purchases", "statement", "details"):
+                raise ApiError("A card is kept by purchases, by statement balance or as details only", field="card_mode")
+            if mode == "details" and typ != "Credit Card":
+                raise ApiError(self.DETAILS_ONLY_CARD, field="card_mode")
             out["card_mode"] = mode
             out["track_purchases"] = mode == "purchases"
             if isinstance(d.get("last_statement"), dict):
                 out["last_statement"] = d["last_statement"]   # kept as MoneyThistle wrote it
             out["auto_pay"] = bool(d.get("auto_pay"))
-            if out["auto_pay"]:
+            if mode == "details":
+                self._keep_card_setup(d, out, prev)
+            elif out["auto_pay"]:
                 if not out.get("due_day"):
                     raise ApiError("To keep the card payment on the schedule, enter the day the payment is due", field="due_day")
                 src = int(d.get("pay_from_account_id") or 0)
@@ -1677,6 +1759,7 @@ class Store:
         whether it can be split by category (a card kept by statement balance, with new charges:
         a negative entry, where payments and refunds outweigh them, isn't split). A statement
         already entered for that date comes back with its split, for review."""
+        self.refuse_details_only([aid])
         acc = self.account(aid)
         det = acc["details"] or {}
         if not date and pay_date:   # (with a scheduled payment: its statement's closing day, as entering it does)
@@ -1715,6 +1798,7 @@ class Store:
         acc = self.account(aid)
         if acc["type"] not in self.CARD_TYPES:
             raise ApiError("Statement balances are for credit cards and lines of credit")
+        self.refuse_details_only([aid])
         d = parse_date(date, "Statement date").isoformat()
         # A value, never signed: what the card owes, or with `in_favor` (the statement shows a credit)
         # what it holds in the person's favor; either way the card lands on exactly the stated balance.
@@ -1902,7 +1986,7 @@ class Store:
         """What's left to pay on a card's last entered statement: its balance less the
         payments into the card dated after it closed. None when no statement is entered."""
         acc = self.account(aid)
-        last = (acc["details"] or {}).get("last_statement") if acc["type"] in self.CARD_TYPES else None
+        last = (acc["details"] or {}).get("last_statement") if acc["type"] in self.CARD_TYPES and not acc["details_only"] else None
         if not last or not last.get("date"):
             return None
         # (a payment dated after today hasn't been made yet: it counts once its date comes)
@@ -1912,9 +1996,59 @@ class Store:
         return {"account_id": aid, "name": acc["name"], "date": last["date"], "balance": last["balance"],
                 "paid_since": paid, "left": max(0, last["balance"] - paid)}
 
-    def statements_due(self):
-        """Cards kept by statement balance whose latest statement has closed but whose
-        balance hasn't been entered yet: a reminder for Home and Bills."""
+    def expiries_due(self):
+        """Cards with an expiry recorded, however they're kept. A card works through the last day of its
+        expiry month: from the 1st of that month a heads-up ("soon"), from the 1st of the next one its
+        details are out of date ("past"), until they're updated or the card is closed or deleted."""
+        out, t = [], today()
+        for a in self.accounts(include_closed=False):
+            d = a["details"]
+            if a["type"] not in self.CARD_TYPES or not d.get("expiry_month") or not d.get("expiry_year"):
+                continue
+            first = dt.date(d["expiry_year"], d["expiry_month"], 1)
+            if t >= first:
+                out.append({"kind": "expiry", "stage": "past" if t >= add_months(first, 1, 1) else "soon",
+                            "account_id": a["id"], "name": a["name"], "expiry": first.strftime("%Y-%m")})
+        return out
+
+    @staticmethod
+    def _with_refs(items):
+        """Each reminder's name for putting it off: its kind (an expiry's two stages are two kinds), its
+        account and what it's about: the statement's closing date, the date of the last value, or the
+        expiry. So the next statement, a new value's month, or the next stage is another reminder."""
+        for x in items:
+            kind = x.get("kind") or "statement"
+            what = x["expiry"] if kind == "expiry" else x["last_date"] if kind == "value" else x["closing_date"]
+            x["ref"] = f"{kind}{'-' + x['stage'] if kind == 'expiry' else ''}:{x['account_id']}:{what}"
+        return items
+
+    SNOOZE = {"1w": 7, "2w": 14, "1m": None}
+
+    def snooze(self, user_id, ref, length):
+        """Put one of today's reminders off for this person: a week, two weeks or a month."""
+        if length not in self.SNOOZE:
+            raise ApiError("Choose 1 week, 2 weeks or 1 month")
+        item = next((x for x in self.statements_due() if x["ref"] == ref), None)
+        if not item:
+            raise ApiError("That reminder isn't there any more", 404)
+        t = today()
+        until = (t + dt.timedelta(days=self.SNOOZE[length]) if self.SNOOZE[length] else add_months(t, 1, t.day)).isoformat()
+        with self.lock:
+            self.db.execute("DELETE FROM snoozes WHERE until<=?", (t.isoformat(),))
+            self.db.execute("INSERT OR REPLACE INTO snoozes(user_id,ref,account_id,until) VALUES(?,?,?,?)",
+                            (int(user_id), ref, item["account_id"], until))
+            self._commit()
+        return {"until": until}
+
+    def statements_due(self, users=()):
+        """The reminders for Home and Bills & Deposits: cards kept by statement balance whose latest
+        statement has closed but whose balance hasn't been entered yet, values to update and cards
+        expiring. Without the ones `users` (their ids) have put off for now."""
+        off = {r["ref"] for r in self.q(f"SELECT ref FROM snoozes WHERE until>? AND user_id IN ({','.join('?' * len(users))})",
+                                        [today().isoformat()] + list(users))} if users else ()
+        return [x for x in self._with_refs(self._reminders()) if x["ref"] not in off]
+
+    def _reminders(self):
         out = []
         for a in self.accounts(include_closed=False):
             d = a["details"]
@@ -1930,7 +2064,7 @@ class Store:
             out.append({"account_id": a["id"], "name": a["name"], "closing_date": closing.isoformat(),
                         "website": d.get("website") or ""})
         return out + [dict(v, website=(self.account(v["account_id"])["details"] or {}).get("website") or "")
-                      for v in self.values_due()]
+                      for v in self.values_due() + self.expiries_due()]
 
     def _next_due(self, day, after=None):
         """The next date on this day of the month (the month's last day when shorter),
@@ -1963,6 +2097,42 @@ class Store:
             self.db.execute("INSERT INTO bills(kind,payee,account_id,to_account_id,amount,amount_mode,anchor_day,"
                             "next_date,frequency,card_account_id,memo) VALUES('transfer',?,?,?,?,?,?,?,'Monthly',?,'')",
                             vals + (self._next_due(day).isoformat(), aid))
+
+    def _to_details_only(self, aid):
+        """A tracked card kept as details only from now on: the same account, its entries untouched. The
+        payments into it, its own scheduled one and any other, become plain bills that pay it (the same
+        items, their history with them); its promotions stay in the tracker under its name. What's
+        charged to it only reminds, by reminder_only."""
+        stuck = [r["payee"] or r["kind"].title() for r in self.q(
+            "SELECT payee, kind FROM bills WHERE active=1 AND account_id=? AND (kind='deposit' OR x_link_id IS NOT NULL) "
+            "ORDER BY next_date, id", (aid,))]
+        if stuck:
+            raise ApiError(self.stuck_message(stuck), field="card_mode")
+        self.db.execute("UPDATE bills SET kind='bill', card_auto=(card_account_id IS NOT NULL), to_account_id=NULL, "
+                        "card_account_id=:a WHERE active=1 AND kind='transfer' AND (to_account_id=:a OR card_account_id=:a)",
+                        {"a": aid})
+        self._drop_promo_pointers([aid])
+
+    @staticmethod
+    def stuck_message(names):
+        names = list(dict.fromkeys(names))
+        return ("A card kept as details only can't take deposits or transfers with another environment. "
+                f"Move or delete these first: {', '.join(names)}")
+
+    def _to_tracked(self, aid, names, det):
+        """A details-only card tracked (again): the bills that pay it become transfers into it, the same
+        items. The one its details keep stays theirs (_sync_card_bill goes on from there); with none,
+        but a payment asked for, one that's there already under the card's name is taken on."""
+        here = det.get("auto_pay") and not det.get("pay_from_env_id")
+        own = "kind='bill' AND card_account_id=? AND active=1"
+        if here and not self.q1(f"SELECT 1 FROM bills WHERE {own} AND card_auto=1", (aid,)):
+            b = next((b for b in self.q(f"SELECT id, payee FROM bills WHERE {own} ORDER BY id", (aid,))
+                      if b["payee"] in [f"{n} payment" for n in names]), None)
+            if b:
+                self.db.execute("UPDATE bills SET card_auto=1 WHERE id=?", (b["id"],))
+        self.db.execute("UPDATE bills SET kind='transfer', to_account_id=:a, category_id=NULL, "
+                        "card_account_id=CASE WHEN card_auto=1 THEN :a END, card_auto=0 "
+                        "WHERE kind='bill' AND card_account_id=:a", {"a": aid})
 
     def set_details(self, aid, changes, remove=()):
         """Change a few of an account's details in place (what its scheduled card payment says
@@ -2020,7 +2190,9 @@ class Store:
         with self.atomic():
             # Its name: free in this environment when it's new, renamed, or reopened (an account
             # sharing its name from before this rule keeps it while nothing changes that).
-            was_row = self.q1("SELECT name, closed FROM accounts WHERE id=?", (aid,)) if aid else None
+            was_row = self.q1("SELECT name, type, closed, opening_balance, opening_date, details FROM accounts WHERE id=?",
+                              (aid,)) if aid else None
+            prev = json.loads(was_row["details"] or "{}") if was_row else {}
             if not was_row or self.account_name_key(was_row["name"]) != self.account_name_key(name) \
                     or (was_row["closed"] and not data.get("closed")):
                 self.name_free(name, aid)
@@ -2029,20 +2201,33 @@ class Store:
                 raise ApiError(f"{sold['name']} was sold on {sold['date']}, so it stays closed. Change that in its sale.", field="closed")
             # Details: replaced when given, kept as they were when not (older screens).
             if "details" in data:
-                det = self._clean_details(typ, data.get("details") or {})
-                old = self.q1("SELECT details FROM accounts WHERE id=?", (aid,)) if aid else None
-                prev = json.loads(old["details"] or "{}") if old else {}
+                det = self._clean_details(typ, data.get("details") or {}, prev)
                 if prev.get("last_statement") and "last_statement" not in det and typ in self.CARD_TYPES:
                     det["last_statement"] = prev["last_statement"]   # the form doesn't carry it
                 if prev.get("last_value") and "last_value" not in det and typ in self.VALUE_TYPES:
                     det["last_value"] = prev["last_value"]
                 if prev.get("values") and "values" not in det and typ in self.VALUE_TYPES:
                     det["values"] = prev["values"]
-            elif aid:
-                old = self.q1("SELECT details FROM accounts WHERE id=?", (aid,))
-                det = json.loads(old["details"] or "{}") if old else {}
+                if prev.get("details_only_periods"):   # (kept by the app, whatever the screen sends)
+                    det["details_only_periods"] = prev["details_only_periods"]
             else:
-                det = {}
+                det = dict(prev)
+                if det.get("card_mode") == "details" and typ == "Line of Credit":
+                    raise ApiError(self.DETAILS_ONLY_CARD, field="type")
+            # Kept as details only, or not, from today: net worth over time reads the days it was.
+            kept, was_kept = self.is_details_only(typ, det), bool(was_row and self.is_details_only(was_row["type"], prev))
+            if kept:
+                base = was_row or {"opening_balance": 0, "opening_date": odate}
+                if data.get("opening_balance") not in (None, "") and opening != base["opening_balance"]:
+                    raise ApiError("A card kept as details only has no balance", field="opening_balance")
+                opening, odate = base["opening_balance"], base["opening_date"]
+            if kept != was_kept:
+                spans = [dict(x) for x in det.get("details_only_periods") or []]
+                if kept:
+                    spans.append({"from": today().isoformat(), "to": None})
+                elif spans:
+                    spans[-1]["to"] = today().isoformat()
+                det["details_only_periods"] = spans
             if det.get("pay_from_account_id") and det["pay_from_account_id"] == aid and not det.get("pay_from_env_id"):
                 raise ApiError("A card can't be paid from itself", field="pay_from_account_id")
             # Its currency: as given, else as it was (or the main currency for a new one).
@@ -2066,8 +2251,14 @@ class Store:
                      data.get("notes") or "", json.dumps(det), currency)).lastrowid
             self._fx = None
             closed = bool(was_row and data.get("closed"))
-            # (a closed card's details never schedule its payment again)
-            if (typ in self.CARD_TYPES and not closed) or \
+            if kept and not was_kept and was_row:
+                self._to_details_only(aid)
+            elif was_kept and not kept:
+                self._to_tracked(aid, (was_row["name"], name), det)
+            # (a closed card's details never schedule its payment again; a details-only one's never do)
+            if kept:
+                pass
+            elif (typ in self.CARD_TYPES and not closed) or \
                     self.q1("SELECT 1 FROM bills WHERE card_account_id=? AND (active=1 OR ?)", (aid, not closed)):
                 self._sync_card_bill(aid, name, det if typ in self.CARD_TYPES else {})
             if closed and not was_row["closed"]:
@@ -2178,6 +2369,9 @@ class Store:
             where.append("t.date<=?"); args.append(end)
         if category_id:
             where.append("(t.category_id=? OR c.parent_id=?)"); args += [category_id, category_id]
+        kept = self.details_only_cards() if search and not account_id else {}
+        if kept:   # (a details-only card is found by its name; its entries aren't shown)
+            where.append(f"t.account_id NOT IN ({','.join('?' * len(kept))})"); args += list(kept)
         if search:
             # (a category is found by its name in any language)
             where.append("(t.payee LIKE ? OR t.memo LIKE ? OR t.number LIKE ? OR c.name LIKE ? OR EXISTS("
@@ -2297,7 +2491,8 @@ class Store:
             cat = None
         # (an entry from before this rule can still have its status changed, so it can be unlocked and
         # deleted; anything else about it is refused below)
-        physical = self.physical_assets([aid, xfer])
+        kept = self.details_only_cards()
+        physical = self.physical_assets([aid, xfer]) or aid in kept or xfer in kept
         if physical and not tid:
             self.refuse_physical([aid, xfer])
         if not xfer and not tid and not cat and amount < 0 and not data.get("xlink_id"):
@@ -2549,7 +2744,7 @@ class Store:
                                   "value_cents"),
                   "bill": ("kind", "payee", "account_id", "to_account_id", "category_id", "amount", "frequency",
                            "next_date", "anchor_day", "memo", "active", "auto", "auto_enter", "received",
-                           "x_link_id", "x_dir", "x_pair"),
+                           "x_link_id", "x_dir", "x_pair", "card_account_id", "x_card"),
                   "account": ("name", "type", "opening_balance", "opening_date", "closed", "favorite", "notes", "details",
                               "currency"),
                   "category": ("name", "parent_id", "kind", "tax_related", "in_budget")}
@@ -2969,7 +3164,8 @@ class Store:
     BULK_FIELDS = ("category_id", "memo", "number")
     BULK_REASONS = {"locked": "cleared or reconciled (locked)", "transfer": "transfers",
                     "split": "split payments", "paycheck": "paychecks", "kind": "the other kind (money in or out)",
-                    "checkpoint": "balance checkpoints", "sale": "parts of an asset's sale", "physical": "money entries of physical assets"}
+                    "checkpoint": "balance checkpoints", "sale": "parts of an asset's sale", "physical": "money entries of physical assets",
+                    "details_only": "entries of cards kept as details only"}
 
     def _units(self, ids):
         """Register entries as units: one line, or every line of a split payment."""
@@ -3024,6 +3220,7 @@ class Store:
         if not units:
             raise ApiError("Select entries first")
         plan, skipped, total, changed_ids = [], {}, 0, []
+        kept = self.details_only_cards()
         for lines in units:
             top, net = lines[0], sum(x["amount"] for x in lines)
             ids_ = [x["id"] for x in lines]
@@ -3033,6 +3230,7 @@ class Store:
             locked = any(x["status"] in self.LOCKED for x in lines)
             transfer = any(x["transfer_id"] or x.get("xlink_id") for x in lines)
             physical = top["value_cents"] is None and self.physical_assets(self._accounts_of(ids_))
+            on_file = bool(set(self._accounts_of(ids_)) & set(kept))
             partner_locked = any(x["transfer_id"] and (self.q1("SELECT status FROM transactions WHERE id=?",
                                  (x["transfer_id"],)) or {}).get("status") in self.LOCKED for x in lines)
             split = bool(top["group_id"])
@@ -3046,6 +3244,8 @@ class Store:
                     why = "sale"
                 elif physical:
                     why = "physical"
+                elif on_file:
+                    why = "details_only"
                 elif k == "category_id" and transfer:
                     why = "transfer"
                 elif k == "category_id" and split:
@@ -3630,12 +3830,12 @@ class Store:
 
     NO_ACCOUNT = "No account"
 
-    @staticmethod
-    def reminder_only(b):
-        """Whether a scheduled item only reminds (Mike's ruling, 2026-12-28): it has no paying account,
-        and that alone decides it. It comes due and records what was paid, and posts nothing. Every
-        screen reads it from here (bills() says it as "reminder")."""
-        return not b["account_id"]
+    def reminder_only(self, b, cards=None):
+        """Whether a scheduled item only reminds (Mike's rulings, 2026-12-28): it has no paying account, or
+        its paying account is a card kept as details only (no register to post to), and that alone
+        decides it. It comes due and records what was paid, and posts nothing. Every screen reads it
+        from here (bills() says it as "reminder"). cards: details_only_cards(), when at hand."""
+        return not b["account_id"] or b["account_id"] in (self.details_only_cards() if cards is None else cards)
 
     def bills(self):
         rows = self.q("SELECT b.*, a.name AS account_name, COALESCE(ta.name, la.name) AS to_account_name, "
@@ -3656,7 +3856,8 @@ class Store:
         t = today().isoformat()
         # Card payments kept by the card's details: "pay the full balance" expects what
         # the card owes now; each links to where the card can be paid online.
-        cards = {a["id"]: a for a in self.accounts() if a["details"].get("auto_pay")} \
+        kept = self.details_only_cards()
+        cards = {a["id"]: a for a in self.accounts() if a["details"].get("auto_pay") and a["id"] not in kept} \
             if any(r.get("card_account_id") for r in rows) else {}
         # Each account's website (its details): money coming in or moving between accounts
         # links to the bank's site ("View account"); a bill links to where it's paid.
@@ -3670,9 +3871,11 @@ class Store:
             if w:
                 sites[a["id"]] = w
         for r in rows:
-            r["reminder"] = self.reminder_only(r)
-            if r["reminder"]:
+            r["reminder"] = self.reminder_only(r, kept)
+            if not r["account_id"]:
                 r["account_name"] = self.NO_ACCOUNT
+            if r["kind"] == "bill" and r.get("card_account_id") in kept:
+                r["to_account_name"] = kept[r["card_account_id"]]   # (the details-only card it pays)
             r["pay_url"] = r.get("pay_url") or (sites.get(r["loan_account_id"], "") if r["kind"] == "loan" else "")
             to_card = r.get("card_account_id") or (r["kind"] == "transfer" and r.get("to_account_id") in card_ids
                                                    and r.get("to_account_id"))
@@ -3689,7 +3892,7 @@ class Store:
                 r["pay_url"] = r["pay_url"] or cd.get("website") or ""
                 r["pay_full"] = cd.get("pay_mode") == "full"
                 r.update(self.card_statement_fields(card))
-            elif to_card and not r.get("card_account_id"):
+            elif to_card and r["kind"] == "transfer" and not r.get("card_account_id"):
                 # A plain transfer into a card here: what it pays is decided by the card the money
                 # goes into, so a statement can go in with it too.
                 if all_cards is None:
@@ -3753,7 +3956,13 @@ class Store:
                 raise ApiError("x_dir must be in or out")
         elif kind == "transfer" and (not to_aid or to_aid == aid):
             raise ApiError("A transfer needs a different 'to' account")
-        self.refuse_physical([aid, to_aid if kind == "transfer" else None])
+        # A card kept as details only can be what a bill is charged to: the bill only reminds. Nothing else
+        # comes from one, except an item that did before (it reminds too, and can still be changed).
+        old = self.q1("SELECT * FROM bills WHERE id=?", (bid,)) if bid else None
+        charged = aid in self.details_only_cards() and (
+            kind == "bill" or bool(old and kind == "transfer" and old["kind"] == kind and old["account_id"] == aid))
+        self.refuse_physical([None if charged else aid, to_aid if kind == "transfer" else None])
+        card = self._bill_card(data, old, kind, aid)
         amount = typed_amount(data.get("amount"), "Amount", *KIND_SIGN.get(kind, (None, None)))
         mode = data.get("amount_mode") or "fixed"
         if mode not in ("fixed", "average"):
@@ -3800,13 +4009,16 @@ class Store:
                                 (x_link, data["x_dir"], (data.get("x_label") or "")[:200], bid))
                 if "x_pair" in data:
                     self.db.execute("UPDATE bills SET x_pair=? WHERE id=?", (data["x_pair"], bid))
-            else:
-                self.db.execute("UPDATE bills SET x_link_id=NULL, x_dir=NULL, x_label=NULL, x_pair=NULL WHERE id=?", (bid,))
+            else:   # (one paying a details-only card in another environment remembers its other half)
+                self.db.execute("UPDATE bills SET x_link_id=NULL, x_dir=NULL, x_label=NULL, "
+                                "x_pair=CASE WHEN kind='bill' AND x_card IS NOT NULL THEN x_pair END WHERE id=?", (bid,))
+            if card is not None:
+                self.db.execute("UPDATE bills SET card_account_id=?, x_card=?, card_auto=0, x_pair=NULL WHERE id=?", card + (bid,))
             if "auto" in data:
                 auto = bool(data.get("auto"))
                 self.db.execute("UPDATE bills SET auto=?, auto_enter=? WHERE id=?",
                                 (int(auto), int(auto and bool(data.get("auto_enter"))), bid))
-            if not aid:   # (a reminder has no register to be recorded in)
+            if self.reminder_only({"account_id": aid}):   # (a reminder has no register to be recorded in)
                 self.db.execute("UPDATE bills SET auto_enter=0 WHERE id=?", (bid,))
             if "paycheck" in data:
                 # A paycheck: its amount is the take-home pay; entering it can bring a paystub.
@@ -3820,6 +4032,27 @@ class Store:
             self._save_splits(bid, kind, wanted)
             self.changed()
         return bid
+
+    def _bill_card(self, data, old, kind, aid):
+        """Which details-only card a bill pays, as the columns to write (card_account_id, x_card: one in
+        another environment, checked by System.save_scheduled), or None to leave them. A card with a
+        register is paid by a transfer into it, never this way."""
+        old = old or {}
+        was = (old.get("card_account_id"), old.get("x_card")) if old.get("kind") == "bill" else (None, None)
+        if kind != "bill":
+            return (None, None) if any(was) else None
+        if "card_account_id" not in data and "x_card" not in data:
+            want = was
+        else:
+            want = (int(data.get("card_account_id") or 0) or None, data.get("x_card") or None)
+        if want[0] and want != was:
+            a = self.q1("SELECT closed FROM accounts WHERE id=?", (want[0],))
+            if not a or a["closed"] or want[0] not in self.details_only_cards():
+                raise ApiError("Choose a card kept as details only. A card with a register is paid with a transfer into it",
+                               field="card_account_id")
+        if want[0] and want[0] == aid:
+            raise ApiError("A card can't be paid from itself", field="card_account_id")
+        return None if want == was else want
 
     def _wanted_splits(self, bid, kind, aid, data):
         """The other accounts a deposit goes into, as asked (data["splits"]: account_id, amount,
@@ -4142,7 +4375,7 @@ class Store:
         days = max(7, min(366, int(days)))
         t = today()
         ts, end = t.isoformat(), (t + dt.timedelta(days=days)).isoformat()
-        accs = [a for a in self.accounts(include_closed=False)]
+        accs = [a for a in self.accounts(include_closed=False) if not a["details_only"]]
         bal = {a["id"]: self.balance_on(a["id"], ts) for a in accs}
         now = dict(bal)
         currency = {r["id"]: r["currency"] for r in self.q("SELECT id, currency FROM accounts")}
@@ -4733,8 +4966,12 @@ class Store:
                       "AND c.kind IN ('income','expense') AND t.date>=? AND t.date<=? AND a.currency=?" + extra +
                       " ORDER BY t.date, t.id", [start, end, self.money_settings()["home"]] + ids)
         # Accounts in other currencies aren't in it (a tax return needs official rates).
-        others = self.q("SELECT name, currency FROM accounts WHERE currency!=? AND closed=0 ORDER BY name",
-                        (self.money_settings()["home"],))
+        # (a card kept as details only is one of them only when it has entries, from when it was tracked)
+        kept = self.details_only_cards()
+        others = [{"name": a["name"], "currency": a["currency"]} for a in self.q(
+            "SELECT id, name, currency, EXISTS(SELECT 1 FROM transactions WHERE account_id=accounts.id) AS used "
+            "FROM accounts WHERE currency!=? AND closed=0 ORDER BY name", (self.money_settings()["home"],))
+            if a["used"] or a["id"] not in kept]
         groups = {}
         for r in rows:
             name = f"{r['pname']} : {r['cname']}" if r["pname"] else r["cname"]
@@ -4880,12 +5117,21 @@ class Store:
             out.append({"month": m, "income": inc, "spending": exp, "net": inc - exp})
         return out
 
+    @staticmethod
+    def was_details_only(details, day):
+        """Whether a card was kept as details only at the end of a day (its periods, each from the day it
+        was made so up to the day it was tracked again)."""
+        return any(p["from"] <= day and (not p.get("to") or p["to"] > day) for p in details.get("details_only_periods") or [])
+
     def net_worth_history(self, months=12, account_ids=None):
+        """Net worth at the end of each month (today for this one). A card counts in the months it was
+        tracked at the end of, and not in those it was kept as details only (Mike's ruling, 2026-12-29)."""
         extra_a, ids_a = self._acct_filter(account_ids, "id")
         extra_t, ids_t = self._acct_filter(account_ids, "account_id")
-        accs = self.q("SELECT id, opening_balance, opening_date, currency, fx(opening_balance, id) AS opening_home "
+        accs = self.q("SELECT id, opening_balance, opening_date, currency, details, fx(opening_balance, id) AS opening_home "
                       "FROM accounts WHERE 1=1" + extra_a, ids_a)
         snap = self._snapshot_accounts() & {a["id"] for a in accs}
+        spans = {a["id"]: json.loads(a["details"]) for a in accs if "details_only_periods" in (a["details"] or "")}
         out = []
         first = today().replace(day=1)
         for i in range(months - 1, -1, -1):
@@ -4895,10 +5141,11 @@ class Store:
                 mend = today()
             # Other currencies at their rough rate; left out without one. A value account (snapshots)
             # counts at its value in effect that day, read from its snapshots.
-            total = sum(a["opening_home"] or 0 for a in accs if a["opening_date"] <= mend.isoformat() and a["id"] not in snap)
+            left = snap | {i for i, d in spans.items() if self.was_details_only(d, mend.isoformat())}
+            total = sum(a["opening_home"] or 0 for a in accs if a["opening_date"] <= mend.isoformat() and a["id"] not in left)
             total += self.q1("SELECT COALESCE(SUM(fx(amount, account_id)),0) s FROM transactions WHERE date<=?" + extra_t +
-                             (f" AND account_id NOT IN ({','.join('?' * len(snap))})" if snap else ""),
-                             [mend.isoformat()] + ids_t + sorted(snap))["s"]
+                             (f" AND account_id NOT IN ({','.join('?' * len(left))})" if left else ""),
+                             [mend.isoformat()] + ids_t + sorted(left))["s"]
             for a in accs:
                 if a["id"] in snap:
                     total += self.to_home(self.balance_walk(a["id"], mend.isoformat(), opening=a), a["currency"]) or 0
@@ -4911,6 +5158,8 @@ class Store:
         ms = self.money_settings()
         per, assets, debts, left_out, approx = {}, 0, 0, set(), False
         for a in accs:
+            if a.get("details_only"):
+                continue
             code = a.get("currency") or ms["home"]
             p = per.setdefault(code, {"currency": code, "assets": 0, "debts": 0, "net_worth": 0, "accounts": 0})
             p["debts" if a["liability"] else "assets"] += a["balance"]
@@ -4930,7 +5179,7 @@ class Store:
                 "net_worth": assets + debts, "approximate": approx, "left_out": sorted(left_out)}
 
     def summary(self, due_days=14, recent=8):
-        accs = self.accounts(include_closed=False)
+        accs = [a for a in self.accounts(include_closed=False) if not a["details_only"]]
         t = today()
         mstart = t.replace(day=1).isoformat()
         # Net worth now (Mike's ruling): each account as of today, as Reports' net worth has it.
@@ -4950,7 +5199,8 @@ class Store:
         """The latest entries as people think of them: one line per transaction. A paycheck
         with its paystub or a split payment is one line (its total); a transfer between two
         accounts here is one line (the side the money leaves)."""
-        rows = self.transactions(limit=max(40, n * 8))
+        kept = self.details_only_cards()
+        rows = [t for t in self.transactions(limit=max(40, n * 8) if not kept else 10 ** 9) if t["account_id"] not in kept][:max(40, n * 8)]
         out, groups, seen_tx = [], {}, set()
         for t in rows:
             if t.get("checkpoint"):   # (a balance checkpoint isn't a transaction)
@@ -5020,6 +5270,7 @@ class Store:
         ms = self.money_settings()
         accts = {a["id"]: a for a in self.q("SELECT id, name, type, currency, details FROM accounts")}
         out, grand, approx, left_out = [], 0, False, set()
+        kept = self.details_only_cards()
         for s in self.q("SELECT * FROM promo_sections ORDER BY seq, id"):
             card = accts.get(s["account_id"]) if s["account_id"] else None
             cur = card["currency"] if card else ms["home"]
@@ -5066,7 +5317,8 @@ class Store:
         return {"today": t.isoformat(), "home": ms["home"], "sections": out, "grand_total": grand,
                 "approximate": approx, "left_out": sorted(left_out),
                 "cards": [{"id": a["id"], "name": a["name"], "currency": a["currency"]}
-                          for a in sorted(accts.values(), key=lambda a: a["name"].lower()) if a["type"] in self.CARD_TYPES]}
+                          for a in sorted(accts.values(), key=lambda a: a["name"].lower())
+                          if a["type"] in self.CARD_TYPES and a["id"] not in kept]}
 
     def _promo_section_for(self, data):
         """The section a promotion goes in: an existing one (section_id), a card here (account_id: its
@@ -5076,6 +5328,7 @@ class Store:
             a = self.q1("SELECT id, name, type FROM accounts WHERE id=?", (aid,))
             if not a or a["type"] not in self.CARD_TYPES:
                 raise ApiError("Choose a credit card or line of credit here", field="section")
+            self.refuse_details_only([aid], "section")
             s = self.q1("SELECT id FROM promo_sections WHERE account_id=?", (aid,))
             if s:
                 return s["id"]

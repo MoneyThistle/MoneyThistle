@@ -545,6 +545,11 @@ class System:
                 name = self.q1("SELECT name FROM environments WHERE id=?", (env["env_id"],))["name"]
                 raise ApiError(f"Give \"{name}\" another owner first")
         self.exec("DELETE FROM users WHERE id=?", (uid,))
+        for e in self.q("SELECT id FROM environments"):   # (a number can be used again: what they put off goes too)
+            st = self.store(e["id"])
+            with st.lock:
+                st.db.execute("DELETE FROM snoozes WHERE user_id=?", (uid,))
+                st.db.commit()
 
     # ----- forgotten passwords ------------------------------------------------------
     RESET_MINUTES = 30
@@ -854,6 +859,7 @@ class System:
         for env_id, account_id in ends:
             for name in self.store(env_id).physical_assets([account_id]):
                 raise ApiError(f"{name} is a physical asset, so it holds no money and can't be connected.")
+            self.store(env_id).refuse_details_only([account_id])
 
     def request_link(self, uid, env_a, account_a, env_b, account_b=None, note=""):
         self.require(uid, env_a, "owner")
@@ -939,7 +945,7 @@ class System:
         for l in rows:
             other_env, other_acct = (l["env_b"], l["account_b"]) if l["env_a"] == env_id else (l["env_a"], l["account_a"])
             cur = self.store(other_env).q1("SELECT currency FROM accounts WHERE id=?", (other_acct,)) or {}
-            if self.store(other_env).physical_assets([other_acct]):
+            if self.store(other_env).physical_assets([other_acct]) or other_acct in self.store(other_env).details_only_cards():
                 continue   # (it holds no money)
             out.append({"link_id": l["id"], "env_id": other_env, "env_name": self.env_name(other_env), "currency": cur.get("currency"),
                         "account_id": other_acct, "account_name": self.account_name(other_env, other_acct)})
@@ -1123,6 +1129,14 @@ class System:
             raise ApiError("No such scheduled item", 404)
         placed = bool(b.get("account_env_id"))
         kind = b.get("kind") or "bill"
+        # The details-only card a bill pays: the one named (card_env_id: its environment), else the one it had.
+        b.pop("x_card", None)
+        card_env, pays = int(b.pop("card_env_id", 0) or env_id), int(b.get("card_account_id") or 0)
+        had = None
+        if old and old["kind"] == "bill" and (old["card_account_id"] or old["x_card"]):
+            had = (env_id, old["card_account_id"]) if old["card_account_id"] else tuple(int(x) for x in old["x_card"].split(":"))
+        if "card_account_id" not in b and had:
+            card_env, pays = had
         env_from, acct_from = int(b.pop("account_env_id", 0) or env_id), int(b.get("account_id") or 0)
         env_to, acct_to = int(b.pop("to_env_id", 0) or env_from), int(b.get("to_account_id") or 0)
         lid = None
@@ -1150,6 +1164,15 @@ class System:
             raise ApiError("A transfer needs a different 'to' account")
         if cross and not lid:
             lid = self.transfer_link(uid, env_from, acct_from, env_to, acct_to)
+        if kind == "bill" and pays:
+            if (card_env, pays) != had:
+                self.require_account(uid, card_env, pays)
+                if pays not in self.store(card_env).details_only_cards():
+                    raise ApiError("Choose a card kept as details only. A card with a register is paid with a transfer into it",
+                                   field="card_account_id")
+            if (card_env, pays) == (env_from, acct_from):
+                raise ApiError("A card can't be paid from itself", field="card_account_id")
+            b.update({"card_account_id": pays} if card_env == env_from else {"card_account_id": None, "x_card": f"{card_env}:{pays}"})
         halves = {env_id: old} if old else {}
         there = self.other_half(env_id, old)
         if there:
@@ -1179,11 +1202,29 @@ class System:
             for e in want:
                 if old and e not in halves:
                     self._copy_bill_history(env_id, old, e, ids[e])
+            if kind == "bill" and pays and had == (card_env, pays) and old["card_auto"]:
+                fst.db.execute("UPDATE bills SET card_auto=1 WHERE id=?", (ids[env_from],))
+                if ROLES.get(self.role(uid, card_env), 0) >= ROLES["editor"]:   # (never someone else's card's details)
+                    self._card_setup_follows(env_from, ids[env_from], card_env, pays)
             for e, row in halves.items():
                 if e not in want:
                     self.store(e).delete_bill(row["id"])
         at = env_id if env_id in ids else env_from
         return {"id": ids[at], "env_id": at}
+
+    def _card_setup_follows(self, env_id, bid, card_env, card_id):
+        """A details-only card's own payment was changed as the plain bill it is for now: what its details
+        keep for when it's tracked again follows (as for a tracked card, see _save_card_payment)."""
+        b = self.store(env_id).q1("SELECT * FROM bills WHERE id=?", (bid,))
+        det = self.store(card_env).account(card_id)["details"]
+        terms = {"pay_amount": b["amount"], "due_day": b["anchor_day"],
+                 "pay_mode": "fixed" if b["amount_mode"] == "fixed" else ("full" if det.get("pay_mode") == "full" else "varies")}
+        if b["account_id"] and b["account_id"] not in self.store(env_id).details_only_cards():
+            terms["pay_from_account_id"] = b["account_id"]
+            if env_id != card_env:
+                terms["pay_from_env_id"] = env_id
+        self.store(card_env).set_details(card_id, terms, remove=() if "pay_from_env_id" in terms or "pay_from_account_id" not in terms
+                                         else ("pay_from_env_id",))
 
     def keep_halves(self, env_id, bid):
         """After one half was changed on its own (through a shared account): the other follows."""
@@ -1241,6 +1282,93 @@ class System:
             st.db.commit()
             st.changed()
         return lid
+
+    # A card kept as details only: what pays it from another environment (Mike's ruling, 2026-12-29) is
+    # treated as what pays it from here. The same item becomes a plain bill where it is (x_card says
+    # which card it pays), and a transfer between the environments again once the card is tracked.
+    def _paying_from_elsewhere(self, env_id, aid):
+        """[(environment, bill)]: the active bills in other environments that pay this details-only card."""
+        out = []
+        for e in self.q("SELECT id FROM environments WHERE id<>? ORDER BY id", (int(env_id),)):
+            out += [(e["id"], b) for b in self.store(e["id"]).q(
+                "SELECT * FROM bills WHERE x_card=? AND kind='bill' AND active=1 ORDER BY id", (f"{int(env_id)}:{int(aid)}",))]
+        return out
+
+    def _transfers_from_elsewhere(self, env_id, aid):
+        """[(environment, bill, its half here)] for the scheduled transfers into this card from accounts in
+        other environments; refused, naming them, when one can't become a bill there."""
+        out, stuck = [], []
+        st = self.store(env_id)
+        halves = {b["id"]: b for b in st.q("SELECT * FROM bills WHERE active=1 AND account_id=? AND x_link_id IS NOT NULL", (aid,))}
+        for l in self.q("SELECT * FROM links WHERE status='active' AND ((env_a=? AND account_a=?) OR (env_b=? AND account_b=?))",
+                        (env_id, aid, env_id, aid)):
+            other = l["env_b"] if (l["env_a"], l["account_a"]) == (env_id, aid) else l["env_a"]
+            for b in self.store(other).q("SELECT * FROM bills WHERE active=1 AND x_link_id=?", (l["id"],)):
+                here = (self.other_half(other, b) or (None, None))[1]
+                if (b["x_dir"] or "out") != "out":
+                    stuck.append(b["payee"] or "Transfer")
+                    continue
+                if here:
+                    halves.pop(here["id"], None)
+                out.append((other, b, here))
+        stuck += [b["payee"] or "Transfer" for b in halves.values()]
+        if stuck:
+            raise ApiError(Store.stuck_message(stuck), field="card_mode")
+        return out
+
+    def card_to_details(self, uid, env_id, aid, transfers):
+        """What pays the card from other environments becomes plain bills there (see above)."""
+        for env, b, here in transfers:
+            if ROLES.get(self.role(uid, env), 0) < ROLES["editor"]:
+                raise ApiError(f"{b['payee'] or 'A transfer'} pays this card from an environment you can't change", 403,
+                               field="card_mode")
+            st = self.store(env)
+            st.db.execute("UPDATE bills SET kind='bill', card_auto=(x_card IS NOT NULL), x_card=?, x_link_id=NULL, x_dir=NULL, "
+                          "x_label=NULL WHERE id=?", (f"{int(env_id)}:{int(aid)}", b["id"]))
+            st.changed()
+            if here:   # (its half here waits, stopped, for the card to be tracked again)
+                self.store(env_id).db.execute("UPDATE bills SET active=0 WHERE id=?", (here["id"],))
+
+    def card_to_tracked(self, uid, env_id, aid, names, det):
+        """The other way: transfers into the card again, the same items. The one the card's details keep
+        is left to set_card_payment (or stops, when they no longer pay it from there)."""
+        cst = self.store(env_id)
+        label = f"{self.account_name(env_id, aid)} ({self.env_name(env_id)})"
+        paying = self._paying_from_elsewhere(env_id, aid)
+        there = int(det.get("pay_from_env_id") or 0) if det.get("auto_pay") else 0
+        if there and not any(e == there and b["card_auto"] for e, b in paying):
+            b = next((b for e, b in paying if e == there and b["payee"] in [f"{n} payment" for n in names]), None)
+            if b:
+                b["card_auto"] = 1
+        for env, b in paying:
+            st = self.store(env)
+            if b["card_auto"]:
+                st.db.execute("UPDATE bills SET kind='transfer', card_auto=0, category_id=NULL, active=? WHERE id=?",
+                              (int(env == there), b["id"]))
+            elif not b["account_id"]:   # (its account is gone: a reminder of its own from now on)
+                st.db.execute("UPDATE bills SET x_card=NULL, x_pair=NULL WHERE id=?", (b["id"],))
+            else:
+                lid = self.transfer_link(uid, env, b["account_id"], env_id, aid)
+                st.db.execute("UPDATE bills SET kind='transfer', category_id=NULL, x_card=NULL, x_link_id=?, x_dir='out', x_label=?, "
+                              "x_pair=? WHERE id=?", (lid, label, b["x_pair"] or uuid.uuid4().hex, b["id"]))
+                pair = st.q1("SELECT x_pair FROM bills WHERE id=?", (b["id"],))["x_pair"]
+                half = cst.q1("SELECT id FROM bills WHERE x_pair=? AND account_id=?", (pair, aid))
+                self._write_half(env, b["id"], env_id, aid, half and half["id"])
+            st.changed()
+
+    def stop_card_payment_everywhere(self, env_id, aid):
+        for env in {e for e, _ in self._paying_from_elsewhere(env_id, aid)}:
+            self.stop_card_payment(env, env_id, aid)
+
+    def forget_details_card(self, env_id, aid):
+        """Before a details-only card is deleted: the bills paying it from other environments stay there,
+        no longer pointing at it."""
+        for env, b in self._paying_from_elsewhere(env_id, aid):
+            st = self.store(env)
+            with st.lock:
+                st.db.execute("UPDATE bills SET x_card=NULL, x_pair=NULL, card_auto=0 WHERE id=?", (b["id"],))
+                st.db.commit()
+                st.changed()
 
     def refresh_link_labels(self, env_id, account_id=None):
         """Scheduled transfers with another environment name the account at the far end
@@ -1321,6 +1449,15 @@ class System:
         from .store import Store, site_of
         links, cards = {}, {}
         for r in rows:
+            if r.get("x_card") and r["kind"] == "bill":   # (a plain bill paying a details-only card over there)
+                ce, cid = (int(x) for x in r["x_card"].split(":"))
+                try:
+                    a = self.store(ce).q1("SELECT name, details FROM accounts WHERE id=?", (cid,))
+                except ApiError:
+                    a = None
+                if a:
+                    r.update(to_card=True, to_account_name=f"{a['name']} ({self.env_name(ce)})",
+                             pay_url=r.get("pay_url") or site_of(a["details"]))
             lid = r.get("x_link_id")
             if lid and r.get("x_dir") == "in":
                 # (the arriving half of a payment into a card here: its statement can go in with it)
@@ -1369,7 +1506,10 @@ class System:
             st = self.store(other)
             tag = {"id": other, "name": self.env_name(other)}
             # (one kept as two halves has its own half here already)
-            mine = lambda b: b.get("x_link_id") == l["id"] and not self.other_half(other, b)   # noqa: B023,E731
+            here, there = ((l["account_a"], l["account_b"]) if l["env_a"] == env_id else (l["account_b"], l["account_a"]))
+            mine = lambda b: (b.get("x_link_id") == l["id"] and not self.other_half(other, b)) or (   # noqa: B023,E731
+                # (a details-only card here, paid from there by a plain bill)
+                b["kind"] == "bill" and b.get("x_card") == f"{env_id}:{here}" and b["account_id"] == there)   # noqa: B023
             bills += self.mark_card_payments(other, [dict(b, from_env=tag) for b in st.bills() if mine(b)])
             upcoming += self.mark_card_payments(other, [dict(u, from_env=tag) for u in st.upcoming(days) if mine(u)])
         return bills, upcoming
@@ -1425,6 +1565,7 @@ class System:
             raise ApiError("Choose the person to share it with")
         if not self.account_name(env_a, account_a):
             raise ApiError("Choose one of your accounts")
+        self.store(env_a).refuse_details_only([account_a])   # (there's no register to share)
         if self.q1("SELECT 1 FROM shares WHERE env_a=? AND account_a=? AND target_user_id=? AND status='pending'",
                    (env_a, account_a, target["id"])):
             raise ApiError("That person already has this offer waiting")
@@ -1608,6 +1749,8 @@ class System:
                 acc = self.store(s["env_a"]).account(s["account_a"])
             except ApiError:
                 continue
+            if acc["details_only"]:
+                continue   # (no register to look at while its owner keeps it as details only)
             out.append({"share_id": s["id"], "env_id": s["env_a"], "env_name": self.env_name(s["env_a"]),
                         "shared_by": names.get(s["created_by"], "someone"),
                         # (shared with this person directly: its own entry in the environment bar)
@@ -1630,6 +1773,8 @@ class System:
                 acc = self.store(s["env_a"]).account(s["account_a"])
             except ApiError:
                 continue
+            if acc["details_only"]:
+                continue   # (no register to look at while its owner keeps it as details only)
             out.append({"share_id": s["id"], "env_id": s["env_a"], "env_b": s["env_b"], "account_id": acc["id"],
                         "name": acc["name"], "type": acc["type"], "shared_by": names.get(s["created_by"], "someone"),
                         "access": s["access"]})
@@ -1664,6 +1809,7 @@ class System:
         role = self.role(uid, s["env_b"])
         if not role:
             raise ApiError("You don't have access to that environment", 403)
+        self.store(s["env_a"]).refuse_details_only([s["account_a"]])
         return (s["env_a"], s["account_a"], s["access"] == "edit" and ROLES[role] >= ROLES["editor"],
                 bool(s["include_bills"]))
 

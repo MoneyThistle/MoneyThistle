@@ -314,7 +314,7 @@ class App:
         r("GET", r"/api/envbar", self.envbar_get, "user")
         r("PUT", r"/api/envbar", self.envbar_put, "user")
         r("PUT", r"/api/tabs", self.tabs_put, "user")   # (each area's default tab and last tab used)
-        r("POST", r"/api/loans/preview", lambda q, b: loans.preview(self.store, b))
+        r("POST", r"/api/loans/preview", lambda q, b: loans.preview(self.store, b, int(b.get("account_id") or 0) or None))
         # The loan calculator and a loan's "what if": arithmetic only, nothing is saved.
         # (GET, so people who may only look can use them too; a refinance's break-even is the same)
         r("GET", r"/api/loans/calculate", lambda q, b: loans.calculate(q), share="read")
@@ -355,6 +355,8 @@ class App:
         r("POST", r"/api/bills/(\d+)/skip", lambda q, b, i: self._shared_bill_ok(int(i)) or
           self.system.both_halves(self.env_id, int(i), lambda st, n: st.skip_bill(n)), share="bills")
         r("GET", r"/api/shares/bills", lambda q, b: self.system.incoming_bills(self.uid, self.env_id, int(q.get("days", 31))))
+        # A reminder put off for a while (statements to enter, values to update, cards expiring): each person's own.
+        r("POST", r"/api/reminders/snooze", self.snooze_reminder, "user")
         r("GET", r"/api/budget", lambda q, b: self.all_envs_budget(q.get("month"), q.get("mode")) if q.get("scope") == "all"
           else self.budget(q.get("month"), q.get("mode")))
         r("PUT", r"/api/budget", lambda q, b: self.store.set_budget(b.get("items", [])))
@@ -493,7 +495,8 @@ class App:
             self.system.keep_halves(self.env_id, bid)
             return {"id": bid, "env_id": self.env_id}
         old = self.store.q1("SELECT * FROM bills WHERE id=?", (bid,)) if bid else None
-        if old and (old.get("card_account_id") or old.get("x_card")):
+        # (a details-only card's payment is a plain bill, saved like any other)
+        if old and old["kind"] == "transfer" and (old.get("card_account_id") or old.get("x_card")):
             return self._save_card_payment(old, dict(b))
         if b.get("x_account_id") and (b.get("kind") or "bill") == "transfer":
             raise ApiError("Schedule this from the shared account's side", 400)
@@ -501,7 +504,7 @@ class App:
 
     def _save_shared_bill(self, b, bid=None):
         """An item scheduled through an account shared with this environment."""
-        b = dict(b)
+        b = {k: v for k, v in b.items() if k not in ("card_account_id", "card_env_id", "x_card")}   # (no card of the owner's)
         if bid:
             old = self.store.q1("SELECT * FROM bills WHERE id=?", (bid,))
             if old and old.get("x_link_id") and not b.get("x_account_id") and not b.get("to_account_id"):
@@ -622,8 +625,13 @@ class App:
         self._auto_enter()
         out = self._list_bills(q, b)
         if isinstance(out, dict) and not self.share:
-            out["statements_due"] = self.store.statements_due()
+            out["statements_due"] = self.store.statements_due([self.uid])
         return out
+
+    def snooze_reminder(self, q, b):
+        """Put a reminder off for the person asking, whatever their role (it changes nothing else)."""
+        self.system.require(self.uid, self.env_id, "viewer")
+        return self.store.snooze(self.uid, str(b.get("ref") or ""), b.get("for"))
 
     def _list_bills(self, q, b):
         days = int(q.get("days", 31))
@@ -784,6 +792,7 @@ class App:
     def reconcile(self, q, b, i):
         if self.share and int(i) != self.share[1]:
             raise ApiError("Only the shared account", 403)
+        self.store.refuse_details_only([i])
         return self.store.reconcile(int(i), b.get("statement_balance"), b.get("statement_date"), b.get("ids"))
 
     def set_status(self, q, b, i):
@@ -1400,7 +1409,7 @@ class App:
     def env_accounts(self, q, b, i):
         self.system.require(self.uid, int(i), "viewer")
         return [{"id": a["id"], "name": a["name"], "type": a["type"], "no_money": a["no_money"]}
-                for a in self.system.store(int(i)).accounts(include_closed=False)]
+                for a in self.system.store(int(i)).accounts(include_closed=False) if not a["details_only"]]
 
     def request_link(self, q, b):
         return {"id": self.system.request_link(self.uid, b.get("env_id"), b.get("account_id"),
@@ -2215,7 +2224,7 @@ class App:
             s["spending"] = self.report_spending(t.replace(day=1).isoformat(), t.isoformat())
         if shared or self.ui_settings().get("budget_mode") == "schedule":
             s["budget"] = self.budget()   # the person's budget style, shared accounts included
-        s["statements_due"] = self.store.statements_due()
+        s["statements_due"] = self.store.statements_due([self.uid])
         if not getattr(self.ctx, "skip_shares_from", None):
             # Items kept in another of this person's environments that pay an account here
             # (a card here paid from Household's checking) are due here too.
@@ -2436,8 +2445,8 @@ class App:
         if na:
             if not (b.get("name") or "").strip():
                 raise ApiError("A loan needs a name")
-            loans._terms(st, b)
-            loans.preview(st, b)
+            loans._terms(st, b, aid)
+            loans.preview(st, b, aid)
 
             def other(asset_id):
                 lid = loans.save(st, b, aid)
@@ -2456,6 +2465,18 @@ class App:
         """Save an account; a card paid from an account in another environment (one this
         person owns, like the others) gets its scheduled payment kept there."""
         det = b.get("details") if isinstance(b.get("details"), dict) else None
+        st = self.store
+        old = st.account(aid) if aid else None
+        before, was_kept = (old["details"], old["details_only"]) if old else ({}, False)
+        kept = st.is_details_only(b.get("type") or "Checking", det if det is not None else before)
+        if kept:
+            # A card kept as details only: nothing of it is scheduled from its details (see Store.save_account).
+            transfers = self.system._transfers_from_elsewhere(self.env_id, aid) if old and not was_kept else []
+            with self.system.together(self.env_id, *[e for e, _, _ in transfers]):
+                self.system.card_to_details(self.uid, self.env_id, aid, transfers)
+                aid = st.save_account(b, aid)
+            self.system.refresh_link_labels(self.env_id, aid)
+            return aid
         xenv = int((det or {}).get("pay_from_env_id") or 0) if (det or {}).get("auto_pay") else 0
         if xenv == self.env_id:
             det.pop("pay_from_env_id", None)
@@ -2469,12 +2490,21 @@ class App:
             if not self.system.account_name(xenv, int(det.get("pay_from_account_id") or 0)):
                 raise ApiError("Choose the account the card payment comes from", field="pay_from_account_id")
             self.system.store(xenv).refuse_physical([det.get("pay_from_account_id")], "pay_from_account_id")
-        before = self.store.account(aid)["details"] if aid else {}
+        if was_kept:
+            # Tracked again: what pays it, here and from other environments, becomes transfers into it.
+            names = (old["name"], (b.get("name") or "").strip())
+            with self.system.together(self.env_id, *[e for e, _ in self.system._paying_from_elsewhere(self.env_id, aid)]):
+                st.save_account(b, aid)
+                self.system.card_to_tracked(self.uid, self.env_id, aid, names, st.account(aid)["details"])
+            return self._card_payment_kept(aid, before)
         if aid and det and det.get("auto_pay"):
             # A payment left behind by a move becomes the card's own again (not a second one).
             names = {self.store.account(aid)["name"], (b.get("name") or "").strip()}
             self.system.adopt_card_payment(self.env_id, aid, names, xenv or self.env_id)
-        aid = self.store.save_account(b, aid)
+        return self._card_payment_kept(self.store.save_account(b, aid), before)
+
+    def _card_payment_kept(self, aid, before):
+        """After a card is saved: its payment from another environment kept there, or stopped."""
         a = self.store.account(aid)
         now = a["details"]
         was = (before.get("pay_from_env_id"), before.get("pay_from_account_id")) if before.get("auto_pay") else (None, None)
@@ -2513,7 +2543,11 @@ class App:
             if self.system.q1("SELECT status FROM links WHERE id=?", (l["id"],))["status"] in ("pending", "active"):
                 self.system.end_link(self.uid, l["id"])
         # A card paid from another environment: its payment there stops.
-        if a["details"].get("pay_from_env_id"):
+        if a["details_only"]:   # (its bills over there are kept or dropped like those here)
+            if q.get("drop") == "1":
+                self.system.stop_card_payment_everywhere(self.env_id, aid)
+            self.system.forget_details_card(self.env_id, aid)
+        elif a["details"].get("pay_from_env_id"):
             self.system.stop_card_payment(a["details"]["pay_from_env_id"], self.env_id, aid)
         self.store.delete_account(aid, drop=q.get("drop") == "1")
 
@@ -2537,6 +2571,7 @@ class App:
     def import_file(self, q, b):
         aid = int(b.get("account_id") or 0)
         self.store.account(aid)
+        self.store.refuse_details_only([aid])
         text = b.get("text") or ""
         name = (b.get("filename") or "").lower()
         info, csv_cols, skipped, dates = {}, None, [], None

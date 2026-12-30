@@ -225,6 +225,7 @@ def move(system, uid, src, dst, account_ids, drop_escrow=False):
                     # transfer between environments (below); the card no longer manages it.
                     det.pop("pay_from_account_id", None)
                     det["auto_pay"] = False
+                    s.db.execute("UPDATE bills SET card_auto=0 WHERE card_account_id=?", (old,))
             ls = det.get("last_statement")
             if isinstance(ls, dict) and ls.get("tid"):
                 ls["tid"] = tmap.get(ls["tid"])
@@ -266,6 +267,10 @@ def move(system, uid, src, dst, account_ids, drop_escrow=False):
                 move_bills.append((b, None))                  # (only a reminder: it goes with the account it pays into)
             elif to_in:
                 cross_here.append(b)                          # staying -> moved: stays here, across environments
+            elif (b["card_account_id"] or 0) in ids and b["kind"] == "bill":
+                # A plain bill paying a details-only card that moves: it stays here and still pays it.
+                s.db.execute("UPDATE bills SET card_account_id=NULL, x_card=? WHERE id=?",
+                             (f"{dst}:{amap[b['card_account_id']]}", b["id"]))
             elif (b["card_account_id"] or 0) in ids:
                 # A card's payment from an account staying here, already a transfer elsewhere:
                 # it's an ordinary scheduled item from now on.
@@ -277,6 +282,13 @@ def move(system, uid, src, dst, account_ids, drop_escrow=False):
                 if row.get(k):
                     row[k] = amap.get(row[k])
             row["category_id"] = cat(b["category_id"])
+            # (a plain bill paying a details-only card that stays, or one that's already over there)
+            if b["kind"] == "bill" and b["card_account_id"] and b["card_account_id"] not in amap:
+                row["x_card"], row["card_auto"] = f"{src}:{b['card_account_id']}", 0
+                if b["card_auto"]:   # (the card's details no longer schedule it)
+                    s.set_details(b["card_account_id"], {"auto_pay": False}, remove=("pay_from_account_id", "pay_from_env_id"))
+            elif b["kind"] == "bill" and b["x_card"] and b["x_card"].startswith(f"{dst}:"):
+                row.update(card_account_id=int(b["x_card"].split(":")[1]), x_card=None, card_auto=0)
             if staying:
                 lid = link(b["account_id"], staying)
                 row.update(to_account_id=None, card_account_id=None, x_link_id=lid, x_dir="out",
@@ -299,6 +311,16 @@ def move(system, uid, src, dst, account_ids, drop_escrow=False):
                 d.db.execute("UPDATE bills SET to_account_id=?, x_link_id=NULL, x_dir=NULL, x_label=NULL, x_pair=NULL "
                              "WHERE id=?", (pair[1]["account_id"], pair[0]["id"]))
                 d.db.execute("DELETE FROM bills WHERE id=?", (pair[1]["id"],))
+        # Bills in other environments that pay a details-only card that moved: they follow it.
+        for old, new in amap.items():
+            for e in system.q("SELECT id FROM environments"):
+                o = system.store(e["id"])
+                with o.lock:
+                    here = e["id"] == dst
+                    o.db.execute("UPDATE bills SET x_card=?, card_account_id=?, card_auto=0 WHERE kind='bill' AND x_card=?",
+                                 (None if here else f"{dst}:{new}", new if here else None, f"{src}:{old}"))
+                    if o is not s and o is not d:
+                        o.db.commit()
         # Paystubs (their lines name categories and accounts).
         for p in s.q(f"SELECT * FROM paystubs WHERE account_id IN ({marks})", list(ids)):
             body = json.loads(p["lines"] or "{}")

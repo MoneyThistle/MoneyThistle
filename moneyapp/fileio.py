@@ -531,7 +531,7 @@ def transfer_account(store, account_id, name):
     if not n:
         return None
     for a in store.accounts():
-        if a["name"].lower() == n.strip().lower() and a["id"] != account_id:
+        if a["name"].lower() == n.strip().lower() and a["id"] != account_id and not a["details_only"]:
             return a["id"]
     return None
 

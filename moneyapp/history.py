@@ -216,9 +216,18 @@ def state(system, uid, op):
         # An account deleted since: everything of it is gone, and so is this step.
         accts = {r["id"] for r in st.q("SELECT id FROM accounts")}
         for side in (c["before"], c["after"]):
-            for k in ("account_id", "to_account_id"):
+            for k in ("account_id", "to_account_id", "card_account_id"):
                 if side and side.get(k) and side[k] not in accts:
                     return {"state": "gone", "reason": "account deleted"}
+        # A scheduled item put back as it was when its card was kept another way (as details only, or with
+        # a register, since) would no longer fit the card.
+        b = c["before"] or {}
+        if table == "bills" and (c["action"] == "delete" or c["action"] == "change" and
+                                 {"kind", "account_id", "to_account_id", "card_account_id"} & set(_diff(c, table))):
+            kept, kind = st.details_only_cards(), b.get("kind")
+            if (kind == "transfer" and b.get("to_account_id") in kept) or (kind == "deposit" and b.get("account_id") in kept) or \
+                    (kind == "bill" and b.get("card_account_id") and b["card_account_id"] not in kept):
+                return {"state": "suspended", "reason": "how its card is kept has changed"}
         cur = st.q1(f"SELECT * FROM {table} WHERE id=?", (c["object_id"],))
         if c["action"] in ("add", "change"):
             fields = COMPARE[table] if c["action"] == "add" else _diff(c, table)

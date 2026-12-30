@@ -343,7 +343,7 @@ def payment_dates_until(first, ppy, until):
     return k, d
 
 
-def _terms(store, data):
+def _terms(store, data, aid=None):
     original = typed_amount(data.get("original_amount"), "Loan amount (principal)", "+", "A loan amount can't be negative.")
     if not original:
         raise ApiError("Enter the loan amount")
@@ -364,7 +364,10 @@ def _terms(store, data):
     def opt_int(k):
         v = data.get(k)
         return int(v) if v not in (None, "", 0, "0") else None
+    was = store.q1("SELECT pay_from_account_id FROM loans WHERE account_id=?", (aid,)) if aid else None
     for k in ("escrow_account_id", "pay_from_account_id"):
+        if k == "pay_from_account_id" and was and was[k] and was[k] == opt_int(k) and was[k] in store.details_only_cards():
+            continue   # (its card is kept as details only since: the payment only reminds, and the loan can still be changed)
         store.refuse_physical([opt_int(k)], "escrow_to" if k == "escrow_account_id" else k)
     return {"original_amount": original, "apr": apr, "payments_per_year": ppy, "num_payments": n,
             "first_payment": first.isoformat(), "payment_mode": mode, "payment": payment,
@@ -475,7 +478,7 @@ def purchase_lines(fig, lid, date):
     return out
 
 
-def preview(store, data):
+def preview(store, data, aid=None):
     """What the form would create: payment, payments made so far, balance owed now. With a purchase,
     what it comes to line by line (`opening`), and the payment on what's borrowed."""
     p = data.get("purchase")
@@ -491,7 +494,7 @@ def preview(store, data):
             t = _terms(store, dict(data, original_amount=f"{fig['owed'] / 100:.2f}"))
             out.update(t, payments_made=0, balance_now=fig["owed"], next_payment_date=t["first_payment"], start_default=date)
         return out
-    t = _terms(store, data)
+    t = _terms(store, data, aid)
     first = dt.date.fromisoformat(t["first_payment"])
     # Payments dated before today count as made; one due today is still to record.
     made, nxt = payment_dates_until(first, t["payments_per_year"], dt.date.today() - dt.timedelta(days=1))
@@ -531,8 +534,8 @@ def save(store, data, aid=None, opening=None):
     if opening:
         data = {k: v for k, v in data.items() if k not in ("purchase", "balance_now")}
         data["original_amount"] = f"{opening['owed'] / 100:.2f}"
-    t = _terms(store, data)
-    p = preview(store, data)
+    t = _terms(store, data, aid)
+    p = preview(store, data, aid)
     start = parse_date(data["start_date"], "start date") if data.get("start_date") not in (None, "") else None
     with store.lock:
         typed = data.get("balance_now") not in (None, "")

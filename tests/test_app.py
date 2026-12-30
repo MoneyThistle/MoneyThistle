@@ -488,7 +488,8 @@ DATA:OFXSGML
         amex = st.save_account({"name": "Amex", "type": "Credit Card", "opening_date": "2020-01-01",
                                 "details": {"statement_day": "1", "card_mode": "statement"}})
         closing = Store.last_closing(1).isoformat()
-        self.assertIn({"account_id": amex, "name": "Amex", "closing_date": closing, "website": ""}, st.statements_due())
+        self.assertIn({"account_id": amex, "name": "Amex", "closing_date": closing, "website": "",
+                       "ref": f"statement:{amex}:{closing}"}, st.statements_due())
         st.enter_statement(amex, closing, "120")
         self.assertNotIn("Amex", [d["name"] for d in st.statements_due()])
         st.save_account({"name": "Amex", "type": "Credit Card", "opening_date": "2020-01-01",
@@ -4636,9 +4637,10 @@ class SplitsAndLoanReceiptTests(unittest.TestCase):
                                  capture_output=True, text=True, timeout=60)
             self.assertEqual(json.loads(out.stdout), [12500, 0, -1, 5000])  # live remainder; below 0 shows
         # Offered on bills and deposits (a creditor that isn't an account here is a bill); never on a
-        # transfer (card payments are transfers), a paycheck or a loan payment (its own form).
+        # transfer (card payments are transfers, but to a card kept as details only: that's a plain bill), a
+        # paycheck or a loan payment (its own form).
         self.assertIn('const catSplit = (occ.kind === "bill" || occ.kind === "deposit") && !occ.paycheck && !occ.x_link_id && '
-                      '!occ.card_account_id && !stmt;', js)
+                      '!(occ.card_account_id && occ.kind === "transfer") && !stmt;', js)
         self.assertIn('if (occ.kind === "loan") return payLoan(occ.loan_account_id, occ);', js)
         # Memory: the last split's categories, blank amounts; none the first time.
         self.assertIn('splitEditorHtml("billSplit", catLabel(occ.category_id), memory.map(c => ({ category_id: c, amount: "" })), memory.length > 0)', js)
@@ -13957,6 +13959,462 @@ class OverlappingSettingsTests(unittest.TestCase):
         self.assertEqual(self.kept(self.c), {"theme"})
         self.c.call("PUT", "/api/tabs", self.PUT["tab"][1])   # (a request of its own thread: the lock is free)
         self.assertEqual(self.kept(self.c), {"theme", "tab"})
+
+
+class DetailsOnlyCardTests(unittest.TestCase):
+    """A credit card kept as details only: on file, no register, no balance (Mike, 2026-12-28 and 12-29)."""
+    setUp, tearDown, day, cat, acct, bill = (OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day,
+                                             OvernightFixTests.cat, OvernightFixTests.acct, OvernightFixTests.bill)
+    serve, raw, reopen = RegisterActionTests.serve, CloseDeleteTests.raw, ReminderBillTests.reopen
+    ask = CrossEnvironmentTests.ask
+
+    def on(self, day):
+        from unittest import mock
+        import moneyapp.store as store_mod
+        return mock.patch.object(store_mod, "today", lambda: dt.date.fromisoformat(day))
+
+    def card(self, name="Store Card", aid=None, mode="details", st=None, typ="Credit Card", **det):
+        return (st or self.st).save_account({"name": name, "type": typ, "opening_date": "2027-01-01", "details": dict({"card_mode": mode}, **det)}, aid)
+
+    def details(self, aid):
+        return self.st.account(aid)["details"]
+
+    def refused(self, fn, *a, **k):
+        with self.assertRaises(ApiError) as e:
+            fn(*a, **k)
+        return str(e.exception)
+
+    def item(self, kind="bill", st=None, **k):
+        return (st or self.st).save_bill(dict({"kind": kind, "payee": "Item", "amount": "50", "frequency": "Monthly", "next_date": self.day(3)}, **k))
+
+    def money(self):
+        return self.st.q("SELECT * FROM transactions ORDER BY id"), {a["id"]: a["balance"] for a in self.st.accounts()}
+
+    # ----- the mode and its fields
+    def test_only_a_credit_card_is_kept_as_details_only(self):
+        a = self.st.account(self.card("Kept", credit_limit="5000", due_day="12"))
+        self.assertEqual((a["details_only"], a["no_money"], a["details"]["track_purchases"], a["details"]["due_day"]), (True, True, False, 12))
+        for typ in ("Line of Credit",):
+            self.assertIn("Only a credit card", self.refused(self.card, typ=typ))
+            self.assertIn("Only a credit card", self.refused(self.st._clean_details, typ, {"card_mode": "details"}))
+        # (nor by changing the type of one that is)
+        self.assertIn("Only a credit card", self.refused(self.st.save_account, {"name": "Kept", "type": "Line of Credit"}, a["id"]))
+        self.assertIn("has no balance", self.refused(self.st.save_account, {
+            "name": "x", "type": "Credit Card", "opening_balance": "-5", "details": {"card_mode": "details"}}))
+        for bad in ({"statement_day": "3"}, {"auto_pay": True}, {"pay_amount": "20"}):
+            self.assertIn("no statements and no automatic payment", self.refused(self.card, "Other", **bad))
+
+    def test_expiry_and_name_on_card_in_every_mode(self):
+        for mode in ("purchases", "statement", "details"):
+            d = self.details(self.card(mode, mode=mode, expiry_month="6", expiry_year="27", name_on_card="A. Person"))
+            self.assertEqual((d["expiry_month"], d["expiry_year"], d["name_on_card"]), (6, 2027, "A. Person"))
+            for bad in ({"expiry_month": "13", "expiry_year": "2027"}, {"expiry_month": "0", "expiry_year": "2027"},
+                        {"expiry_month": "6"}, {"expiry_year": "2027"}, {"expiry_month": "6", "expiry_year": "1999"}, {"name_on_card": "x" * 101}):
+                self.refused(self.card, "Bad", mode=mode, **bad)
+
+    # ----- the fence
+    def test_the_fence(self):
+        self.serve()
+        st, c = self.st, self.c
+        chk = self.acct("Checking")
+        st.save_transaction({"account_id": chk, "date": self.day(-1), "payee": "Shop", "amount": "-20"})
+        look = lambda: (st.totals(st.accounts()), st.summary()["net_worth"], [m["net_worth"] for m in st.net_worth_history(3)],   # noqa: E731
+                        [a["id"] for a in st.summary()["accounts"]], json.dumps(st.forecast(), default=str, sort_keys=True), st.promotions()["cards"])
+        before = look()
+        card = st.save_account({"name": "Store Card", "type": "Credit Card", "currency": "EUR", "details": {"card_mode": "details", "credit_limit": "5000"}})
+        self.assertNotIn("Store Card", json.dumps(st.tax_report(self.t.year), default=str))
+        self.assertEqual(look(), before)   # (a $5,000 limit adds up to nothing, anywhere)
+        self.assertNotIn(card, [a["id"] for a in c.call("GET", "/api/envs/1/accounts")])
+        # Every way money or machinery could reach it, asked directly.
+        day, tx = self.day(0), st.q1("SELECT id FROM transactions")["id"]
+        asks = [("POST", "/api/transactions", {"account_id": card, "date": day, "payee": "x", "amount": "-5"}),
+                ("POST", "/api/transactions", {"account_id": chk, "date": day, "payee": "x", "amount": "-5", "transfer_account_id": card}),
+                ("POST", f"/api/transactions/{tx}/move", {"account_id": card}),
+                ("POST", "/api/bills", {"kind": "deposit", "payee": "x", "account_id": card, "amount": "5", "next_date": day}),
+                ("POST", "/api/bills", {"kind": "transfer", "payee": "x", "account_id": chk, "to_account_id": card, "amount": "5", "next_date": day}),
+                ("POST", "/api/bills", {"kind": "transfer", "payee": "x", "account_id": card, "to_account_id": chk, "amount": "5", "next_date": day}),
+                ("POST", f"/api/accounts/{card}/statement", {"date": day, "balance": "10"}),
+                ("POST", f"/api/accounts/{card}/reconcile", {"statement_balance": "0", "statement_date": day, "ids": []}),
+                ("PUT", f"/api/accounts/{card}", {"name": "Store Card", "type": "Credit Card", "details": {
+                    "card_mode": "details", "due_day": "5", "auto_pay": True, "pay_from_account_id": chk, "pay_amount": "20"}}),
+                ("POST", "/api/accounts", {"name": "Other", "type": "Credit Card", "details": {
+                    "card_mode": "statement", "due_day": "5", "auto_pay": True, "pay_from_account_id": card, "pay_amount": "20"}}),
+                ("POST", "/api/import", {"account_id": card, "name": "x.csv", "text": "Date,Payee,Amount\n2026-12-01,x,-5\n"})]
+        for m, path, body in asks:
+            status, r = self.ask(m, path, body)
+            self.assertEqual(status, 400, (m, path, r))
+        self.assertIn("details only", self.ask(*asks[0])[1]["error"])
+        self.assertEqual((st.q("SELECT id FROM transactions WHERE account_id=?", (card,)), st.q("SELECT id FROM bills")), ([], []))
+
+    def test_a_promotion_is_refused_for_one(self):
+        card, visa = self.card(), self.acct("Visa", "Credit Card", "-100")
+        self.assertEqual([x["id"] for x in self.st.promotions()["cards"]], [visa])
+        self.assertIn("details only", self.refused(self.st.save_promo, {"account_id": card, "name": "0%", "balance": "50", "end_date": self.day(90)}))
+        self.assertEqual(self.st.q("SELECT id FROM promo_sections"), [])
+
+    # ----- paying one, and being paid from one
+    def test_paying_one_is_one_entry(self):
+        st, chk = self.st, self.acct("Checking")
+        card = self.card(website="https://card.example")
+        b = self.item(payee="Store Card payment", account_id=chk, card_account_id=card, category_id=self.cat("Bills : Electricity"))
+        r = self.bill(b)
+        self.assertEqual((r["kind"], r["card_account_id"], r["to_account_name"], r["reminder"], r["pay_url"]), ("bill", card, "Store Card", False, "https://card.example"))
+        t = st.enter_bill(b, {"amount": "50", "split": [{"category_id": self.cat("Groceries"), "amount": "20"}]})
+        self.assertTrue(t)
+        rows = st.q("SELECT account_id, amount, transfer_id FROM transactions ORDER BY amount")
+        self.assertEqual([(x["account_id"], x["amount"], x["transfer_id"]) for x in rows], [(chk, -3000, None), (chk, -2000, None)])
+        self.card(aid=card, due_day="9")   # (a card save never makes it a transfer)
+        self.assertEqual((self.raw(b)["kind"], self.raw(b)["to_account_id"], self.raw(b)["card_account_id"]), ("bill", None, card))
+        # Re-saved without saying, it still pays the card; said, it stops. A tracked card is paid by a transfer.
+        self.item_again(b, chk)
+        self.assertEqual(self.raw(b)["card_account_id"], card)
+        self.item_again(b, chk, card_account_id=None)
+        self.assertIsNone(self.raw(b)["card_account_id"])
+        visa = self.acct("Visa", "Credit Card", "-100")
+        self.assertIn("paid with a transfer", self.refused(self.item, account_id=chk, card_account_id=visa))
+        self.assertIn("paid from itself", self.refused(self.item, account_id=card, card_account_id=card))
+
+    def item_again(self, bid, chk, **k):
+        return self.st.save_bill(dict({"kind": "bill", "payee": "Store Card payment", "amount": "50", "frequency": "Monthly",
+                                       "account_id": chk, "next_date": self.raw(bid)["next_date"]}, **k), bid)
+
+    def test_a_bill_charged_to_one_only_reminds(self):
+        card = self.card()
+        b = self.item(payee="Power", account_id=card, amount="85", auto=True, auto_enter=True)
+        before = self.money()
+        r = self.bill(b)
+        self.assertEqual((r["reminder"], r["account_name"], r["auto_enter"]), (True, "Store Card", 0))
+        due = r["next_date"]
+        self.assertNotIn(b, [x["bill_id"] for x in self.st.schedule_lines(due[:7])])
+        self.st.enter_bill(b, {"amount": "85"})
+        self.assertEqual(self.money(), before)
+        h = self.st.q1("SELECT * FROM bill_history WHERE bill_id=?", (b,))
+        self.assertEqual((h["amount"], h["transaction_id"], h["by_hand"]), (8500, None, 1))
+        self.assertGreater(self.raw(b)["next_date"], due)
+
+    # ----- changing how a card is kept
+    def everyday(self):
+        """The worked example: Everyday Card, tracked, paid 210, 190 and 200; an $85 utility bill charged to it."""
+        self.chk = self.st.save_account({"name": "Checking", "type": "Checking", "opening_balance": "5000", "opening_date": "2027-01-01"})
+        self.ev = {"name": "Everyday Card", "type": "Credit Card", "opening_balance": "-300", "opening_date": "2027-01-01"}
+        with self.on("2027-01-02"):
+            self.c1 = self.st.save_account(dict(self.ev, details={"card_mode": "statement", "statement_day": "5", "due_day": "20",
+                                                                  "auto_pay": True, "pay_from_account_id": self.chk, "pay_mode": "varies", "pay_amount": "150"}))
+        self.pay = self.st.q1("SELECT id FROM bills WHERE card_account_id=?", (self.c1,))["id"]
+        for m, amount in (("01", "210"), ("02", "190"), ("03", "200")):
+            with self.on(f"2027-{m}-20"):
+                self.st.enter_bill(self.pay, {"amount": amount})
+        self.st.save_transaction({"account_id": self.c1, "date": "2027-03-02", "payee": "Market", "amount": "-40", "category_id": self.cat("Groceries")})
+        self.power = self.item(payee="Power", account_id=self.c1, amount="85", next_date="2027-04-15")
+
+    def keep(self, mode, **det):
+        return self.st.save_account(dict(self.ev, details=dict({"card_mode": mode}, **det)), self.c1)
+
+    def test_the_worked_example_there_and_back(self):
+        self.everyday()
+        st = self.st
+        with self.on("2027-04-10"):
+            entries, was = self.money(), [m["net_worth"] for m in st.net_worth_history(4)]
+            hist = st.q("SELECT * FROM bill_history ORDER BY id")
+            self.assertEqual(self.bill(self.pay)["amount"], 20000)
+            self.assertEqual(self.keep("details"), self.c1)
+            b = self.raw(self.pay)
+            self.assertEqual((b["kind"], b["to_account_id"], b["card_account_id"], b["card_auto"], b["active"]), ("bill", None, self.c1, 1, 1))
+            self.assertEqual((self.bill(self.pay)["amount"], self.bill(self.power)["reminder"]), (20000, True))
+            self.assertEqual((st.q("SELECT * FROM bill_history ORDER BY id"), self.money()), (hist, entries))
+            # Earlier months as they were; this one without the card (it owes 340 less the 600 paid: 260 in its favor).
+            now = [m["net_worth"] for m in st.net_worth_history(4)]
+            card = st.account(self.c1)["balance"]
+            self.assertEqual((now[:3], now[3], st.summary()["net_worth"]), (was[:3], was[3] - card, was[3] - card))
+            self.assertIn("Market", json.dumps(st.transactions(account_id=self.c1), default=str))
+            st.save_transaction({"account_id": self.chk, "date": "2027-04-12", "payee": "Later", "amount": "-10"})
+            self.assertNotIn("Everyday", json.dumps([a["name"] for a in st.forecast()["accounts"]]))
+            st.delete_transaction(st.q1("SELECT id FROM transactions WHERE payee='Later'")["id"])
+            self.keep("details", due_day="21")   # (saved again: nothing is scheduled by its details)
+            self.assertEqual(len(st.q("SELECT id FROM bills")), 2)
+            self.assertEqual(self.details(self.c1)["statement_day"], 5)
+        self.reopen()
+        st = self.st
+        with self.on("2027-04-20"):
+            st.enter_bill(self.pay, {"amount": "200"})
+            self.assertEqual(st.account(self.c1)["balance"], card)
+        with self.on("2027-05-02"):
+            self.keep("statement")
+            b = self.raw(self.pay)
+            self.assertEqual((b["kind"], b["to_account_id"], b["card_account_id"], b["card_auto"], b["active"]), ("transfer", self.c1, self.c1, 0, 1))
+            self.assertEqual((len(st.q("SELECT id FROM bills")), self.bill(self.pay)["amount"], len(self.bill(self.pay)["history"])), (2, 20000, 4))
+            self.assertFalse(self.bill(self.power)["reminder"])
+            d = self.details(self.c1)
+            self.assertEqual((d["due_day"], d["statement_day"], d["auto_pay"], d["details_only_periods"]), (21, 5, True, [{"from": "2027-04-10", "to": "2027-05-02"}]))
+            months = {m["month"]: m["net_worth"] for m in st.net_worth_history(5)}
+            self.assertEqual([months[f"2027-0{m}"] for m in (1, 2, 3)], was[:3])
+            self.assertEqual((months["2027-04"], months["2027-05"]), (st.account(self.chk)["balance"], st.account(self.chk)["balance"] + card))
+
+    def test_other_payments_into_it_and_what_refuses(self):
+        self.everyday()
+        st = self.st
+        extra = self.item("transfer", payee="Extra", account_id=self.chk, to_account_id=self.c1)
+        dep = self.item("deposit", payee="Cash back", account_id=self.c1)
+        before = [self.raw(b) for b in (self.pay, extra)]
+        self.assertIn("Cash back", self.refused(self.keep, "details"))
+        self.assertEqual(([self.raw(b) for b in (self.pay, extra)], self.details(self.c1)["card_mode"]), (before, "statement"))
+        st.delete_bill(dep)
+        st.save_promo({"account_id": self.c1, "name": "0% TV", "balance": "100", "end_date": self.day(90)})
+        self.keep("details")
+        x = self.raw(extra)
+        self.assertEqual((x["kind"], x["to_account_id"], x["card_account_id"], x["card_auto"]), ("bill", None, self.c1, 0))
+        # Its promotion stays in the tracker, under its name, and points at no account.
+        s = st.q1("SELECT s.name, s.account_id, p.name AS promo FROM promos p JOIN promo_sections s ON s.id=p.section_id")
+        self.assertEqual((s["name"], s["account_id"], s["promo"]), ("Everyday Card", None, "0% TV"))
+        self.keep("purchases")
+        self.assertEqual([(b["kind"], b["to_account_id"], b["card_account_id"]) for b in map(self.raw, (self.pay, extra))],
+                         [("transfer", self.c1, self.c1), ("transfer", self.c1, None)])
+
+    def test_a_card_never_tracked_becomes_a_tracked_one(self):
+        with self.on("2027-04-10"):
+            card, chk = self.card(due_day="12"), self.acct("Checking")
+            b = self.item(payee="Store Card payment", account_id=chk, card_account_id=card)
+        with self.on("2027-06-03"):
+            self.st.save_account({"name": "Store Card", "type": "Credit Card", "opening_balance": "-75", "opening_date": "2027-06-03", "details": {
+                "card_mode": "purchases", "due_day": "12", "auto_pay": True, "pay_from_account_id": chk, "pay_mode": "varies", "pay_amount": "50"}}, card)
+            a = self.st.account(card)
+            self.assertEqual((a["balance"], a["details_only"], a["opening_date"]), (-7500, False, "2027-06-03"))
+            # (the bill set up by hand is taken on by its details, not doubled)
+            self.assertEqual([(x["id"], x["kind"], x["card_account_id"]) for x in self.st.bills()], [(b, "transfer", card)])
+            self.st.save_transaction({"account_id": card, "date": "2027-06-03", "payee": "Shop", "amount": "-5"})
+            self.assertEqual(self.st.account(card)["balance"], -8000)
+
+    def test_closing_and_deleting(self):
+        chk = self.acct("Checking")
+        made = {}
+        for n in ("close", "keep", "drop"):
+            made[n] = (self.card(n), None)
+            made[n] = (made[n][0], self.item(payee=n + " payment", account_id=chk, card_account_id=made[n][0]))
+        self.assertEqual(self.st.connected(made["close"][0])["bills"], 1)
+        self.st.save_account({"name": "close", "type": "Credit Card", "closed": True, "details": {"card_mode": "details"}}, made["close"][0])
+        self.st.delete_account(made["keep"][0])
+        self.st.delete_account(made["drop"][0], drop=True)
+        rows = {n: self.raw(b) for n, (_, b) in made.items()}
+        self.assertEqual({n: (r["active"], r["card_account_id"]) for n, r in rows.items()},
+                         {"close": (0, made["close"][0]), "keep": (1, None), "drop": (0, None)})
+        self.assertEqual((rows["keep"]["payee"], rows["keep"]["kind"], rows["keep"]["account_id"]), ("keep payment", "bill", chk))
+
+    def test_a_loan_it_pays_can_still_be_changed(self):
+        from moneyapp import loans
+        chk, visa = self.acct("Checking"), self.acct("Visa", "Credit Card", "-10")
+        terms = {"name": "Car", "payee": "Auto Bank", "original_amount": "1200", "apr": "6", "payments_per_year": 12, "num_payments": 12,
+                 "first_payment": self.day(10), "start_date": self.day(-1), "pay_from_account_id": visa}
+        loan = loans.save(self.st, terms)
+        self.card("Visa", visa)
+        bill = self.st.q1("SELECT id FROM bills WHERE loan_account_id=?", (loan,))["id"]
+        self.assertTrue(self.bill(bill)["reminder"])
+        loans.save(self.st, dict(terms, name="Car loan"), loan)
+        self.assertEqual(self.st.q1("SELECT pay_from_account_id p FROM loans WHERE account_id=?", (loan,))["p"], visa)
+        self.assertIn("details only", self.refused(loans.save, self.st, dict(terms, name="Another")))
+        loans.save(self.st, dict(terms, pay_from_account_id=chk), loan)
+        self.assertFalse(self.bill(bill)["reminder"])
+
+    # ----- expiry and snooze
+    def feed(self, *users):
+        return [(x.get("kind"), x.get("stage"), x["name"]) for x in self.st.statements_due(users)]
+
+    def test_the_expiry_timeline(self):
+        for mode in ("details", "purchases"):
+            with self.subTest(mode=mode):
+                self.st.db.execute("DELETE FROM accounts WHERE name='Store Card'")
+                aid = self.card("Store Card", mode=mode, expiry_month="6", expiry_year="2027")
+                soon, past = [("expiry", "soon", "Store Card")], [("expiry", "past", "Store Card")]
+                with self.on("2027-05-31"):
+                    self.assertEqual(self.feed(1), [])
+                with self.on("2027-06-01"):
+                    ref = self.st.statements_due([1])[0]["ref"]
+                    self.assertEqual(self.feed(1), soon)
+                    self.assertEqual(self.st.snooze(1, ref, "2w"), {"until": "2027-06-15"})
+                    self.assertEqual((self.feed(1), self.feed(2), self.feed()), ([], soon, soon))   # (nobody else's)
+                self.reopen()
+                for day, want in (("2027-06-14", []), ("2027-06-15", soon), ("2027-06-30", soon), ("2027-07-01", past), ("2027-12-01", past)):
+                    with self.on(day):
+                        self.assertEqual(self.feed(1), want, day)
+                # Put off past the change of stage: the new stage shows on its own date all the same.
+                with self.on("2027-06-20"):
+                    self.st.snooze(1, self.st.statements_due([1])[0]["ref"], "1m")
+                    self.assertEqual(self.feed(1), [])
+                with self.on("2027-07-01"):
+                    self.assertEqual(self.feed(1), past)
+                    self.st.snooze(1, self.st.statements_due([1])[0]["ref"], "1w")
+                    self.card("Store Card", aid, mode=mode, expiry_month="6", expiry_year="2031")
+                with self.on("2027-07-09"):
+                    self.assertEqual(self.feed(1), [])   # (resolved: it doesn't come back)
+                self.st.delete_account(aid)
+                self.assertEqual(self.st.q("SELECT * FROM snoozes"), [])
+
+    def test_a_statement_reminder_is_put_off_the_same_way(self):
+        aid = self.card("Visa", mode="statement", statement_day="5")
+        with self.on("2027-03-06"):
+            x = self.st.statements_due([1])
+            self.assertEqual(len(x), 1)
+            self.st.snooze(1, x[0]["ref"], "1w")
+            self.assertEqual(self.feed(1), [])
+            self.assertIn("1 week", self.refused(self.st.snooze, 1, x[0]["ref"], "3d"))
+            self.refused(self.st.snooze, 1, "statement:999:2027-03-05", "1w")
+        with self.on("2027-03-13"):
+            self.assertEqual(len(self.feed(1)), 1)
+            self.st.enter_statement(aid, "2027-03-05", "20")
+            self.assertEqual(self.feed(1), [])
+
+    def test_snoozing_is_each_persons_and_a_viewer_may(self):
+        CrossEnvironmentTests.world(self)
+        y, m = self.t.year, self.t.month
+        for env in (1, self.home):
+            self.card("Joint", st=self.system.store(env), expiry_month=str(m), expiry_year=str(y))
+        self.vic = self.person("vic", "viewer")
+        due = lambda who, env: [x["ref"] for x in self.ask("GET", "/api/bills", env=env, who=who)[1]["statements_due"] if x.get("kind") == "expiry"]   # noqa: E731
+        ref = due(self.vic, self.home)[0]
+        self.assertEqual(self.ask("POST", "/api/reminders/snooze", {"ref": ref, "for": "1m"}, self.home, who=self.vic)[0], 200)
+        self.assertEqual((due(self.vic, self.home), len(due(self.c, self.home)), len(due(self.c, 1))), ([], 1, 1))
+        self.assertIn(self.ask("POST", "/api/reminders/snooze", {"ref": ref, "for": "1m"}, 1, who=self.vic)[0], (403, 404))
+
+    person = CrossEnvironmentTests.person
+
+    # ----- paid from another environment
+    def test_paid_from_another_environment_there_and_back(self):
+        CrossEnvironmentTests.world(self)
+        hst = self.system.store(self.home)
+        put = lambda aid, mode, **d: self.ask("PUT" if aid else "POST", "/api/accounts" + (f"/{aid}" if aid else ""),   # noqa: E731
+                                              {"name": "Visa", "type": "Credit Card", "opening_balance": "-100", "opening_date": self.day(-60),
+                                               "details": dict({"card_mode": mode}, **d)})
+        status, r = put(None, "statement", due_day="20", auto_pay=True, pay_from_env_id=self.home, pay_from_account_id=self.h_chk, pay_mode="varies", pay_amount="50")
+        self.assertEqual(status, 200, r)
+        card = r["id"]
+        own = hst.q1("SELECT * FROM bills WHERE x_card=?", (f"1:{card}",))
+        status, r = self.ask("POST", "/api/bills", {"kind": "transfer", "payee": "Extra", "account_env_id": self.home, "account_id": self.h_chk,
+                                                    "to_env_id": 1, "to_account_id": card, "amount": "5", "frequency": "Monthly", "next_date": self.day(4)})
+        self.assertEqual(status, 200, r)
+        extra = hst.q1("SELECT * FROM bills WHERE payee='Extra'")
+        status, r = put(card, "details")
+        self.assertEqual(status, 200, r)
+        for b in (own, extra):
+            now = hst.q1("SELECT * FROM bills WHERE id=?", (b["id"],))
+            self.assertEqual((now["kind"], now["x_card"], now["x_link_id"], now["active"], now["card_auto"]), ("bill", f"1:{card}", None, 1, int(b is own)))
+        self.assertEqual(self.st.q("SELECT id FROM bills WHERE active=1"), [])
+        shown = next(b for b in self.ask("GET", "/api/bills", env=self.home)[1]["bills"] if b["id"] == own["id"])
+        self.assertIn("Visa", shown["to_account_name"])
+        # Changed there by someone with no reach to the card: it still pays it, and the card's own details stay.
+        tati = lambda **k: self.ask("PUT", f"/api/bills/{own['id']}", dict({   # noqa: E731
+            "kind": "bill", "payee": "Visa payment", "account_env_id": self.home, "account_id": self.h_chk, "amount": "70",
+            "frequency": "Monthly", "next_date": own["next_date"]}, **k), self.home, who=self.tati)
+        det = self.details(card)
+        for k in ({}, {"card_account_id": card, "card_env_id": 1}):
+            self.assertEqual(tati(**k)[0], 200)
+            self.assertEqual(hst.q1("SELECT x_card, card_auto, amount FROM bills WHERE id=?", (own["id"],)), {"x_card": f"1:{card}", "card_auto": 1, "amount": 7000})
+        self.assertEqual(self.details(card), det)
+        other = self.card("Not hers")
+        self.assertIn(tati(card_account_id=other, card_env_id=1)[0], (400, 403))
+        # Entered: one entry, there.
+        self.assertEqual(self.ask("POST", f"/api/bills/{own['id']}/enter", {"amount": "50", "date": self.day(0)}, self.home)[0], 200)
+        self.assertEqual((len(hst.q("SELECT id FROM transactions")), self.st.q("SELECT id FROM transactions")), (1, []))
+        status, r = put(card, "statement")
+        self.assertEqual(status, 200, r)
+        now = hst.q1("SELECT * FROM bills WHERE id=?", (own["id"],))
+        self.assertEqual((now["kind"], now["x_card"], now["active"], bool(now["x_link_id"])), ("transfer", f"1:{card}", 1, True))
+        now = hst.q1("SELECT * FROM bills WHERE id=?", (extra["id"],))
+        self.assertEqual((now["kind"], now["x_card"], now["active"], bool(now["x_link_id"])), ("transfer", None, 1, True))
+        self.assertEqual(len(self.st.q("SELECT id FROM bills WHERE active=1")), 1)   # (its half here, back)
+        self.assertEqual(len(hst.q("SELECT id FROM bills")), 2)
+
+    def test_moving_one_keeps_what_pays_it(self):
+        CrossEnvironmentTests.world(self)
+        card = self.card()
+        b = self.item(payee="Store Card payment", account_id=self.p_chk, card_account_id=card)
+        status, r = self.ask("POST", "/api/accounts/move", {"to": self.home, "accounts": [card]})
+        self.assertEqual(status, 200, r)
+        there = self.system.store(self.home).q1("SELECT id FROM accounts WHERE name='Store Card'")["id"]
+        self.assertEqual((self.raw(b)["card_account_id"], self.raw(b)["x_card"], self.raw(b)["active"]), (None, f"{self.home}:{there}", 1))
+
+    def test_the_screens_in_a_browser(self):
+        _node_and_chrome(self)
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        chk = self.acct("Checking")
+        soon, past = self.t, self.t.replace(day=1) - dt.timedelta(days=1)
+        old = {}
+        for size in ("desktop", "phone"):
+            old[size] = self.card("Old " + size, mode="statement", due_day="20", auto_pay=True, pay_from_account_id=chk, pay_amount="25",
+                                  expiry_month=str(soon.month), expiry_year=str(soon.year))
+        pays = {size: self.st.q1("SELECT id FROM bills WHERE card_account_id=?", (aid,))["id"] for size, aid in old.items()}
+        gone = self.card("Gone card", expiry_month=str(past.month), expiry_year=str(past.year))
+        self.item(payee="Gone payment", account_id=chk, card_account_id=gone)
+        r = _run_check(self, "details_only_check.js", "alex", "correct-horse", json.dumps({"old": old, "past": gone}))
+        self.assertEqual(r["loc"], {"type": "Line of Credit", "offered": False})
+        every = ["opening_balance", "opening_date", "d_statement_day", "d_auto_pay", "d_credit_limit", "d_due_day",
+                 "d_expiry_month", "d_expiry_year", "d_name_on_card"]
+        end = add_months(self.t, 0, 31).isoformat()
+        for size in ("desktop", "phone"):
+            v, name = r[size], "New " + size
+            self.assertEqual((v["tracked"], v["asked"], v["toDetails"], v["back"]), (every, every[4:], every[4:], every))
+            for k in ("formFits", "pageFits", "payFits", "homeFits", "billsFits", "control", "gone", "again"):
+                self.assertTrue(v[k], (size, k))
+            for want in ("State Bank", "A Person", "06/2039", "5,000.00", "the last day of the month"):
+                self.assertIn(want, v["page"])
+            self.assertFalse(v["register"])
+            self.assertNotIn(" 0.00", v["page"])
+            self.assertEqual(v["pay"], {"kind": "bill", "payee": name + " payment", "day": end, "card": name, "jump": True})
+            self.assertEqual(v["charged"], {"group": "Charged to a card kept as details only (reminder only)", "note": True,
+                                            "hint": "Not counted in your Budget: nothing is added to any account."})
+            self.assertEqual((v["deposit"]["off"], v["deposit"]["chosen"]), (True, "Checking"))
+            s = v["section"]
+            self.assertEqual((s["open"], s["heads"], s["listed"], s["fits"]), (False, ["Name", "Institution", "Expires", "Limit", ""], False, True))
+            self.assertIn(name, s["text"])
+            self.assertEqual((v["found"], v["jumped"]), (name + " Details only", name))
+            self.assertIn("this card expires this month", v["notice"])
+            self.assertIn("Card payment to " + name, v["bills"])
+            self.assertEqual(v["lengths"], ["Snooze", "1 week", "2 weeks", "1 month"])
+            self.assertIn("on file only", v["converted"])
+            # The same scheduled payment all along, a transfer into the card again; the new ones as typed.
+            b = self.raw(pays[size])
+            self.assertEqual((b["kind"], b["to_account_id"], b["active"]), ("transfer", old[size], 1))
+            card = self.st.q1("SELECT id FROM accounts WHERE name=?", (name,))["id"]
+            b = self.st.q1("SELECT * FROM bills WHERE payee=?", (name + " payment",))
+            self.assertEqual((b["kind"], b["account_id"], b["card_account_id"], b["amount"]), ("bill", chk, card, 4000))
+            self.assertEqual(self.st.q1("SELECT account_id a, kind k FROM bills WHERE payee=?", ("Charged " + size,)), {"a": card, "k": "bill"})
+        self.assertIn("the card details on file are out of date", r["past"])
+        self.assertEqual((r["update"], r["close"]["ticked"]), ("d_expiry_month", True))
+        self.assertIn("1 scheduled bill", r["close"]["drops"])
+        self.assertIn("Connected to it: 1 scheduled bill", r["del"])
+        for lang, p in r["languages"].items():
+            self.assertTrue(p["fits"], lang)
+            for en in ("Details only", "details only", "on file", "Expires", "Name on card", "Snooze", "week", "Update details", "Close account",
+                       "Set up a payment", "Card this pays", "See the card", "Limit ", "Institution", "expired"):
+                self.assertNotIn(en, p["text"], lang)
+
+    def test_undo_never_puts_an_item_back_that_no_longer_fits_its_card(self):
+        self.serve()
+        chk, card = self.acct("Checking"), self.acct("Visa", "Credit Card", "-100")
+        ask = lambda m, path, body=None: RegisterActionTests.req(self, m, path, body)   # noqa: E731
+        bid = ask("POST", "/api/bills", {"kind": "transfer", "payee": "Extra", "account_id": chk, "to_account_id": card,
+                                         "amount": "5", "frequency": "Monthly", "next_date": self.day(3)})[0]["id"]
+        op = ask("DELETE", f"/api/bills/{bid}")[1]
+        self.card("Visa", card)
+        self.assertIn("how its card is kept has changed", self.ask("POST", "/api/history/undo", {"op": op})[1]["error"])
+        self.assertEqual(self.st.q("SELECT id FROM bills"), [])
+        self.st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "-100", "opening_date": self.day(-60),
+                              "details": {"card_mode": "purchases"}}, card)
+        self.assertEqual(self.ask("POST", "/api/history/undo", {"op": op})[0], 200)
+        self.assertEqual(self.st.q1("SELECT kind, to_account_id t FROM bills"), {"kind": "transfer", "t": card})
+
+    # ----- a file from before
+    def test_a_file_from_before_opens(self):
+        self.everyday()
+        st = self.st
+        st.db.execute("DROP TABLE snoozes")
+        st.db.execute("ALTER TABLE bills DROP COLUMN card_auto")
+        st.db.commit()
+        read = lambda: [st.q(f"SELECT * FROM {t} ORDER BY id") for t in ("accounts", "transactions", "bill_history")]   # noqa: E731
+        before, bills = read(), st.q("SELECT * FROM bills ORDER BY id")
+        for _ in range(2):
+            self.reopen()
+            self.assertEqual((read(), st.q("SELECT * FROM bills ORDER BY id")), (before, [dict(b, card_auto=0) for b in bills]))
+            self.assertEqual((st.q("SELECT * FROM snoozes"), st.q("PRAGMA foreign_key_check")), ([], []))
 
 
 class ConnectionQueueTests(unittest.TestCase):

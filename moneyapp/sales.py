@@ -268,7 +268,7 @@ def save(store, b, aid=None, sid=None, tied=()):
         aid = old["asset_id"] if old else int(aid)
         acc = store.account(aid)
         if not old:
-            if not acc["no_money"]:
+            if not store.holds_no_money(acc["type"], acc["details"]):
                 raise ApiError("Only a property, a vehicle or another physical asset is sold this way")
             if acc["sale_id"]:
                 raise ApiError(f"{acc['name']} is already sold: open its sale to change it", 409)

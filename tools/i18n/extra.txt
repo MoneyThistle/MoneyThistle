@@ -1331,3 +1331,50 @@
 @This keeps what you paid and moves the schedule to the next date. Nothing is added to any account.|Ceci garde ce que vous avez payé et passe à la prochaine date prévue. Rien n'est ajouté à aucun compte.|Esto guarda lo que pagaste y pasa a la próxima fecha programada. No se agrega nada a ninguna cuenta.|Isto guarda o que você pagou e passa para a próxima data agendada. Nada é adicionado a nenhuma conta.
 @This lowers what you owe on the loan, adds any escrow to its account and moves the schedule to the next date. Nothing is taken from any account.|Ceci réduit ce que vous devez sur le prêt, ajoute l'entiercement à son compte s'il y en a un et passe à la prochaine date prévue. Rien n'est retiré d'aucun compte.|Esto reduce lo que debes del préstamo, agrega el depósito en garantía a su cuenta si la hay y pasa a la próxima fecha programada. No se saca nada de ninguna cuenta.|Isto reduz o que você deve no empréstimo, adiciona a caução à conta dela, se houver, e passa para a próxima data agendada. Nada é retirado de nenhuma conta.
 @No account pays it here: mark it paid and only the loan and its escrow account change|Aucun compte ne le paie ici : marquez-le payé et seuls le prêt et son compte d'entiercement changent|Ninguna cuenta lo paga aquí: márcalo como pagado y solo cambian el préstamo y su cuenta de depósito en garantía|Nenhuma conta o paga aqui: marque como pago e só mudam o empréstimo e a conta de caução
+@Details only|Détails seulement|Solo datos|Só os dados
+@The card is on file with no register and no balance, and no total counts it. You can still schedule a bill that pays it.|La carte est notée sans registre ni solde, et aucun total ne la compte. Vous pouvez quand même prévoir une facture qui la paie.|La tarjeta queda anotada sin registro ni saldo, y ningún total la cuenta. Aun así puedes programar una factura que la pague.|O cartão fica anotado sem registro nem saldo, e nenhum total o conta. Você ainda pode agendar uma conta que o paga.
+@What's already in its register stays, out of sight, and comes back if you track it again.|Ce qui est déjà dans son registre reste, hors de vue, et revient si vous la suivez de nouveau.|Lo que ya está en su registro se queda, fuera de la vista, y vuelve si la llevas de nuevo.|O que já está no registro dele fica guardado, fora de vista, e volta se você o acompanhar de novo.
+@Expires (month / year)|Expire (mois / année)|Vence (mes / año)|Validade (mês / ano)
+@Expiry month|Mois d'expiration|Mes de vencimiento|Mês de validade
+@Expiry year|Année d'expiration|Año de vencimiento|Ano de validade
+@Name on card|Nom sur la carte|Nombre en la tarjeta|Nome no cartão
+@Expires|Expire|Vence|Validade
+@expires|expire|vence|validade
+@Institution|Établissement|Institución|Instituição
+@Limit|Limite|Límite|Limite
+@New line of credit|Nouvelle marge de crédit|Nueva línea de crédito|Nova linha de crédito
+@Find an account by name|Trouver un compte par son nom|Buscar una cuenta por nombre|Encontrar uma conta pelo nome
+@No account with that name.|Aucun compte de ce nom.|Ninguna cuenta con ese nombre.|Nenhuma conta com esse nome.
+@This card is on file only: it has no register and no balance here.|Cette carte est seulement notée : elle n'a ni registre ni solde ici.|Esta tarjeta solo está anotada: aquí no tiene registro ni saldo.|Este cartão está só anotado: aqui não tem registro nem saldo.
+@Set up a payment|Prévoir un paiement|Programar un pago|Agendar um pagamento
+@Schedule the bill that pays this card|Prévoir la facture qui paie cette carte|Programar la factura que paga esta tarjeta|Agendar a conta que paga este cartão
+@Payment due|Paiement dû|Fecha de pago|Vencimento do pagamento
+@Card this pays|Carte que ceci paie|Tarjeta que esto paga|Cartão que isto paga
+@(not a card kept as details only)|(pas une carte gardée en détails seulement)|(no es una tarjeta guardada solo con sus datos)|(não é um cartão guardado só com os dados)
+@See the card's details|Voir les détails de la carte|Ver los datos de la tarjeta|Ver os dados do cartão
+@Charged to a card kept as details only (reminder only)|Porté à une carte gardée en détails seulement (rappel seulement)|Con cargo a una tarjeta guardada solo con sus datos (solo recordatorio)|Cobrado em um cartão guardado só com os dados (só lembrete)
+@Its card is kept as details only: mark it paid and nothing is added to that card|Sa carte est gardée en détails seulement : marquez-la payée et rien n'est ajouté à cette carte|Su tarjeta está guardada solo con sus datos: márcala como pagada y no se agrega nada a esa tarjeta|O cartão dela está guardado só com os dados: marque como paga e nada é adicionado a esse cartão
+@this card expires this month|cette carte expire ce mois-ci|esta tarjeta vence este mes|este cartão vence este mês
+@the card details on file are out of date. It expired in|les détails notés de cette carte ne sont plus à jour. Elle a expiré en|los datos guardados de esta tarjeta ya no están al día. Venció en|os dados guardados deste cartão estão desatualizados. Ele venceu em
+@Update details|Mettre les détails à jour|Actualizar los datos|Atualizar os dados
+@Close account|Fermer le compte|Cerrar la cuenta|Fechar a conta
+@Snooze|Reporter|Posponer|Adiar
+@Snooze this reminder|Reporter ce rappel|Posponer este recordatorio|Adiar este lembrete
+@Snoozed until|Reporté jusqu'au|Pospuesto hasta el|Adiado até
+@1 week|1 semaine|1 semana|1 semana
+@2 weeks|2 semaines|2 semanas|2 semanas
+@1 month|1 mois|1 mes|1 mês
+@Choose 1 week, 2 weeks or 1 month|Choisissez 1 semaine, 2 semaines ou 1 mois|Elige 1 semana, 2 semanas o 1 mes|Escolha 1 semana, 2 semanas ou 1 mês
+@That reminder isn't there any more|Ce rappel n'est plus là|Ese recordatorio ya no está|Esse lembrete não está mais aí
+@entries of cards kept as details only|opérations de cartes gardées en détails seulement|movimientos de tarjetas guardadas solo con sus datos|lançamentos de cartões guardados só com os dados
+@Only a credit card can be kept as details only|Seule une carte de crédit peut être gardée en détails seulement|Solo una tarjeta de crédito puede guardarse solo con sus datos|Só um cartão de crédito pode ser guardado só com os dados
+@A card is kept by purchases, by statement balance or as details only|Une carte se suit par achats, par solde de relevé ou en détails seulement|Una tarjeta se lleva por compras, por saldo del estado de cuenta o solo con sus datos|Um cartão é mantido por compras, pelo saldo da fatura ou só com os dados
+@A card kept as details only has no statements and no automatic payment to set up|Une carte gardée en détails seulement n'a ni relevés ni paiement automatique à configurer|Una tarjeta guardada solo con sus datos no tiene estados de cuenta ni pago automático que configurar|Um cartão guardado só com os dados não tem faturas nem pagamento automático para configurar
+@A card kept as details only has no balance|Une carte gardée en détails seulement n'a pas de solde|Una tarjeta guardada solo con sus datos no tiene saldo|Um cartão guardado só com os dados não tem saldo
+@The expiry month must be a month (1-12)|Le mois d'expiration doit être un mois (1-12)|El mes de vencimiento debe ser un mes (1-12)|O mês de validade deve ser um mês (1-12)
+@Enter the expiry year, like 2030|Entrez l'année d'expiration, comme 2030|Escribe el año de vencimiento, como 2030|Digite o ano de validade, como 2030
+@{} is kept as details only, so it has no register. To use it here, change how you keep it in its account details.|{} est gardée en détails seulement : elle n'a pas de registre. Pour l'utiliser ici, changez la façon de la suivre dans les détails du compte.|{} está guardada solo con sus datos, así que no tiene registro. Para usarla aquí, cambia cómo la llevas en los detalles de la cuenta.|{} está guardado só com os dados, por isso não tem registro. Para usá-lo aqui, mude como você o mantém nos detalhes da conta.
+@A card kept as details only can't take deposits or transfers with another environment. Move or delete these first: {}|Une carte gardée en détails seulement ne peut pas recevoir de dépôts ni de virements avec un autre environnement. Déplacez ou supprimez d'abord : {}|Una tarjeta guardada solo con sus datos no puede recibir depósitos ni transferencias con otro entorno. Primero mueve o elimina: {}|Um cartão guardado só com os dados não pode receber depósitos nem transferências com outro ambiente. Mova ou exclua primeiro: {}
+@{} pays this card from an environment you can't change|{} paie cette carte depuis un environnement que vous ne pouvez pas modifier|{} paga esta tarjeta desde un entorno que no puedes cambiar|{} paga este cartão de um ambiente que você não pode mudar
+@Choose a card kept as details only. A card with a register is paid with a transfer into it|Choisissez une carte gardée en détails seulement. Une carte avec un registre se paie par un virement vers elle|Elige una tarjeta guardada solo con sus datos. Una tarjeta con registro se paga con una transferencia hacia ella|Escolha um cartão guardado só com os dados. Um cartão com registro é pago com uma transferência para ele
+@how its card is kept has changed|la façon de suivre sa carte a changé|cambió la forma de llevar su tarjeta|a forma de manter o cartão dele mudou
