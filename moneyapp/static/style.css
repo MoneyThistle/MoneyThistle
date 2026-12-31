@@ -237,6 +237,10 @@ h2 { font-size: 15px; margin: 0 0 10px; color: var(--heading); font-weight: 600;
 
 .acctgroup { margin-bottom: 10px; }
 .acctgroup .gname { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 6px 0 2px; }
+.acctgroup > summary.gname { cursor: pointer; padding: 3px 0; }
+.acctgroup > summary.gname:hover { color: var(--link); }
+#acctDetails { margin: 10px 0 0; }
+.gname .pill { text-transform: none; letter-spacing: normal; }
 .acctrow { display: flex; justify-content: space-between; padding: 5px 6px; border-radius: 4px; }
 .acctrow:hover { background: var(--sel); }
 .acctrow.on { background: var(--sel); font-weight: 600; }
@@ -245,6 +249,10 @@ h2 { font-size: 15px; margin: 0 0 10px; color: var(--heading); font-weight: 600;
 .acctrow { align-items: center; gap: 4px; }
 .acctrow .aname { flex: 1; min-width: 0; }
 .acctrow.fav .aname { font-weight: 600; }
+/* A details-only card: its name, and its tags beside it or, with no room, under it. */
+.acctrow.detrow { flex-wrap: wrap; }
+.detrow .aname { flex: 1 1 auto; max-width: 100%; overflow-wrap: anywhere; }
+.detrow .pill { margin: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .acctrow .star { background: none; border: none; padding: 0 2px; margin: 0; font-size: 15px; line-height: 1; color: var(--muted); cursor: pointer; }
 .acctrow.fav .star { color: #d9a400; }
 .acctrow .star:hover { color: #d9a400; }

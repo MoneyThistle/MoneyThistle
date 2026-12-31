@@ -81,7 +81,7 @@ const opt = (sel, label) => ev(`[...document.querySelectorAll(${J(sel)} + " opti
       // The Accounts page: a folded section under the accounts, no balance, and never among them.
       await go("#/accounts"); await shown("#detCards", "the section");
       r.section = { open: await ev(`document.querySelector("#detCards").open`), heads: await ev(`[...document.querySelectorAll("#detCards th")].map(x => x.textContent.trim())`),
-        listed: await ev(`[...document.querySelectorAll(".acctlist .acctrow, tr[data-id]")].some(x => x.textContent.includes(${J(name)}))`) };
+        listed: await ev(`[...document.querySelectorAll(".acctlist .acctrow:not(.detrow), tr[data-id]")].some(x => x.textContent.includes(${J(name)}))`) };
       await click("#detCards > summary"); r.section.text = await text("#detCards"); r.section.fits = await fits(); await shot(size + "-section");
       // Found by its name.
       await ev(`(() => { const e = document.querySelector("#acctFind"); e.value = ${J(name.toUpperCase())}; e.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);

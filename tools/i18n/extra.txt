@@ -1396,3 +1396,5 @@
 @Statement recorded, no payment made|Relevé enregistré, aucun paiement effectué|Estado de cuenta registrado, sin ningún pago|Fatura registrada, nenhum pagamento feito
 @No payment this time|Pas de paiement cette fois|Sin pago esta vez|Sem pagamento desta vez
 @Enter the statement balance|Saisissez le solde du relevé|Escribe el saldo del estado de cuenta|Digite o saldo da fatura
+@Expired|Expirée|Vencida|Vencido
+@Expires this month|Expire ce mois-ci|Vence este mes|Vence este mês

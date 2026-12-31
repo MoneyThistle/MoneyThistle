@@ -795,6 +795,10 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   its details, credit limit, due day, expiry and name on card (those two on every card, however it's kept).
   It has a folded section of its own on the Accounts page, under the accounts, with no balance column ($0.00
   would read as paid off), and a page with its details; "Find an account by name" on the Accounts page finds it.
+  It's also in the last group of the Accounts list, Details only, wherever that list shows (RULE CHANGED, Mike's
+  ruling 2026-12-31: before, no list had it): its name and tags, never a value. Both show this environment's
+  cards, closed ones too, and the open ones of the other environments in view, even of one with no other account;
+  beside an account shared into this environment, the list has this environment's cards only.
   The fence is on the server, marked like a physical asset's (`no_money`, and `details_only`): no list, total,
   net worth, report account filter, forecast, recent entries, picker, connection, share, import or promotion has
   it, and money sent to or from it is refused whichever way it's asked. Two things may name it:
@@ -819,6 +823,14 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   of that month Home and Bills & Deposits say it expires this month; from the 1st of the next, that the details
   on file are out of date, until a new expiry is saved or the card is closed or deleted. Every card with an
   expiry, however it's kept; none without one.
+- Expiry flags (RULE ADDED, Mike's ruling 2026-12-31): in those two listings a details-only card is flagged
+  "Expires this month" and then "Expired", from the same two dates as the reminders; a closed card never is. The
+  two folded headings carry the most urgent flag inside. Snoozing doesn't clear a flag; a new expiry does.
+- The Accounts list's groups fold (RULE ADDED, Mike's ruling 2026-12-31): each by its heading, remembered per
+  person (`acct_folds` in their settings, by "<environment id>:<group>": banking, cards-loans, investments,
+  shared, details-only, or accounts for another environment's one group). They start open, Details only folded.
+  The group holding the account being viewed is drawn open and what's remembered stays. These aren't the forms'
+  "More options" folds: choosing Simple or Everything leaves them. "Shared with me" alone in view doesn't fold.
 - Snooze (same decisions): every reminder of that list (statement to enter, value to update, card expiring) can be
   put off 1 week, 2 weeks or 1 month, and shows again on that day if it's still true. It's each person's own, kept
   in the environment's file, by the kind of reminder (an expiry's two stages are two), its account and what it's

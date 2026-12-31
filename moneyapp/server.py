@@ -1538,6 +1538,17 @@ class App:
                     else:
                         folds[k] = bool(v)
             s["folds"] = dict(list(folds.items())[-100:])
+        if isinstance(b.get("acct_folds"), dict):
+            # The Accounts list's groups someone opened or folded, by "<environment>:<group>" (apart from
+            # "folds", the forms' own, which a new Simple or Everything starts over). True: open.
+            af = dict(s.get("acct_folds") or {})
+            for k, v in b["acct_folds"].items():
+                k = str(k)
+                if re.fullmatch(r"\d{1,9}:(banking|cards-loans|investments|shared|details-only|accounts)", k):
+                    af.pop(k, None)
+                    if v is not None:
+                        af[k] = bool(v)
+            s["acct_folds"] = dict(list(af.items())[-300:])
         return s
 
     # The Home page: which cards show, in which column and order, plus a few choices

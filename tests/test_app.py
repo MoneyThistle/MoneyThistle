@@ -14431,6 +14431,110 @@ class DetailsOnlyCardTests(unittest.TestCase):
             self.assertEqual((st.q("SELECT * FROM snoozes"), st.q("PRAGMA foreign_key_check")), ([], []))
 
 
+class AccountsListTests(unittest.TestCase):
+    """The Accounts list: its Details only group, folding kept per person, and expiry flags (Mike, 2026-12-31)."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    serve, person, ask = RegisterActionTests.serve, CrossEnvironmentTests.person, CrossEnvironmentTests.ask
+    card = DetailsOnlyCardTests.card
+
+    def test_group_folds_are_kept_per_person(self):
+        self.serve()
+        folds = lambda c: c.call("GET", "/api/settings").get("acct_folds", {})   # noqa: E731
+        put = lambda c, **k: c.call("PUT", "/api/settings", k)   # noqa: E731
+        put(self.c, acct_folds={"1:banking": False, "1:details-only": True, "2:accounts": False})
+        put(self.c, acct_folds={"1:banking": True, "1:shared": False})   # (one at a time: the others stay)
+        want = {"1:banking": True, "1:details-only": True, "2:accounts": False, "1:shared": False}
+        self.assertEqual(folds(self.c), want)
+        # Another device signed in as the same person has them; someone else has their own.
+        phone = Client(self.c.base)
+        phone.call("POST", "/api/login", {"username": "alex", "password": "correct-horse"})
+        self.assertEqual(folds(phone), want)
+        self.system.create_user("bea", "bea-pass-123")
+        bea = Client(self.c.base)
+        bea.call("POST", "/api/login", {"username": "bea", "password": "bea-pass-123"})
+        self.assertEqual(folds(bea), {})
+        # Nothing but the groups' own names is kept, and the forms' folds are apart.
+        put(self.c, acct_folds={"banking": True, "1:Banking": True, "x:banking": True, "1:other": True, "1:banking ": True, "1:shared": None}, folds={"entry": True})
+        del want["1:shared"]
+        self.assertEqual(folds(self.c), want)
+        put(self.c, acct_folds="all")
+        s = put(self.c, detail="simple")
+        self.assertEqual((s["folds"], s["acct_folds"]), ({}, want))
+        # The last ones chosen are those kept, when there are very many.
+        put(self.c, acct_folds={f"{n}:accounts": False for n in range(10, 309)})
+        put(self.c, acct_folds={"1:banking": False})
+        put(self.c, acct_folds={"400:accounts": False, "401:accounts": False})
+        now = folds(self.c)
+        self.assertEqual((len(now), now["1:banking"], now["401:accounts"]), (300, False, False))
+
+    def test_the_list_in_a_browser(self):
+        _node_and_chrome(self)
+        CrossEnvironmentTests.world(self)
+        first = self.t.replace(day=1)
+        last, later = first - dt.timedelta(days=1), self.t.year + 3
+        when = lambda d: {"expiry_month": str(d.month), "expiry_year": str(d.year)}   # noqa: E731
+        here = {n: self.card(n, **k) for n, k in (("Soon card", when(first)), ("Past card", when(last)), ("Plain card", {}),
+                                                  ("Later card", {"expiry_month": "6", "expiry_year": str(later)}), ("Shut card", when(last)))}
+        close = lambda st, aid: st.save_account(dict(st.account(aid), closed=True), aid)   # noqa: E731
+        close(self.st, here["Shut card"])
+        # Household has an account and a closed card; the club only a card, with no account at all.
+        hst, club = self.system.store(self.home), self.system.create_env(self.me, "The club with quite a long name")
+        close(hst, self.card("House shut", st=hst, **when(last)))
+        self.card("Club card", st=self.system.store(club), **when(first))
+        self.st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "-5", "opening_date": self.day(-60)})
+        self.st.save_account({"name": "Funds", "type": "Investment", "opening_balance": "5", "opening_date": self.day(-60)})
+        hers = self.system.create_env(self.system.q1("SELECT id FROM users WHERE username='tati'")["id"], "Tati's own")
+        theirs = self.system.store(hers).save_account({"name": "Trip Fund", "type": "Savings", "opening_balance": "9", "opening_date": self.day(-60)})
+        share = self.tati.call("POST", "/api/shares", {"env_id": hers, "account_id": theirs, "to_user": "alex", "access": "edit"}, env=hers)["id"]
+        self.c.call("POST", f"/api/shares/{share}/approve", {"env_id": 1})
+        r = _run_check(self, "accounts_list_check.js", "alex", "correct-horse", json.dumps(
+            {"chk": self.p_chk, "share": share, "later": here["Later card"], "past": here["Past card"], "year": later}))
+        self.assertEqual(r["homeFolds"], 0)
+        mine = ["1:banking", "1:cards-loans", "1:investments", "1:shared", f"{self.home}:accounts", f"{self.biz}:accounts"]
+        det = "1:details-only"
+        start = dict({k: True for k in mine}, **{det: False})
+        # Beside a register: every account group open, Details only last and folded; nothing kept by just looking.
+        soon, past = "soon:Expires this month", "past:Expired"
+        flags = {"Soon card": [soon], "Past card": [past], "Later card": [], "Plain card": [], "Shut card": [], "Club card": [soon]}
+        self.assertEqual((r["register"]["open"], r["register"]["kept"]), (start, {}))
+        for g in (r["register"]["group"], r["page"]["group"], r["card"]["group"]):
+            self.assertEqual((g["last"], g["tables"], g["head"], g["flags"]), (True, 0, "Details only Expired", [past]))
+            self.assertEqual({x["name"]: x["flags"] for x in g["rows"]}, flags)
+            self.assertEqual([x["env"] for x in g["rows"] if x["name"] == "Club card"], [str(club)])
+            for x in g["rows"]:
+                self.assertEqual(x["nums"], 0)
+                self.assertNotRegex(x["text"], r"\d")   # (no balance, no 0.00)
+                self.assertEqual("closed" in x["text"], x["name"] == "Shut card")
+                self.assertEqual("The club" in x["text"], x["name"] == "Club card")
+        self.assertFalse(r["register"]["group"]["open"])
+        self.assertEqual((r["card"]["title"], r["card"]["group"]["open"], r["card"]["kept"]), ("Later card", True, {det: True}))
+        self.assertEqual([x["name"] for x in r["card"]["group"]["rows"] if x["on"]], ["Later card"])
+        # The section: the same cards, columns and Edit, a flag beside the expiry.
+        s = r["page"]["section"]
+        self.assertEqual((s["heads"], s["count"], s["flags"]), (["Name", "Institution", "Expires", "Limit", ""], "6", [past]))
+        self.assertEqual({x["name"]: x["flags"] for x in s["rows"]}, flags)
+        self.assertTrue(all(x["edit"] and x["where"] == len(x["flags"]) for x in s["rows"]))
+        self.assertTrue(r["page"]["fits"] and r["phone"])
+        # Folded, all of them; the group being viewed is drawn open and what's kept doesn't change.
+        shut = {k: False for k in (*mine, det)}
+        self.assertEqual((r["folded"]["open"], r["folded"]["kept"]), (shut, shut))
+        for what, key in (("banking", "1:banking"), ("card", det)):
+            self.assertEqual(r["viewed"][what], {"open": dict(shut, **{key: True}), "kept": shut}, what)
+        only = {k: k == "1:shared" for k in shut if k.startswith("1:")}   # (beside a shared account: this environment's groups only)
+        self.assertEqual(r["viewed"]["shared"], {"open": only, "kept": shut})
+        self.assertEqual([x["name"] for x in r["sharedGroup"]["rows"]], [n for n in (x["name"] for x in r["page"]["group"]["rows"]) if n != "Club card"])
+        # In a new session, and unfolded again.
+        self.assertEqual((r["again"], r["unfolded"]), (shut, {k: True for k in shut}))
+        # The other environment's card, open there (no other card with its number is marked).
+        self.assertEqual((r["other"]["title"], r["other"]["env"], r["other"]["on"]), ("Club card", club, ["Club card"]))
+        # Its expiry updated, a card's flag goes; the headings then say the next most urgent.
+        for x in r["updated"].values():
+            self.assertEqual(x["flags"], [soon])
+            self.assertEqual({y["name"]: y["flags"] for y in x["rows"]}, dict(flags, **{"Past card": []}))
+        for lang, head in (("fr", "Détails seulement Expire ce mois-ci"), ("es", "Solo datos Vence este mes"), ("pt", "Só os dados Vence este mês")):
+            self.assertEqual(r["languages"][lang], {"head": head, "fits": True})
+
+
 class ConnectionQueueTests(unittest.TestCase):
     """A burst of new connections while the server is too busy to accept any: all of them wait in line,
     none is refused (connection queue, 2026-12-27). With Python's default line of 5, Windows refused some

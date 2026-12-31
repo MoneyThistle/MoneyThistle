@@ -1354,9 +1354,10 @@ const CROSS_NOTE = {
   view: "This transfer's other account isn't in the current view. Switch the view to All to change or delete it",
 };
 function groupAccounts(list) {
-  const g = [["Banking", ["Checking", "Savings", "Cash"]], ["Credit cards & loans", ["Credit Card", "Line of Credit", "Loan", "Liability"]],
-    ["Investments & property", ["Investment", "Retirement", "Asset", "Other"]]];
-  return g.map(([name, types]) => [name, list.filter(a => types.includes(a.type))]).filter(x => x[1].length);
+  // (the third: the group's fixed name for its fold, see acctFold)
+  const g = [["Banking", ["Checking", "Savings", "Cash"], "banking"], ["Credit cards & loans", ["Credit Card", "Line of Credit", "Loan", "Liability"], "cards-loans"],
+    ["Investments & property", ["Investment", "Retirement", "Asset", "Other"], "investments"]];
+  return g.map(([name, types, slug]) => [name, list.filter(a => types.includes(a.type)), slug]).filter(x => x[1].length);
 }
 
 // ---------- dialog ----------
@@ -4512,11 +4513,13 @@ function dateHint(input) {
 }
 
 // Accounts shared into this environment from another one (they live there).
-function sharedGroup(shared, activeSid) {
-  if (!shared.length) return "";
-  return `<div class="acctgroup"><div class="gname">Shared with this environment</div>
-    ${shared.map(a => `<a class="acctrow ${a.share_id == activeSid ? "on" : ""}" href="#/accounts/s${a.share_id}" title="Shared by ${esc(a.shared_by)} from their ${esc(a.env_name)}${a.can_edit ? "" : " (view only)"}">
-      <span>${esc(a.name)} <span class="small muted">· ${esc(a.shared_by || a.env_name)}</span></span><span class="num">${fmt(nowBal(a), false, a)}</span></a>`).join("")}</div>`;
+const SHARED_HEAD = "Shared with this environment";
+function sharedGroup(shared) {   // (Home's: it doesn't fold)
+  return shared.length ? `<div class="acctgroup"><div class="gname">${SHARED_HEAD}</div>${sharedRows(shared)}</div>` : "";
+}
+function sharedRows(shared, activeSid) {
+  return shared.map(a => `<a class="acctrow ${a.share_id == activeSid ? "on" : ""}" href="#/accounts/s${a.share_id}" title="Shared by ${esc(a.shared_by)} from their ${esc(a.env_name)}${a.can_edit ? "" : " (view only)"}">
+      <span>${esc(a.name)} <span class="small muted">· ${esc(a.shared_by || a.env_name)}</span></span><span class="num">${fmt(nowBal(a), false, a)}</span></a>`).join("");
 }
 
 // All my environments: the other environments' accounts, to open (which switches there).
@@ -4660,6 +4663,35 @@ document.addEventListener("drop", e => {
   const box = r.getBoundingClientRect();
   acctMove(id, +r.dataset.acct, e.clientY > box.top + box.height / 2);
 });
+// ---------- the Accounts list's folds ----------
+// Every group of the list folds by its heading, remembered per person (S.ui.acct_folds, by "<environment>:<group>").
+// They start open, Details only folded. The group holding the account being viewed is drawn open whatever is
+// remembered, and that isn't a choice: only a click on a heading is kept (a "toggle" event also comes when a
+// group is merely drawn open).
+let acctFoldsUnsaved = {}, acctFoldN = 0, acctFoldSave = Promise.resolve();
+function acctFoldOpen(key) {
+  const f = Object.assign({}, S.ui && S.ui.acct_folds, acctFoldsUnsaved);
+  return key in f ? !!f[key] : !key.endsWith(":details-only");
+}
+// Saved one after another, so the last click wins; until then the page goes by what was clicked.
+function rememberAcctFold(key, open) {
+  const n = ++acctFoldN;
+  acctFoldsUnsaved[key] = open;
+  acctFoldSave = acctFoldSave.then(async () => {
+    try { S.ui = await api("PUT", "/api/settings", { acct_folds: { [key]: open } }); }
+    catch (e) { toast(e.message, true); }
+    if (n === acctFoldN) acctFoldsUnsaved = {};
+  });
+}
+document.addEventListener("click", e => {
+  const s = e.target.closest && e.target.closest(".acctlist .acctgroup > summary");
+  if (s) rememberAcctFold(s.parentElement.dataset.acctfold, !s.parentElement.open);   // (it opens or folds right after this)
+});
+// One group: viewing, whether it holds the account being viewed; attrs, more on the element itself.
+function acctFold(env, slug, viewing, head, rows, attrs = "") {
+  const key = `${env}:${slug}`;
+  return `<details class="acctgroup" data-acctfold="${key}"${attrs}${viewing || acctFoldOpen(key) ? " open" : ""}><summary class="gname">${head}</summary>${rows}</details>`;
+}
 function accountsList(id, shared, activeSid, others) {
   const all = reportScopeAll(), mine = new Set(scopeEnvs());
   if (all) shared = shared.filter(a => !mine.has(a.env_id));   // shown where they live instead
@@ -4667,22 +4699,23 @@ function accountsList(id, shared, activeSid, others) {
   const fav = acctPrefs().fav, un = acctUnlocked;
   return `<div class="card acctlist${un ? " unlocked" : ""}"><div class="head"><h2>Accounts${here ? ` <span class="small muted">· ${esc(here)}</span>` : ""}</h2>${newAccountMenu()}</div>
     ${S.accounts.length > 1 ? `<div class="acctlock">${lockButton("acctLock", un)}</div>` : ""}
-    ${groupAccounts(acctSorted(S.accounts)).map(([name, l]) => `<div class="acctgroup"><div class="gname">${esc(name)}</div>
+    ${groupAccounts(acctSorted(S.accounts)).map(([name, l, slug]) => acctFold(S.env, slug, l.some(a => a.id == id), esc(name), `
     ${l.map(a => `<a class="acctrow ${a.id == id ? "on" : ""} ${a.closed ? "closed" : ""} ${fav.has(a.id) ? "fav" : ""}" href="#/accounts/${a.id}" data-acct="${a.id}" data-fav="${fav.has(a.id) ? 1 : ""}"${un ? ' draggable="true"' : ""}>
       ${un ? `<span class="grip" aria-hidden="true">⋮⋮</span><span class="mvarrows"><button type="button" class="tiny" data-amove="${a.id}:-1" aria-label="Move up">▲</button><button type="button" class="tiny" data-amove="${a.id}:1" aria-label="Move down">▼</button></span>` : ""}
       <button type="button" class="star" data-star="${a.id}" aria-pressed="${fav.has(a.id)}" title="${fav.has(a.id) ? "Favorite (click to unstar)" : "Make it a favorite"}" aria-label="${fav.has(a.id) ? "Favorite" : "Make it a favorite"}">${fav.has(a.id) ? "★" : "☆"}</button>
-      <span class="aname">${esc(a.name)}</span><span class="num">${fmt(nowBal(a), false, a)}</span></a>${un ? "" : equityLine(a)}`).join("")}</div>`).join("")
+      <span class="aname">${esc(a.name)}</span><span class="num">${fmt(nowBal(a), false, a)}</span></a>${un ? "" : equityLine(a)}`).join("")}`)).join("")
     || (shared.length ? "" : `<div class="empty">No accounts yet</div>`)}
-    ${sharedGroup(shared, activeSid)}
+    ${shared.length ? acctFold(S.env, "shared", shared.some(a => a.share_id == activeSid), SHARED_HEAD, sharedRows(shared, activeSid)) : ""}
     ${(others || []).filter(o => o.list.length).map(({ e, list }) => {
       // Another of your environments: your favorites and order there too.
       const ofav = acctPrefs(e.id, list).fav;
-      return `<div class="acctgroup" data-otherenv="${e.id}"><div class="gname">In ${esc(e.name)}</div>
+      return acctFold(e.id, "accounts", false, `In ${esc(e.name)}`, `
       ${acctSorted(list, e.id).map(a => `<a class="acctrow ${ofav.has(a.id) ? "fav" : ""}" href="#/accounts/${a.id}" data-goenv="${e.id}" data-goacct="${a.id}" title="Opens it in ${esc(e.name)}">
         <button type="button" class="star" data-ostar="${a.id}" data-oenv="${e.id}" aria-pressed="${ofav.has(a.id)}" title="${ofav.has(a.id) ? "Favorite (click to unstar)" : "Make it a favorite"}" aria-label="${ofav.has(a.id) ? "Favorite" : "Make it a favorite"}">${ofav.has(a.id) ? "★" : "☆"}</button>
-        <span class="aname">${esc(a.name)}</span><span class="num">${fmt(nowBal(a), false, a)}</span></a>`).join("")}</div>`;
+        <span class="aname">${esc(a.name)}</span><span class="num">${fmt(nowBal(a), false, a)}</span></a>`).join("")}`, ` data-otherenv="${e.id}"`);
     }).join("")}
-    <div class="small" style="margin-top:12px"><a href="#/tools/loan" id="loanCalc" title="Work out a payment, or what a payment can buy, before taking a loan">Loan calculator</a></div></div>`;
+    <div class="small" style="margin-top:12px"><a href="#/tools/loan" id="loanCalc" title="Work out a payment, or what a payment can buy, before taking a loan">Loan calculator</a></div>
+    ${detailCardsGroup(id, others)}</div>`;
 }
 
 // An account shared into this environment: its register, read-only or with entering
@@ -4773,16 +4806,40 @@ async function sharedInView() {
 }
 
 // ---------- cards kept as details only ----------
-// On file with no register and no balance: a folded section of the Accounts page, under the accounts,
-// and a page of its details. (Never a balance here: $0.00 would read as paid off.)
+// On file with no register and no balance: the last group of the Accounts list, a folded section of the Accounts
+// page, under the accounts, and a page of its details. (Never a balance here: $0.00 would read as paid off.)
 const goAttrs = (a, e) => e ? ` data-goenv="${e.id}" data-goacct="${a.id}"` : "";
-function detailCardsSection(others) {
-  const rows = S.detailCards.map(a => ({ a })).concat((others || []).flatMap(({ e, cards }) => (cards || []).filter(a => !a.closed).map(a => ({ a, e }))));
+// The cards both list: this environment's, closed ones too, and the open ones of the others in view (e).
+const detailCardRows = others => S.detailCards.map(a => ({ a })).concat((others || []).flatMap(({ e, cards }) => (cards || []).filter(a => !a.closed).map(a => ({ a, e }))));
+const detailCardTags = ({ a, e }) => `${e ? ` <span class="pill plain env-tag" translate="no">${esc(e.name)}</span>` : ""}${a.closed ? ' <span class="pill">closed</span>' : ""}`;
+// A card's expiry, in the reminders' two stages (Store.expiries_due): "soon" from the 1st of its expiry month,
+// "past" from the 1st of the next. A closed card, or one with no expiry on file, has none.
+function expiryStage(a) {
+  const d = a.details || {};
+  if (a.closed || !d.expiry_month || !d.expiry_year) return "";
+  const till = `${d.expiry_year}-${String(d.expiry_month).padStart(2, "0")}`, now = todayISO().slice(0, 7);
+  return now > till ? "past" : now === till ? "soon" : "";
+}
+const expiryFlag = stage => !stage ? "" : ` <span class="pill ${stage === "past" ? "red" : "amber"}" data-flag="${stage}">${esc(tr(stage === "past" ? "Expired" : "Expires this month"))}</span>`;
+// A heading's flag: the most urgent one inside.
+function expiryFlagOf(rows) {
+  const has = rows.map(({ a }) => expiryStage(a));
+  return expiryFlag(["past", "soon"].find(x => has.includes(x)));
+}
+function detailCardsGroup(id, others) {
+  const rows = detailCardRows(others);
   if (!rows.length) return "";
-  return `<details class="card detcards" id="detCards"><summary>Details only <span class="pill">${rows.length}</span></summary>
+  const on = ({ a, e }) => !e && a.id == id;   // (ids are each environment's own)
+  return acctFold(S.env, "details-only", rows.some(on), `Details only${expiryFlagOf(rows)}`, rows.map(r =>
+    `<a class="acctrow detrow ${on(r) ? "on" : ""} ${r.a.closed ? "closed" : ""}" href="#/accounts/${r.a.id}"${goAttrs(r.a, r.e)}><span class="aname" translate="no">${esc(r.a.name)}</span>${detailCardTags(r)}${expiryFlag(expiryStage(r.a))}</a>`).join(""), ' id="acctDetails"');
+}
+function detailCardsSection(others) {
+  const rows = detailCardRows(others);
+  if (!rows.length) return "";
+  return `<details class="card detcards" id="detCards"><summary>Details only <span class="pill">${rows.length}</span>${expiryFlagOf(rows)}</summary>
     <div class="scrollx"><table><tr><th>Name</th><th>Institution</th><th>Expires</th><th class="num">Limit</th><th></th></tr>
-    ${rows.map(({ a, e }) => { const d = a.details || {}; return `<tr><td><a href="#/accounts/${a.id}"${goAttrs(a, e)} translate="no">${esc(a.name)}</a>${e ? ` <span class="pill plain env-tag" translate="no">${esc(e.name)}</span>` : ""}${a.closed ? ' <span class="pill">closed</span>' : ""}</td>
-      <td translate="no">${esc(d.institution || "")}</td><td>${cardExpiry(d)}</td><td class="num">${d.credit_limit ? fmt(d.credit_limit, true, a) : ""}</td>
+    ${rows.map(({ a, e }) => { const d = a.details || {}; return `<tr><td><a href="#/accounts/${a.id}"${goAttrs(a, e)} translate="no">${esc(a.name)}</a>${detailCardTags({ a, e })}</td>
+      <td translate="no">${esc(d.institution || "")}</td><td>${cardExpiry(d)}${expiryFlag(expiryStage(a))}</td><td class="num">${d.credit_limit ? fmt(d.credit_limit, true, a) : ""}</td>
       <td class="num"><button type="button" class="small" data-detedit="${a.id}" data-detenv="${e ? e.id : ""}">Edit</button></td></tr>`; }).join("")}</table></div></details>`;
 }
 function wireDetailCards() {
@@ -4987,6 +5044,7 @@ async function renderAccounts(id, sub) {
       backTo(r.dataset.group), () => renderAccounts(id, { q: search }));
     paystubEntryView(acc, g, () => openStub(r.dataset.group), backTo(r.dataset.group), () => renderAccounts(id, { q: search }));
   });
+  wireGoEnv();   // (a register redrawn after a change doesn't go through render(), which does this for every page)
   // The register's lock shows only when two entries share a day (nothing else can be reordered).
   // (its column, headed by the lock, is there only when two entries share a day)
   if (q("#reg")) q("#reg").classList.toggle("noreorder", !SEL && !Object.values(regDayCount).some(n => n > 1));
@@ -8073,6 +8131,12 @@ async function goEnv(envId) {
   S.env = +envId; S.navEnv = S.env; S.shareCtx = null; localStorage.setItem("hl-env", S.env);
   await loadBasics();
 }
+// Links to an account in another of my environments: opened there.
+function wireGoEnv() {
+  qa("[data-goenv]").forEach(a => a.onclick = async e => {
+    e.preventDefault(); await goEnv(+a.dataset.goenv); location.hash = "#/accounts/" + a.dataset.goacct; render();
+  });
+}
 function envTag(x) {
   return reportScopeAll() && x && x.env_name ? ` <span class="pill plain env-tag" title="In ${esc(x.env_name)}">${esc(x.env_name)}</span>` : "";
 }
@@ -9836,9 +9900,7 @@ async function render() {
     if (tab !== "reports") navRecord(tab, tab === "accounts" && !/^\d+$/.test(parts[1] || "") ? "" : parts[1]);
     refreshUndo();
     // Something in another of my environments (all-environments views): open it there.
-    qa("[data-goenv]").forEach(a => a.onclick = async e => {
-      e.preventDefault(); await goEnv(+a.dataset.goenv); location.hash = "#/accounts/" + a.dataset.goacct; render();
-    });
+    wireGoEnv();
     helpLinkInTitle(tab);
     maybeStartTour(tab);
     fitScopeNotes();
