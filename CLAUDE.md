@@ -84,7 +84,7 @@ it. Keep the screens simple by default (the "Simple" view folds extras under "Mo
 
 ## Commands
 
-    python -W ignore -m unittest discover -s tests     # all tests (set NO_SHORTCUTS=1 on Windows)
+    python -W ignore -m unittest discover -s tests     # all tests (set NO_SHORTCUTS=1 on Windows; on Mike's laptop see below)
     node --check moneyapp/static/app.js                # quick syntax check after editing the screens
     node tests/i18n_check.js pt                        # the translation matcher in Portuguese (fr, es too)
     python tools/i18n_build.py                         # rebuild lang/*.js and category_names.py
@@ -92,6 +92,34 @@ it. Keep the screens simple by default (the "Simple" view folds extras under "Mo
     python main.py --port 8199 --data <test folder> --no-browser   # a test copy to try things in
 
 Run the tests after every change and add a test for each new behaviour (`tests/test_app.py`).
+
+### On Mike's laptop: no browser checks (Mike's decision, 2026-12-30)
+
+This rule is for the Windows laptop where the repo is at
+`C:\Users\Claude\GitHubProjects\MoneyThistle\Repo`. It overrides any older habit or package prompt
+wording that assumes the browser checks run locally, until Mike lifts it.
+
+- Never run the Playwright browser checks here: not the phone sweep, not the screen checks, not
+  the i18n checks in a page, not one at a time, not as part of a full suite run. They run in CI
+  only (`.github/workflows/tests.yml`, on every push).
+- Local runs are the non-browser tests only. Keep `CHROME` unset: every browser check goes through
+  `_node_and_chrome` in `tests/test_app.py`, which skips the test when it finds no Chrome. Google
+  Chrome isn't installed here, so `CHROME` is the only way in. If Chrome is ever installed at its
+  usual place, unsetting `CHROME` no longer excludes them: stop and tell Mike before running the
+  suite. The local command, in Git Bash:
+
+      env -u CHROME NO_SHORTCUTS=1 python -W ignore -m unittest discover -s tests
+
+- Never point `CHROME` at `ms-playwright`, and don't source old scripts in `..\Work` that do
+  (`env.sh` is one). Don't run a `tests/*_check.js` file directly with a browser either.
+  `node tests/i18n_check.js` opens no browser, so it is still fine.
+- In the report, give the local skipped count, say the browser checks were left to CI, and list
+  them as not verified locally until the CI run has passed.
+- Why: launching Playwright's Chromium (`ms-playwright\chromium-1248\chrome-win64\chrome.exe`)
+  causes Windows Logon Type 2 failures with a wrong password for the "Claude" account, 10 at a
+  time, which locks the account. Proven in the Security log on Dec 26, 27, 28, 29 and 30, 2026;
+  the Dec 30 bursts lined up with that evening's local runs. The decision is to stop running the
+  checks here, not to fix them.
 
 ## Security
 
