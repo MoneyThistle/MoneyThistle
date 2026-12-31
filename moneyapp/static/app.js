@@ -50,7 +50,8 @@ async function api(method, url, body, share) {
   // An action that can be undone goes on this tab's Undo (see undoRecord); a deleted account takes
   // its steps with it.
   if (r.ok && method !== "GET") {
-    const op = r.headers.get("X-MoneyThistle-Op");
+    const op = r.headers.get("X-MoneyThistle-Op"), made = r.headers.get("X-MoneyThistle-Settings");
+    if (made && S.me) OWN_SETTINGS.add(`${S.me.user.id}:${made}`);
     try {
       if (op) undoRecord(op, method, url, body);
       if (method === "DELETE" && /^\/api\/accounts\/\d+/.test(url)) setTimeout(undoPurge, 0);
@@ -63,6 +64,15 @@ async function api(method, url, body, share) {
     throw err;
   }
   return data;
+}
+// The settings versions this tab's own saves made (per person). The Settings form presents the version it
+// was loaded with, moved on past those: folding a section here doesn't make the form next to it stale.
+// The first version another tab or window made stops it there, and the server refuses the save.
+const OWN_SETTINGS = new Set();
+function settingsVersion(loaded) {
+  let v = +loaded || 0;
+  while (OWN_SETTINGS.has(`${S.me.user.id}:${v + 1}`)) v++;
+  return v;
 }
 function envRole() { const e = (S.me && S.me.envs || []).find(e => e.id === S.env); return e ? e.role : null; }
 function canEdit() { return ["owner", "editor"].includes(envRole()); }
@@ -1283,8 +1293,14 @@ function catFull(c) {
   const p = c && c.parent_id && S.cats.find(x => x.id === c.parent_id);
   return p ? catName(p) + " : " + catName(c) : catName(c);
 }
-function acctOptions(selected, exclude, includeClosed) {
-  return S.accounts.filter(a => a.id != exclude && (!a.no_money && (includeClosed || !a.closed) || a.id == selected))
+// The accounts a loan, a paystub, a recorded item or a moved entry can use: those of the environment it's
+// in, whatever else is in view (Mike's ruling, 2026-12-30: none of these spans two environments), that
+// hold money and are open. `keep`: the ids it uses already, offered whatever they are.
+function accountsHere(...keep) {
+  return S.accounts.concat(S.detailCards || []).filter(a => !a.no_money && !a.closed || keep.some(k => k && k == a.id));
+}
+function acctOptions(selected, exclude) {
+  return accountsHere(selected).filter(a => a.id != exclude)
     .map(a => `<option value="${a.id}" ${a.id == selected ? "selected" : ""}>${esc(a.name)}</option>`).join("");
 }
 // ---------- the accounts a picker offers ----------
@@ -2095,18 +2111,33 @@ async function editAccount(acc, newType, opts) {
   const a = acc || Object.assign({ name: "", type: newType || "Checking", opening_balance: 0, opening_date: todayISO() },
     opts.linkAsset ? { details: { asset_id: opts.linkAsset } } : {}, opts.asset || {});
   const isLiab = t => (S.meta.liability_types || []).includes(t);
-  // A card can be paid from an account in another environment you own (both yours: the
-  // connection is made by itself).
-  const xsrc = envRole() === "owner" && !S.shareCtx ? await Promise.all((S.me.envs || []).filter(e => e.role === "owner" && e.id !== S.env)
-    .map(e => GET(`/api/envs/${e.id}/accounts`).then(list => ({ e, list: list.filter(x => !isLiab(x.type) && (!x.no_money || x.id == (a.details || {}).pay_from_account_id)) })).catch(() => ({ e, list: [] }))))
-    .then(r => r.filter(x => x.list.length)) : [];
+  // A card can be paid from an account in another environment in view (see pickScope), when the person owns
+  // both or the two accounts are connected. The one that pays it now shows whatever is in view.
+  const scope = S.shareCtx ? [] : await pickScope(), d0 = a.details || {}, paysNow = pickVal(d0.pay_from_env_id || S.env, d0.pay_from_account_id);
+  const here = scope.find(g => g.env === S.env) || { env: S.env, list: accountsHere(), owner: envRole() === "owner" };
+  const pairs = acc && canEdit() ? await pickPairs(scope, pickVal(S.env, a.id), {}) : (x, g) => g.env === S.env || g.owner && here.owner;
+  const paysFrom = { now: paysNow, name: "", scope: (scope.includes(here) ? scope : [here, ...scope]).map(g => ({ ...g,
+    list: g.list.filter(x => !(g.env === S.env && x.id === a.id) && (pickVal(g.env, x.id) === paysNow || !x.liability && pairs(x, g))) })).filter(g => g.list.length) };
+  if (paysNow && !(pickOf(paysFrom.scope, paysNow) || {}).a) {
+    const from = d0.pay_from_env_id && d0.pay_from_env_id !== S.env ? await GET(`/api/envs/${d0.pay_from_env_id}/accounts`).catch(() => []) : S.accounts.concat(S.detailCards);
+    paysFrom.name = (from.find(x => x.id === d0.pay_from_account_id) || {}).name || tr("An account in another environment");
+  }
   // Closing drops what's connected to the account: said as soon as "Account is closed" is ticked.
   const drops = acc && !a.closed ? connectedWords(await GET(`/api/accounts/${a.id}/connected`)) : "";
+  // Once saved, an account never becomes a physical asset, nor stops being one (Mike's rulings, 2026-12-29 and
+  // 12-30; the server refuses it too): only the types and kinds on its own side are offered.
+  const wasKind = d0.asset_kind || "", physical = PHYSICAL_KINDS.includes(wasKind) && a.type === "Asset";
+  const types = S.meta.account_types.filter(t => !acc || !physical || t === "Asset");
+  const kinds = ASSET_KINDS.filter(([k]) => !acc || PHYSICAL_KINDS.includes(k) === physical);
+  if (acc && a.type === "Asset" && !wasKind) kinds.unshift(["", "(not chosen)"]);
+  const kindNow = acc ? wasKind : wasKind || "property";
   const body = `<div class="form">
     <div class="wide"><label class="req">Account name</label><input name="name" value="${esc(a.name)}" required${acc ? "" : ` placeholder="${esc(tr("State Bank Checking - 1234"))}"`}></div>
-    <div><label>Type</label><select name="type">${S.meta.account_types.map(t => `<option ${t === a.type ? "selected" : ""}>${t}</option>`).join("")}</select></div>
-    <div class="d-assetkind"><label>What kind of asset?</label><select name="d_asset_kind">${ASSET_KINDS.map(([k, l]) =>
-      `<option value="${k}" ${((a.details || {}).asset_kind || "property") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <div><label>Type</label><select name="type">${types.map(t => `<option ${t === a.type ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+    <div class="d-assetkind"><label>What kind of asset?</label><select name="d_asset_kind">${kinds.map(([k, l]) =>
+      `<option value="${k}" ${kindNow === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      ${acc ? `<div class="small muted" id="kindFixed" style="margin-top:3px">${physical ? "It stays a physical asset. If it was set up wrong, delete it and add it again."
+        : "To track a home, a car or another physical thing, add it as a new account."}</div>` : ""}</div>
     <div class="d-tracked"><label id="obLabel">Opening balance</label><input name="opening_balance" class="num" data-signed value="${dollars(isLiab(a.type) ? -a.opening_balance : a.opening_balance)}"></div>
     <div class="d-tracked"><label>As of</label><input type="date" name="opening_date" value="${esc(a.opening_date)}"></div>
     <div><label>Currency</label><select name="currency" title="The money this account is kept in">${curOptions(a.currency || homeCur())}</select></div>
@@ -2117,7 +2148,7 @@ async function editAccount(acc, newType, opts) {
     ${assetLinkHtml((a.details || {}).asset_id, opts.pendingAsset)}
     ${acc && acc.sale_id ? "" : assetLoansHtml(acc || {})}
   </div><p class="small muted"><span class="d-tracked">For credit cards and loans, enter what you owe as a positive number.</span> <span class="req-note"><b>*</b> must be filled in.</span></p>
-  ${accountDetailsForm(a, xsrc)}`;
+  ${accountDetailsForm(a, paysFrom)}`;
   const btns = [{ label: "Cancel" }];
   const ownedElsewhere = (S.me.envs || []).filter(e => e.role === "owner" && e.id !== S.env);
   // Moving accounts between environments: an Everything feature.
@@ -2132,9 +2163,9 @@ async function editAccount(acc, newType, opts) {
       // Detail fields are named d_<field>: gathered into one "details" object.
       f.details = {};
       for (const k of Object.keys(f)) if (k.startsWith("d_")) { f.details[k.slice(2)] = f[k]; delete f[k]; }
-      // "e<environment>:<account>": a card paid from an account in another environment.
-      const pf = String(f.details.pay_from_account_id || "");
-      if (pf.startsWith("e")) { const [e, x] = pf.slice(1).split(":"); f.details.pay_from_env_id = +e; f.details.pay_from_account_id = +x; }
+      // (a card paid from an account in another environment says which: see pickVal)
+      const pf = pickOf(paysFrom.scope, f.details.pay_from_account_id);
+      if (pf && pf.env !== S.env) Object.assign(f.details, { pay_from_env_id: pf.env, pay_from_account_id: pf.id });
       let ob = parseAmount(f.opening_balance) || 0;
       if (isLiab(f.type)) ob = -Math.abs(ob);
       f.opening_balance = ob.toFixed(2);
@@ -2268,12 +2299,13 @@ const VALUE_TYPES = ["Investment", "Retirement", "Asset"];
 const VALUE_REMIND_TYPES = ["Investment", "Retirement"];
 // Balance checkpoints (the balance the bank shows, at its place in the register): these accounts only.
 const CHECKPOINT_TYPES = ["Checking", "Savings", "Cash"];
-function accountDetailsForm(a, xsrc) {
+function accountDetailsForm(a, paysFrom) {
   const d = a.details || {};
   const has = Object.keys(d).some(k => d[k] !== "" && d[k] !== false && d[k] != null);
-  const payFrom = d.pay_from_account_id || (S.accounts.find(x => x.type === "Checking") || {}).id;
   const mode = d.pay_mode || "varies";
-  const sources = S.accounts.filter(x => x.id !== a.id && !x.liability && !x.closed && (!x.no_money || !d.pay_from_env_id && x.id == payFrom));
+  // Not chosen yet: the first checking account here.
+  const payFrom = paysFrom.now || String((accountsHere().find(x => x.type === "Checking") || {}).id || "");
+  const sources = (paysFrom.name ? `<option value="${payFrom}" selected translate="no">${esc(paysFrom.name)}</option>` : "") + pickOptions(paysFrom.scope, payFrom);
   // Folded in Simple (remembered per person); a hint says when something in it is filled in.
   return `<details class="acct-more more-fold" data-fold="account" ${foldOpen("account") ? "open" : ""}><summary>More details <span class="small muted">(optional)</span>${has ? ' <span class="fold-hint" title="Something in here is filled in">● filled in</span>' : ""}</summary>
     <div class="form" style="margin-top:8px">
@@ -2320,10 +2352,8 @@ function accountDetailsForm(a, xsrc) {
       <div class="d-tracked"><label class="check" style="margin-top:10px"><input type="checkbox" name="d_auto_pay" ${d.auto_pay ? "checked" : ""}> Keep the card payment on my Bills &amp; Deposits schedule, every month on the due day</label>
       <div class="d-autopay" style="margin:6px 0 0 24px">
         <div class="form">
-          <div><label class="req">Pay from</label><select name="d_pay_from_account_id">${sources.length || (xsrc || []).length ? "" : `<option value="">(add a checking or savings account first)</option>`}${(xsrc || []).length
-            ? `<optgroup label="${esc((S.me.envs.find(e => e.id === S.env) || {}).name || "")}">` : ""}${sources.map(x => `<option value="${x.id}" ${!d.pay_from_env_id && x.id == payFrom ? "selected" : ""}>${esc(x.name)}</option>`).join("")}${(xsrc || []).length ? "</optgroup>" : ""}
-            ${(xsrc || []).map(({ e, list }) => `<optgroup label="${esc(e.name)}">${list.map(x => `<option value="e${e.id}:${x.id}" ${d.pay_from_env_id == e.id && x.id == d.pay_from_account_id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</optgroup>`).join("")}</select>
-            ${(xsrc || []).length ? `<div class="small muted" style="margin-top:2px">An account in another environment you own works too: the payment is kept there, and shows here as well.</div>` : ""}</div>
+          <div><label class="req">Pay from</label><select name="d_pay_from_account_id">${sources || `<option value="">(add a checking or savings account first)</option>`}</select>
+            ${paysFrom.scope.length > 1 ? `<div class="small muted" style="margin-top:2px">An account in another environment works too: the payment is kept there, and shows here as well.</div>` : ""}</div>
           <div><label id="lblPayAmt">Amount</label><input name="d_pay_amount" class="num" placeholder="0.00" value="${d.pay_amount ? dollars(d.pay_amount) : ""}"></div>
         </div>
         <label class="check"><input type="radio" name="d_pay_mode" value="varies" ${mode === "varies" ? "checked" : ""}> It varies: expect the average of what I've paid (the amount above until then)</label>
@@ -2543,6 +2573,7 @@ async function saveValue(acc, f) {
 // financial or intangible) that decides what else it asks. A loan or line of credit may be attached
 // to one asset (several may share one: a mortgage and a HELOC, a refinance); the asset's equity is
 // shown beside it. The link only informs: it changes no totals and nothing else about either account.
+const PHYSICAL_KINDS = ["property", "vehicle", "physical"];
 const ASSET_KINDS = [["property", "Property (a home, land)"], ["vehicle", "Vehicle"], ["physical", "Other physical thing"],
   ["financial", "Financial or intangible"]];
 const LINKABLE_TYPES = ["Loan", "Line of Credit"];
@@ -2690,7 +2721,7 @@ function showDetailParts(type) {
   // contact its address; a financial or intangible one keeps them and adds an expiry or renewal date.
   const kindSel = q("#dlgBody [name=d_asset_kind]");
   const kind = kindSel ? kindSel.value : "";
-  const physical = type === "Asset" && kind !== "financial";
+  const physical = type === "Asset" && PHYSICAL_KINDS.includes(kind);
   qa("#dlgBody .d-fin").forEach(x => { x.style.display = physical ? "none" : ""; });
   qa("#dlgBody .d-assetkind, #dlgBody .d-assetloan").forEach(x => { x.style.display = type === "Asset" ? "" : "none"; });
   const renew = q("#dlgBody .d-renew"); if (renew) renew.style.display = type === "Asset" && kind === "financial" ? "" : "none";
@@ -2811,7 +2842,7 @@ async function editLoan(acc, presetName, preset) {
   const pendingAsset = preset && preset._pendingAsset;
   // An existing account getting loan terms (brought in from another program): its register stays.
   const converting = !!(acc && !info);
-  const others = S.accounts.concat(S.detailCards).filter(a => (!acc || a.id !== acc.id) && (!a.no_money || [L.escrow_account_id, L.pay_from_account_id].includes(a.id)));
+  const others = accountsHere(L.escrow_account_id, L.pay_from_account_id).filter(a => !acc || a.id !== acc.id);
   const body = `<div class="form">
     <div class="wide"><label>Loan name</label><input name="name" value="${esc(name)}" placeholder="Home mortgage"></div>
     <div class="wide"><label>Lender (payee on payments)</label><input name="payee" value="${esc(L.payee)}" placeholder="Name of the bank"></div>
@@ -3001,7 +3032,7 @@ async function saleDialog(acc, sale) {
   const start = sale ? sale.legs.map(l => ({ ...l, to: l.new ? "new" : l.account_id }))
     : [...info.loans.filter(l => l.linked && l.owed).map(l => ({ to: l.id })), { to: (money.find(a => a.type === "Checking") || money[0] || {}).id }];
   const terms = Object.assign(newLoanTerms(), { num_payments: 60 }, L || {});
-  const payers = S.accounts.concat(S.detailCards).filter(a => !a.no_money && !a.closed || [terms.escrow_account_id, terms.pay_from_account_id].includes(a.id));
+  const payers = accountsHere(terms.escrow_account_id, terms.pay_from_account_id);
   const body = `<div class="form">
       <div><label>Sale date</label><input type="date" name="sale_date" max="${todayISO()}" value="${esc(sale ? sale.date : info.date)}"></div>
       <div><label class="req">Sale price</label><input name="sale_price" class="num" inputmode="decimal" placeholder="0.00" value="${sale ? dollars(sale.price) : ""}"></div>
@@ -4158,7 +4189,7 @@ function paystubTargets(side, selected, payAcct) {
     return `<option value="">${side === "add" ? "(no category)" : "(choose)"}</option>` + S.cats.filter(c => c.kind === "income")
       .map(c => `<option value="c:${c.id}" ${sel("c:" + c.id)}>${esc(catFull(c))}</option>`).join("");
   }
-  const accs = S.accounts.filter(a => a.id != payAcct && (!a.closed && !a.no_money || "a:" + a.id === selected));
+  const accs = accountsHere(String(selected || "").replace(/^a:/, "")).filter(a => a.id != payAcct);
   // Part of the take-home pay deposited into another account: only my accounts.
   if (side === "split") return `<option value="">(choose the account)</option>` +
     accs.filter(a => !a.liability || "a:" + a.id === selected).map(a => `<option value="a:${a.id}" ${sel("a:" + a.id)}>${esc(a.name)}</option>`).join("");
@@ -5288,7 +5319,7 @@ async function makeRecurring(acc, t) {
 // whole). Not offered on transfers; refused on a cleared or reconciled entry; same currency only.
 async function moveEntryDialog(acc, t, g, rerender) {
   const net = g.reduce((s, x) => s + x.amount, 0);
-  const opts = S.accounts.filter(a => a.id !== acc.id && !a.closed && !a.no_money && (a.currency || "USD") === (acc.currency || "USD"));
+  const opts = accountsHere().filter(a => a.id !== acc.id && (a.currency || "USD") === (acc.currency || "USD"));
   if (!opts.length) { toast(tr("There's no other open account in this currency"), true); return; }
   const say = dest => `<span translate="no">${esc(t.payee || "")}</span> (${signedAmount(net, acc)}): <b translate="no">${esc(acc.name)}</b> → <b translate="no">${esc(dest.name)}</b>`;
   const p = dialog("Move to another account", `<div class="form"><div class="wide"><label>Move to</label><select name="dest">${opts.map(a =>
@@ -7137,7 +7168,15 @@ async function editBill(bill, kind, start) {
       if (ch) ch.hidden = ch.disabled = no.disabled;
       const reminds = !as.value || isCharge(as.value);
       if (no.disabled && reminds) { const o = [...as.options].find(y => y.value && !isCharge(y.value)); if (o) { as.value = o.value; as.dispatchEvent(new Event("change")); return; } }
-      const note = q("#noAcctNote"); if (note) note.hidden = !reminds;
+      const note = q("#noAcctNote");
+      if (note) {
+        // (a transfer into a card with a register: marking it paid adds the payment there)
+        const to = ks.value === "transfer" && !as.value ? pickOf(scope, q("#dlgBody [name=to_account_id]").value) : null;
+        const paysCard = !!to && (to.a ? CARD_TYPES.includes(to.a.type) : !!b.pays_card && to.id === b.to_account_id);
+        note.hidden = !reminds;
+        note.textContent = tr(paysCard ? "It comes due, and marking it paid adds the payment to the card. Nothing is taken from any account."
+          : "It comes due and keeps what you paid. Nothing is added to any account.");
+      }
       qa("#dlgBody .autoenterf").forEach(y => { y.style.display = reminds ? "none" : ""; });
     }
     const cp = q("#dlgBody .cardpaysf");
@@ -7271,6 +7310,7 @@ function autoPill(b) {
 const itsAccount = b => b.reminder && !b.account_id ? tr("No account") : b.account_name || "";
 function reminderPill(b) {
   return b.reminder ? ` <span class="pill plain" title="${b.account_id ? "Its card is kept as details only: mark it paid and nothing is added to that card"
+    : b.pays_card ? "No account pays it here: mark it paid and only the card it pays changes"
     : b.kind === "loan" ? "No account pays it here: mark it paid and only the loan and its escrow account change"
     : "No account pays it here: mark it paid and nothing is added to any account"}">reminder</span>` : "";
 }
@@ -7319,7 +7359,7 @@ function billAmount(b, signed) {
 // in the item's Edit card, and it's what Looking ahead projects). Not for transfers.
 function occAccountPicker(occ) {
   if (!["bill", "deposit"].includes(occ.kind) || occ.x_link_id || occ._sh) return "";
-  const list = S.accounts.filter(a => !a.closed && !a.no_money || a.id == occ.account_id);
+  const list = accountsHere(occ.account_id);
   return `<div><label>Account</label><select name="account_id">${list.map(a =>
     `<option value="${a.id}" ${a.id == occ.account_id ? "selected" : ""} translate="no">${esc(a.name)}</option>`).join("")}</select></div>`;
 }
@@ -7331,7 +7371,11 @@ function variesNote(occ) {
 }
 // A reminder's Enter: how much and when, for its history and its average. Nothing is posted.
 function markPaid(id, occ) {
-  return dialog("Mark paid: " + (occ.payee || tr("Transfer")), `<p>This keeps what you paid and moves the schedule to the next date. Nothing is added to any account.</p>
+  const card = occ.pays_card ? occ.to_account_name : null;   // (a transfer into a card here: its side is entered)
+  const cur = card && S.accounts.find(a => a.id === occ.to_account_id);
+  return dialog("Mark paid: " + (occ.payee || tr("Transfer")), `${card ? `<p>This adds the payment to <b translate="no">${esc(card)}</b> and moves the schedule to the next date. Nothing is taken from any account.</p>
+    ${occ.received ? `<p class="small muted"><span>The card gets what usually arrives:</span> <b>${fmt(occ.received, true, cur || undefined)}</b></p>` : ""}`
+    : "<p>This keeps what you paid and moves the schedule to the next date. Nothing is added to any account.</p>"}
     <div class="form"><div><label>Date</label><input type="date" name="date" value="${occ.date || occ.next_date}"></div>
     <div><label>Amount${occ.amount_mode === "average" ? " this time" : ""}</label><input name="amount" class="num" value="${occ.amount ? dollars(occ.amount) : ""}" placeholder="0.00"></div></div>
     ${variesNote(occ)}`, [...bankButton(occ), { label: "Cancel" }, ...skipButton(occ), {
@@ -7374,7 +7418,8 @@ async function enterBill(id, occ) {
       <div class="small muted" style="margin-top:4px">${esc(tr(arriving ? `${payAcc.name} and ${toAcc.name} are in different currencies: enter what actually left ${toAcc.name}.`
         : `${payAcc.name} and ${toAcc.name} are in different currencies: enter what actually arrived in ${toAcc.name}.`))}</div></div>` : ""}
     ${stmt ? `<div class="notice" style="margin:0 0 10px"><div class="form">
-      <div><label>Statement balance <span class="muted">(from this statement)</span></label><input name="statement_balance" class="num" placeholder="${occ.card_owed ? dollars(occ.card_owed) : "0.00"}"></div>
+      <div><label>Statement balance <span class="muted">(from this statement)</span></label><input name="statement_balance" class="num" placeholder="${occ.card_owed ? dollars(occ.card_owed) : "0.00"}">
+        <label class="check small" style="margin-top:4px" title="The statement shows a credit (a refund or return bigger than what you owe)"><input type="checkbox" name="statement_in_favor"> In my favor (a credit)</label></div>
       <div><label>Statement closing date</label><input type="date" name="statement_date" value=""></div></div>
       <div class="small muted" style="margin-top:4px">Fill it in and the card first owes this amount (on the closing date${occ.statement_day ? `, the ${ordinal(occ.statement_day)}` : ", or the payment date when empty"}), then this payment brings it down. Leave it empty if you've already entered this statement${occ.last_statement ? ` (last one: ${niceDate(occ.last_statement.date)}, ${fmt(occ.last_statement.balance, true)})` : ""}.</div>
       ${stmtCard ? splitEditorHtml("payStmtSplit", catLabel((stmtCard.details || {}).purpose_category_id), [], false) : ""}</div>` : ""}
@@ -7384,17 +7429,28 @@ async function enterBill(id, occ) {
     <div><label>Number</label><input name="number"></div></div>
     ${catSplit ? splitEditorHtml("billSplit", catLabel(occ.category_id), memory.map(c => ({ category_id: c, amount: "" })), memory.length > 0) : ""}
     ${variesNote(occ)}
-    ${heldFilesHtml("ba")}`, [...bankButton(occ), { label: "Cancel" }, ...skipButton(occ), {
+    ${heldFilesHtml("ba")}`, [...bankButton(occ), { label: "Cancel" }, ...skipButton(occ, stmt && (root => {
+      // A statement balance typed here is recorded; nothing is paid. With none typed, a Skip is only a skip.
+      const f = formData(root);
+      if (!String(f.statement_balance).trim()) return {};
+      const out = { date: f.date, statement_balance: f.statement_balance, statement_date: f.statement_date, statement_in_favor: f.statement_in_favor };
+      if (stmtEd && stmtTotal != null) { const sp = stmtEd.read(); if (sp.length) out.statement_split = sp; }
+      return out;
+    })), {
     label: "Record", cls: "primary", action: async root => {
       const f = formData(root);
-      if (twoCur && !(parseAmount(f.received) > 0)) { const e = new Error(tr(arriving ? "Enter the amount that left" : "Enter the amount received")); e.field = "received"; throw e; }
+      const stated = stmt && !!String(f.statement_balance).trim();
+      if (stmt && f.statement_in_favor && !stated) { const e = new Error("Enter the statement balance"); e.field = "statement_balance"; throw e; }
+      // ($0: no payment this time; an amount left empty is 0 in the person's favor)
+      const none = stated && (String(f.amount).trim() ? amountCents(f.amount) === 0 : f.statement_in_favor);
+      if (twoCur && !none && !(parseAmount(f.received) > 0)) { const e = new Error(tr(arriving ? "Enter the amount that left" : "Enter the amount received")); e.field = "received"; throw e; }
       takeSplits(f);
       if (billEd) { const sp = billEd.read(); if (sp.length) f.split = sp; }
       if (stmtEd && stmtTotal != null) { const sp = stmtEd.read(); if (sp.length) f.statement_split = sp; }
       const r = await api("POST", `/api/bills/${id}/enter`, f);
-      if (twoCur) keepRate(payAcc.currency, toAcc.currency, amountCents(f.amount) || 0, f.received);
+      if (twoCur && !none) keepRate(payAcc.currency, toAcc.currency, amountCents(f.amount) || 0, f.received);
       const n = await held.send(r && r.id);
-      toast("Recorded" + filesNote(n)); render();
+      toast(none ? "Statement recorded, no payment made" : "Recorded" + filesNote(n)); render();
     }
   }]);
   const held = holdFiles("ba", q("#dlgBody"));
@@ -7413,6 +7469,7 @@ async function enterBill(id, occ) {
       if (!bal) { stmtTotal = null; stmtEd.box.hidden = true; return; }
       const qs = new URLSearchParams({ date: q("#dlgBody [name=statement_date]").value || "", balance: bal,
         pay_date: q("#dlgBody [name=date]").value || "" });
+      if (q("#dlgBody [name=statement_in_favor]").checked) qs.set("in_favor", "1");
       const r = await GET(`/api/accounts/${stmtCard.id}/statement/preview?${qs}`).catch(() => null);
       stmtTotal = r && r.split_offered ? -r.entry : null;
       stmtEd.box.hidden = stmtTotal == null;
@@ -7422,7 +7479,7 @@ async function enterBill(id, occ) {
     q("#dlgBody").addEventListener("input", e => {
       if (["statement_balance", "statement_date", "date"].includes(e.target.name)) { clearTimeout(stmtTimer); stmtTimer = setTimeout(look, 300); }
     });
-    q("#dlgBody").addEventListener("change", e => { if (e.target.name === "statement_date" || e.target.name === "date") look(); });
+    q("#dlgBody").addEventListener("change", e => { if (["statement_date", "date", "statement_in_favor"].includes(e.target.name)) look(); });
   }
   // A card payment: one tap for the last statement's balance.
   if (payTo) {
@@ -7431,11 +7488,14 @@ async function enterBill(id, occ) {
     statementButton(payTo, box, left => { amtIn.value = dollars(left); amtIn.dispatchEvent(new Event("input")); });
   }
   if (stmt) {
-    // Paying the statement: the amount follows the statement balance until it's changed by hand.
-    const sb = q("#dlgBody [name=statement_balance]"), amt = q("#dlgBody [name=amount]");
+    // Paying the statement: the amount follows the statement balance until it's changed by hand. In the
+    // person's favor there's nothing to pay: until it's changed by hand, the amount is 0.
+    const sb = q("#dlgBody [name=statement_balance]"), amt = q("#dlgBody [name=amount]"), fav = q("#dlgBody [name=statement_in_favor]");
+    const expected = amt.value;
     let touched = false;
     amt.addEventListener("input", () => { touched = true; });
-    sb.addEventListener("input", () => { if (!touched) amt.value = sb.value; });
+    sb.addEventListener("input", () => { if (!touched) amt.value = fav.checked ? "0.00" : sb.value; });
+    fav.addEventListener("change", () => { if (!touched) amt.value = fav.checked ? "0.00" : sb.value || expected; });
   }
   return p;
 }
@@ -7569,11 +7629,13 @@ async function billEnter(u) {
 // change (billEnter marks it); the dialog runs in the item's own environment or shared account
 // already, so the request goes there. It sits on its own at the far left of the button row, away from
 // Record (Mike, 2026-12-21: a tap aimed at Record landed on Skip).
-function skipButton(occ) {
+// read: what a dialog sends with the skip (a card payment's statement, when its balance was typed).
+function skipButton(occ, read) {
   if (!occ || !occ._skip) return [];
-  return [{ label: "Skip this occurrence", left: true, key: "skip", action: async () => {
-    await api("POST", `/api/bills/${occ.id}/skip`, {});
-    toast("Skipped to the next date"); render();
+  return [{ label: "Skip this occurrence", left: true, key: "skip", action: async root => {
+    const body = read ? read(root) : {};
+    await api("POST", `/api/bills/${occ.id}/skip`, body);
+    toast(body.statement_balance ? "Statement recorded, no payment made" : "Skipped to the next date"); render();
   } }];
 }
 // A link out to the bank: money going out links to where the bill is paid (its own website,
@@ -8793,7 +8855,7 @@ async function renderComputerTab() {
   wireStartupCard();
 }
 function renderLookTab() {
-  const ui = Object.assign({}, S.ui);
+  const ui = Object.assign({}, S.ui);   // (its version too: see settingsVersion)
   const sample = "2026-11-15";
   const dateStyles = [["system", "Like this device"], ["us", "Nov 15, 2026"], ["uk", "15 Nov 2026"], ["eu", "15.11.2026"], ["iso", "2026-11-15"]];
   const isPreset = ACCENTS.some(([, c]) => c === ui.accent);
@@ -8898,7 +8960,7 @@ function renderLookTab() {
     try {
       const before = S.ui.lang || "";
       S.ui = await api("PUT", "/api/settings", { theme: ui.theme, accent: ui.accent, currency: q("#currency").value.trim(),
-        date_style: q("#date_style").value, due_days: q("#due_days").value, lang: q("#lang").value, timezone: q("#timezone").value });
+        date_style: q("#date_style").value, due_days: q("#due_days").value, lang: q("#lang").value, timezone: q("#timezone").value, version: settingsVersion(ui.version) });
       // Another language: the page starts again in it (English text already shown can't be
       // put back otherwise).
       if ((S.ui.lang || "") !== before) { try { localStorage.setItem("hl-lang", S.ui.lang || ""); } catch (e) { } location.reload(); return; }
@@ -8906,9 +8968,12 @@ function renderLookTab() {
     } catch (e) { toast(e.message, true); }
   };
   q("#resetUi").onclick = async () => {
-    UNSAVED.delete("#saveUi");
-    S.ui = await api("PUT", "/api/settings", { theme: "light", accent: "#1c4b8a", currency: "", date_style: "system", due_days: 14 });
-    applyTheme(S.ui); toast("Back to the default look"); renderSettings();
+    try {
+      S.ui = await api("PUT", "/api/settings", { theme: "light", accent: "#1c4b8a", currency: "", date_style: "system", due_days: 14,
+        version: settingsVersion(ui.version) });
+      UNSAVED.delete("#saveUi");
+      applyTheme(S.ui); toast("Back to the default look"); renderSettings();
+    } catch (e) { toast(e.message, true); }
   };
 }
 // This environment's main currency (totals, the budget and the tax report are in it) and

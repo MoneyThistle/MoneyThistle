@@ -376,6 +376,10 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   environment carries over as it is. The payoff formula is unchanged.
 - /api/meta's port (finding 83): the port the server actually bound at startup (from --port, or the
   PORT default), not the PORT/PUBLIC_PORT setting; nothing in the screens reads it.
+- A port that's taken (RULE ADDED, Mike's ruling 2026-12-29): on a desktop, with no port named (--port or PORT), a
+  start whose 8080 belongs to another program takes the next free one up to 8089, says which, and opens that
+  address; with all ten taken it says so and stops. A copy of MoneyThistle on a port is never stepped past: the
+  same version is shown, an older one is replaced there. A named port and a container never step.
   A card that's deleted or moved away leaves its section under the card's last name, pointing at
   nothing.
 - The tracker is environment neutral (Mike's ruling, 2026-12-09: "Tools like this should be environment
@@ -448,6 +452,13 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   the person owns both or the two accounts are connected. The server checks the same rights again.
   A register's transfers also offer, as before, connections to environments the person isn't in and
   accounts shared with them for entering: no view could cover those.
+- The other account pickers (RULES ADDED, Mike's rulings 2026-12-29 and 12-30). A card's "Pay from" follows the
+  rule above, whole; the account that pays it now always shows. A loan's "Pay from" and escrow account, a
+  loan payment, a paystub's accounts, the account a scheduled item is recorded in this once and "Move to
+  another account" offer only the accounts of the environment the loan, paystub, item or entry is in,
+  whatever else is in view: none of those spans two environments. The tracker's Add promotion offers the
+  cards in view. None of them offers a physical asset or a card kept as details only. The server can't know a
+  tab's view, so what it refuses is an account beyond the person's rights, and one that holds no money.
 - The register's entry form (NEW, Mike's design, 2026-12-23) has three kinds, Withdrawal, Deposit and
   Transfer. A transfer has Date, From, To, Memo, Amount and Status only; the category picker holds
   categories only. One side is always the register's own account: picking two others sets the side not
@@ -503,8 +514,6 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   account (they get no other menu there: renaming and deleting environments stay in their settings).
   Grips and arrows show only where a move can happen; dragging stays inside a group; Done saves
   every group's order.
-- Conflict kept as shipped (reported): the 1.0.25 tracker's "Add promotion" dialog still offers every
-  card the person can write to, whatever is in view (Item 3 would limit it to what's visible).
 - Tracker sections are derived from their promotions (RULE CHANGED, Package F part 1 refinement): a
   section is just the promotions grouped under one card or typed name, not a thing of its own. It
   appears with its first promotion (added through Add promotion: the page's, or a section's own with
@@ -751,7 +760,7 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   paying account only reminds, by that fact alone: there is no flag, and `Store.reminder_only` is the one
   place that decides it. It comes due like any other, but its Enter is Mark paid: the amount and date go
   into its history (its average reads them), the schedule moves on, and nothing is posted anywhere
-  (except a loan's payment, below). Marking paid can be undone. It is never recorded by itself, and it isn't in Looking ahead or in
+  (except a loan's payment and a transfer into a card, below). Marking paid can be undone. It is never recorded by itself, and it isn't in Looking ahead or in
   either budget's scheduled amounts; nor is a payment marked paid once its bill has an account again.
   Deleting an account turns the active bills, transfers and loan payments paid from it into reminders (a transfer
   keeps where it goes; "automatic" is taken off, since that account paid it), and deletes the deposits
@@ -772,6 +781,14 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   the loan's schedule with it, stay true. The history points at the principal's entry: deleting that entry
   takes the escrow entry back with it and makes the payment due again (refused while either is cleared or
   reconciled). Changing the entry's amount leaves the total as it was paid.
+- A transfer that pays a card outlives its paying account too (RULE ADDED, Mike's ruling 2026-12-29). Marking it
+  paid enters the payment in the card, because the card is an account here: a credit card or a line of
+  credit with a register, closed or not (`Store.pays_card_here`). Nothing is taken from any account. The card gets
+  the amount confirmed, or, when the transfer was between two currencies, what usually arrives; the history
+  keeps the amount confirmed and points at the entry, so deleting the entry makes the payment due again. Like
+  any reminder it stays out of Looking ahead and the budget by schedule, and the card's charges don't count
+  the entry as a refund. Not ruled, and as it was: a transfer reminder into any other account, or into a card
+  kept as details only, only keeps the history.
 - Cards kept as details only (RULES ADDED, Mike's decisions 2026-12-28 and 2026-12-29). "How do you keep this
   card?" has a third answer, Details only, for a credit card alone (never a line of credit): the card is on file
   with no register and no balance. It's asked for no opening balance, statement day or automatic payment, only
@@ -918,6 +935,11 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   transfer between the two debts: net worth doesn't change, the old one's final entry names the new
   loan, and it closes at zero with its scheduled payment stopped. Neither a balance rolled in nor a
   down payment is a loan payment in the budget. Only a loan being made takes a balance in, and only one.
+- A saved account never becomes a physical asset, nor stops being one (RULE ADDED, Mike's rulings 2026-12-29 and
+  12-30), by its type or by the kind of asset; an asset with no kind chosen counts as not physical. The form
+  offers a saved account only the types and kinds on its own side, and the server refuses the rest, saying to
+  delete it and add it again. While an account is being made, both can still be changed freely. How a credit
+  card is kept (details only or not) is not such a change.
 - Selling a physical asset (Mike's design, 2026-12-24; sales.py): one event and one record. On the sale
   date (today or earlier, with no value recorded after it) the asset's value is restated to the sale price
   by a value entry, then goes to zero by the sale's own; the difference is never categorized and never
@@ -1001,6 +1023,13 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   is: the card's own payment, a plain transfer into the card, or a payment from another environment
   (through a connection). It's decided by the card the money goes into, and the statement goes in
   that card's own environment, dated its closing day.
+- "In my favor" and paying nothing there (RULES ADDED, Mike's rulings 2026-12-29). The dialog has the statement
+  form's "In my favor" box, worked out the same way. With it ticked, an amount the person hasn't typed is $0,
+  never the statement balance or the usual amount. $0 with a statement typed (in favor or owed) means no
+  payment this time: the statement is recorded, the schedule moves on, and the history keeps $0 with no entry
+  anywhere, on both halves when it's between environments. Skip with a statement balance typed does exactly
+  the same; with none typed it only skips. Without a statement $0 is refused, as everywhere. The statement and
+  the payment are one step: if either is refused, neither is kept.
 - Coming up (the person's design): every occurrence in the chosen days is listed; only an item's earliest
   can be entered or skipped (skipping is in the record dialog, below). Account cards are ordered by how many items they show (then by name) and
   fill at most two columns, each half the content width up to 832px. A column's minimum is what its
@@ -1131,6 +1160,11 @@ split) are used when there are at least two. Worked out by the server (`store.gu
 - Saving a person's settings (NEW, 2026-12-24; display choices, Home layout, favorites, folds, default tabs and the
   environment bar are one record): each change reads the record, changes its part and writes it back in one
   step under the system's lock (System.change_ui_settings), so two saves at once both stay.
+- A stale Settings form is refused (RULE ADDED, Mike's ruling 2026-12-29). Each person's settings carry a version
+  (none kept yet: 0) that every change moves on by one. The Settings form (Save settings and Back to defaults)
+  sends the version it was loaded with; if another tab or window changed the settings since, nothing in it is
+  saved and it says to reload. A save of one setting sends no version and always applies. The form's own tab
+  doesn't make it stale: each answer says which version it made, and the form moves past those.
 - Restoring a backup (audit cards 15, 16 and 20, one path for the web, the Backups page, setting up
   from a backup and main.py --restore). An upload is first checked for who sent it (an administrator
   on the Backups page; before setup, only while nobody can sign in), before any of it is read; then

@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import attachments, autostart, currencies, defaults, fileio, history, loans, migrate, moveacct, passwords, paystubs, sales, version
 from .notify import Notifier
 from .demo import load_sample
-from .store import (LIST_COLUMNS, ApiError, filter_register, parse_date, register_filters_active, register_values,
+from .store import (LIST_COLUMNS, ApiError, about, filter_register, parse_date, register_filters_active, register_values,
                     ticked_values, to_cents)
 
 # Raise when the screens need something new from the server; app.js checks it.
@@ -100,7 +100,7 @@ class App:
     # choice existed have no value and keep everything; new ones are made "simple".
     UI_DEFAULTS = {"theme": "light", "accent": "#1c4b8a", "currency": "", "date_style": "system",
                    "due_days": 14, "budget_mode": "categories", "register_order": "newest",
-                   "detail": "full", "folds": {}, "lang": "", "coffee": True}
+                   "detail": "full", "folds": {}, "lang": "", "coffee": True, "version": 0}
 
     def __init__(self, system, backups):
         self.system = system
@@ -353,7 +353,7 @@ class App:
           share="bills")
         # (skipping a date is part of recording what's due, not editing: open wherever it shows as due)
         r("POST", r"/api/bills/(\d+)/skip", lambda q, b, i: self._shared_bill_ok(int(i)) or
-          self.system.both_halves(self.env_id, int(i), lambda st, n: st.skip_bill(n)), share="bills")
+          self.system.skip_scheduled(self.env_id, int(i), b), share="bills")
         r("GET", r"/api/shares/bills", lambda q, b: self.system.incoming_bills(self.uid, self.env_id, int(q.get("days", 31))))
         # A reminder put off for a while (statements to enter, values to update, cards expiring): each person's own.
         r("POST", r"/api/reminders/snooze", self.snooze_reminder, "user")
@@ -609,6 +609,9 @@ class App:
 
     def enter_bill(self, bid, b):
         self._shared_bill_ok(bid)
+        # (another account just this once: through a share, only one that's shared for entering too)
+        if self.share and b.get("account_id") not in (None, "") and int(b["account_id"]) not in self._share_sets()[1]:
+            raise ApiError("That account isn't shared with you for entering", 403, field="account_id")
         return self.system.enter_scheduled(self.env_id, bid, b)
 
     def _auto_enter(self):
@@ -1030,9 +1033,9 @@ class App:
         # The tracker follows what's visible (Mike's ruling, 2026-12-10, superseding 1.0.25's gathering):
         # with the environment bar's visible set given (?envs=), only the promotions living in it show, a
         # view-only environment in view read only; a shared card shows while its share is in view.
-        # (Where a new promotion may go stays as 1.0.25 shipped it: every card and environment the person
-        # can write to, whatever is in view; the ruling on creating left that dialog as it was.)
-        all_show, all_ro = dict(show), set(read_only)
+        # A new promotion's cards follow it too (Mike's ruling, 2026-12-30, retiring 1.0.25's every card the
+        # person can write to); under a typed name it can still go in any environment they can edit.
+        all_show = dict(show)
         asked = getattr(self.ctx, "req_envs", None)
         if asked:
             vis = {int(x) for x in str(asked).split(",") if x.strip().isdigit()}
@@ -1086,9 +1089,9 @@ class App:
                     g["total"] += h
                     g["approximate"] = g["approximate"] or s["currency"] != home
         all_order = ([cur] if cur in all_show else []) + sorted(e for e in all_show if e != cur)
-        for env in all_order:
-            limit = all_show[env]
-            if env in all_ro:
+        for env in order:
+            limit = show[env]
+            if env in read_only:
                 continue
             for c in self.system.store(env).promotions()["cards"]:
                 if limit is None or c["id"] in limit:
@@ -1424,7 +1427,14 @@ class App:
         return s
 
     def save_ui_settings(self, b):
-        return self.system.change_ui_settings(self.uid, lambda ui: self._changed_settings(self.ui_settings(ui), b))
+        return self._change_settings(lambda ui: self._changed_settings(self.ui_settings(ui), b), b.get("version"))
+
+    def _change_settings(self, change, version=None):
+        """Every settings write of a request. The version it made goes with the answer (a header), so the
+        tab that asked knows that change was its own."""
+        ui = self.system.change_ui_settings(self.uid, change, version)
+        self.ctx.settings_version = ui["version"]
+        return ui
 
     def _changed_settings(self, s, b):
         """The settings `s` with the changes in `b`, checked."""
@@ -1752,7 +1762,7 @@ class App:
             out[area]["fav"] = None if out[area]["fav"] == tab else tab   # (one default per area: starring it again clears it)
             ui["tabs"] = out
             return ui
-        return self.system.change_ui_settings(self.uid, change)["tabs"]
+        return self._change_settings(change)["tabs"]
 
     def envbar_put(self, q, b):
         import uuid
@@ -1764,7 +1774,7 @@ class App:
             state = envbar.apply(ui.get("envbar"), op, b, envs, sids, new_id)
             ui["envbar"] = envbar.resolve(state, envs, sids)[0]
             return ui
-        ui = self.system.change_ui_settings(self.uid, change)
+        ui = self._change_settings(change)
         # (the tab that asked shows what it chose, or a view it made; any other change keeps its selection)
         sel = ui["envbar"]["sel"] if op in ("select", "create", "init") or b.get("sel") is None else b.get("sel")
         return self.envbar_get({"sel": sel})
@@ -2482,14 +2492,18 @@ class App:
             det.pop("pay_from_env_id", None)
             xenv = 0
         if xenv:
-            # Checked before anything is saved: both environments yours, the account there real.
-            for e in (xenv, self.env_id):
-                if self.system.role(self.uid, e) != "owner":
-                    raise ApiError("A card can be paid from another environment's account when you own both "
-                                   "environments", 403, field="pay_from_account_id")
-            if not self.system.account_name(xenv, int(det.get("pay_from_account_id") or 0)):
+            # Checked before anything is saved: an account there this person may change, and both
+            # environments theirs or the two accounts connected (the rule every account picker follows).
+            src = int(det.get("pay_from_account_id") or 0)
+            if not src:
                 raise ApiError("Choose the account the card payment comes from", field="pay_from_account_id")
-            self.system.store(xenv).refuse_physical([det.get("pay_from_account_id")], "pay_from_account_id")
+            with about("pay_from_account_id"):
+                self.system.require_account(self.uid, xenv, src)
+            if {self.system.role(self.uid, e) for e in (xenv, self.env_id)} != {"owner"} and not (aid and any(
+                    (l["env_id"], l["account_id"]) == (xenv, src) for l in self.system.usable_links(self.env_id, aid))):
+                raise ApiError("A card can be paid from another environment's account when you own both environments "
+                               "or the two accounts are connected", 403, field="pay_from_account_id")
+            self.system.store(xenv).refuse_physical([src], "pay_from_account_id")
         if was_kept:
             # Tracked again: what pays it, here and from other environments, becomes transfers into it.
             names = (old["name"], (b.get("name") or "").strip())
@@ -2826,7 +2840,7 @@ def make_handler(app):
                         # (the environment worked in, and every environment the bar has in view)
                         ctx.req_anchor = self.headers.get("X-HomeLedger-Anchor")
                         ctx.req_view = self.headers.get("X-HomeLedger-View")
-                        op = None
+                        op = ctx.settings_version = None
                         try:
                             res = fn(q, body, *mt.groups())
                             if method != "GET":
@@ -2839,7 +2853,8 @@ def make_handler(app):
                         if isinstance(res, Raw):
                             return self._send(200, res.data, res.ctype, res.headers)
                         return self._send(200, json.dumps({"ok": True} if res is None else res, default=str),
-                                          extra={"X-MoneyThistle-Op": op} if op else None)
+                                          extra={k: str(v) for k, v in (("X-MoneyThistle-Op", op),
+                                                                        ("X-MoneyThistle-Settings", ctx.settings_version)) if v})
                 return self._json(404, {"error": "Not found"})
             except ApiError as e:
                 return self._json(e.status, {"error": str(e), **({"field": e.field} if e.field else {})})

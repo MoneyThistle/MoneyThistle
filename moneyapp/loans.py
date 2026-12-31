@@ -368,7 +368,10 @@ def _terms(store, data, aid=None):
     for k in ("escrow_account_id", "pay_from_account_id"):
         if k == "pay_from_account_id" and was and was[k] and was[k] == opt_int(k) and was[k] in store.details_only_cards():
             continue   # (its card is kept as details only since: the payment only reminds, and the loan can still be changed)
-        store.refuse_physical([opt_int(k)], "escrow_to" if k == "escrow_account_id" else k)
+        field = "escrow_to" if k == "escrow_account_id" else k
+        if opt_int(k) and not store.q1("SELECT 1 FROM accounts WHERE id=?", (opt_int(k),)):
+            raise ApiError("Choose one of your accounts", field=field)
+        store.refuse_physical([opt_int(k)], field)
     return {"original_amount": original, "apr": apr, "payments_per_year": ppy, "num_payments": n,
             "first_payment": first.isoformat(), "payment_mode": mode, "payment": payment,
             "escrow": typed_amount(data.get("escrow") or 0, "Escrow per payment", "+", "Escrow can't be negative."),

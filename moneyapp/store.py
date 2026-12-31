@@ -1283,6 +1283,19 @@ class Store:
     def holds_no_money(cls, typ, details):
         return typ == "Asset" and details.get("asset_kind") in cls.PHYSICAL_KINDS
 
+    def refuse_physical_change(self, was, was_details, typ, details):
+        """Once saved, an account never becomes a physical asset, nor stops being one (Mike's rulings, 2026-12-29
+        and 12-30), by its type or its kind: its entries would be frozen, or its values left meaning nothing."""
+        now = self.holds_no_money(typ, details)
+        if now == self.holds_no_money(was["type"], was_details):
+            return
+        field = "type" if typ != was["type"] else "asset_kind"
+        if now:
+            raise ApiError(f"{was['name']} can't be turned into a physical asset once it's saved. If it was set up wrong, "
+                           "delete it and add it again as the right kind.", field=field)
+        raise ApiError(f"{was['name']} is a physical asset, and that can't change once it's saved. If it was set up wrong, "
+                       "delete it and add it again as the right kind.", field=field)
+
     def physical_assets(self, aids):
         """The names of those of these accounts that hold no money (empty ids are ignored)."""
         ids = sorted({int(a) for a in aids if a})
@@ -2214,6 +2227,8 @@ class Store:
                 det = dict(prev)
                 if det.get("card_mode") == "details" and typ == "Line of Credit":
                     raise ApiError(self.DETAILS_ONLY_CARD, field="type")
+            if was_row:
+                self.refuse_physical_change(was_row, prev, typ, det)
             # Kept as details only, or not, from today: net worth over time reads the days it was.
             kept, was_kept = self.is_details_only(typ, det), bool(was_row and self.is_details_only(was_row["type"], prev))
             if kept:
@@ -2861,8 +2876,10 @@ class Store:
             x = self.q1("SELECT account_id, date, amount, group_id FROM transactions WHERE id=?", (h["transaction_id"],))
             if not x:
                 gone.append(h)
-            elif x["group_id"] or self.q1("SELECT 1 FROM bills WHERE id=? AND kind='loan'", (h["bill_id"],)):
-                # (a paystub keeps its own figure: what reached the account; a loan payment its total)
+            elif x["group_id"] or self.q1("SELECT 1 FROM bills WHERE id=? AND (kind='loan' OR (received IS NOT NULL AND ?))",
+                                          (h["bill_id"], h["by_hand"])):
+                # (a paystub keeps its own figure: what reached the account; a loan payment its total; a
+                # transfer marked paid what left, when what reached the card is another figure)
                 self.db.execute("UPDATE bill_history SET date=? WHERE id=?", (x["date"], h["id"]))
             else:
                 self.db.execute("UPDATE bill_history SET date=?, amount=?, account_id=? WHERE id=?",
@@ -3837,6 +3854,16 @@ class Store:
         from here (bills() says it as "reminder"). cards: details_only_cards(), when at hand."""
         return not b["account_id"] or b["account_id"] in (self.details_only_cards() if cards is None else cards)
 
+    def pays_card_here(self, b, cards=None):
+        """Whether marking this item paid pays a card here (Mike's ruling, 2026-12-29): a transfer whose paying
+        account was deleted, into a card or line of credit with a register, open or closed. The card's side
+        is entered; there's no other side. cards: details_only_cards(), when at hand."""
+        if b["kind"] != "transfer" or b["account_id"] or b.get("x_link_id") or not b["to_account_id"]:
+            return False
+        a = self.q1("SELECT type FROM accounts WHERE id=?", (b["to_account_id"],))
+        return bool(a) and a["type"] in self.CARD_TYPES and \
+            b["to_account_id"] not in (self.details_only_cards() if cards is None else cards)
+
     def bills(self):
         rows = self.q("SELECT b.*, a.name AS account_name, COALESCE(ta.name, la.name) AS to_account_name, "
                       "c.name AS category_name, p.name AS parent_category_name FROM bills b "
@@ -3872,6 +3899,7 @@ class Store:
                 sites[a["id"]] = w
         for r in rows:
             r["reminder"] = self.reminder_only(r, kept)
+            r["pays_card"] = r["reminder"] and self.pays_card_here(r, kept)
             if not r["account_id"]:
                 r["account_name"] = self.NO_ACCOUNT
             if r["kind"] == "bill" and r.get("card_account_id") in kept:
@@ -4218,9 +4246,10 @@ class Store:
 
     def _mark_paid(self, b, data):
         """A reminder-only bill's Enter: what was paid and when goes into its history (its average reads
-        it) and the schedule moves on. No entry, in any account, except a loan payment's: the loan is an
-        account here, so its principal and escrow are entered (see loans.pay_outside) and the record
-        points at them. Undo takes it all back. Returns the entry's id, if there is one."""
+        it) and the schedule moves on. No entry, in any account, except where what it pays is an account
+        here: a loan payment's principal and escrow (see loans.pay_outside), and a transfer's arrival in a
+        card (see pays_card_here). The record points at them. Undo takes it all back. Returns the entry's
+        id, if there is one."""
         if b["kind"] == "loan":
             from . import loans
             date = parse_date(data.get("date") or b["next_date"], "Date").isoformat()
@@ -4232,15 +4261,29 @@ class Store:
         if not amount:
             raise ApiError("Enter the amount for this time", field="amount")
         date = parse_date(data.get("date") or b["next_date"], "Date").isoformat()
-        return self._record_paid(b, date, amount)
+        tid = None
+        if self.pays_card_here(b):   # (between two currencies, what usually arrives is what the card gets)
+            tid = self.save_transaction({"account_id": b["to_account_id"], "date": date, "payee": b["payee"], "memo": b["memo"],
+                                         "amount_cents": b["received"] or amount})
+        return self._record_paid(b, date, amount, tid, by_hand=True)
 
-    def _record_paid(self, b, date, amount, tid=None, escrow=None):
+    def pay_nothing(self, bid, date):
+        """This occurrence is settled with no payment (its card's statement was recorded with it): a record of
+        $0 paid, no entry, and the schedule moves on."""
+        with self.atomic():
+            b = self.q1("SELECT * FROM bills WHERE id=?", (bid,))
+            if not b:
+                raise ApiError("No such bill", 404)
+            self._record_paid(b, parse_date(date or b["next_date"], "Date").isoformat(), 0)
+
+    def _record_paid(self, b, date, amount, tid=None, escrow=None, by_hand=False):
+        """by_hand: no money left an account here, so budgets by schedule never count it, entry or not."""
         hid = self.db.execute("INSERT INTO bill_history(bill_id,date,amount,transaction_id,escrow_tx_id,by_hand) VALUES(?,?,?,?,?,?)",
-                              (b["id"], date, amount, tid, escrow, int(not tid))).lastrowid
+                              (b["id"], date, amount, tid, escrow, int(by_hand or not tid))).lastrowid
         self._advance_bill(b)
         self.changed()
         self._log_row("bill", b["id"], b, dict(self._snap("bills", b["id"]), _paid=hid),
-                      f"Marked paid: {b['payee'] or b['kind'].title()} · {amount / 100:,.2f} · {date}")
+                      f"{'Marked paid' if amount else 'No payment this time'}: {b['payee'] or b['kind'].title()} · {amount / 100:,.2f} · {date}")
         return tid
 
     def enter_bill(self, bid, data=None):
@@ -4696,6 +4739,8 @@ class Store:
             r = self.q1("SELECT COALESCE(SUM(CASE WHEN amount<0 THEN -amount END),0) AS charged, "
                         "COALESCE(SUM(CASE WHEN amount>0 THEN amount END),0) AS credits, COUNT(*) AS n "
                         "FROM transactions WHERE account_id=? AND transfer_id IS NULL AND xlink_id IS NULL "
+                        # (a payment marked paid, its paying account deleted, isn't a refund)
+                        "AND id NOT IN (SELECT transaction_id FROM bill_history WHERE by_hand=1 AND transaction_id IS NOT NULL) "
                         "AND date>=? AND date<=?", (a["id"], s, e))
             bill = next((b for b in self.bills() if b.get("card_account_id") == a["id"]), None)
             limit = a["details"].get("credit_limit")

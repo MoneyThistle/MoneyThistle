@@ -32,7 +32,7 @@ import zipfile
 
 from . import passwords
 from .passwords import check_new_password
-from .store import KIND_SIGN, ApiError, Store, db_bytes, to_cents, typed_amount
+from .store import KIND_SIGN, ApiError, Store, db_bytes, parse_date, to_cents, typed_amount
 
 ROLES = {"viewer": 1, "editor": 2, "owner": 3}
 
@@ -605,13 +605,24 @@ class System:
     def save_ui_settings(self, uid, s):
         self.exec("UPDATE users SET ui_json=? WHERE id=?", (json.dumps(s), uid))
 
-    def change_ui_settings(self, uid, change):
+    STALE_SETTINGS = ("Your settings were changed in another tab or window, so nothing was saved here. "
+                      "Reload the page, then make your change again.")
+
+    def change_ui_settings(self, uid, change, version=None):
         """The one way a request changes a person's settings: `change` gets the record as it is now and
         returns it changed. The lock is held from the read to the write, so of two saves at the same
         moment the second starts from what the first one saved (each writes the whole record). Look up
-        anything else `change` needs before calling this. If it raises, nothing is written."""
+        anything else `change` needs before calling this. If it raises, nothing is written.
+        Every write moves the record's version on (none kept yet: 0). `version`: the one the Settings
+        form was loaded with; when it isn't the record's any more, the save is refused whole, under the
+        same lock. A save of a single setting names none: its value was just chosen."""
         with self.lock:
-            s = change(self.ui_settings(uid))
+            s = self.ui_settings(uid)
+            now = int(s.get("version") or 0)
+            if version is not None and str(version) != str(now):
+                raise ApiError(self.STALE_SETTINGS, 409)
+            s = change(s)
+            s["version"] = now + 1
             self.save_ui_settings(uid, s)
             return s
 
@@ -1848,29 +1859,61 @@ class System:
             return st, bill["to_account_id"]
         return None
 
+    def _statement_to_record(self, env_id, bill, data):
+        """The card (see statement_card) whose statement was typed with this occurrence, or None. The balance
+        typed decides it, nothing else; a reminder has none."""
+        return self.statement_card(env_id, bill) if bill and not self.store(env_id).reminder_only(bill) \
+            and data.get("statement_balance") not in (None, "") else None
+
     def enter_scheduled(self, env_id, bid, data=None):
         """Record one occurrence of a scheduled item in its register and move the
         schedule on. A transfer with another environment gets both sides."""
         data = dict(data or {})
-        st = self.store(env_id)
-        bill = st.q1("SELECT * FROM bills WHERE id=?", (bid,))
-        card = self.statement_card(env_id, bill) \
-            if bill and not st.reminder_only(bill) and data.get("statement_balance") not in (None, "") else None
-        if card:
-            # A card kept by statement balance: the statement goes in first (dated its
-            # closing day), then the payment, which defaults to the statement balance. The
-            # statement goes in the card's own environment (another one, when the paying
-            # account lives there).
-            cst, cid = card
-            pay_date = dt.date.fromisoformat(str(data.get("date") or bill["next_date"])[:10])
+        bill = self.store(env_id).q1("SELECT * FROM bills WHERE id=?", (bid,))
+        card = self._statement_to_record(env_id, bill, data)
+        if not card:
+            return self._enter_payment(env_id, bill, bid, data)
+        # A card kept by statement balance: the statement goes in first (dated its
+        # closing day), then the payment, which defaults to the statement balance, or to
+        # nothing when the balance is in the person's favor. The statement goes in the card's
+        # own environment (another one, when the paying account lives there). All of it, or
+        # (when anything is refused) none.
+        cst, cid = card
+        there = self.other_half(env_id, bill)
+        envs = {env_id, *([there[0]] if there else [])}
+        if bill.get("x_link_id"):
+            envs.add(self.link_other_side(bill["x_link_id"], env_id, bill["account_id"])[0])
+        with self.together(*envs):
+            st = self.store(env_id)
+            pay_date = parse_date(data.get("date") or bill["next_date"], "Date")
             day = cst.account(cid)["details"].get("statement_day")
             sdate = data.get("statement_date") or (cst.last_closing(day, pay_date) if day else pay_date).isoformat()
+            in_favor = data.get("statement_in_favor") in (True, 1, "1", "true", "on")
             cst.enter_statement(cid, sdate, data["statement_balance"],
                                 data.get("statement_category_id") if cst is st else None,
                                 data.get("statement_split") if cst is st else None,
-                                in_favor=bool(data.get("statement_in_favor")), label="Statement balance")
+                                in_favor=in_favor, label="Statement balance")
             if data.get("amount") in (None, ""):
-                data["amount"] = data["statement_balance"]
+                data["amount"] = "0" if in_favor else data["statement_balance"]
+            # $0 with a statement says no payment this time (Mike's ruling, 2026-12-29): on both halves of a
+            # transfer between environments, and with no entry on either side.
+            if not typed_amount(data["amount"], "Amount"):
+                self.both_halves(env_id, bid, lambda s, n: s.pay_nothing(n, pay_date.isoformat()))
+                return None
+            return self._enter_payment(env_id, bill, bid, data)
+
+    def skip_scheduled(self, env_id, bid, data=None):
+        """Skip an occurrence. With a statement balance typed in its dialog, the statement is recorded and
+        nothing is paid (Mike's ruling, 2026-12-29): the same as recording it with $0."""
+        data = dict(data or {})
+        bill = self.store(env_id).q1("SELECT * FROM bills WHERE id=?", (bid,))
+        if self._statement_to_record(env_id, bill, data):
+            self.enter_scheduled(env_id, bid, dict(data, amount="0"))
+        else:
+            self.both_halves(env_id, bid, lambda st, n: st.skip_bill(n))
+
+    def _enter_payment(self, env_id, bill, bid, data):
+        st = self.store(env_id)
         if not bill or not bill.get("x_link_id"):
             return st.enter_bill(bid, data)
         there = self.other_half(env_id, bill)
@@ -1948,7 +1991,7 @@ class System:
             old = st.q1("SELECT * FROM transactions WHERE id=?", (tid,)) if tid else None
             # The other side's opening date, checked before either side is written (audit card 14):
             # this side would otherwise be saved alone when the mirror is refused.
-            from .store import parse_date, today
+            from .store import today
             when = parse_date(mine.get("date") or today().isoformat(), "Date").isoformat()
             if not old or old["date"] != when:
                 other.refuse_before_opening([other_acct], when)

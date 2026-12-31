@@ -4681,7 +4681,7 @@ class LinkedAssetTests(unittest.TestCase):
         for s in ('isLiab(sel.value) ? "Amount owed" : sel.value === "Asset" ? "Current value" : "Opening balance"',
                   "const ASSET_KINDS = [",
                   # Fields hidden for a physical asset stay in the form (hidden, not removed), so a save keeps them.
-                  'const physical = type === "Asset" && kind !== "financial";',
+                  'const physical = type === "Asset" && PHYSICAL_KINDS.includes(kind);',
                   'x.style.display = physical ? "none" : "";',
                   '<label>Expiry or renewal date</label><input type="date" name="d_renewal_date"',
                   # The link offers: loan setup and line of credit setup (none, existing, create now)...
@@ -7295,9 +7295,12 @@ class EnvBarTests(unittest.TestCase):
         # The grand total covers what shows.
         v = self.get(f"/api/tracker?envs=1,{self.biz}", env=1, shares="-")
         self.assertEqual(sum(g["total"] for g in v["grand"]), sum(s["promo_total"] for s in v["sections"]))
-        # Where a new promotion can go stays as 1.0.25 shipped it (every card the person can write to).
-        self.assertEqual(sorted(c["name"] for c in self.get("/api/tracker?envs=1", env=1, shares="-")["cards"]),
-                         ["Ana Visa", "Biz Card", "Visa"])
+        # The cards a new promotion can go to follow the view too (Mike's ruling, 2026-12-30).
+        cards = lambda envs, shares: sorted(c["name"] for c in self.get(f"/api/tracker?envs={envs}", env=1, shares=shares)["cards"])
+        self.assertEqual(cards("1", "-"), ["Visa"])
+        self.assertEqual(cards(f"1,{self.biz}", "-"), ["Biz Card", "Visa"])
+        self.assertEqual(cards(f"1,{self.home},{self.biz}", str(self.sid)), ["Ana Visa", "Biz Card", "Visa"])
+        self.assertEqual(cards("-", str(self.sid)), ["Ana Visa"])
 
     def test_in_a_browser(self):
         _node_and_chrome(self)
@@ -8984,7 +8987,8 @@ class DuetPackageFiveTests(unittest.TestCase):
     def test_skip_is_in_the_record_dialog(self):
         js = RegisterFilterTests.app_js(self)
         # The four record dialogs a row's button opens offer it (a reminder's Mark paid is one); nothing else does.
-        self.assertEqual(js.count("...skipButton(occ)"), 4)
+        self.assertEqual(js.count("...skipButton(occ"), 4)
+        self.assertEqual(js.count("...skipButton(occ, "), 1)   # (only an item's own dialog sends anything with it)
         self.assertIn('label: "Skip this occurrence"', js)
         self.assertIn('u = { ...u, _skip: !!u.first };', js)
         # The request is the one Skip made: the item moves to its next date.
@@ -9954,7 +9958,7 @@ class CombinedLookingAheadDialogTests(unittest.TestCase):
         js = self.js()
         # The four dialogs a row's button opens (an item, a paycheck, a loan payment, a reminder) carry the link,
         # on the same conditions as the rows had it.
-        self.assertEqual(js.count("[...bankButton(occ), { label: \"Cancel\" }, ...skipButton(occ)"), 4)
+        self.assertEqual(js.count("[...bankButton(occ), { label: \"Cancel\" }, ...skipButton(occ"), 4)
         self.assertIn('return { label: "Pay this bill ↗", href: u.pay_url, key: "pay" };', js)
         self.assertIn('return { label: "View account ↗", href: u.account_url, key: "view" };', js)
         # A link in the dialog opens a new tab; the dialog is left open and unchanged.
@@ -13004,8 +13008,8 @@ class ReminderBillTests(unittest.TestCase):
         self.assertEqual((self.raw(water)["next_date"], self.paid(water)), (due, []))
 
     def test_a_card_payment(self):
-        """Its card's own payment, the paying account gone: marked paid it touches nothing, statement included; given
-        an account, it and the card's details follow."""
+        """Its card's own payment, the paying account gone: marked paid it's entered in the card and nowhere else, no
+        statement with it (Mike's ruling, 2026-12-29); given an account, it and the card's details follow."""
         self.serve()
         self.world()
         card = self.st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "-500", "opening_date": self.day(-60), "details": {
@@ -13013,16 +13017,19 @@ class ReminderBillTests(unittest.TestCase):
         own = self.st.q1("SELECT id FROM bills WHERE card_account_id=?", (card,))["id"]
         self.c.call("DELETE", f"/api/accounts/{self.old}", env=1)
         self.assertEqual((self.raw(own)["account_id"], self.raw(own)["to_account_id"], self.raw(own)["active"]), (None, card, 1))
-        before = self.money()
+        rows, before = self.money()
         self.c.call("POST", f"/api/bills/{own}/enter", {"amount": "50", "statement_balance": "300"}, env=1)
-        self.assertEqual(self.money(), before)
+        after, balances = self.money()
+        self.assertEqual((after[:-1], after[-1]["account_id"], after[-1]["amount"]), (rows, card, 5000))
+        self.assertEqual(balances, {**before, card: -45000})
+        self.assertIsNone(self.st.account(card)["details"].get("last_statement"))
         form = {"kind": "transfer", "payee": "Visa payment", "amount": "60", "next_date": self.raw(own)["next_date"], "account_env_id": 1}
         self.c.call("PUT", f"/api/bills/{own}", dict(form, account_id=None), env=1)
         self.assertEqual((self.raw(own)["account_id"], self.raw(own)["amount"]), (None, 6000))
         self.c.call("PUT", f"/api/bills/{own}", dict(form, account_id=self.new), env=1)
         self.assertEqual((self.raw(own)["account_id"], self.st.account(card)["details"]["pay_from_account_id"]), (self.new, self.new))
         self.c.call("POST", f"/api/bills/{own}/enter", {"amount": "60"}, env=1)
-        self.assertEqual(self.st.account(card)["balance"], -44000)
+        self.assertEqual(self.st.account(card)["balance"], -39000)
 
     def test_with_another_environment(self):
         self.serve()
@@ -14475,6 +14482,640 @@ class ConnectionQueueTests(unittest.TestCase):
         except OSError:
             self.skipTest("no IPv6 on this computer")
         self.burst("::1")
+
+
+class TransferReminderPaysCardTests(unittest.TestCase):
+    """Marking a transfer reminder paid enters it in the card it pays (Mike's ruling, 2026-12-29)."""
+    setUp, tearDown, day, cat, acct, bill = (OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day,
+                                             OvernightFixTests.cat, OvernightFixTests.acct, OvernightFixTests.bill)
+    serve, req, raw, item, money = (RegisterActionTests.serve, RegisterActionTests.req, CloseDeleteTests.raw,
+                                    ReminderBillTests.item, ReminderBillTests.money)
+
+    def rows(self, bid):
+        return self.st.q("SELECT date, amount, transaction_id, by_hand FROM bill_history WHERE bill_id=? ORDER BY id", (bid,))
+
+    def world(self, typ="Credit Card", **k):
+        """Old Checking pays $200 a month into Everyday Card, which owes $500; then Old Checking is deleted."""
+        self.old = self.acct("Old Checking")
+        self.card = self.st.save_account({"name": "Everyday Card", "type": typ, "opening_balance": "-500", "opening_date": self.day(-60)})
+        self.b = self.item("Card payment", self.old, "200", kind="transfer", to_account_id=self.card)
+        if k:
+            self.st.db.execute(f"UPDATE bills SET {', '.join(x + '=?' for x in k)} WHERE id=?", (*k.values(), self.b))
+            self.st.db.commit()
+        self.st.delete_account(self.old)
+        self.assertEqual((self.raw(self.b)["account_id"], self.raw(self.b)["to_account_id"]), (None, self.card))
+
+    def balance(self, aid):
+        return self.st.account(aid)["balance"]
+
+    def test_the_card_gets_the_payment(self):
+        self.world()
+        other = self.acct("Another")
+        due, m = self.raw(self.b)["next_date"], self.day(0)[:7]
+        self.assertTrue(self.bill(self.b)["pays_card"])
+        lines = self.st.schedule_lines(m)
+        tid = self.st.enter_bill(self.b, {"amount": "200", "date": self.day(-1)})
+        tx = self.st.q1("SELECT * FROM transactions WHERE id=?", (tid,))
+        self.assertEqual((tx["account_id"], tx["amount"], tx["date"], tx["payee"], tx["category_id"], tx["transfer_id"]),
+                         (self.card, 20000, self.day(-1), "Card payment", None, None))
+        self.assertEqual((self.balance(self.card), self.balance(other)), (-30000, 100000))
+        self.assertEqual(self.st.q1("SELECT COUNT(*) n FROM transactions")["n"], 1)
+        self.assertEqual(self.rows(self.b), [{"date": self.day(-1), "amount": 20000, "transaction_id": tid, "by_hand": 1}])
+        self.assertNotEqual(self.raw(self.b)["next_date"], due)
+        # Not in the budget by schedule.
+        self.assertEqual((self.st.schedule_lines(m), self.st.entered_ahead(m)), (lines, []))
+        # Its entry deleted: due again.
+        self.st.delete_transaction(tid)
+        self.assertEqual((self.raw(self.b)["next_date"], self.rows(self.b), self.balance(self.card)), (due, [], -50000))
+
+    def test_its_not_a_refund_on_a_card_whose_purchases_are_tracked(self):
+        self.world()
+        self.st.save_account({"name": "Everyday Card", "type": "Credit Card", "opening_balance": "-500", "opening_date": self.day(-60),
+                              "details": {"track_purchases": True}}, self.card)
+        self.st.save_transaction({"account_id": self.card, "date": self.day(0), "payee": "Shop refund", "amount": "7"})
+        self.st.enter_bill(self.b, {"amount": "200", "date": self.day(0)})
+        c = next(c for c in self.st.card_charges(self.day(0)[:7]) if c["account_id"] == self.card)
+        self.assertEqual((c["charged"], c["credits"], c["owed"]), (0, 700, 29300))
+
+    def test_edited_undone_and_given_an_account_again(self):
+        self.serve()
+        self.world()
+        due = self.raw(self.b)["next_date"]
+        out, op = self.req("POST", f"/api/bills/{self.b}/enter", {"amount": "150"})
+        self.assertEqual((self.balance(self.card), self.rows(self.b)[0]["amount"]), (-35000, 15000))
+        self.req("POST", "/api/history/undo", {"op": op})
+        self.assertEqual((self.raw(self.b)["next_date"], self.rows(self.b), self.balance(self.card)), (due, [], -50000))
+        tid = self.st.enter_bill(self.b, {"amount": "150"})
+        self.st.save_transaction({"account_id": self.card, "date": self.day(0), "payee": "Card payment", "amount": "160"}, tid)
+        self.assertEqual(self.rows(self.b)[0]["amount"], 16000)
+        new = self.acct("New Checking")
+        self.st.save_bill({"kind": "transfer", "payee": "Card payment", "account_id": new, "to_account_id": self.card, "amount": "200",
+                           "frequency": "Monthly", "next_date": self.raw(self.b)["next_date"]}, self.b)
+        self.assertEqual([l["actual"] for l in self.st.schedule_lines(self.day(0)[:7]) if l["bill_id"] == self.b and l["actual"]], [])
+
+    def test_the_received_amount_is_what_the_card_gets(self):
+        self.world(received=18000)
+        tid = self.st.enter_bill(self.b, {"amount": "200"})
+        self.assertEqual((self.balance(self.card), self.rows(self.b)[0]["amount"]), (-32000, 20000))
+        # Its entry's date corrected: the record's date follows, what was paid stays.
+        self.st.save_transaction({"account_id": self.card, "date": self.day(-2), "payee": "Card payment", "amount": "180"}, tid)
+        self.assertEqual((self.rows(self.b)[0]["date"], self.rows(self.b)[0]["amount"]), (self.day(-2), 20000))
+
+    def test_a_line_of_credit_and_a_closed_card(self):
+        self.world("Line of Credit")
+        self.st.enter_bill(self.b, {"amount": "200"})
+        self.assertEqual(self.balance(self.card), -30000)
+        self.st.db.execute("UPDATE accounts SET closed=1 WHERE id=?", (self.card,))
+        self.st.db.commit()
+        self.st.enter_bill(self.b, {"amount": "200"})
+        self.assertEqual(self.balance(self.card), -10000)
+
+    def test_what_stays_as_it_was(self):
+        st = self.st
+        # Into an account that isn't a card (not ruled on): history only.
+        old, sav = self.acct("Old Checking"), self.acct("Savings", "Savings")
+        to_sav = self.item("To savings", old, "25", kind="transfer", to_account_id=sav)
+        # Into a card already kept as details only when its source went: history only.
+        only = st.save_account({"name": "Store Card", "type": "Credit Card", "opening_date": self.day(-60), "details": {"card_mode": "details"}})
+        to_only = self.item("To store card", old, "30", kind="transfer", to_account_id=sav)
+        st.db.execute("UPDATE bills SET to_account_id=? WHERE id=?", (only, to_only))
+        st.db.commit()
+        # Into a card made details only since: a plain bill that names it (Idea 22's).
+        was = st.save_account({"name": "Was Tracked", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60)})
+        to_was = self.item("To was tracked", old, "35", kind="transfer", to_account_id=was)
+        st.delete_account(old)
+        st.save_account({"name": "Was Tracked", "type": "Credit Card", "opening_date": self.day(-60), "details": {"card_mode": "details"}}, was)
+        self.assertEqual((self.raw(to_was)["kind"], self.raw(to_was)["card_account_id"]), ("bill", was))
+        before = self.money()
+        for b, amount in ((to_sav, 2500), (to_only, 3000), (to_was, 3500)):
+            self.assertFalse(self.bill(b)["pays_card"])
+            due = self.raw(b)["next_date"]
+            self.assertIsNone(st.enter_bill(b, {}))
+            self.assertEqual([(r["amount"], r["transaction_id"], r["by_hand"]) for r in self.rows(b)], [(amount, None, 1)])
+            self.assertNotEqual(self.raw(b)["next_date"], due)
+        self.assertEqual(self.money(), before)
+
+    def test_an_ordinary_transfer_enters_both_sides(self):
+        chk = self.acct("Checking")
+        card = self.st.save_account({"name": "Visa", "type": "Credit Card", "opening_balance": "-500", "opening_date": self.day(-60)})
+        b = self.item("Card payment", chk, "200", kind="transfer", to_account_id=card)
+        self.assertFalse(self.bill(b)["pays_card"])
+        self.st.enter_bill(b, {})
+        self.assertEqual((self.balance(chk), self.balance(card), self.rows(b)[0]["by_hand"]), (80000, -30000, 0))
+
+
+class StatementWithThePaymentTests(unittest.TestCase):
+    """"In my favor", $0 and Skip where a card's payment is recorded (Mike's rulings, 2026-12-29)."""
+    setUp, tearDown, day, cat, acct, bill = (OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day,
+                                             OvernightFixTests.cat, OvernightFixTests.acct, OvernightFixTests.bill)
+    serve, raw, item, ask, person = (RegisterActionTests.serve, CloseDeleteTests.raw, ReminderBillTests.item,
+                                     CrossEnvironmentTests.ask, CrossEnvironmentTests.person)
+    NOTHING_PAID = [{"amount": 0, "transaction_id": None, "by_hand": 1}]
+
+    def world(self):
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        self.chk = self.acct("Checking")
+        self.n = 0
+
+    def pair(self, **k):
+        """A new statement card, its $200 payment from Checking, and that payment."""
+        self.n += 1
+        card = self.st.save_account({"name": f"Visa {self.n}", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60), "details": dict({
+            "card_mode": "statement", "statement_day": "1", "due_day": "20", "auto_pay": True, "pay_mode": "fixed", "pay_amount": "200",
+            "pay_from_account_id": self.chk}, **k)})
+        return card, self.st.q1("SELECT id FROM bills WHERE card_account_id=?", (card,))["id"]
+
+    def rows(self, bid, st=None):
+        return (st or self.st).q("SELECT amount, transaction_id, by_hand FROM bill_history WHERE bill_id=?", (bid,))
+
+    def do(self, bid, what, body, env=1, ok=200):
+        status, r = self.ask("POST", f"/api/bills/{bid}/{what}", body, env)
+        self.assertEqual(status, ok, r)
+        return r
+
+    def settled(self, card, bid, due, stands):
+        """The one end state of a statement with no payment."""
+        self.assertEqual((self.st.account(card)["balance"], self.st.account(self.chk)["balance"]), (stands, 100000))
+        self.assertEqual(self.rows(bid), self.NOTHING_PAID)
+        self.assertGreater(self.raw(bid)["next_date"], due)
+        self.assertEqual(abs(self.st.account(card)["details"]["last_statement"]["balance"]), abs(stands))
+        self.assertEqual((self.st.entered_ahead(due[:7]), [l["actual"] for l in self.st.schedule_lines(due[:7]) if l["bill_id"] == bid and l["actual"]]), ([], []))
+
+    def test_every_way_to_record_a_statement_and_pay_nothing(self):
+        self.world()
+        for what, body, stands in (
+                ("enter", {"amount": "", "statement_balance": "750", "statement_in_favor": True}, 75000),     # (untouched: $0, not 200 or 750)
+                ("enter", {"amount": "0.00", "statement_balance": "750", "statement_in_favor": "on"}, 75000),
+                ("enter", {"amount": "0", "statement_balance": "430"}, -43000),
+                ("skip", {"statement_balance": "750", "statement_in_favor": True}, 75000),
+                ("skip", {"statement_balance": "430"}, -43000),
+                ("skip", {"statement_balance": "430", "statement_in_favor": "0"}, -43000)):
+            with self.subTest(what, body=body):
+                card, bid = self.pair()
+                self.assertEqual(self.bill(bid)["amount"], 20000)   # (the amount the dialog opens with)
+                due = self.raw(bid)["next_date"]
+                self.do(bid, what, dict(body, date=self.day(0)))
+                self.settled(card, bid, due, stands)
+
+    def test_the_same_figure_as_the_statement_dialog(self):
+        self.world()
+        (a, _), (b, bid) = self.pair(), self.pair()
+        self.c.call("POST", f"/api/accounts/{a}/statement", {"date": self.day(-1), "balance": "750", "in_favor": True}, env=1)
+        self.do(bid, "enter", {"amount": "", "statement_balance": "750", "statement_date": self.day(-1), "statement_in_favor": True})
+        self.assertEqual((self.st.account(a)["balance"], self.st.account(b)["balance"]), (75000, 75000))
+        look = lambda q: self.c.call("GET", f"/api/accounts/{self.pair()[0]}/statement/preview?date={self.day(-1)}&balance=750{q}", env=1)   # noqa: E731
+        self.assertNotEqual(look("&in_favor=1"), look(""))
+
+    def test_a_real_payment_with_a_statement(self):
+        self.world()
+        card, bid = self.pair()
+        self.do(bid, "enter", {"amount": "", "statement_balance": "430"})                                    # (owed: pays it)
+        self.assertEqual((self.st.account(card)["balance"], self.st.account(self.chk)["balance"]), (0, 57000))
+        card, bid = self.pair()
+        self.do(bid, "enter", {"amount": "10", "statement_balance": "750", "statement_in_favor": True})      # (typed: it stands)
+        self.assertEqual(self.st.account(card)["balance"], 76000)
+
+    def test_a_refusal_lands_nothing(self):
+        self.world()
+        card, bid = self.pair()
+        due = self.raw(bid)["next_date"]
+        self.do(bid, "enter", {"amount": "five", "statement_balance": "430"}, ok=400)
+        self.assertIsNone(self.st.account(card)["details"].get("last_statement"))
+        self.assertEqual((self.st.account(card)["balance"], self.rows(bid), self.raw(bid)["next_date"]), (0, [], due))
+
+    def test_a_bare_skip_is_only_a_skip(self):
+        self.world()
+        card, bid = self.pair()
+        for body in ({}, {"statement_balance": "", "statement_in_favor": True, "statement_date": self.day(-1)}):
+            due = self.raw(bid)["next_date"]
+            self.do(bid, "skip", body)
+            self.assertGreater(self.raw(bid)["next_date"], due)
+            self.assertEqual((self.rows(bid), self.st.account(card)["balance"]), ([], 0))
+            self.assertIsNone(self.st.account(card)["details"].get("last_statement"))
+        # What isn't a statement card's payment never records one: a bill, a reminder, a details-only card's payment.
+        only = self.st.save_account({"name": "Store Card", "type": "Credit Card", "opening_date": self.day(-60), "details": {"card_mode": "details"}})
+        for b, body in ((self.item("Water", self.chk, "40"), {"statement_balance": "430"}), (self.item("Rent", None, "40"), {"statement_balance": "430"}),
+                        (self.item("Store Card payment", self.chk, "40", card_account_id=only), {})):
+            self.do(b, "skip", body)
+            self.assertEqual(self.rows(b), [])
+        self.assertEqual(self.st.q("SELECT id FROM transactions"), [])
+        self.assertIsNone(self.bill(b).get("card_mode"))
+
+    def test_zero_is_refused_everywhere_else(self):
+        self.world()
+        card, bid = self.pair()
+        self.assertIn("Enter the amount", self.do(bid, "enter", {"amount": "0"}, ok=400)["error"])
+        self.do(bid, "enter", {})                                                                            # (empty: the expected amount)
+        self.assertEqual(self.st.account(card)["balance"], 20000)
+
+    def test_between_two_environments(self):
+        CrossEnvironmentTests.world(self)
+        hst = self.system.store(self.home)
+
+        def cross():
+            self.n = getattr(self, "n", 0) + 1
+            card = self.c.call("POST", "/api/accounts", {"name": f"Visa {self.n}", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60),
+                "details": {"card_mode": "statement", "statement_day": "1", "due_day": "20", "auto_pay": True, "pay_mode": "fixed", "pay_amount": "200",
+                            "pay_from_env_id": self.home, "pay_from_account_id": self.h_chk}}, env=1)["id"]
+            return card, hst.q1("SELECT id FROM bills WHERE x_card=?", (f"1:{card}",))["id"]
+        for what, body, stands in (("enter", {"amount": "0", "statement_balance": "430"}, -43000),
+                                   ("enter", {"amount": "", "statement_balance": "750", "statement_in_favor": True}, 75000),
+                                   ("skip", {"statement_balance": "750", "statement_in_favor": True}, 75000),
+                                   ("skip", {"statement_balance": "430"}, -43000)):
+            with self.subTest(what, body=body):
+                card, bid = cross()
+                there = self.system.other_half(self.home, hst.q1("SELECT * FROM bills WHERE id=?", (bid,)))
+                halves = [(hst, bid)] + ([(self.system.store(there[0]), there[1] if isinstance(there[1], int) else there[1]["id"])] if there else [])
+                dues = [s.q1("SELECT next_date FROM bills WHERE id=?", (b,))["next_date"] for s, b in halves]
+                self.do(bid, what, dict(body, date=self.day(0)), self.home)
+                self.assertEqual((self.st.account(card)["balance"], hst.account(self.h_chk)["balance"]), (stands, 100000))
+                for (s, b), due in zip(halves, dues):
+                    self.assertEqual(self.rows(b, s), self.NOTHING_PAID)
+                    self.assertGreater(s.q1("SELECT next_date FROM bills WHERE id=?", (b,))["next_date"], due)
+        # A transfer both environments schedule: both halves.
+        card, _ = cross()
+        self.assertEqual(self.ask("POST", "/api/bills", {"kind": "transfer", "payee": "Extra", "account_env_id": self.home, "account_id": self.h_chk,
+            "to_env_id": 1, "to_account_id": card, "amount": "5", "frequency": "Monthly", "next_date": self.day(4)})[0], 200)
+        extra = hst.q1("SELECT * FROM bills WHERE payee='Extra'")
+        self.assertIsNotNone(self.system.other_half(self.home, extra))
+        self.do(extra["id"], "skip", {"statement_balance": "60"}, self.home)
+        self.assertEqual(self.rows(extra["id"], hst), self.NOTHING_PAID)
+        half = [b["id"] for b in self.st.q("SELECT id, next_date FROM bills") if self.rows(b["id"]) == self.NOTHING_PAID]
+        self.assertEqual(len(half), 1)
+        self.assertEqual(self.st.q1("SELECT next_date FROM bills WHERE id=?", (half[0],))["next_date"],
+                         hst.q1("SELECT next_date FROM bills WHERE id=?", (extra["id"],))["next_date"])
+        # No statement with it: $0 is refused, as ever.
+        self.assertIn("Enter the amount", self.do(extra["id"], "enter", {"amount": "0"}, self.home, 400)["error"])
+
+
+class NoPhysicalConversionTests(unittest.TestCase):
+    """A saved account never becomes a physical asset, nor stops being one (Mike's rulings, 2026-12-29 and 12-30)."""
+    setUp, tearDown, day, acct = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day, OvernightFixTests.acct
+    serve, ask = RegisterActionTests.serve, CrossEnvironmentTests.ask
+
+    def save(self, aid, typ, kind=None, **det):
+        self.n = getattr(self, "n", 0) + (not aid)
+        d = dict(det, **({"asset_kind": kind} if kind is not None else {}))
+        return self.ask("PUT" if aid else "POST", "/api/accounts" + (f"/{aid}" if aid else ""),
+                        {"name": f"Thing {self.n}", "type": typ, "opening_balance": "100", "opening_date": self.day(-60), "details": d})
+
+    def make(self, typ, kind=None):
+        status, r = self.save(None, typ, kind)
+        self.assertEqual(status, 200, r)
+        return r["id"]
+
+    def test_crossings_are_refused_both_ways(self):
+        self.serve()
+        for was, now, field in ((("Checking",), ("Asset", "property"), "type"), (("Asset", "vehicle"), ("Checking",), "type"),
+                                (("Asset", "vehicle"), ("Loan",), "type"), (("Asset", "financial"), ("Asset", "physical"), "asset_kind"),
+                                (("Asset", "property"), ("Asset", "financial"), "asset_kind"), (("Asset", ""), ("Asset", "property"), "asset_kind"),
+                                (("Asset", "property"), ("Asset", ""), "asset_kind")):
+            with self.subTest(was=was, now=now):
+                aid = self.make(*was)
+                before = self.st.q1("SELECT * FROM accounts WHERE id=?", (aid,))
+                status, r = self.save(aid, *now)
+                self.assertEqual((status, r["field"]), (400, field))
+                self.assertIn("delete it and add it again as the right kind", r["error"])
+                self.assertEqual(self.st.q1("SELECT * FROM accounts WHERE id=?", (aid,)), before)
+
+    def test_what_doesnt_cross_is_as_it_was(self):
+        self.serve()
+        for was, now in ((("Checking",), ("Savings",)), (("Asset", "property"), ("Asset", "vehicle")), (("Asset", ""), ("Asset", "financial")),
+                         (("Asset", "financial"), ("Asset", "")), (("Checking",), ("Asset", "financial")), (("Asset", "financial"), ("Checking",))):
+            with self.subTest(was=was, now=now):
+                aid = self.make(*was)
+                status, r = self.save(aid, *now)
+                self.assertEqual(status, 200, r)
+                self.assertEqual(self.st.account(aid)["type"], now[0])
+        # A card kept as details only and back is Idea 22's, not a crossing.
+        aid = self.make("Credit Card")
+        for mode in ("details", "statement"):
+            self.assertEqual(self.save(aid, "Credit Card", card_mode=mode)[0], 200)
+
+
+class PickerRightsTests(unittest.TestCase):
+    """The pickers' server side: an account beyond the person's rights, or a card kept as details only, is refused."""
+    setUp, tearDown, day, acct = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day, OvernightFixTests.acct
+    serve, ask, person, item = RegisterActionTests.serve, CrossEnvironmentTests.ask, CrossEnvironmentTests.person, ReminderBillTests.item
+
+    def test_each_surface_refuses_them(self):
+        CrossEnvironmentTests.world(self)
+        only = self.st.save_account({"name": "Store Card", "type": "Credit Card", "opening_date": self.day(-60), "details": {"card_mode": "details"}})
+        tx = self.st.save_transaction({"account_id": self.p_chk, "date": self.day(-3), "payee": "Cafe", "amount": "-5"})
+        water = self.item("Water", self.p_chk, "40")
+        loan = {"name": "Car loan", "original_amount": "1000", "apr": "5", "payments_per_year": 12, "num_payments": 12, "first_payment": self.day(5)}
+        made = self.ask("POST", "/api/loans", dict(loan, name="Loan", pay_from_account_id=self.p_chk))
+        self.assertEqual(made[0], 200, made)
+        stub = {"account_id": self.p_chk, "date": self.day(-1), "employer": "Work"}
+        gross = {"side": "earn", "label": "Gross pay", "amount": "1000", "category_id": self.st.categories()[0]["id"]}
+        n = self.st.q1("SELECT COUNT(*) n FROM transactions")["n"]
+        for bad in (99999, only):   # (99999: no such account here, which is all another environment's id can ever be)
+            for what, path, body in (
+                    ("loan, pay from", "/api/loans", dict(loan, pay_from_account_id=bad)),
+                    ("loan, escrow", "/api/loans", dict(loan, escrow="10", escrow_account_id=bad)),
+                    ("loan payment", f"/api/loans/{made[1]['id']}/pay", {"account_id": bad}),
+                    ("paystub", "/api/paystubs", dict(stub, account_id=bad, lines=[gross])),
+                    ("paystub part", "/api/paystubs", dict(stub, lines=[gross, {"side": "deduct", "label": "Savings", "amount": "50", "account_id": bad}])),
+                    ("take-home pay", "/api/paychecks/net", dict(stub, account_id=bad, net="800")),
+                    ("record dialog", f"/api/bills/{water}/enter", {"amount": "40", "account_id": bad}),
+                    ("move entry", f"/api/transactions/{tx}/move", {"account_id": bad}),
+                    ("pay from", "/api/accounts", {"name": "Visa", "type": "Credit Card", "details": {
+                        "due_day": "20", "auto_pay": True, "pay_mode": "fixed", "pay_amount": "20", "pay_from_account_id": bad}}),
+                    ("promotion", "/api/tracker/promos", {"env_id": 1, "account_id": bad, "name": "TV", "balance": "5", "end_date": self.day(60)})):
+                with self.subTest(what, bad=bad):
+                    status, r = self.ask("POST", path, body)
+                    self.assertIn(status, (400, 403, 404), r)
+                    self.assertNotEqual(r.get("error"), "Not found")
+        self.assertEqual((self.st.q1("SELECT COUNT(*) n FROM transactions")["n"], self.st.q("SELECT id FROM bill_history")), (n, []))
+        self.assertEqual(self.st.q("SELECT id FROM accounts WHERE name IN ('Visa', 'Car loan')"), [])
+        # The two exceptions hold: a bill charged to such a card saves, and is marked paid as a reminder.
+        status, r = self.ask("POST", "/api/bills", {"kind": "bill", "payee": "Streaming", "account_env_id": 1, "account_id": only, "amount": "9",
+                                                    "frequency": "Monthly", "next_date": self.day(2)})
+        self.assertEqual(status, 200, r)
+        b = self.st.q1("SELECT id FROM bills WHERE payee='Streaming'")["id"]
+        self.assertEqual(self.ask("POST", f"/api/bills/{b}/enter", {"amount": "9"})[0], 200)
+        self.assertEqual(self.st.q("SELECT transaction_id, by_hand FROM bill_history WHERE bill_id=?", (b,)), [{"transaction_id": None, "by_hand": 1}])
+
+    def test_a_card_paid_from_another_environment(self):
+        CrossEnvironmentTests.world(self)
+        hst = self.system.store(self.home)
+        body = lambda env, aid: {"name": "Tati's Visa", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60), "details": {   # noqa: E731
+            "due_day": "20", "auto_pay": True, "pay_mode": "fixed", "pay_amount": "20", "pay_from_env_id": env, "pay_from_account_id": aid}}
+        tatis = self.system.create_env(self.system.q1("SELECT id FROM users WHERE username='tati'")["id"], "Tati's")
+        card = self.ask("POST", "/api/accounts", {"name": "Tati's Visa", "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60)}, tatis, who=self.tati)[1]["id"]
+        # An editor in Household, not its owner: refused until the two accounts are connected; no rights at all: refused.
+        for env, aid in ((self.home, self.h_chk), (1, self.p_chk)):
+            status, r = self.ask("PUT", f"/api/accounts/{card}", body(env, aid), tatis, who=self.tati)
+            self.assertIn(status, (400, 403, 404), r)
+        self.assertEqual(hst.q("SELECT id FROM bills"), [])
+        me = self.system.q1("SELECT id FROM users WHERE username='tati'")["id"]
+        self.system.exec("INSERT INTO links(env_a,account_a,env_b,account_b,status,created_by,created,approved_a_by,approved_b_by,approved) "
+                         "VALUES(?,?,?,?,'active',?,?,?,?,?)", (tatis, card, self.home, self.h_chk, me, self.day(0), me, self.me, self.day(0)))
+        status, r = self.ask("PUT", f"/api/accounts/{card}", body(self.home, self.h_chk), tatis, who=self.tati)
+        self.assertEqual(status, 200, r)
+        self.assertEqual([b["account_id"] for b in hst.q("SELECT account_id FROM bills WHERE active=1")], [self.h_chk])
+        # Another account there, not connected: still refused.
+        other = hst.save_account({"name": "Other", "type": "Checking", "opening_balance": "0", "opening_date": self.day(-60)})
+        self.assertEqual(self.ask("PUT", f"/api/accounts/{card}", body(self.home, other), tatis, who=self.tati)[0], 403)
+
+
+class StaleSettingsTests(unittest.TestCase):
+    """The Settings form's save is refused whole when the settings changed elsewhere since it loaded (Mike, 2026-12-29)."""
+    setUp, tearDown, serve, ask = OvernightFixTests.setUp, OvernightFixTests.tearDown, RegisterActionTests.serve, CrossEnvironmentTests.ask
+    FORM = {"theme": "dark", "accent": "#1c4b8a", "currency": "", "date_style": "system", "due_days": 14, "lang": "", "timezone": ""}
+    RESET = {"theme": "light", "accent": "#1c4b8a", "currency": "", "date_style": "system", "due_days": 14}
+
+    def put(self, body, who=None, path="/api/settings"):
+        return self.ask("PUT", path, body, who=who)
+
+    def now(self):
+        return self.c.call("GET", "/api/settings")
+
+    def test_two_tabs(self):
+        self.serve()
+        self.assertEqual(self.now()["version"], 0)                                   # (none kept yet)
+        self.assertEqual(self.put(dict(self.FORM, version=0))[1]["version"], 1)
+        self.assertEqual(self.put({"due_days": 20})[0], 200)                         # (one setting: no version, always applies)
+        self.assertEqual(self.put(self.OTHER_TAB, path="/api/tabs")[0], 200)
+        self.assertEqual(self.now()["version"], 3)
+        self.assertEqual(self.put(dict(self.FORM, currency="EUR", due_days=30, version=3))[1]["version"], 4)
+        before = self.now()
+        for stale in (dict(self.FORM, theme="light", version=3), dict(self.RESET, version=3), dict(self.FORM, version=0), dict(self.FORM, version="")):
+            status, r = self.put(stale)
+            self.assertEqual(status, 409)
+            self.assertIn("another tab or window", r["error"])
+            self.assertIn("Reload the page", r["error"])
+            self.assertEqual(self.now(), before)
+        self.assertEqual(self.put(dict(self.FORM, theme="light", version=4))[1]["version"], 5)
+        self.assertEqual(self.put(dict(self.RESET, version=5))[1]["version"], 6)
+        self.put({"op": "star", "key": "e:1"}, path="/api/envbar")
+        self.assertEqual(self.now()["version"], 7)
+
+    OTHER_TAB = {"area": "tools", "op": "star", "tab": "loan"}
+
+    def test_the_version_a_save_made_goes_with_its_answer(self):
+        self.serve()
+        for n, (path, body) in enumerate((("/api/settings", {"due_days": 20}), ("/api/tabs", self.OTHER_TAB), ("/api/envbar", {"op": "star", "key": "e:1"})), 1):
+            with self.c.opener.open(self.c._req("PUT", path, body, 1)) as r:
+                self.assertEqual(r.headers.get("X-MoneyThistle-Settings"), str(n))
+        with self.c.opener.open(self.c._req("GET", "/api/settings", None, 1)) as r:
+            self.assertIsNone(r.headers.get("X-MoneyThistle-Settings"))
+
+    def test_each_person_has_their_own(self):
+        self.serve()
+        self.system.create_user("bea", "bea-pass-123")
+        bea = Client(self.c.base)
+        bea.call("POST", "/api/login", {"username": "bea", "password": "bea-pass-123"})
+        for _ in range(3):
+            self.put({"due_days": 20}, bea)
+        self.assertEqual(self.put(dict(self.FORM, version=0))[0], 200)
+
+
+class FreePortTests(unittest.TestCase):
+    """A desktop start whose port nobody named steps past another program's (Mike, 2026-12-29). The real program, in
+    processes of its own, with ports of the test's instead of 8080 to 8089: this computer's own copy is never touched."""
+    RUN = ("import sys, json, webbrowser; sys.path.insert(0, sys.argv[1]); import main; main.DEFAULT_PORT = int(sys.argv[2]); "
+           "main.STEP_PORTS = range(int(sys.argv[2]), int(sys.argv[2]) + int(sys.argv[3])); "
+           "webbrowser.open = lambda u, *a: print('OPENED', u, flush=True); "
+           "main.BUILD = sys.argv[4] or main.BUILD; sys.argv = ['main.py'] + sys.argv[5:]; sys.exit(main.main())")
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.held = []
+        self.addCleanup(lambda: [s.close() for s in self.held])
+        self.base = self.free_run(4)
+
+    def free_run(self, n):
+        import main
+        import random
+        for _ in range(200):
+            p = random.randrange(20000, 40000)
+            if not any(main.port_taken(p + i) for i in range(n)):
+                return p
+        self.skipTest("no free ports")
+
+    def hold(self, *ports):
+        for p in ports:
+            s = socket.socket()
+            s.bind(("127.0.0.1", p))
+            s.listen()
+            self.held.append(s)
+
+    def start(self, *args, steps=3, build="", env=None):
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        e = {k: v for k, v in os.environ.items() if k not in ("PORT", "HOST", "DATA_DIR", "NO_BROWSER", "MONEYTHISTLE_INSTALL")}
+        e.update({"NO_SHORTCUTS": "1", "PYTHONIOENCODING": "utf-8"}, **(env or {}))
+        out = open(os.path.join(self.dir, f"out{time.monotonic_ns()}.txt"), "w+", encoding="utf-8")
+        p = subprocess.Popen([sys.executable, "-W", "ignore", "-c", self.RUN, repo, str(self.base), str(steps), build, "--data", os.path.join(self.dir, "data"), *args],
+                             stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=e, cwd=self.dir)
+        p.said = lambda: open(out.name, encoding="utf-8", errors="replace").read()
+        self.addCleanup(out.close)
+        self.addCleanup(lambda: p.poll() is None and (p.kill(), p.wait()))
+        return p
+
+    def until(self, fn, p, secs=60):
+        end = time.monotonic() + secs
+        while not fn():
+            if time.monotonic() > end:
+                self.fail("never happened; it said: " + p.said())
+            time.sleep(0.1)
+
+    def stop(self, port):
+        import main
+        main.stop_old_copy(f"http://127.0.0.1:{port}/", port, os.path.join(self.dir, "data"))
+
+    def up(self, port):
+        import main
+        return main.probe(f"http://127.0.0.1:{port}/")
+
+    def test_a_direct_start_steps_and_says_so(self):
+        self.hold(self.base)
+        p = self.start()
+        self.until(lambda: "OPENED" in p.said(), p)
+        self.assertIsNotNone(self.up(self.base + 1))
+        said = p.said()
+        self.assertIn(f"using port {self.base + 1}", said)
+        self.assertIn(f"OPENED http://localhost:{self.base + 1}/", said)
+        self.assertNotIn(f"OPENED http://localhost:{self.base}/", said)
+        # Started again: the copy that stepped is found, not started twice.
+        q = self.start()
+        self.assertEqual(q.wait(60), 0, q.said())
+        self.assertIn(f"already running: http://localhost:{self.base + 1}/", q.said())
+        self.stop(self.base + 1)
+        self.assertEqual(p.wait(60), 0, p.said())
+
+    def test_a_background_start_steps_in_the_parent(self):
+        self.hold(self.base)
+        p = self.start("--background")
+        self.assertEqual(p.wait(90), 0, p.said())
+        self.addCleanup(self.stop, self.base + 1)
+        self.assertIn(f"running in the background: http://localhost:{self.base + 1}/", p.said())
+        self.assertIn(f"OPENED http://localhost:{self.base + 1}/", p.said())
+        self.assertNotIn("did not start", p.said())
+        self.assertIsNotNone(self.up(self.base + 1))
+
+    def test_a_named_port_or_a_container_never_steps(self):
+        import main
+        # (On Windows a port bound for this computer alone can be shared by a program that asks for it; the refusal
+        # itself is pinned where the system refuses, and here that nothing steps.)
+        self.hold(self.base)
+        for args, env in ((("--port", str(self.base)), {}), ((), {"PORT": str(self.base)}), ((), {"MONEYTHISTLE_INSTALL": "docker", "PORT": str(self.base)})):
+            with self.subTest(args=args, env=env):
+                p = self.start("--no-browser", *args, env=env)
+                self.until(lambda: p.poll() is not None or "is running on port" in p.said(), p)
+                self.assertNotIn("using port", p.said())
+                self.assertIsNone(self.up(self.base + 1))
+                if p.poll() is not None:
+                    self.assertEqual(p.returncode, 1)
+                    self.assertIn(f"Port {self.base} is taken by another program", p.said())
+                else:
+                    p.kill()
+                    p.wait()
+        from unittest import mock
+        spawned = []
+        with mock.patch.object(main, "DEFAULT_PORT", self.base), mock.patch.object(main, "STEP_PORTS", range(self.base, self.base + 3)), \
+                mock.patch.object(main, "start_in_background", lambda a, url, probe: spawned.append((a.port, url, probe)) or 0), \
+                mock.patch.object(sys, "argv", ["main.py", "--background", "--port", str(self.base), "--data", self.dir]):
+            self.assertEqual(main.main(), 0)
+        self.assertEqual(spawned, [(self.base, f"http://localhost:{self.base}/", f"http://127.0.0.1:{self.base}/")])
+
+    def test_a_copy_already_there_is_never_stepped_past(self):
+        import main
+        p = self.start("--no-browser", build="an-older-build")
+        self.until(lambda: self.up(self.base) == "an-older-build", p)
+        q = self.start("--no-browser")   # (an older copy: replaced on the same port)
+        self.until(lambda: self.up(self.base) == main.BUILD, q)
+        self.assertEqual(p.wait(60), 0, p.said())
+        self.assertNotIn("using port", q.said())
+        for how in ((), ("--background",)):   # (this same version: nothing new is started)
+            r = self.start(*how)
+            self.assertEqual(r.wait(60), 0, r.said())
+            self.assertIn(f"already running: http://localhost:{self.base}/", r.said())
+            self.assertIn(f"OPENED http://localhost:{self.base}/", r.said())
+        self.assertIsNone(self.up(self.base + 1))
+        r = self.start("--background", "--no-browser", build="a-newer-build")
+        self.until(lambda: q.poll() is not None and self.up(self.base) is not None, r)   # (the copy it started is up)
+        self.assertNotIn("using port", r.said())
+        r.kill()   # (that copy reports its real version, not the pretended one this parent waits for)
+        r.wait()
+        self.stop(self.base)
+
+    def test_every_port_taken(self):
+        self.hold(self.base, self.base + 1, self.base + 2)
+        for how in ((), ("--background",)):
+            p = self.start(*how)
+            self.assertEqual(p.wait(60), 1, p.said())
+            self.assertIn(f"Ports {self.base} to {self.base + 2} are all taken", p.said())
+        import main
+        self.assertEqual((main.DEFAULT_PORT, list(main.STEP_PORTS)), (8080, list(range(8080, 8090))))
+
+
+class DecidedSmallItemsScreenTests(unittest.TestCase):
+    """The screens of this package, at desktop and phone widths."""
+    setUp, tearDown, day, cat, acct = (OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day,
+                                       OvernightFixTests.cat, OvernightFixTests.acct)
+    serve, person, item, raw = RegisterActionTests.serve, CrossEnvironmentTests.person, ReminderBillTests.item, CloseDeleteTests.raw
+
+    def test_the_screens_in_a_browser(self):
+        _node_and_chrome(self)
+        CrossEnvironmentTests.world(self)
+        st, w = self.st, {"home": self.home, "h_chk": self.h_chk, "p_chk": self.p_chk, "p_sav": self.p_sav, "h_eur": self.h_eur, "b_chk": self.b_chk}
+        for size in ("desktop", "phone"):
+            for what in ("record", "skip", "bare"):
+                name = f"{size} {what}"
+                w[name] = st.save_account({"name": name, "type": "Credit Card", "opening_balance": "0", "opening_date": self.day(-60), "details": {
+                    "card_mode": "statement", "statement_day": "1", "due_day": str((self.t + dt.timedelta(days=2)).day), "auto_pay": True, "pay_mode": "fixed",
+                    "pay_amount": "200", "pay_from_account_id": self.p_chk}})
+        w["only"] = st.save_account({"name": "Store Card", "type": "Credit Card", "opening_date": self.day(-60), "details": {"card_mode": "details"}})
+        w["house"] = st.save_account({"name": "House", "type": "Asset", "opening_balance": "100", "opening_date": self.day(-60), "details": {"asset_kind": "property"}})
+        w["blank"] = st.save_account({"name": "Blank", "type": "Asset", "opening_balance": "100", "opening_date": self.day(-60)})
+        old = self.acct("Old Checking")
+        pays = self.item("Pays the card", old, "20", kind="transfer", to_account_id=w["desktop bare"])
+        saves = self.item("Saves", old, "20", kind="transfer", to_account_id=self.p_sav)
+        st.delete_account(old)
+        w.update(pays=pays, saves=saves)
+        w["tx"] = st.save_transaction({"account_id": self.p_chk, "date": self.day(-3), "payee": "Cafe", "amount": "-5"})
+        r = _run_check(self, "decided_small_check.js", "alex", "correct-horse", json.dumps(w))
+        for size in ("desktop", "phone"):
+            v = r[size]
+            for what in ("record", "skip", "bare"):
+                self.assertTrue(v[what]["fits"], (size, what))
+                self.assertEqual(v[what]["opened"], "200.00")
+            self.assertEqual((v["record"]["checked"], v["record"]["unchecked"], v["record"]["again"]), ("0.00", "750", "0.00"))
+            self.assertIn("in_favor=1", v["record"]["preview"])
+            for what in ("record", "skip"):
+                self.assertEqual(v[what]["toast"], "Statement recorded, no payment made")
+                self.assertEqual(st.account(w[f"{size} {what}"])["balance"], 75000)
+            bare = st.account(w[f"{size} bare"])
+            self.assertEqual((bare["balance"], bare["details"].get("last_statement"), v["bare"]["toast"]), (0, None, "Skipped to the next date"))
+            self.assertEqual(v["bare"]["body"], "{}")
+            t = v["types"]
+            self.assertTrue(t["fits"])
+            self.assertIn("Asset", t["checking"]["types"])
+            self.assertEqual((t["checking"]["kinds"], t["house"]["types"], t["house"]["kinds"]), (["financial"], ["Asset"], ["property", "vehicle", "physical"]))
+            self.assertEqual((t["blank"]["kinds"], t["blank"]["kind"]), (["", "financial"], ""))
+            self.assertEqual(sorted(t["fresh"]["kinds"]), ["financial", "physical", "property", "vehicle"])
+            self.assertGreater(len(t["fresh"]["types"]), 5)
+            # The card's Pay from follows the view: All reaches the others, Personal alone doesn't; no details-only card.
+            here, there = [str(self.p_chk), str(self.p_sav)], [str(self.h_chk), str(self.b_chk)]
+            text = json.dumps(v["payFrom"])
+            for name in ("Joint Checking", "Shop Checking", "My Checking"):
+                self.assertIn(name, " ".join(v["payFrom"]["all"]))
+            self.assertIn("My Checking", " ".join(v["payFrom"]["one"]))
+            for name in ("Joint Checking", "Shop Checking"):
+                self.assertNotIn(name, " ".join(v["payFrom"]["one"]))
+            self.assertNotIn("Store Card", text)
+            self.assertEqual((v["payFrom"]["move"], v["payFrom"]["loan"]), (["My Savings"], ["My Checking", "My Savings"]))
+            self.assertIn("adds the payment to the card", v["notes"]["pays"])
+            self.assertIn("Nothing is added to any account", v["notes"]["saves"])
+            self.assertIn("This adds the payment to desktop bare", v["notes"]["markPays"])
+            self.assertIn("Nothing is added to any account", v["notes"]["markSaves"])
+            s = v["settings"]
+            self.assertEqual((s["own"], s["stale"], s["staleReset"]), (False, True, True))   # (the error toast)
+            self.assertIn("another tab or window", s["staleText"])
+            self.assertEqual(s["kept"], "dark")
 
 
 if __name__ == "__main__":

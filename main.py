@@ -6,11 +6,13 @@ Run:  python main.py                (then open http://localhost:8080)
 """
 
 import argparse
+import errno
 import json
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -286,6 +288,48 @@ def _listening_pid(port):
     except Exception:
         return None
     return None
+
+
+# A desktop start whose port nobody named (no --port, no PORT) takes the next free one when 8080 is
+# another program's (Mike's ruling, 2026-12-29). Never in a container, and never a port that was named.
+DEFAULT_PORT = 8080
+STEP_PORTS = range(DEFAULT_PORT, DEFAULT_PORT + 10)
+
+
+def port_taken(port, wait=0):
+    """Whether something on this computer already uses this port. wait: seconds to give a copy of
+    MoneyThistle that was just stopped to let go of it. Binding the way the servers do isn't enough to
+    tell: Windows lets two programs share a port when either allows it."""
+    def bound(family, host):
+        try:
+            s = socket.socket(family)
+        except OSError:
+            return False   # (no IPv6 here)
+        with s:
+            if family == socket.AF_INET6:
+                s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            if os.name != "nt":   # (elsewhere it only means "not held up by connections just closed")
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind((host, port))
+            except OSError as e:
+                return e.errno in (errno.EADDRINUSE, errno.EACCES)
+        return False
+
+    def answers(host):
+        try:
+            socket.create_connection((host, port), timeout=0.3).close()
+            return True
+        except OSError:
+            return False
+    end = time.time() + wait
+    while True:
+        taken = any(bound(socket.AF_INET, h) for h in ("127.0.0.1", "0.0.0.0")) or \
+            (socket.has_ipv6 and any(bound(socket.AF_INET6, h) for h in ("::1", "::"))) or \
+            any(answers(h) for h in ("127.0.0.1", "::1"))
+        if not taken or time.time() >= end:
+            return taken
+        time.sleep(0.3)
 
 
 def stop_old_copy(url, port, data_dir):
@@ -570,7 +614,8 @@ def start_in_background(args, url, probe_url):
     while time.time() < end:
         if probe(probe_url) == BUILD:
             say(f"MoneyThistle is running in the background: {url}")
-            say("Stop it with: python main.py --stop   (or the 'Stop MoneyThistle' shortcut)")
+            say("Stop it with: python main.py --stop   (or the 'Stop MoneyThistle' shortcut)" if args.port == DEFAULT_PORT
+                else f"Stop it with: python main.py --stop --port {args.port}")
             if not args.no_browser and not os.environ.get("NO_BROWSER"):
                 webbrowser.open(url)
             return 0
@@ -585,7 +630,7 @@ def main():
     # Where it listens: --host or HOST if given; otherwise the Settings choice "let
     # other devices on my network open it" (0.0.0.0), else this computer only.
     ap.add_argument("--host", default=os.environ.get("HOST") or None)
-    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")))
+    ap.add_argument("--port", type=int, default=None)   # (PORT, else 8080: see port_given)
     ap.add_argument("--data", default=default_data_dir())
     ap.add_argument("--demo", action="store_true", help="fill an empty money file with sample data")
     ap.add_argument("--no-browser", action="store_true", help="don't open a browser tab on start")
@@ -608,6 +653,11 @@ def main():
     ap.add_argument("--width", type=int, default=1280, help="window width for --screenshot")
     ap.add_argument("--height", type=int, default=860, help="window height for --screenshot")
     args = ap.parse_args()
+    # Named by the person (--port or PORT, 8080 included), or only the default? Told apart here, on the
+    # original command line: the copy --background starts is handed its port, so it never steps.
+    args.port_given = args.port is not None or bool(os.environ.get("PORT"))
+    if args.port is None:
+        args.port = int(os.environ.get("PORT") or DEFAULT_PORT)
 
     if args.screenshot:
         return screenshot(args.screenshot, args.page, args.theme, args.accent, args.width, args.height)
@@ -627,9 +677,12 @@ def main():
         args.host = "0.0.0.0" if network_settings(args.data).get("listen_lan") else "127.0.0.1"
 
     shown = "localhost" if args.host in ("0.0.0.0", "::", "127.0.0.1") else args.host
-    url = f"http://{shown}:{args.port}/"
-    # Checks use the plain IPv4 address: an older copy may only listen there.
-    probe_url = f"http://127.0.0.1:{args.port}/" if shown == "localhost" else url
+
+    def address(port):
+        url = f"http://{shown}:{port}/"
+        # Checks use the plain IPv4 address: an older copy may only listen there.
+        return url, f"http://127.0.0.1:{port}/" if shown == "localhost" else url
+    url, probe_url = address(args.port)
     open_tab = not args.no_browser and not os.environ.get("NO_BROWSER") and not in_container()
 
     if args.stop:
@@ -641,21 +694,33 @@ def main():
         say("MoneyThistle stopped." if ok else "Could not stop MoneyThistle.", err=not ok)
         return 0 if ok else 1
 
-    # Already running (for example started earlier)? If it's this same version, just
-    # show it in the browser. If it's an older version, replace it: an old server
-    # with new screens answers "Not found" to everything the screens ask for.
-    running = probe(probe_url)
-    if running is not None:
-        if running == BUILD:
-            say(f"MoneyThistle is already running: {url}")
-            if open_tab:
-                webbrowser.open(url)
-            return 0
-        say("An older copy of MoneyThistle is running on this port; replacing it with this version...")
-        if not stop_old_copy(probe_url, args.port, args.data):
-            say(f"Could not stop the older copy on port {args.port}. Close it, or start with --port 8081.", err=True)
-            return 1
-        carry_old_log(args.data)
+    may_step = not args.port_given and not in_container()
+    for args.port in STEP_PORTS if may_step else [args.port]:
+        url, probe_url = address(args.port)
+        # Already running (for example started earlier)? If it's this same version, just
+        # show it in the browser. If it's an older version, replace it: an old server
+        # with new screens answers "Not found" to everything the screens ask for. (Looked at on each
+        # port tried, so a copy that stepped earlier is found again, never started twice.)
+        running = probe(probe_url)
+        if running is not None:
+            if running == BUILD:
+                say(f"MoneyThistle is already running: {url}")
+                if open_tab:
+                    webbrowser.open(url)
+                return 0
+            say("An older copy of MoneyThistle is running on this port; replacing it with this version...")
+            if not stop_old_copy(probe_url, args.port, args.data):
+                say(f"Could not stop the older copy on port {args.port}. Close it, or start with --port 8081.", err=True)
+                return 1
+            carry_old_log(args.data)
+        if not may_step or not port_taken(args.port, wait=10 if running is not None else 0):
+            break
+    else:
+        say(f"Ports {STEP_PORTS[0]} to {STEP_PORTS[-1]} are all taken by other programs. "
+            f"Close one of them, or start with --port {STEP_PORTS[-1] + 1}.", err=True)
+        return 1
+    if args.port != DEFAULT_PORT and may_step:
+        say(f"Port {DEFAULT_PORT} is taken by another program, so MoneyThistle is using port {args.port}: {url}")
 
     if args.background:
         return start_in_background(args, url, probe_url)

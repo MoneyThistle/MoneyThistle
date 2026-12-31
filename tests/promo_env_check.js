@@ -35,9 +35,10 @@ const options = () => ev(`[...document.querySelectorAll("#dlgBody [name=where] o
     await send("Page.navigate", { url: BASE + "/" }); await signInForm();
     await ev(`(() => { const f = document.querySelector("#signForm"); f.querySelector("[name=username]").value = ${JSON.stringify(USER)}; f.querySelector("[name=password]").value = ${JSON.stringify(PASS)}; f.querySelector("button.primary").click(); return 1; })()`);
     await signedIn();
+    await ev(`barPick("all").then(() => 1)`); await rest();   // (the cards offered follow the view)
     res.env = await ev(`S.env`);
     await go("#/tools"); await shown("#promoAdd", "the tracker");
-    // Add: the list spans the editable environments; a card elsewhere files the promotion there.
+    // Add: with everything in view the list spans the editable environments; a card elsewhere files the promotion there.
     await ev(`document.querySelector("#promoAdd").click(); 1`); await dialogOpen(); await shown("#dlgBody [name=where] option", "the Account list");
     res.addOptions = await options();
     await ev(`(() => { const b = document.querySelector("#dlgBody"); b.querySelector("[name=name]").value = "Sofa";
