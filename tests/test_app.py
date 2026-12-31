@@ -2715,7 +2715,8 @@ DATA:OFXSGML
         st.save_transaction({"account_id": chk, "date": day(24), "payee": "Transfer", "amount": "-3071.88"})
         bid = st.save_bill({"kind": "bill", "payee": "Truist", "account_id": chk, "amount": "1373.52",
                             "frequency": "Monthly", "next_date": day(2)})
-        f = st.forecast(30)
+        # (29 days: a monthly item due in 2 comes again in 30 at the soonest, February included)
+        f = st.forecast(29)
         a = next(x for x in f["accounts"] if x["id"] == chk)
         self.assertEqual(a["now"], 611005)
         self.assertEqual(a["series"][0], 611005)
@@ -2731,17 +2732,17 @@ DATA:OFXSGML
         self.assertEqual(ev, [(day(2), -4448, True), (day(2), -137352, False), (day(24), -307188, True)])
         # Entering the mortgage ahead of its date counts it once, on its date.
         st.enter_bill(bid, {"date": day(2)})
-        a = next(x for x in st.forecast(30)["accounts"] if x["id"] == chk)
+        a = next(x for x in st.forecast(29)["accounts"] if x["id"] == chk)
         self.assertEqual((a["now"], a["series"][2], a["end"]), (611005, 469205, 162017))
         # Even with its schedule set back by hand to that date, it isn't counted twice.
         st.db.execute("UPDATE bills SET next_date=? WHERE id=?", (day(2), bid)); st.db.commit()
-        a = next(x for x in st.forecast(30)["accounts"] if x["id"] == chk)
+        a = next(x for x in st.forecast(29)["accounts"] if x["id"] == chk)
         self.assertEqual((a["series"][2], a["end"]), (469205, 162017))
         # A transfer already entered for later moves both accounts on its date, shown once.
         sav = st.save_account({"name": "Savings", "type": "Savings", "opening_balance": "100", "opening_date": day(-2)})
         st.save_transaction({"account_id": chk, "date": day(5), "payee": "To savings", "amount": "-10",
                              "transfer_account_id": sav})
-        f = st.forecast(30)
+        f = st.forecast(29)
         s = next(x for x in f["accounts"] if x["id"] == sav)
         self.assertEqual((s["now"], s["series"][4], s["series"][5]), (10000, 10000, 11000))
         self.assertEqual([e["amount"] for e in f["events"] if e["date"] == day(5)], [-1000])
@@ -7747,7 +7748,8 @@ class LoanToolTests(unittest.TestCase):
         nice = lambda iso: (lambda d: f"{d:%b} {d.day}, {d.year}")(dt.date.fromisoformat(iso))
         base = {"apr": "6", "years": "5", "payments_per_year": "12", "price": "20000"}
         blank, moved = loans.calculate(base)["payoff_date"], loans.calculate(dict(base, first_payment=first))["payoff_date"]
-        self.assertEqual(moved, add_months(dt.date.fromisoformat(blank), 1).isoformat())
+        # (each counted from its own first payment, as the app does: a month added to a month-end payoff loses its day)
+        self.assertEqual((blank, moved), tuple(add_months(d, 59).isoformat() for d in (dt.date.today(), dt.date.fromisoformat(first))))
         self.assertEqual((r["toolBlank"]["Payoff date"], r["toolFirst"]["Payoff date"]), (nice(blank), nice(moved)))
         self.assertEqual(r["toolBlank"]["Each payment"], r["toolFirst"]["Each payment"])
         msg = "The down payment covers the whole price, so there's no loan to calculate."
@@ -8264,9 +8266,10 @@ class DuetPackageThreeTests(unittest.TestCase):
         payoff = dt.date.fromisoformat(blank["payoff_date"])
         self.assertEqual(payoff, add_months(t, 59))
         for months in (1, 3):
-            r = self.calc(first_payment=add_months(t, months).isoformat())
-            self.assertEqual(r["schedule"][0]["date"], add_months(t, months).isoformat())
-            self.assertEqual(r["payoff_date"], add_months(payoff, months).isoformat())
+            first = add_months(t, months)
+            r = self.calc(first_payment=first.isoformat())
+            self.assertEqual(r["schedule"][0]["date"], first.isoformat())
+            self.assertEqual(r["payoff_date"], add_months(first, 59).isoformat())   # (from its own first payment, as the app counts)
             self.assertEqual((r["payment"], r["interest"], len(r["schedule"])), (blank["payment"], blank["interest"], 60))
 
     def test_a_down_payment_covering_the_price(self):
