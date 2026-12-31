@@ -64,7 +64,7 @@ const press = async label => { await ev(`(() => { [...document.querySelectorAll(
     await send("Page.navigate", { url: BASE + "/" }); await signIn(USER, PASS);
     try { await send("Browser.grantPermissions", { origin: BASE, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] }); } catch (e) { }
     try { await send("Emulation.setFocusEmulationEnabled", { enabled: true }); } catch (e) { }
-    await ev(`goEnv(${W.env}).then(() => 1)`);
+    await ev(`barPick("e:${W.env}").then(() => 1)`); await rest();
     // No home address yet: the flagged card has no billing address in force, and its form says so.
     res.before = await page(W.card);
     await openForm("Account details"); res.formBefore = await form(); await press("Cancel");
