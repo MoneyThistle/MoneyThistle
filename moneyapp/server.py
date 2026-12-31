@@ -679,6 +679,14 @@ class App:
                 # Scheduling through a share may use every account shared for entering.
                 keep |= self._share_sets()[1]
             rows = [a for a in rows if a["id"] in keep]
+            return rows
+        # "Same as home address": the address in force is the environment owner's, as it is now, whoever is
+        # looking. Beside the card's own text, never in its place, for the cards whose page shows it, and
+        # never through a share.
+        same = [a["details"] for a in rows if a["details_only"] and a["details"].get("billing_same_as_home")]
+        home = (self.system.env_owner(self.env_id) or {}).get("home_address") if same else ""
+        for d in same if home else []:
+            d["billing_address_in_force"] = home
         return rows
 
     def _notify_who(self):
@@ -1227,7 +1235,9 @@ class App:
                 sample = None
             # (sample_changed: someone added to it or changed it, so Start fresh asks for its name)
             e["sample_data"], e["sample_changed"] = bool(sample), sample == "changed"
-        return {"user": {k: u.get(k) for k in ("id", "username", "display_name", "email", "is_admin")},
+            # (whether, not what: the card form says when there's no address to use)
+            e["owner_has_home_address"] = bool((self.system.env_owner(e["id"]) or {}).get("home_address"))
+        return {"user": {k: u.get(k) for k in ("id", "username", "display_name", "email", "home_address", "is_admin")},
                 "envs": envs,
                 # An administrator hid the coffee cup and donation line for everyone.
                 "coffee_off": self.system.app_setting("coffee_off") == "1",
@@ -1247,7 +1257,7 @@ class App:
             if not check_password(b.get("current_password") or "", full["pw_hash"]):
                 raise ApiError("Your current password isn't right")
         was = self.system.q1("SELECT remember FROM sessions WHERE token_hash=?", (self.system._th(self.ctx.token or ""),))
-        self.system.update_user(self.uid, {k: b[k] for k in ("display_name", "email", "password") if k in b}, False)
+        self.system.update_user(self.uid, {k: b[k] for k in ("display_name", "email", "home_address", "password") if k in b}, False)
         if b.get("password"):
             # Changing the password signs out everywhere; sign this browser back in, kept as it was.
             keep = bool(was["remember"]) if was else False

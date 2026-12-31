@@ -14356,7 +14356,8 @@ class DetailsOnlyCardTests(unittest.TestCase):
             old[size] = self.card("Old " + size, mode="statement", due_day="20", auto_pay=True, pay_from_account_id=chk, pay_amount="25",
                                   expiry_month=str(soon.month), expiry_year=str(soon.year))
         pays = {size: self.st.q1("SELECT id FROM bills WHERE card_account_id=?", (aid,))["id"] for size, aid in old.items()}
-        gone = self.card("Gone card", expiry_month=str(past.month), expiry_year=str(past.year))
+        gone = self.card("Gone card", expiry_month=str(past.month), expiry_year=str(past.year), security_code="123", card_pin="1234",
+                         card_network="Visa", billing_address="1 Main St")
         self.item(payee="Gone payment", account_id=chk, card_account_id=gone)
         r = _run_check(self, "details_only_check.js", "alex", "correct-horse", json.dumps({"old": old, "past": gone}))
         self.assertEqual(r["loc"], {"type": "Line of Credit", "offered": False})
@@ -14398,7 +14399,8 @@ class DetailsOnlyCardTests(unittest.TestCase):
         for lang, p in r["languages"].items():
             self.assertTrue(p["fits"], lang)
             for en in ("Details only", "details only", "on file", "Expires", "Name on card", "Snooze", "week", "Update details", "Close account",
-                       "Set up a payment", "Card this pays", "See the card", "Limit ", "Institution", "expired"):
+                       "Set up a payment", "Card this pays", "See the card", "Limit ", "Institution", "expired",
+                       "Security code", "Card network", "not recorded", "Billing address", "Same as home address"):
                 self.assertNotIn(en, p["text"], lang)
 
     def test_undo_never_puts_an_item_back_that_no_longer_fits_its_card(self):
@@ -14533,6 +14535,248 @@ class AccountsListTests(unittest.TestCase):
             self.assertEqual({y["name"]: y["flags"] for y in x["rows"]}, dict(flags, **{"Past card": []}))
         for lang, head in (("fr", "Détails seulement Expire ce mois-ci"), ("es", "Solo datos Vence este mes"), ("pt", "Só os dados Vence este mês")):
             self.assertEqual(r["languages"][lang], {"head": head, "fits": True})
+
+
+class CardFieldsTests(unittest.TestCase):
+    """A card's security code, PIN, network and billing address, and the home address in a person's profile that a
+    card can use as its billing address (Mike, 2026-12-31)."""
+    setUp, tearDown, day = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day
+    serve, person, ask = RegisterActionTests.serve, CrossEnvironmentTests.person, CrossEnvironmentTests.ask
+    card, details, refused = DetailsOnlyCardTests.card, DetailsOnlyCardTests.details, DetailsOnlyCardTests.refused
+    MODES = ("purchases", "statement", "details")
+    FULL = {"security_code": "0123", "card_pin": "004321", "card_network": "Visa", "billing_address": "1 Main St\nSpringfield",
+            "billing_same_as_home": True}
+
+    def world(self):
+        """Alex owns Household, with a flagged card there; Tati can only look."""
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        self.me = self.c.call("GET", "/api/me")["user"]["id"]
+        self.home = self.system.create_env(self.me, "Household")
+        self.hst = self.system.store(self.home)
+        self.tati = self.person("tati", "viewer")
+        self.tati.call("PUT", "/api/settings", {"tour_done": True})
+        self.aid = self.card(st=self.hst, **self.FULL)
+
+    def seen(self, who=None, aid=None):
+        """A card's details in the accounts payload."""
+        return next(a["details"] for a in (who or self.c).call("GET", "/api/accounts", env=self.home) if a["id"] == (aid or self.aid))
+
+    # ----- the fields
+    def test_codes_are_digits_kept_as_typed(self):
+        for key, name, good, bad in (("security_code", "security code", ("123", "1234", "0123", "000"), ("12", "12345", "12a", "1 23", "\u0661\u0662\u0663")),
+                                     ("card_pin", "PIN", ("1234", "12345678", "0012"), ("123", "123456789", "12a4", "-1234"))):
+            for mode in self.MODES:
+                for v in good:
+                    self.assertEqual(self.details(self.card(f"{key} {mode} {v}", mode=mode, **{key: v}))[key], v)
+                for v in bad:
+                    with self.assertRaises(ApiError) as e:
+                        self.card("Bad", mode=mode, **{key: v})
+                    self.assertEqual(e.exception.field, key)
+                    self.assertIn(name, str(e.exception))
+            self.assertNotIn(key, self.details(self.card(f"{key} empty", **{key: ""})))
+            self.assertIn(key, self.details(self.card(f"{key} line", typ="Line of Credit", mode="statement", **{key: good[0]})))
+
+    def test_network_and_billing_address(self):
+        for n in ("Visa", "Mastercard", "American Express", "Discover", "Other"):
+            self.assertEqual(self.details(self.card(n, card_network=n))["card_network"], n)
+        self.assertNotIn("card_network", self.details(self.card("None", card_network="")))
+        for bad in ("visa", "Diners"):
+            with self.assertRaises(ApiError) as e:
+                self.card("Bad", card_network=bad)
+            self.assertEqual(e.exception.field, "card_network")
+            self.assertIn("card network", str(e.exception))
+        self.assertEqual(self.details(self.card("Long", billing_address="x" * 300))["billing_address"], "x" * 300)
+        self.assertIn("Billing address", self.refused(self.card, "Bad", billing_address="x" * 301))
+        self.assertNotIn("billing_same_as_home", self.details(self.card("Off", billing_same_as_home=False)))
+
+    def test_other_account_types_keep_none_of_it(self):
+        for typ in ("Checking", "Savings", "Asset", "Loan"):
+            # (a malformed one isn't refused either: it's never looked at)
+            aid = self.st.save_account({"name": typ, "type": typ, "details": dict(self.FULL, security_code="x", card_pin="1", card_network="Nope")})
+            self.assertFalse(set(self.FULL) & set(self.details(aid)), typ)
+        # (nor does a card that becomes something else)
+        aid = self.card("Was a card", mode="statement", **self.FULL)
+        self.st.save_account({"name": "Was a card", "type": "Checking", "details": dict(self.FULL)}, aid)
+        self.assertFalse(set(self.FULL) & set(self.details(aid)))
+
+    def test_they_survive_a_change_of_how_the_card_is_kept(self):
+        aid = self.card("Kept", **self.FULL)
+        for mode in ("purchases", "details", "statement", "details"):
+            self.card("Kept", aid, mode=mode, **self.FULL)   # (the form sends every field)
+            self.assertEqual({k: self.details(aid).get(k) for k in self.FULL}, self.FULL, mode)
+
+    # ----- the home address
+    def test_a_home_address_is_the_persons_own(self):
+        self.world()
+        mine = lambda c: c.call("GET", "/api/me")["user"]["home_address"]   # noqa: E731
+        self.assertEqual(mine(self.c), "")
+        self.c.call("PUT", "/api/me", {"display_name": "Alex", "email": "", "home_address": " 12 Oak St\nSpringfield "})
+        self.assertEqual(mine(self.c), "12 Oak St\nSpringfield")
+        # Other saves leave it: settings, and a profile save without it.
+        self.c.call("PUT", "/api/settings", {"theme": "dark"})
+        self.c.call("PUT", "/api/me", {"display_name": "Alex B"})
+        self.assertEqual((mine(self.c), mine(self.tati)), ("12 Oak St\nSpringfield", ""))
+        status, r = self.ask("PUT", "/api/me", {"home_address": "x" * 301})
+        self.assertEqual((status, r["field"]), (400, "home_address"))
+        # Nobody else is told it, not even an administrator, who can't change it for someone either.
+        self.tati.call("PUT", "/api/me", {"home_address": "9 Elm St"})
+        self.assertNotIn("Elm", json.dumps(self.c.call("GET", "/api/users") + self.c.call("GET", "/api/people") + self.c.call("GET", "/api/me")["envs"]))
+        tid = self.tati.call("GET", "/api/me")["user"]["id"]
+        self.c.call("PUT", f"/api/users/{tid}", {"home_address": "elsewhere"})
+        self.assertEqual(mine(self.tati), "9 Elm St")
+        self.c.call("PUT", "/api/me", {"home_address": ""})
+        self.assertEqual(mine(self.c), "")
+
+    def test_a_system_file_from_before_opens(self):
+        self.system.create_user("alex", "correct-horse")
+        self.system.db.execute("ALTER TABLE users DROP COLUMN home_address")
+        self.system.db.commit()
+        self.system.close()
+        for _ in range(2):
+            self.system = System(self.dir)
+            self.assertEqual(self.system.user(1)["home_address"], "")
+            self.system.close()
+        self.system = System(self.dir)
+
+    def test_same_as_home_address_follows_the_owner(self):
+        self.world()
+        KEY, own = "billing_address_in_force", self.FULL["billing_address"]
+        said = lambda c: next(e["owner_has_home_address"] for e in c.call("GET", "/api/me")["envs"] if e["id"] == self.home)   # noqa: E731
+        # No address on file: none in force, for anyone, and no falling back to the viewer's or the card's own.
+        self.tati.call("PUT", "/api/me", {"home_address": "9 Elm St"})
+        for who in (self.c, self.tati):
+            self.assertNotIn(KEY, self.seen(who))
+            self.assertFalse(said(who))
+        stored = self.hst.q1("SELECT details FROM accounts WHERE id=?", (self.aid,))
+        for where in ("12 Oak St\nSpringfield", "7 Pine St"):
+            self.c.call("PUT", "/api/me", {"home_address": where})
+            for who in (self.c, self.tati):
+                d = self.seen(who)
+                self.assertEqual((d[KEY], d["billing_address"], d["billing_same_as_home"]), (where, own, True))
+                self.assertTrue(said(who))
+        self.assertEqual(self.hst.q1("SELECT details FROM accounts WHERE id=?", (self.aid,)), stored)   # (never re-saved)
+        # Saved as the form sends it, or with the whole payload sent back: the same text and flag, nothing more.
+        for det in ({"card_mode": "details", **self.FULL}, self.seen()):
+            status, r = self.ask("PUT", f"/api/accounts/{self.aid}", {"name": "Store Card", "type": "Credit Card", "details": det}, self.home)
+            self.assertEqual(status, 200, r)
+            d = self.hst.account(self.aid)["details"]
+            self.assertEqual((d["billing_address"], d["billing_same_as_home"], KEY in d), (own, True, False))
+        # A second owner changes nothing: it's the first one's.
+        self.system.set_member(self.home, "tati", "owner")
+        self.assertEqual(self.seen(self.tati)[KEY], "7 Pine St")
+        # Unticked: the card's own text again.
+        self.card("Store Card", self.aid, st=self.hst, **dict(self.FULL, billing_same_as_home=False))
+        d = self.seen()
+        self.assertEqual((d["billing_address"], KEY in d, "billing_same_as_home" in d), (own, False, False))
+
+    def test_no_address_for_a_tracked_card_or_through_a_share(self):
+        self.world()
+        self.c.call("PUT", "/api/me", {"home_address": "7 Pine St"})
+        aid = self.card("Tracked", mode="statement", st=self.hst, **self.FULL)
+        d = self.seen(aid=aid)
+        self.assertEqual((d["billing_same_as_home"], "billing_address_in_force" in d), (True, False))
+        self.assertIn("billing_address_in_force", self.seen())
+        eve = self.person("eve", "viewer")
+        eid = eve.call("GET", "/api/me")["user"]["id"]
+        self.system.remove_member(self.home, eid)
+        hers = self.system.create_env(eid, "Eve's own")
+        sid = self.c.call("POST", "/api/shares", {"env_id": self.home, "account_id": aid, "to_user": "eve", "access": "edit"}, env=self.home)["id"]
+        eve.call("POST", f"/api/shares/{sid}/approve", {"env_id": hers})
+
+        def shared():
+            req = eve._req("GET", "/api/accounts", None, self.home)
+            req.add_header("X-HomeLedger-Share", str(sid))
+            with eve.opener.open(req) as r:
+                return json.loads(r.read())
+        rows = shared()
+        self.assertEqual([a["id"] for a in rows], [aid])
+        self.assertNotIn("7 Pine St", json.dumps(rows))
+        # (a card kept as details only isn't served through a share at all)
+        self.hst.db.execute("UPDATE accounts SET details=? WHERE id=?", (json.dumps(dict(self.FULL, card_mode="details")), aid))
+        self.hst.db.commit()
+        self.assertIn("billing_address_in_force", self.seen(aid=aid))
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            shared()
+        self.assertNotIn("7 Pine St", e.exception.read().decode("utf-8"))
+
+    # ----- the screens
+    COPIES = ("bank or company", "name on card", "account number", "expiry date", "security code", "PIN", "card network", "billing address",
+              "credit limit", "payment due day", "interest rate", "website", "phone", "contact or address", "notes")
+
+    def test_every_new_string_has_its_translations(self):
+        root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "moneyapp", "static")
+        with open(os.path.join(root, "app.js"), encoding="utf-8") as f:
+            app = f.read()
+        want = ["Copy " + x for x in self.COPIES] + ["Security code", "PIN", "Card network", "(not recorded)", "Billing address", "Same as home address",
+            "Home address", "The address comes from the profile of this environment's owner.",
+            "This environment's owner hasn't recorded a home address in their profile."]
+        for s in want:
+            self.assertIn(s, app)
+        want += ["The security code must be 3 or 4 digits", "The PIN must be 4 to 8 digits", "Choose the card network from the list"]
+        for lang in ("fr", "es", "pt"):
+            with open(os.path.join(root, "lang", lang + ".js"), encoding="utf-8") as f:
+                words = f.read()
+            for s in want:
+                self.assertIn(f"\n{json.dumps(s)}: ", words, lang)
+
+    def test_the_card_page_in_a_browser(self):
+        _node_and_chrome(self)
+        self.world()
+        soon = self.t.replace(day=1)
+        year = soon.year + 2
+        self.c.call("PUT", f"/api/accounts/{self.aid}", {"name": "Store Card", "type": "Credit Card", "notes": "Blue <one>", "details": dict(
+            self.FULL, card_mode="details", institution="State Bank", name_on_card="A Person", account_number="4000 1234 5678 9010",
+            expiry_month=str(soon.month), expiry_year=str(year), credit_limit="5000", due_day="31", interest_rate="19.9",
+            website="https://bank.example.com/pay", phone="555-0100", contact='Desk "B"')}, env=self.home)
+        bare = self.card("Bare card", st=self.hst, card_network="Other", billing_address="2 Side St")
+        where = "12 Oak St\nSpringfield"
+        r = _run_check(self, "card_fields_check.js", "alex", "correct-horse", json.dumps(
+            {"env": self.home, "card": self.aid, "bare": bare, "home": where, "viewer": "tati", "viewerPass": "tati-pass-123"}))
+        expiry = f"{soon.month:02d}/{year}"
+        want = {"Bank or company": "State Bank", "Name on card": "A Person", "Account number": "4000 1234 5678 9010", "Expires": expiry,
+                "Security code": "0123", "PIN": "004321", "Card network": "Visa", "Billing address": where, "Credit limit": "5000.00",
+                "Payment due": "31", "Interest rate": "19.9", "Website": "https://bank.example.com/pay", "Phone": "555-0100",
+                "Contact or address": 'Desk "B"', "Notes": "Blue <one>"}
+        shows = {"Security code": "***", "PIN": "***", "Card network": "Visa", "Billing address": where, "Expires": expiry}
+        for k in ("card", "saved", "phone"):
+            rows = r[k]["rows"]
+            self.assertEqual({x["label"]: x["copy"] for x in rows}, want, k)
+            self.assertEqual([x["buttons"] for x in rows], [1] * len(want), k)
+            self.assertEqual([x["title"] for x in rows], ["Copy " + x for x in self.COPIES], k)
+            self.assertEqual([x["aria"] for x in rows], [x["title"] for x in rows], k)
+            self.assertTrue(r[k]["fits"], k)
+        for k in ("before", "card", "phone", "viewer"):
+            for secret in ("0123", "004321", "1234 5678"):
+                self.assertNotIn(secret, r[k]["text"], k)
+        for k in ("card", "viewer"):
+            texts = {x["label"]: x["text"] for x in r[k]["rows"]}
+            self.assertEqual({x: texts[x] for x in shows}, shows, k)
+            self.assertTrue(texts["Account number"].endswith("9010"))
+        # Someone who can only look: the same rows, no button at all.
+        self.assertEqual([x["label"] for x in r["viewer"]["rows"]], list(want))
+        self.assertEqual((sum(x["buttons"] for x in r["viewer"]["rows"]), r["viewer"]["edit"]), (0, False))
+        # Copied, then named as before.
+        for k, clip, title in (("code", "0123", "Copy security code"), ("pin", "004321", "Copy PIN"), ("number", "4000 1234 5678 9010", "Copy account number")):
+            self.assertEqual(r["copies"][k], {"clip": clip, "titles": ["Copied", title], "aria": title})
+        # Nothing on file, no row.
+        self.assertEqual([(x["label"], x["text"], x["copy"]) for x in r["bare"]["rows"]],
+                         [("Card network", "Other", "Other"), ("Billing address", "2 Side St", "2 Side St")])
+        self.assertEqual([x["label"] for x in r["before"]["rows"]], [x for x in want if x != "Billing address"])
+        # The form: the card's own text, out of use while the box is ticked, and saved as it was.
+        own = self.FULL["billing_address"]
+        note, none = "The address comes from the profile of this environment's owner.", "This environment's owner hasn't recorded a home address in their profile."
+        for k, off, says in (("formBefore", True, none), ("form", True, note), ("unticked", False, ""), ("ticked", True, note), ("phoneForm", True, note)):
+            self.assertEqual(r[k], {"value": own, "off": off, "note": says, "code": "0123", "network": "Visa", "fits": True}, k)
+        d = self.hst.account(self.aid)["details"]
+        self.assertEqual({x: d.get(x) for x in self.FULL}, self.FULL)
+        self.assertEqual(r["overview"]["heads"], ["Name", "Institution", "Expires", "Limit", ""])
+        for x in ("0123", "004321", "Visa", "Oak St", "Main St", "Side St", "***"):
+            self.assertNotIn(x, r["overview"]["html"])
+        for lang, title in (("fr", "Copier le code de sécurité"), ("es", "Copiar el código de seguridad"), ("pt", "Copiar o código de segurança")):
+            p = r["languages"][lang]
+            self.assertEqual((p["rows"][4]["title"], p["rows"][4]["copy"], p["rows"][7]["text"], p["fits"]), (title, "0123", where, True))
+            self.assertFalse({"Security code", "Card network", "Billing address"} & {x["label"] for x in p["rows"]}, lang)
 
 
 class ConnectionQueueTests(unittest.TestCase):

@@ -2294,6 +2294,7 @@ async function moveAccountsDialog(firstId) {
 // for credit cards the limit, statement and due days, a card payment kept on the
 // schedule, and whether purchases on the card are tracked.
 const CARD_TYPES = ["Credit Card", "Line of Credit"];
+const CARD_NETWORKS = ["Visa", "Mastercard", "American Express", "Discover", "Other"];
 const BANK_TYPES = ["Checking", "Savings", "Money Market", "CD"];
 // Accounts whose value moves with what they hold: "Update value" (investments are reminded monthly).
 const VALUE_TYPES = ["Investment", "Retirement", "Asset"];
@@ -2348,6 +2349,14 @@ function accountDetailsForm(a, paysFrom) {
         <div><label>Expires (month / year)</label><span class="expiry"><input name="d_expiry_month" class="num" inputmode="numeric" maxlength="2" placeholder="MM" aria-label="Expiry month" value="${d.expiry_month ? String(d.expiry_month).padStart(2, "0") : ""}"> /
           <input name="d_expiry_year" class="num" inputmode="numeric" maxlength="4" placeholder="YYYY" aria-label="Expiry year" value="${esc(d.expiry_year || "")}"></span></div>
         <div><label>Name on card</label><input name="d_name_on_card" maxlength="100" autocomplete="off" value="${esc(d.name_on_card || "")}"></div>
+        <div><label>Security code</label><input name="d_security_code" inputmode="numeric" maxlength="4" autocomplete="off" value="${esc(d.security_code || "")}"></div>
+        <div><label>PIN</label><input name="d_card_pin" inputmode="numeric" maxlength="8" autocomplete="off" value="${esc(d.card_pin || "")}"></div>
+        <div><label>Card network</label><select name="d_card_network"><option value="">(not recorded)</option>${CARD_NETWORKS.map(n =>
+          `<option${n === "Other" ? "" : ' translate="no"'}${n === d.card_network ? " selected" : ""}>${n}</option>`).join("")}</select></div>
+        <div class="wide" style="grid-column:1/-1"><label>Billing address</label><textarea name="d_billing_address" rows="3" maxlength="300" autocomplete="off">${esc(d.billing_address || "")}</textarea>
+          <label class="check"><input type="checkbox" name="d_billing_same_as_home" ${d.billing_same_as_home ? "checked" : ""}> Same as home address</label>
+          <div class="small muted" id="billingNote" hidden>${curEnv().owner_has_home_address ? "The address comes from the profile of this environment's owner."
+            : "This environment's owner hasn't recorded a home address in their profile."}</div></div>
       </div>
       <p class="small muted" style="margin:4px 0 0">For the last day of the month, enter <b>31</b>: shorter months use their last day (Feb 28 or 29, Apr 30...). The same goes for 29 and 30 in February.</p>
       <div class="d-tracked"><label class="check" style="margin-top:10px"><input type="checkbox" name="d_auto_pay" ${d.auto_pay ? "checked" : ""}> Keep the card payment on my Bills &amp; Deposits schedule, every month on the due day</label>
@@ -2752,6 +2761,9 @@ function wireDetailsForm() {
   const hsa = q("#dlgBody [name=d_hsa]"), hsaMore = q("#dlgBody .d-hsa-more");
   if (hsa) { const u = () => { hsaMore.style.display = hsa.checked ? "" : "none"; }; hsa.addEventListener("change", u); u(); }
   qa("#dlgBody [name=d_card_mode]").forEach(r => r.addEventListener("change", () => showDetailParts(q("#dlgBody select[name=type]").value)));
+  // Same as home address: the card's own text stays in its box, out of use, and is saved as it is.
+  const same = q("#dlgBody [name=d_billing_same_as_home]");
+  if (same) { const u = () => { q("#dlgBody [name=d_billing_address]").disabled = same.checked; q("#billingNote").hidden = !same.checked; }; same.addEventListener("change", u); u(); }
   const ap = q("#dlgBody [name=d_auto_pay]"), box = q("#dlgBody .d-autopay");
   if (!ap) return;
   // Scheduling the payment needs the due day (and, for "the same amount", the amount):
@@ -4862,16 +4874,27 @@ function wireAccountFinder(others) {
 function detailCardPage(acc, list) {
   const d = acc.details || {}, web = webUrl(d.website), may = canEdit();
   const day = d.due_day && (d.due_day >= 31 ? tr("the last day of the month") : tr(`the ${ordinal(d.due_day)}`));
-  const rows = [["Bank or company", esc(d.institution || "")], ["Name on card", esc(d.name_on_card || "")], ["Account number", esc(lastFour(d.account_number))],
-    ["Expires", cardExpiry(d)], ["Credit limit", d.credit_limit ? fmt(d.credit_limit, true, acc) : ""], ["Payment due", esc(day || "")],
-    ["Interest rate", d.interest_rate != null ? `${esc(d.interest_rate)}%` : ""],
-    ["Website", web ? `<a href="${esc(web)}" target="_blank" rel="noopener noreferrer">Pay or sign in online ↗</a>` : ""],
-    ["Phone", d.phone ? `<a href="tel:${esc(d.phone.replace(/[^\d+]/g, ""))}">${esc(d.phone)}</a>` : ""], ["Contact or address", esc(d.contact || "")], ["Notes", esc(acc.notes || "")]];
-  const plain = ["Bank or company", "Name on card", "Contact or address", "Notes"];
+  const billing = d.billing_same_as_home ? d.billing_address_in_force : d.billing_address;
+  // Each row: its label, what shows (nothing: no row), what its button copies, and the button's name.
+  const rows = [["Bank or company", esc(d.institution || ""), d.institution, "Copy bank or company"],
+    ["Name on card", esc(d.name_on_card || ""), d.name_on_card, "Copy name on card"],
+    ["Account number", esc(lastFour(d.account_number)), d.account_number, "Copy account number"],
+    ["Expires", cardExpiry(d), cardExpiry(d), "Copy expiry date"],
+    ["Security code", d.security_code ? "***" : "", d.security_code, "Copy security code"],
+    ["PIN", d.card_pin ? "***" : "", d.card_pin, "Copy PIN"],
+    ["Card network", esc(d.card_network === "Other" ? tr("Other", true) : d.card_network || ""), d.card_network, "Copy card network"],
+    ["Billing address", billing ? `<span class="lines">${esc(billing)}</span>` : "", billing, "Copy billing address"],
+    ["Credit limit", d.credit_limit ? fmt(d.credit_limit, true, acc) : "", plainAmount(d.credit_limit), "Copy credit limit"],
+    ["Payment due", esc(day || ""), d.due_day, "Copy payment due day"],
+    ["Interest rate", d.interest_rate != null ? `${esc(d.interest_rate)}%` : "", d.interest_rate, "Copy interest rate"],
+    ["Website", web ? `<a href="${esc(web)}" target="_blank" rel="noopener noreferrer">Pay or sign in online ↗</a>` : "", d.website, "Copy website"],
+    ["Phone", d.phone ? `<a href="tel:${esc(d.phone.replace(/[^\d+]/g, ""))}">${esc(d.phone)}</a>` : "", d.phone, "Copy phone"],
+    ["Contact or address", esc(d.contact || ""), d.contact, "Copy contact or address"], ["Notes", esc(acc.notes || ""), acc.notes, "Copy notes"]];
+  const plain = ["Bank or company", "Name on card", "Card network", "Billing address", "Contact or address", "Notes"];
   view().innerHTML = `<div class="grid side">${list}<div>
     <div class="toolbar"><h1 style="margin:0" translate="no">${esc(acc.name)}</h1><span class="pill">${esc(acc.type)}</span><span class="pill">Details only</span>${acc.closed ? '<span class="pill">closed</span>' : ""}</div>
     <div class="card" id="detCard"><div class="head"><h2>Account details</h2></div>
-      <table class="dettable">${rows.filter(r => r[1]).map(([k, v]) => `<tr><th>${k}</th><td${plain.includes(k) ? ' translate="no"' : ""}>${v}</td></tr>`).join("")}</table>
+      <table class="dettable">${rows.filter(r => r[1]).map(([k, v, copy, what]) => `<tr><th>${k}</th><td${plain.includes(k) ? ' translate="no"' : ""}>${v}${may ? " " + copyFieldBtn(copy, what) : ""}</td></tr>`).join("")}</table>
       <p class="small muted">This card is on file only: it has no register and no balance here.</p>
       <div class="toolbar">${may ? '<button class="primary" id="editAcct">Edit</button>' : ""}${may && !acc.closed ? '<button id="setPay" title="Schedule the bill that pays this card">Set up a payment</button>' : ""}
         <button id="acctFiles" title="Receipts and papers kept with this account (not one entry): a purchase on a card, a warranty, a contract">${CLIP_ICON} Papers</button></div></div></div></div>`;
@@ -5872,6 +5895,8 @@ const COPY_ICON = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"
 const CHECK_ICON = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`;
 const plainAmount = cents => ((cents || 0) / 100).toFixed(2);
 const copyBtn = (cents, what) => `<button type="button" class="iconbtn promo-copy" data-copy="${plainAmount(cents)}" data-copywhat="${what || ""}" title="${esc(tr("Copy amount"))}" aria-label="${esc(tr("Copy amount"))}">${COPY_ICON}</button>`;
+// The same for one field of a details-only card: its value as a form wants it. what: the button's name.
+const copyFieldBtn = (text, what) => `<button type="button" class="iconbtn field-copy" data-copy="${esc(text)}" title="${esc(tr(what))}" aria-label="${esc(tr(what))}">${COPY_ICON}</button>`;
 // The clipboard: the browser's own, else the older copy command; resolves to how it went.
 async function copyText(text) {
   try {
@@ -5895,7 +5920,7 @@ document.addEventListener("click", async e => {
   if (how === "failed") return;
   b.innerHTML = CHECK_ICON; b.classList.add("copied"); b.title = tr("Copied");
   clearTimeout(b._t);
-  b._t = setTimeout(() => { b.innerHTML = COPY_ICON; b.classList.remove("copied"); b.title = tr("Copy amount"); }, 1200);
+  b._t = setTimeout(() => { b.innerHTML = COPY_ICON; b.classList.remove("copied"); b.title = b.getAttribute("aria-label"); }, 1200);   // (its own name again)
 });
 function promoLeft(p) {
   // (urgent: carried by its words, in normal weight like everything else in the row)
@@ -9541,6 +9566,7 @@ async function renderPeople(noEnv) {
         <form id="meForm" class="form" data-guard="#meForm button[type=submit]">
           <div class="wide"><label>Your name</label><input name="display_name" value="${esc(me.display_name)}"></div>
           <div class="wide"><label>Email <span class="muted">(for "forgot password" links)</span></label><input type="email" name="email" autocomplete="email" value="${esc(me.email || "")}" placeholder="you@example.com"></div>
+          <div class="wide" style="grid-column:1/-1"><label>Home address <span class="muted">(a card in an environment you own can use it as its billing address)</span></label><textarea name="home_address" rows="3" maxlength="300" autocomplete="street-address">${esc(me.home_address || "")}</textarea></div>
           <div><label>Current password</label><input type="password" name="current_password" autocomplete="current-password"></div>
           <div><label>New password (${pwMin()} or more characters)</label><input type="password" name="password" autocomplete="new-password"></div>
           <div><button class="small primary" type="submit">Save</button></div></form>

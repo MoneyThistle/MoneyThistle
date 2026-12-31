@@ -826,6 +826,18 @@ split) are used when there are at least two. Worked out by the server (`store.gu
 - Expiry flags (RULE ADDED, Mike's ruling 2026-12-31): in those two listings a details-only card is flagged
   "Expires this month" and then "Expired", from the same two dates as the reminders; a closed card never is. The
   two folded headings carry the most urgent flag inside. Snoozing doesn't clear a flag; a new expiry does.
+- A card's other details (RULES ADDED, Mike's rulings 2026-12-31), on credit cards and lines of credit however
+  they're kept, all optional: security code (3 or 4 digits), PIN (4 to 8), both kept as text so a leading zero
+  stays; card network (Visa, Mastercard, American Express, Discover or Other); billing address (300 characters,
+  line breaks kept). Any other type of account keeps none of them. A details-only card's page shows the security
+  code and PIN as `***`; besides the edit form, no other page shows any of the four.
+- Same as home address (same rulings): a person's home address is theirs (`users.home_address`, their profile),
+  in no environment's file. A card that uses it keeps only the choice (`billing_same_as_home`) beside its own text.
+  The address in force is the environment owner's (the first, when there are several), as it is now and never the
+  viewer's; with none on file there is none in force. It's worked out for details-only cards only, in the accounts
+  payload of the environment's members (`billing_address_in_force`), never through a share, and never saved.
+- Copy buttons (same rulings): every row of a details-only card's page has one, for owners and editors only. It
+  copies what a form wants: the full account number, the codes themselves, MM/YYYY, plain numbers, the address in force.
 - The Accounts list's groups fold (RULE ADDED, Mike's ruling 2026-12-31): each by its heading, remembered per
   person (`acct_folds` in their settings, by "<environment id>:<group>": banking, cards-loans, investments,
   shared, details-only, or accounts for another environment's one group). They start open, Details only folded.

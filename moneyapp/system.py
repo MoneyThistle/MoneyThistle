@@ -261,6 +261,9 @@ class System:
         if "email" not in {r[1] for r in self.db.execute("PRAGMA table_info(users)")}:
             # Where "forgot my password" links (and notices of a changed password) go.
             self.db.execute("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''")
+        if "home_address" not in {r[1] for r in self.db.execute("PRAGMA table_info(users)")}:
+            # Their home address: a card in an environment they own can use it as its billing address.
+            self.db.execute("ALTER TABLE users ADD COLUMN home_address TEXT NOT NULL DEFAULT ''")
         from . import history
         history.setup(self.db)   # the change history (who changed what)
         # Links that let someone who forgot their password set a new one: only the hash
@@ -498,7 +501,7 @@ class System:
         return self.q("SELECT id, username, display_name, email, is_admin, created FROM users ORDER BY username")
 
     def user(self, uid):
-        return self.q1("SELECT id, username, display_name, email, is_admin, ui_json FROM users WHERE id=?", (uid,))
+        return self.q1("SELECT id, username, display_name, email, home_address, is_admin, ui_json FROM users WHERE id=?", (uid,))
 
     @staticmethod
     def clean_email(v):
@@ -522,6 +525,11 @@ class System:
         u = self.user(uid)
         if not u:
             raise ApiError("No such person", 404)
+        home = str(data.get("home_address") or "").strip()
+        if len(home) > 300:
+            raise ApiError("The home address is too long", field="home_address")
+        if "home_address" in data and not by_admin:   # (each person's own to give)
+            self.exec("UPDATE users SET home_address=? WHERE id=?", (home, uid))
         if "display_name" in data:
             self.exec("UPDATE users SET display_name=? WHERE id=?", ((data["display_name"] or u["username"]).strip(), uid))
         if "email" in data:
@@ -821,6 +829,11 @@ class System:
     def _owner_count(self, env_id):
         return self.q1("SELECT COUNT(*) n FROM members WHERE env_id=? AND role='owner'", (env_id,))["n"]
 
+    def env_owner(self, env_id):
+        """The environment's owner (the first, when it has several): their name and home address."""
+        return self.q1("SELECT u.id, u.display_name, u.home_address FROM members m JOIN users u ON u.id=m.user_id "
+                       "WHERE m.env_id=? AND m.role='owner' ORDER BY m.rowid LIMIT 1", (env_id,))
+
     def env_name(self, env_id):
         """The environment's name; when another environment has the same name (two
         people's "Personal"), its owner's name is added: "Personal · Alex"."""
@@ -828,8 +841,7 @@ class System:
         if not r:
             return "?"
         if self.q1("SELECT COUNT(*) n FROM environments WHERE name=? COLLATE NOCASE", (r["name"],))["n"] > 1:
-            o = self.q1("SELECT u.display_name FROM members m JOIN users u ON u.id=m.user_id "
-                        "WHERE m.env_id=? AND m.role='owner' ORDER BY m.rowid LIMIT 1", (env_id,))
+            o = self.env_owner(env_id)
             if o:
                 return f"{r['name']} · {o['display_name']}"
         return r["name"]

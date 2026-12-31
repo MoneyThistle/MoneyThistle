@@ -1260,8 +1260,13 @@ class Store:
     # Account details: all optional. Text fields are kept as typed (trimmed, bounded);
     # numbers are checked. Card fields only apply to credit cards and lines of credit.
     DETAIL_TEXT = {"institution": 120, "account_number": 40, "routing_number": 20, "website": 300,
-                   "phone": 40, "contact": 300, "name_on_card": 100}
+                   "phone": 40, "contact": 300, "name_on_card": 100, "billing_address": 300}
     CARD_TYPES = ("Credit Card", "Line of Credit")
+    # A card's own numbers, kept as text (a leading zero is part of them): how many digits each has. Not in
+    # DETAIL_TEXT: for any other type they're never checked and never kept.
+    CARD_CODES = (("security_code", 3, 4, "The security code must be 3 or 4 digits"),
+                  ("card_pin", 4, 8, "The PIN must be 4 to 8 digits"))
+    CARD_NETWORKS = ("Visa", "Mastercard", "American Express", "Discover", "Other")
     # Accounts whose value moves with what they hold: their value is typed in now and then
     # ("Update value"); investment and retirement accounts are reminded about monthly.
     VALUE_TYPES = ("Investment", "Retirement", "Asset")
@@ -1574,6 +1579,7 @@ class Store:
             out["interest_rate"] = rate
         if typ not in self.CARD_TYPES:
             out.pop("name_on_card", None)
+            out.pop("billing_address", None)
         if typ not in defaults.LIABILITY_TYPES and d.get("hsa"):
             # A Health Savings Account: its money in and out is gathered for the tax report.
             # Who puts money in decides how it's taxed: you, after tax (you deduct it), or
@@ -1608,6 +1614,19 @@ class Store:
                         raise ApiError(f"{label} must be a day of the month (1-31)", field=k)
                     out[k] = day
             out.update(self._card_expiry(d))
+            for k, least, most, wrong in self.CARD_CODES:
+                if d.get(k) not in (None, ""):
+                    if not re.fullmatch(rf"[0-9]{{{least},{most}}}", str(d[k])):
+                        raise ApiError(wrong, field=k)
+                    out[k] = str(d[k])
+            if d.get("card_network") not in (None, ""):
+                if d["card_network"] not in self.CARD_NETWORKS:
+                    raise ApiError("Choose the card network from the list", field="card_network")
+                out["card_network"] = d["card_network"]
+            if d.get("billing_same_as_home"):
+                # (only the choice: the address is the environment owner's, read when it's shown; the card's
+                # own text stays as it was, for when this is unticked)
+                out["billing_same_as_home"] = True
             # How the card is kept: each purchase entered, one statement balance a month, or its details only.
             mode = d.get("card_mode") or ("purchases" if d.get("track_purchases") else "statement")
             if mode not in ("purchases", "statement", "details"):

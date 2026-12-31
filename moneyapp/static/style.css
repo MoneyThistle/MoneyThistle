@@ -447,7 +447,7 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px
 .promo-scroll { overflow-x: auto; max-width: 100%; }
 #promoTool, .tools-grid > .card { min-width: 0; max-width: 100%; }
 .promo-table tr.promo-row td { font-weight: 400; }
-.promo-copy.copied { color: var(--green, #1f7a4d); }
+.promo-copy.copied, .field-copy.copied { color: var(--green, #1f7a4d); }
 .promo-table tr.band > td { background-color: var(--band); }
 .promo-table tr.promo-totals > td { font-weight: 700; font-size: 15px; background: none; border-top: 2px solid var(--line); }
 .promo-inline { display: inline-flex; gap: 4px; align-items: center; justify-content: flex-end; }
@@ -471,7 +471,8 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px
 @media (max-width: 1100px) { .form.smtpform { grid-template-columns: minmax(150px, 1fr) 7ch minmax(150px, 1fr); }
   .form.smtpform .smtp-pass { grid-column: span 2; } }
 .form > button, .form > :has(> button:only-child) { align-self: end; }
-.form input, .form select { width: 100%; }
+.form input, .form select, .form textarea { width: 100%; }
+.form textarea { display: block; resize: vertical; }
 .check { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text); margin: 6px 0; }
 .check input { width: auto; }
 
@@ -553,6 +554,8 @@ button.tiny { font-size: 9px; line-height: 1; padding: 2px 4px; min-height: 0; b
 .dettable { width: auto; max-width: 100%; }
 .dettable th { text-align: left; vertical-align: top; white-space: nowrap; padding-right: 16px; }
 .dettable td { overflow-wrap: anywhere; }
+.dettable .lines { white-space: pre-line; }
+.dettable .field-copy { vertical-align: middle; }
 .expiry { display: flex; align-items: center; gap: 6px; }
 .expiry input { width: 72px; flex: none; }
 .acctfind { max-width: 360px; margin-bottom: 12px; }

@@ -1398,3 +1398,33 @@
 @Enter the statement balance|Saisissez le solde du relevé|Escribe el saldo del estado de cuenta|Digite o saldo da fatura
 @Expired|Expirée|Vencida|Vencido
 @Expires this month|Expire ce mois-ci|Vence este mes|Vence este mês
+@Security code|Code de sécurité|Código de seguridad|Código de segurança
+@PIN|PIN|PIN|PIN
+@Card network|Réseau de la carte|Red de la tarjeta|Bandeira do cartão
+@(not recorded)|(non indiqué)|(sin registrar)|(não informado)
+@Billing address|Adresse de facturation|Dirección de facturación|Endereço de cobrança
+@Same as home address|Identique à l'adresse du domicile|Igual que la dirección de casa|Igual ao endereço residencial
+@The address comes from the profile of this environment's owner.|L'adresse vient du profil du propriétaire de cet environnement.|La dirección viene del perfil del propietario de este entorno.|O endereço vem do perfil do proprietário deste ambiente.
+@This environment's owner hasn't recorded a home address in their profile.|Le propriétaire de cet environnement n'a pas indiqué d'adresse de domicile dans son profil.|El propietario de este entorno no ha registrado una dirección de casa en su perfil.|O proprietário deste ambiente não informou um endereço residencial no perfil.
+@Home address|Adresse du domicile|Dirección de casa|Endereço residencial
+@(a card in an environment you own can use it as its billing address)|(une carte dans un environnement dont vous êtes propriétaire peut l'utiliser comme adresse de facturation)|(una tarjeta en un entorno del que eres propietario puede usarla como dirección de facturación)|(um cartão em um ambiente do qual você é proprietário pode usá-lo como endereço de cobrança)
+@Copy bank or company|Copier la banque ou la société|Copiar el banco o la empresa|Copiar o banco ou a empresa
+@Copy name on card|Copier le nom sur la carte|Copiar el nombre en la tarjeta|Copiar o nome no cartão
+@Copy account number|Copier le numéro de compte|Copiar el número de cuenta|Copiar o número da conta
+@Copy expiry date|Copier la date d'expiration|Copiar la fecha de vencimiento|Copiar a data de validade
+@Copy security code|Copier le code de sécurité|Copiar el código de seguridad|Copiar o código de segurança
+@Copy PIN|Copier le PIN|Copiar el PIN|Copiar o PIN
+@Copy card network|Copier le réseau de la carte|Copiar la red de la tarjeta|Copiar a bandeira do cartão
+@Copy billing address|Copier l'adresse de facturation|Copiar la dirección de facturación|Copiar o endereço de cobrança
+@Copy credit limit|Copier la limite de crédit|Copiar el límite de crédito|Copiar o limite de crédito
+@Copy payment due day|Copier le jour du paiement|Copiar el día de pago|Copiar o dia do vencimento
+@Copy interest rate|Copier le taux d'intérêt|Copiar la tasa de interés|Copiar a taxa de juros
+@Copy website|Copier l'adresse du site|Copiar la dirección del sitio|Copiar o endereço do site
+@Copy phone|Copier le téléphone|Copiar el teléfono|Copiar o telefone
+@Copy contact or address|Copier la personne-ressource ou l'adresse|Copiar el contacto o la dirección|Copiar o contato ou o endereço
+@Copy notes|Copier les notes|Copiar las notas|Copiar as observações
+@The security code must be 3 or 4 digits|Le code de sécurité doit avoir 3 ou 4 chiffres|El código de seguridad debe tener 3 o 4 dígitos|O código de segurança deve ter 3 ou 4 dígitos
+@The PIN must be 4 to 8 digits|Le PIN doit avoir de 4 à 8 chiffres|El PIN debe tener de 4 a 8 dígitos|O PIN deve ter de 4 a 8 dígitos
+@Choose the card network from the list|Choisissez le réseau de la carte dans la liste|Elige la red de la tarjeta en la lista|Escolha a bandeira do cartão na lista
+@The home address is too long|L'adresse du domicile est trop longue|La dirección de casa es demasiado larga|O endereço residencial é longo demais
+@Billing address is too long|L'adresse de facturation est trop longue|La dirección de facturación es demasiado larga|O endereço de cobrança é longo demais
