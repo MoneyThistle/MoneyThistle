@@ -3439,10 +3439,11 @@ class PaystubTests(unittest.TestCase):
 class OvernightFixTests(unittest.TestCase):
     """Nova's overnight audit of 1.0.15 (ten fixes) and Mike's field report."""
 
+    # (DAY: the charges' date, filled in by the test that reads it)
     OFX = ("OFXHEADER:100\nDATA:OFXSGML\nVERSION:102\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD\n"
            "<BANKACCTFROM><BANKID>000000000<ACCTID>0000000001<ACCTTYPE>CHECKING</BANKACCTFROM>\n<BANKTRANLIST>\n"
-           "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261110<TRNAMT>-23.40<FITID>DUP-1<NAME>CORNER CAFE<MEMO>first coffee</STMTTRN>\n"
-           "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261110<TRNAMT>-23.40<FITID>DUP-2<NAME>CORNER CAFE<MEMO>second coffee</STMTTRN>\n"
+           "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>DAY<TRNAMT>-23.40<FITID>DUP-1<NAME>CORNER CAFE<MEMO>first coffee</STMTTRN>\n"
+           "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>DAY<TRNAMT>-23.40<FITID>DUP-2<NAME>CORNER CAFE<MEMO>second coffee</STMTTRN>\n"
            "</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>\n")
 
     def setUp(self):
@@ -3522,17 +3523,19 @@ class OvernightFixTests(unittest.TestCase):
         from moneyapp import paystubs
         st = self.st
         chk = self.acct("Checking")
+        due = self.t.replace(day=1)   # (this month's 1st; four days before it is the month before)
+        moved = due - dt.timedelta(days=4)
         bid = st.save_bill({"kind": "deposit", "payee": "Honeywell", "account_id": chk, "amount": "800",
-                            "frequency": "Monthly", "next_date": "2026-12-01", "paycheck": True,
+                            "frequency": "Monthly", "next_date": due.isoformat(), "paycheck": True,
                             "category_id": self.cat("Wages & Salary : Net Pay")})
-        r = paystubs.save(st, {"account_id": chk, "date": "2026-12-01", "employer": "Honeywell", "bill_id": bid, "lines": [
+        r = paystubs.save(st, {"account_id": chk, "date": due.isoformat(), "employer": "Honeywell", "bill_id": bid, "lines": [
             {"side": "earn", "label": "Gross pay", "amount": "1000", "category_id": self.cat("Wages & Salary : Gross Pay")},
             {"side": "deduct", "label": "Tax", "amount": "200", "category_id": self.cat("Taxes : Federal Income Tax")}]})
-        st.set_group_date(r["group_id"], "2026-11-27")
-        self.assertEqual([(h["date"], h["amount"]) for h in self.history(bid)], [("2026-11-27", 80000)])
-        dec = {l["payee"]: l for l in st.schedule_lines("2026-12")}
-        self.assertEqual(dec.get("Honeywell", {}).get("actual", 0), 0)
-        self.assertEqual(st.entered_ahead("2026-11"), [])
+        st.set_group_date(r["group_id"], moved.isoformat())
+        self.assertEqual([(h["date"], h["amount"]) for h in self.history(bid)], [(moved.isoformat(), 80000)])
+        month = {l["payee"]: l for l in st.schedule_lines(due.isoformat()[:7])}
+        self.assertEqual(month.get("Honeywell", {}).get("actual", 0), 0)
+        self.assertEqual(st.entered_ahead(moved.isoformat()[:7]), [])
         # Deleting the paystub (all its lines) unrecords it too.
         paystubs.delete(st, r["group_id"])
         self.assertEqual(self.history(bid), [])
@@ -3611,7 +3614,8 @@ class OvernightFixTests(unittest.TestCase):
         from moneyapp import fileio
         st = self.st
         imp = self.acct("Import Checking")
-        rows, _info = fileio.parse_ofx(self.OFX)
+        day = self.day(-10)
+        rows, _info = fileio.parse_ofx(self.OFX.replace("DAY", day.replace("-", "")))
         plan = fileio.plan_import(st, imp, rows)
         self.assertEqual([p["action"] for p in plan], ["add", "add"])
         self.assertEqual(fileio.apply_import(st, imp, rows, plan)["added"], 2)
@@ -3620,8 +3624,8 @@ class OvernightFixTests(unittest.TestCase):
         self.assertEqual([(p["action"], p["why"]) for p in plan], [("skip", "imported before")] * 2)
         # A look-alike skipped row can still be added by choice.
         other = self.acct("Other")
-        st.save_transaction({"account_id": other, "date": "2026-11-10", "payee": "Corner Cafe", "amount": "-23.40"})
-        csv_rows = [{"date": "2026-11-10", "amount": -2340, "payee": "Corner Cafe"}]
+        st.save_transaction({"account_id": other, "date": day, "payee": "Corner Cafe", "amount": "-23.40"})
+        csv_rows = [{"date": day, "amount": -2340, "payee": "Corner Cafe"}]
         plan = fileio.plan_import(st, other, csv_rows)
         self.assertEqual(plan[0]["why"], "already in the register")
         self.assertEqual(fileio.apply_import(st, other, csv_rows, plan, {"0": "add"})["added"], 1)
@@ -8608,7 +8612,7 @@ class DuetPackageTwoTests(unittest.TestCase):
     def test_bank_files_stay_lenient(self):
         from moneyapp import fileio
         self.ready()
-        rows = fileio.parse_csv('Date,Payee,Amount\n2026-12-01,Shop,"$1,234.56"\n2026-12-02,Odd,12abc\n2026-12-03,Fee,-45.00\n')
+        rows = fileio.parse_csv(f'Date,Payee,Amount\n{self.day(-3)},Shop,"$1,234.56"\n{self.day(-2)},Odd,12abc\n{self.day(-1)},Fee,-45.00\n')
         self.assertEqual([r["amount"] for r in rows], [123456, 1200, -4500])   # (as today)
         st = self.system.store(1)
         fileio.import_rows(st, self.chk, rows, skip_duplicates=False)
