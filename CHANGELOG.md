@@ -3,6 +3,44 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.45 (2026-12-31)
+
+- **A bill no longer disappears with the account that paid it.** Delete an account and the bills,
+  transfers and loan payments paid from it stay as reminders, history kept. A reminder comes due like
+  any other bill; you mark it paid, and it keeps the amount and date. Choose an account later and it's
+  an ordinary bill again. A new bill can have no account too. Scheduled deposits into a deleted
+  account go with it, and the question says how many of each before you delete.
+- Most reminders add nothing to any account when marked paid, but two do. A loan's payment lowers what
+  you owe on the loan and adds any escrow to its account, and a transfer that pays a credit card or
+  line of credit adds the payment to that card. Nothing is taken from any account. Deleting the entry
+  makes the payment due again.
+- **Closing or deleting an account deals with what's connected to it.** Closing one says how many
+  scheduled bills that pay it, and promotions in the tracker, will be dropped, then drops them;
+  reopening the account doesn't bring them back. Deleting one asks whether to keep or drop them. What
+  you paid stays on record.
+- **Keep a credit card as details only.** The card is on file with its credit limit, due day and other
+  details, but no register and no balance, and no total counts it. You can schedule a bill that pays
+  it, or a reminder for a bill charged to it. You can switch a card either way later, and its entries
+  are kept.
+- **Card expiry reminders.** Give any card its expiry and Home and Bills & Deposits tell you when it
+  expires this month, and when the details on file are out of date. Cards can also keep the name on
+  the card.
+- Snooze a statement, value or card expiry reminder for 1 week, 2 weeks or 1 month. It's put off only
+  for you, not for the other people who use the environment.
+- Recording a card's payment in Bills & Deposits now has "In my favor" for a statement that owes you
+  money. Type the statement balance, then enter $0 or choose Skip, and the statement is recorded with
+  no payment made.
+- When another program is using port 8080 on your computer, MoneyThistle takes the next free one, up
+  to 8089, and opens the right address. A port you chose yourself, and Docker, work as before.
+- A saved account can no longer be turned into a physical asset, or a physical asset into another kind
+  of account. If one was set up wrong, delete it and add it again.
+- The remaining account pickers offer only accounts that fit what you're doing. Loans, paychecks and
+  "Move to another account" stay within their own environment, and Add promotion offers the cards in
+  view.
+- If your settings were changed in another tab or window, saving an older Settings form no longer
+  overwrites them. It says to reload first.
+- The Accounts page has "Find an account by name", and its New menu offers a line of credit.
+
 ## 1.0.44 (2026-12-27)
 
 - **Fixed: pages could fail to load on a busy Windows machine.** When several pages or devices loaded
