@@ -3,6 +3,30 @@
 What changed in each release of MoneyThistle. Versions follow MAJOR.MINOR.PATCH: a new MAJOR
 can need you to do something when updating, MINOR adds features, PATCH fixes things.
 
+## 1.0.46 (2026-12-31)
+
+- **More of a card's details on file.** Credit cards and lines of credit can now keep the security
+  code, PIN, card network and billing address, all optional. A details-only card's page shows the
+  code and PIN as `***`.
+- These are stored the way the rest of your details are: in your money file, which isn't encrypted on
+  disk. Backups hold them too, so if yours leave your computer, turn on "Encrypt backups with a
+  password". Masking keeps the code and PIN off the screen, but it isn't a lock against the other
+  people in the environment, view-only members included.
+- **Copy buttons on a details-only card's page.** Each row has one, ready to paste into a payment
+  form: the full account number, the code itself, the expiry as MM/YYYY. Only people who can edit the
+  card get the buttons.
+- **Record your home address once.** It goes in your profile, and a card can use it with "Same as home
+  address". The card follows the address of the environment's owner, so when the owner moves, one
+  change updates every card that uses it. Everyone in that environment can see it on those cards.
+- **Details-only cards are in the Accounts list**, in a group of their own at the end, with no balance.
+  The group starts folded.
+- **Groups in the Accounts list fold.** Click a group's heading to fold or open it. It's remembered for
+  you, and the group with the account you're looking at always shows open.
+- Details-only cards are flagged "Expires this month" and then "Expired" in the Accounts list and on
+  the Accounts page. A folded group shows the flag on its heading.
+- Fixed: after a change in a register, the links beside it to accounts in your other environments keep
+  working.
+
 ## 1.0.45 (2026-12-31)
 
 - **A bill no longer disappears with the account that paid it.** Delete an account and the bills,
