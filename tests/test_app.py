@@ -8866,6 +8866,8 @@ def _node_and_chrome(test):
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
     if not node or not chrome:
         test.skipTest("node and Chrome are needed for the screen check")
+    if os.environ.get("MT_SKIP_BROWSER") == "1":   # (tests.yml sets it on the 3.10 legs: the page is the same whichever Python serves it)
+        test.skipTest("browser checks run on the 3.12 legs")
     return node, chrome
 
 

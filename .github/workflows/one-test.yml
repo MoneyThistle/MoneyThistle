@@ -1,0 +1,40 @@
+# Run one named test again, or one class of tests, on one system: started by hand (on GitHub:
+# Actions, one-test, Run workflow; or `gh workflow run one-test.yml -f test=...`). It's for
+# rechecking a single test without running the whole suite on all four legs of tests.yml.
+#
+# It never sets MT_SKIP_BROWSER: a browser check named here runs on either Python version.
+name: one-test
+run-name: "${{ inputs.test }} (${{ inputs.os }}, ${{ inputs.python }})"
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "The test's full dotted path, or a class: tests.test_app.DetailsOnlyCardTests.test_the_screens_in_a_browser"
+        required: true
+        type: string
+      os:
+        description: "System"
+        type: choice
+        options: [windows-latest, ubuntu-latest]
+        default: windows-latest
+      python:
+        description: "Python version"
+        type: choice
+        options: ["3.10", "3.12"]
+        default: "3.10"
+permissions:
+  contents: read
+jobs:
+  one-test:
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python }}
+      - name: The named test
+        shell: bash
+        env:
+          NO_SHORTCUTS: "1"
+          TEST: ${{ inputs.test }}
+        run: python -W ignore -m unittest -v "$TEST"
