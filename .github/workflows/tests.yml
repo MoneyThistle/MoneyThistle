@@ -12,12 +12,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows with 3.12 takes by far the longest (slow disk writes, and the browser checks), so it's
-        # split in three jobs that run at once: together they run the whole suite, each test once.
+        # Windows takes by far the longest (slow disk writes; with 3.12 the browser checks too), so each
+        # Python version there is split in jobs that run at once: together they run the whole suite, each
+        # test once.
         include:
           - { os: ubuntu-latest, python: "3.10" }
           - { os: ubuntu-latest, python: "3.12" }
-          - { os: windows-latest, python: "3.10" }
+          - { os: windows-latest, python: "3.10", part: 1/2 }
+          - { os: windows-latest, python: "3.10", part: 2/2 }
           - { os: windows-latest, python: "3.12", part: 1/3 }
           - { os: windows-latest, python: "3.12", part: 2/3 }
           - { os: windows-latest, python: "3.12", part: 3/3 }

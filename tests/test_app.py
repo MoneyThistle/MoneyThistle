@@ -11271,7 +11271,7 @@ class SuitePartsTests(unittest.TestCase):
         for name in ("tests.yml", "release.yml"):
             with open(os.path.join(here, "..", ".github", "workflows", name), encoding="utf-8") as f:
                 flows[name] = f.read()
-        for parts in (re.findall(r'os: windows-latest, python: "3\.12", part: (\d+/\d+) }', flows["tests.yml"]),
+        for parts in (*(re.findall(rf'os: windows-latest, python: "{v}", part: (\d+/\d+) }}', flows["tests.yml"]) for v in ("3.10", "3.12")),
                       re.search(r"^        part: \[(.+)\]$", flows["release.yml"], re.M)[1].split(", ")):
             self.assertGreater(len(parts), 1)
             for n in (0, 1, 7, 570, 571):   # (the jobs there are, whatever the number of tests)
