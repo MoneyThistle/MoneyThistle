@@ -8906,7 +8906,8 @@ def _run_check(test, name, *args, drops=False):
     if "error" in r:
         test.fail(f"{name}: {r['error']}{said}")
     for x in [] if drops else r.get("lost_requests", []):
-        print(f"\nlost request in {name}: {x['method']} {x['url']}, {x['error']}", file=sys.stderr, flush=True)
+        print(f"\nlost request in {name}: {x['method']} {x['url']}, {x['error']}"
+              + (f" [{x['open']}]" if x.get("open") else ""), file=sys.stderr, flush=True)
     return r
 
 
@@ -14952,6 +14953,7 @@ class LostRequestTests(unittest.TestCase):
         helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "page_wait.js")
         r, err = self.node("""
           const { pageWaits, failed } = require(process.argv[1]), a = {}, b = {};
+          let n = 0; pageWaits.connections = () => n++ ? "" : "TIME_WAIT 9";   // (Windows, then a system that can't say)
           const asks = (s, requestId, url, method = "GET") => pageWaits.heard(s, { method: "Network.requestWillBeSent", params: { requestId, request: { url, method } } });
           const fails = (s, requestId, errorText) => pageWaits.heard(s, { method: "Network.loadingFailed", params: { requestId, errorText } });
           (async () => {
@@ -14963,10 +14965,10 @@ class LostRequestTests(unittest.TestCase):
             console.log(JSON.stringify({ quiet, lost: pageWaits.lost(), said: await failed(told) }));
           })();
         """, helper)
-        one, two = {"url": "/one", "method": "GET", "error": "net::ERR_CONNECTION_RESET"}, {"url": "/two", "method": "PUT", "error": "net::ERR_EMPTY_RESPONSE"}
+        one, two = {"url": "/one", "method": "GET", "error": "net::ERR_CONNECTION_RESET", "open": "TIME_WAIT 9"}, {"url": "/two", "method": "PUT", "error": "net::ERR_EMPTY_RESPONSE"}
         self.assertEqual(r, {"quiet": "x", "lost": [one, two],
-                             "said": "x (lost requests: GET /one net::ERR_CONNECTION_RESET / PUT /two net::ERR_EMPTY_RESPONSE)"})
-        self.assertEqual(err.splitlines(), ["lost request: GET /one net::ERR_CONNECTION_RESET", "lost request: PUT /two net::ERR_EMPTY_RESPONSE"])
+                             "said": "x (lost requests: GET /one net::ERR_CONNECTION_RESET [TIME_WAIT 9] / PUT /two net::ERR_EMPTY_RESPONSE)"})
+        self.assertEqual(err.splitlines(), ["lost request: GET /one net::ERR_CONNECTION_RESET [TIME_WAIT 9]", "lost request: PUT /two net::ERR_EMPTY_RESPONSE"])
         # Every check hands on what each of its sockets hears, and prints the record; the one that blocks requests doesn't.
         here = os.path.dirname(helper)
         for f in sorted(os.listdir(here)):
@@ -14976,6 +14978,31 @@ class LostRequestTests(unittest.TestCase):
                 js = fh.read()
             self.assertEqual(js.count("JSON.parse(m.data); pageWaits.heard("), js.count("JSON.parse(m.data);"), f)
             self.assertRegex(js, r"res\.lost_requests = pageWaits\.lost\(\);\s+console\.log\(JSON\.stringify\(res\)\);", f)
+
+    def test_what_windows_had_open(self):
+        helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "page_wait.js")
+        netstat = """
+Active Connections
+
+  Proto  Local Address          Foreign Address        State           PID
+  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1012
+  TCP    127.0.0.1:50000        127.0.0.1:50001        TIME_WAIT       0
+  TCP    127.0.0.1:50002        127.0.0.1:50001        TIME_WAIT       0
+  TCP    127.0.0.1:50002        127.0.0.1:50003        ESTABLISHED     77
+  TCP    [::1]:50009            [::]:0                 BOUND           77
+  UDP    0.0.0.0:123            *:*                                    88
+"""
+        ports = "\nProtocol tcp Dynamic Port Range\n---------\nStart Port      : 49152\nNumber of Ports : 16384\n"
+        r, _ = self.node("""
+          const { pageWaits } = require(process.argv[1]), [netstat, ports] = process.argv.slice(2), mb = 1048576;
+          console.log(JSON.stringify([pageWaits.counted(netstat, ports, 2048 * mb), pageWaits.counted(netstat, "", 5 * mb), pageWaits.counted("", ports, mb), pageWaits.connections()]));
+        """, helper, netstat, ports)
+        self.assertEqual(r[:3], ["TIME_WAIT 2, LISTENING 1, ESTABLISHED 1, BOUND 1; UDP 1; ports taken 2 of 16384; free memory 2048 MB",
+                                 "TIME_WAIT 2, LISTENING 1, ESTABLISHED 1, BOUND 1; UDP 1; free memory 5 MB", ""])
+        if sys.platform == "win32":   # (this computer's own)
+            self.assertRegex(r[3], r"^\w+ \d+(, \w+ \d+)*; UDP \d+; ports taken \d+ of \d+; free memory \d+ MB$")
+        else:
+            self.assertEqual(r[3], "")
 
     def test_a_check_that_passes_still_says_what_was_lost(self):
         from contextlib import redirect_stderr
@@ -14995,10 +15022,13 @@ class LostRequestTests(unittest.TestCase):
         lost = [{"method": "GET", "url": "/one", "error": "net::ERR_CONNECTION_RESET"}]
         self.assertEqual(said(lost), f"\nlost request in {script}: GET /one, net::ERR_CONNECTION_RESET\n")
         self.assertEqual((said([]), said(lost, drops=True)), ("", ""))
+        self.assertTrue(said([dict(lost[0], open="TIME_WAIT 9")]).endswith("net::ERR_CONNECTION_RESET [TIME_WAIT 9]\n"))
 
     def refused(self, r, method, path):
         self.assertIn({"method": method, "url": self.c.base + path, "error": "net::ERR_CONNECTION_REFUSED"},
-                      [dict(x, url=x["url"].split("?")[0]) for x in r["lost_requests"]])
+                      [{"method": x["method"], "url": x["url"].split("?")[0], "error": x["error"]} for x in r["lost_requests"]])
+        if sys.platform == "win32":   # (with what was open when it was lost)
+            self.assertIn("ports taken", r["lost_requests"][0]["open"])
 
     def test_a_lost_read_in_a_browser(self):
         _node_and_chrome(self)

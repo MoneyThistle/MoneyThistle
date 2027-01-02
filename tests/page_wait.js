@@ -8,7 +8,8 @@
 // A wait that gives up, and any other error a check ends in, also says what the page showed at that moment: the
 // error notices showing, the last error toasts (gone from the page after 4.5 s) and the start of its text.
 // Not a check itself: nothing here asserts on the app.
-const fs = require("fs");
+const fs = require("fs"), os = require("os");
+const { spawnSync } = require("child_process");
 const LIMIT = 30000, EVERY = 200, LOOK = 5000, LONGEST = 120000;   // (the whole wait, between two looks, one look, the wait for a page still at work)
 const pause = ms => new Promise(r => setTimeout(r, ms));   // (between two looks, in here only)
 
@@ -35,13 +36,14 @@ async function showing(seen) {
 // The requests lost on the way come last.
 async function failed(e) {
   const said = String(e && e.stack || e) + (e && e.told ? "" : await showing(first));
-  return said + (LOST.length ? ` (lost requests: ${LOST.map(x => `${x.method} ${x.url} ${x.error}`).join(" / ")})` : "");
+  return said + (LOST.length ? ` (lost requests: ${LOST.map(lostLine).join(" / ")})` : "");
 }
 
 // The requests whose connection failed, as the browser itself says it (net::ERR_...), for the whole run of a check.
 // Kept here, not in the page: a reload would lose it, and the page never learns the reason. Every check hands on
 // what its sockets hear. Not counted: net::ERR_ABORTED, a request the page itself dropped (by moving on, say).
 const LOST = [], ASKED = new WeakMap();   // (ASKED: each socket's requests under way, by the browser's id for them)
+const lostLine = x => `${x.method} ${x.url} ${x.error}${x.open ? ` [${x.open}]` : ""}`;
 function heard(socket, { method, params }) {
   if (!ASKED.has(socket)) ASKED.set(socket, new Map());
   const asked = ASKED.get(socket);
@@ -51,9 +53,34 @@ function heard(socket, { method, params }) {
     const one = { ...asked.get(params.requestId), error: params.errorText || "(no reason given)" };
     asked.delete(params.requestId);
     if (one.error === "net::ERR_ABORTED") return;
+    const open = LOST.length < 3 ? pageWaits.connections() : "";   // (the first few say enough, and each takes a moment)
+    if (open) one.open = open;
     LOST.push(one);
-    try { fs.writeSync(2, `lost request: ${one.method} ${one.url} ${one.error}\n`); } catch (e) { }   // (there even if the check never ends)
+    try { fs.writeSync(2, `lost request: ${lostLine(one)}\n`); } catch (e) { }   // (there even if the check never ends)
   }
+}
+// What Windows had open at that moment (2027-01-02: it loses requests with net::ERR_NO_BUFFER_SPACE, no room for
+// another connection): how many connections in each state, how many of the ports it hands out are taken, and the
+// memory left. Numbers only, no addresses. Elsewhere, or if Windows can't say: "".
+function connections() {
+  if (process.platform !== "win32") return "";
+  const ask = (...a) => String(spawnSync(a[0], a.slice(1), { timeout: 10000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }).stdout || "");
+  try { return counted(ask("netstat", "-anoq"), ask("netsh", "int", "ipv4", "show", "dynamicport", "tcp"), os.freemem()); } catch (e) { return ""; }
+}
+function counted(netstat, range, free) {
+  const states = {}, ports = new Set(); let udp = 0;
+  const [from, many] = [...range.matchAll(/: *(\d+)/g)].map(m => +m[1]);
+  for (const line of netstat.split("\n")) {
+    const [proto, local, , state, pid] = line.trim().split(/\s+/);
+    if (proto === "UDP") udp++;
+    if (proto !== "TCP" || !pid) continue;
+    states[state] = (states[state] || 0) + 1;
+    const port = +local.split(":").pop();
+    if (!local.startsWith("[") && port >= from && port < from + many) ports.add(port);
+  }
+  if (!Object.keys(states).length) return "";
+  return Object.entries(states).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(", ")
+    + `; UDP ${udp}${many ? `; ports taken ${ports.size} of ${many}` : ""}; free memory ${Math.round(free / 1048576)} MB`;
 }
 
 // what: the state awaited, in words (or a function giving them, asked for only when it never came).
@@ -219,6 +246,8 @@ function pageWaits(send, ev) {
 
 // (on a name every check already has)
 pageWaits.heard = heard;
+pageWaits.connections = connections;
+pageWaits.counted = counted;
 pageWaits.lost = () => LOST.map(x => ({ ...x }));
 
 // Chrome's own first tab, once it's listening.
