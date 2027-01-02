@@ -11257,6 +11257,24 @@ class CheckFailureNoticeTests(unittest.TestCase):
         self.assertIn("(the page says: Can't reach MoneyThistle.", r["unreached"])
 
 
+class SuitePartsTests(unittest.TestCase):
+    """The suite split over several jobs (tests/part.py; Mike's go-ahead, 2027-01-02): no test left out, none run twice."""
+
+    def test_the_parts_make_the_whole(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        from unittest import mock
+        with mock.patch.object(sys, "path", [here, *sys.path]):
+            from part import part
+        with open(os.path.join(here, "..", ".github", "workflows", "tests.yml"), encoding="utf-8") as f:
+            parts = re.findall(r'os: windows-latest, python: "3\.12", part: (\d+/\d+) }', f.read())
+        self.assertGreater(len(parts), 1)
+        for n in (0, 1, 7, 570, 571):   # (the jobs there are, whatever the number of tests)
+            self.assertEqual(sorted(t for p in parts for t in part(list(range(n)), p)), list(range(n)), (parts, n))
+        for wrong in ("0/3", "4/3"):
+            with self.assertRaises(SystemExit):
+                part([1, 2, 3], wrong)
+
+
 class CheckHarnessTests(unittest.TestCase):
     """What stands between a test and its browser check (_run_check): the server answers first, and a check that
     fails or prints nothing says why (Mike, 2026-12-27)."""
