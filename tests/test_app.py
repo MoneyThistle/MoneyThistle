@@ -9261,7 +9261,7 @@ class DuetPackageFiveTests(unittest.TestCase):
         _node_and_chrome(self)
         self.serve()
         self.c.call("PUT", "/api/settings", {"tour_done": True})
-        self.chk = self.new("Checking")
+        self.chk = self.new("Checking", opening_date="2026-11-01")   # (before the rows of its CSV, whose dates are fixed)
         self.c.call("POST", "/api/bills", {"kind": "bill", "payee": "Power", "account_id": self.chk, "amount": "80",
                                            "frequency": "Monthly", "next_date": self.day(0)}, env=1)
         st = self.system.store(1)
