@@ -14980,7 +14980,8 @@ class LostRequestTests(unittest.TestCase):
         _node_and_chrome(self)
         self.serve()
         self.c.call("PUT", "/api/settings", {"tour_done": True})
-        self.acct("Checking")
+        self.st.save_bill({"kind": "bill", "payee": "Rent", "account_id": self.acct("Checking"), "amount": "50", "frequency": "Monthly",
+                           "next_date": self.day(3)})   # (Looking ahead shows accounts with something coming up)
         r = _run_check(self, "lost_request_check.js", "alex", "correct-horse", "requests", drops=True)
         self.assertEqual(r["read"], {"asked": 2})
         self.assertEqual(r["save"]["asked"], 1)
