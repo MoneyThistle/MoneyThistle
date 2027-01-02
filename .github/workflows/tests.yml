@@ -3,6 +3,7 @@
 name: tests
 on:
   push:
+    branches: ["**"]   # (not a release's tag: it's the same commit as main's, and release.yml tests it itself)
   pull_request:
 permissions:
   contents: read

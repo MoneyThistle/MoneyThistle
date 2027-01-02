@@ -22,11 +22,13 @@ is version 1.4.2: publish it".
 
 **GitHub Actions** are robots that run on GitHub's computers. MoneyThistle has two:
 
-- **tests** runs on every push: all the tests on Windows and Linux, with Python 3.10 and 3.12, and
-  builds the container image to check that it starts. A failure sends you an email. Fix it with
-  another push; the next green run is what counts.
-- **release** runs when a version tag is pushed. It builds the Windows setup and the container
-  image and publishes both.
+- **tests** runs on every push to a branch (not for a tag: **release** tests that itself): the tests
+  on Windows and Linux, with Python 3.10 and 3.12 (the ones in a browser with 3.12 only), and builds
+  the container image to check that it starts. A failure sends you an email. Fix it with another
+  push; the next green run is what counts.
+- **release** runs when a version tag is pushed. It runs all the tests first, in three jobs at once.
+  When all three have passed, it builds the Windows setup and the container image and publishes both.
+  If one fails, nothing is published.
 
 **A release** is the download page for one version (github.com/MoneyThistle/MoneyThistle/releases).
 It holds the notes (this version's section of `CHANGELOG.md`), the Windows setup
@@ -148,7 +150,7 @@ zone). Everything else is set up in the app, so keep it that way when changing t
    git push origin v1.4.2
    ```
 
-6. Watch **Actions → release** on GitHub (about 10 minutes). When both jobs are green:
+6. Watch **Actions → release** on GitHub (about half an hour). When all its jobs are green:
    - the release page has the setup and its `.sha256` file;
    - the package shows the tags `1.4.2`, `1.4`, `1` and `latest`.
 7. **Update the website's What's new**: add this version's section there, from `CHANGELOG.md`, and

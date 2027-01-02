@@ -9551,7 +9551,9 @@ class PasswordPolicyTests(unittest.TestCase):
         here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows")
         rel = open(os.path.join(here, "release.yml"), encoding="utf-8").read()
         self.assertIn("python tools/blocklist.py check", rel)
-        self.assertEqual(rel.count("needs: blocklist"), 2)   # (neither the setup nor the image without it)
+        # (neither the setup nor the image without it, nor before every part of the tests has passed)
+        jobs = dict(re.findall(r"^  (\w+):\n    needs: (.+)$", rel, re.M))
+        self.assertEqual(jobs, {"tests": "blocklist", "windows": "tests", "docker": "tests"})
         ref = open(os.path.join(here, "blocklist-refresh.yml"), encoding="utf-8").read()
         self.assertIn("schedule:", ref)
         self.assertIn("python tools/blocklist.py refresh", ref)
@@ -11265,11 +11267,15 @@ class SuitePartsTests(unittest.TestCase):
         from unittest import mock
         with mock.patch.object(sys, "path", [here, *sys.path]):
             from part import part
-        with open(os.path.join(here, "..", ".github", "workflows", "tests.yml"), encoding="utf-8") as f:
-            parts = re.findall(r'os: windows-latest, python: "3\.12", part: (\d+/\d+) }', f.read())
-        self.assertGreater(len(parts), 1)
-        for n in (0, 1, 7, 570, 571):   # (the jobs there are, whatever the number of tests)
-            self.assertEqual(sorted(t for p in parts for t in part(list(range(n)), p)), list(range(n)), (parts, n))
+        flows = {}
+        for name in ("tests.yml", "release.yml"):
+            with open(os.path.join(here, "..", ".github", "workflows", name), encoding="utf-8") as f:
+                flows[name] = f.read()
+        for parts in (re.findall(r'os: windows-latest, python: "3\.12", part: (\d+/\d+) }', flows["tests.yml"]),
+                      re.search(r"^        part: \[(.+)\]$", flows["release.yml"], re.M)[1].split(", ")):
+            self.assertGreater(len(parts), 1)
+            for n in (0, 1, 7, 570, 571):   # (the jobs there are, whatever the number of tests)
+                self.assertEqual(sorted(t for p in parts for t in part(list(range(n)), p)), list(range(n)), (parts, n))
         for wrong in ("0/3", "4/3"):
             with self.assertRaises(SystemExit):
                 part([1, 2, 3], wrong)
