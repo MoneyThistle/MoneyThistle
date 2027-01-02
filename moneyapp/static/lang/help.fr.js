@@ -171,6 +171,10 @@ I18N.helpText({
       ce qui a été payé depuis). Cochez <i>Garder le paiement de la carte dans mon calendrier</i> pour avoir le paiement dans
       Factures et dépôts chaque mois le jour d'échéance. Inscrire un paiement prévu vers une carte tenue par solde de relevé
       (le sien, un transfert vers elle, ou un paiement depuis un autre de vos environnements) peut inclure le relevé.</p>
+      <p><b>Le mois où comptent les dépenses par carte :</b> celui où elles sont inscrites pour la première fois. Sur une carte où
+      vous entrez chaque achat, un achat compte le jour où il est fait. Sur une carte tenue par solde de relevé, le relevé compte à
+      sa fermeture. Un paiement vers une carte en détails seulement compte le jour où il est payé, car c'est la première trace de
+      cette dépense.</p>
       <p><b>Une carte pour un seul type de dépense</b> (soins admissibles HSA, dons, une entreprise) : choisissez-le sous
       <i>À quoi sert cette carte?</i>. Ses achats et relevés vont alors tout seuls dans cette catégorie.</p>
       <p><b>Dernier jour du mois :</b> entrez 31 comme jour de fermeture ou d'échéance. Les mois plus courts utilisent leur

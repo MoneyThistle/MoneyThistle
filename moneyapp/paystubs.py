@@ -15,8 +15,8 @@ typed (their labels and where each one goes) to edit the paystub later, to copy 
 the next paycheck, and for the year-end summary of gross vs net pay.
 
 The category budget counts a paystub as one income of its net pay (in the net pay
-category), so budgets made around take-home pay stay right; the reports show every
-line, which is where the money went.
+category), so budgets made around take-home pay stay right, and the reports count it the
+same way: money withheld never entered an account. The year-end tax report shows every line.
 """
 
 import json

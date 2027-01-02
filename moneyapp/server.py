@@ -364,8 +364,11 @@ class App:
         r("GET", r"/api/reports/spending", lambda q, b: self.all_envs_spending(
             q.get("from", "0000"), q.get("to", "9999"), q.get("kind", "expense")) if q.get("scope") == "all" else
             self.report_spending(q.get("from", "0000"), q.get("to", "9999"), q.get("kind", "expense")))
+        # The entries behind a report's line: by category here; across environments by name (category=none: uncategorized).
         r("GET", r"/api/reports/entries", lambda q, b: self.all_envs_entries(
-            q.get("name"), q.get("kind", "expense"), q.get("from", "0000"), q.get("to", "9999")))
+            q.get("name"), q.get("kind", "expense"), q.get("from", "0000"), q.get("to", "9999"), q.get("category"))
+          if q.get("scope") == "all" or q.get("name") else self.report_entries(
+              q.get("category"), q.get("kind", "expense"), q.get("from", "0000"), q.get("to", "9999")))
         r("GET", r"/api/reports/monthly", lambda q, b: self.all_envs_sum(
             lambda: self.report_monthly(int(q.get("months", 12))), ("income", "spending", "net")) if q.get("scope") == "all"
             else self.report_monthly(int(q.get("months", 12))))
@@ -1857,8 +1860,9 @@ class App:
         spend = {}
         for _, s in res:
             for r in s["spending"]:
-                spend[r["name"]] = spend.get(r["name"], 0) + r["total"]
-        out["spending"] = sorted([{"id": None, "name": n, "total": v} for n, v in spend.items() if v], key=lambda r: -r["total"])
+                t = spend.setdefault(self._line_key(r), self._merged_line(r))
+                t["total"] += r["total"]
+        out["spending"] = sorted([r for r in spend.values() if r["total"]], key=lambda r: -r["total"])
         out["budget"] = self._merge_budgets(res and [(e, s["budget"]) for e, s in res])
         for k in ("assets", "debts", "net_worth"):
             out[k] = sum(s[k] for _, s in res)
@@ -1933,7 +1937,8 @@ class App:
         cats = {}
         for e, r in res:
             for g in (r.get("not_in_budget") or {}).get("categories", []):
-                t = cats.setdefault(g["name"].lower(), {"category_id": None, "name": g["name"], "amount": 0, "accounts": []})
+                t = cats.setdefault((bool(g.get("uncategorized")), g["name"].lower()),
+                                    dict(g, category_id=None, amount=0, accounts=[]))
                 t["amount"] += g["amount"]
                 t["accounts"] += [dict(a, env_id=e, env_name=names[e]) for a in g["accounts"]]
         groups = sorted((g for g in cats.values() if g["amount"]), key=lambda g: (-g["amount"], g["name"].lower()))
@@ -1941,30 +1946,43 @@ class App:
         out["includes_shared"] = any(r.get("includes_shared") for _, r in res)
         return out
 
+    @staticmethod
+    def _line_key(r):
+        """What a report's line merges by across files: its name, the uncategorized money only with its like
+        (never with a real category somebody named "Uncategorized")."""
+        return bool(r.get("uncategorized")), r["name"]
+
+    @staticmethod
+    def _merged_line(r):
+        return {"id": None, "name": r["name"], "total": 0, **({"uncategorized": True} if r.get("uncategorized") else {})}
+
     def all_envs_spending(self, start, end, kind):
         by_name = {}
         for env, rows in self._each_env(lambda: self.report_spending(start, end, kind)):
             for r in rows:
-                t = by_name.setdefault(r["name"], {"id": None, "name": r["name"], "total": 0, "envs": []})
+                t = by_name.setdefault(self._line_key(r), dict(self._merged_line(r), envs=[]))
                 t["total"] += r["total"]
                 t["envs"].append(self.system.env_name(env))
         out = [r for r in by_name.values() if r["total"]]
         out.sort(key=lambda r: -r["total"])
         return out
 
-    def all_envs_entries(self, name, kind, start, end):
-        """The entries behind one line of "Where the money goes" across environments: every
-        entry whose category (or main category) has that name."""
-        if not name:
+    def report_entries(self, category, kind, start, end):
+        """The entries behind one line of this environment's report (only its own accounts'), at most as
+        many as the register's list."""
+        if category != self.store.UNCATEGORIZED and not str(category or "").isdigit():
             raise ApiError("Which category?")
+        return self.store.report_entries(start, end, kind, category, limit=2000)
 
-        def one():
-            rows = self.store.q(
-                self.store.TX_SELECT + "WHERE t.transfer_id IS NULL AND c.kind=? AND t.date>=? AND t.date<=? "
-                "AND (COALESCE(p.name, c.name)=? COLLATE NOCASE) ORDER BY t.date DESC", (kind, start, end, name))
-            return self.store._decorate(rows)
+    def all_envs_entries(self, name, kind, start, end, category=None):
+        """The entries behind one line of "Where the money goes" across environments: every
+        entry whose category (or main category) has that name, or every uncategorized one."""
+        loose = category == self.store.UNCATEGORIZED
+        if not name and not loose:
+            raise ApiError("Which category?")
         out = []
-        for env, rows in self._each_env(one):
+        for env, rows in self._each_env(lambda: self.store.report_entries(start, end, kind, category if loose else None,
+                                                                          None if loose else name)):
             label = self.system.env_name(env)
             out += [dict(r, account_name=f"{r['account_name']} ({label})") for r in rows]
         out.sort(key=lambda r: r["date"], reverse=True)
@@ -2052,15 +2070,13 @@ class App:
 
     def report_spending(self, start, end, kind="expense"):
         rows = self.store.spending_by_category(start, end, kind)
-        by_name = {r["name"]: r for r in rows}
+        by_name = {self._line_key(r): r for r in rows}
         for a in self._shared_in():
             # A shared account uses its own environment's categories: merged here by name.
             for r in self.system.store(a["env_id"]).spending_by_category(start, end, kind, [a["id"]]):
-                if r["name"] in by_name:
-                    by_name[r["name"]]["total"] += r["total"]
-                    by_name[r["name"]]["includes_shared"] = True
-                else:
-                    by_name[r["name"]] = {"id": None, "name": r["name"], "total": r["total"], "includes_shared": True}
+                t = by_name.setdefault(self._line_key(r), self._merged_line(r))
+                t["total"] += r["total"]
+                t["includes_shared"] = True
         out = [r for r in by_name.values() if r["total"] != 0]
         out.sort(key=lambda r: -r["total"])
         return out

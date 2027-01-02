@@ -166,6 +166,9 @@ const HELP = {
       (less what's been paid since). Tick <i>Keep the card payment on my schedule</i> to have the payment on
       Bills &amp; Deposits every month on the due day. Recording a scheduled payment into a card kept by statement
       balance (its own, a transfer into it, or one paid from another of your environments) can take the statement with it.</p>
+      <p><b>Which month card spending counts in:</b> the month it's first recorded. On a card where you enter each purchase, a
+      charge counts when it's charged. On a card kept by statement balance, the statement counts when it closes. A payment to a
+      details-only card counts when it's paid, because the payment is the first record of that spending.</p>
       <p><b>A card for one kind of spending</b> (HSA-eligible care, giving, a business): choose it under
       <i>What is this card used for?</i>. Its charges and statements then go to that category by themselves.</p>
       <p><b>Last day of the month:</b> enter 31 for the closing or due day. Shorter months use their last day;

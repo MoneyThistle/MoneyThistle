@@ -1275,7 +1275,7 @@ function catOptions(selected, opts) {
   opts = opts || {};
   const groups = { income: [], expense: [], none: [] };
   for (const c of S.cats) groups[c.kind] && groups[c.kind].push(c);
-  let h = `<option value="">${opts.blank || "(no category)"}</option>`;
+  let h = `<option value="">${opts.blank || "Uncategorized"}</option>`;
   const names = { income: "Income", expense: "Expense", none: "Other" };
   for (const k of ["expense", "income", "none"]) {
     if (opts.topOnly) { if (!groups[k].some(c => !c.parent_id)) continue; }
@@ -4199,7 +4199,7 @@ function rebalanceSplitEditor(acc, g, info, cents, date, done) {
 function paystubTargets(side, selected, payAcct) {
   const sel = v => v === selected ? "selected" : "";
   if (side === "earn" || side === "add") {
-    return `<option value="">${side === "add" ? "(no category)" : "(choose)"}</option>` + S.cats.filter(c => c.kind === "income")
+    return `<option value="">${side === "add" ? "Uncategorized" : "(choose)"}</option>` + S.cats.filter(c => c.kind === "income")
       .map(c => `<option value="c:${c.id}" ${sel("c:" + c.id)}>${esc(catFull(c))}</option>`).join("");
   }
   const accs = accountsHere(String(selected || "").replace(/^a:/, "")).filter(a => a.id != payAcct);
@@ -8202,14 +8202,16 @@ async function renderReports() {
     body = `<div class="toolbar">${[["this-month", "This month"], ["last-month", "Last month"], ["this-year", "This year"], ["last-year", "Last year"], ["12", "Last 12 months"]]
       .map(([k, l]) => `<button class="small ${st.range === k ? "primary" : ""}" data-range="${k}">${l}</button>`).join("")}
       <span class="small muted">${niceDate(from)} – ${niceDate(to)}</span></div>
+      ${st.kind === "spending" ? `<p class="small muted" id="cardRule">Card spending counts when it's first recorded: a charge on a card where you enter each purchase, when it's charged; a statement on a card kept by statement balance, when the statement closes; a payment to a details-only card, when it's paid.</p>` : ""}
       <div class="grid cols2"><div class="card"><div class="chartwrap">${donut(items, 230)}<div style="flex:1">${legend(items)}</div></div></div>
       <div class="card flush"><table><tr><th>Category</th><th class="num">Total</th><th class="num">Share</th></tr>
-      ${rows.map(r => `<tr class="${r.id || allEnvs ? "click" : ""}" ${r.id ? `data-cat="${r.id}"` : (allEnvs ? `data-catname="${esc(r.name)}"` : "")}><td>${esc(r.name)}${r.includes_shared ? ' <span class="pill green" title="Includes shared accounts">+ shared</span>' : ""}</td><td class="num">${fmt(r.total)}</td><td class="num">${(r.total / Math.max(1, rows.reduce((s, x) => s + x.total, 0)) * 100).toFixed(1)}%</td></tr>`).join("")}
+      ${rows.map(r => `<tr class="${r.id || allEnvs ? "click" : ""}" ${r.id ? `data-cat="${r.id}"` : (allEnvs ? (r.uncategorized ? 'data-cat="none"' : `data-catname="${esc(r.name)}"`) : "")}><td>${esc(r.name)}${r.includes_shared ? ' <span class="pill green" title="Includes shared accounts">+ shared</span>' : ""}</td><td class="num">${fmt(r.total)}</td><td class="num">${(r.total / Math.max(1, rows.reduce((s, x) => s + x.total, 0)) * 100).toFixed(1)}%</td></tr>`).join("")}
       </table>${rows.length ? "" : `<div class="empty">No transactions in this period</div>`}</div></div><div id="drill"></div>`;
     view().innerHTML = `${reportsHead(tabs, st)}${body}`;
     qa("[data-cat], [data-catname]").forEach(r => r.onclick = async () => {
-      const tx = r.dataset.cat ? await GET(`/api/transactions?category=${r.dataset.cat}&from=${from}&to=${to}`)
-        : await GET(`/api/reports/entries?name=${encodeURIComponent(r.dataset.catname)}&kind=${st.kind === "spending" ? "expense" : "income"}&from=${from}&to=${to}`);
+      // (the same environments the totals cover; money with no category goes by "none")
+      const which = r.dataset.cat ? `category=${r.dataset.cat}` : `name=${encodeURIComponent(r.dataset.catname)}`;
+      const tx = await GET(`/api/reports/entries?${which}&kind=${st.kind === "spending" ? "expense" : "income"}&from=${from}&to=${to}${sc}`);
       q("#drill").innerHTML = `<div class="card flush" style="margin-top:16px"><div style="padding:12px 14px 4px"><h2>${esc(r.cells[0].textContent)}: ${tx.length} transactions</h2></div>
         <table><tr><th>Date</th><th>Account</th><th>Payee</th><th>Category</th><th class="num">Amount</th></tr>
         ${tx.map(t => `<tr><td class="small">${niceDate(t.date)}</td><td class="small">${esc(t.account_name)}</td><td>${esc(t.payee)}</td><td class="small">${esc(t.category_label)}</td><td class="num">${fmt(t.amount, false, t)}</td></tr>`).join("")}</table></div>`;
@@ -9815,7 +9817,7 @@ async function renderQuick() {
     const sh = shareOf(q("#qAcct").value) || elsewhereOf(q("#qAcct").value);
     catsFor = sh ? await api("GET", "/api/categories", undefined, sh).catch(() => []) : S.cats;
     const want = k === "in" ? "income" : "expense";
-    sel.innerHTML = `<option value="">(no category)</option>` + catsFor.filter(c => c.kind === want)
+    sel.innerHTML = `<option value="">Uncategorized</option>` + catsFor.filter(c => c.kind === want)
       .map(c => `<option value="${c.id}">${esc(catFull(c))}</option>`).join("");
   };
   await fillCats();

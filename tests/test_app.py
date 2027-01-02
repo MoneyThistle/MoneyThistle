@@ -15473,5 +15473,359 @@ class DecidedSmallItemsScreenTests(unittest.TestCase):
             self.assertEqual(s["kept"], "dark")
 
 
+class PaystubReportTests(unittest.TestCase):
+    """The reports count money that entered or left an account: a paystub once, at its take-home pay, and
+    money with no category on a line of its own (Mike's rulings, 2027-01-01). Everything is in December 2026."""
+    setUp, tearDown, cat = PaystubTests.setUp, PaystubTests.tearDown, PaystubTests.cat
+    serve, app_js = RegisterActionTests.serve, RegisterFilterTests.app_js
+    FROM, TO = "2026-12-01", "2026-12-31"
+    Q = f"from={FROM}&to={TO}"
+
+    def on(self, day="2026-12-31"):
+        from unittest import mock
+        import moneyapp.store as store_mod
+        return mock.patch.object(store_mod, "today", lambda: dt.date.fromisoformat(day))
+
+    def acct(self, name="Checking", st=None, typ="Checking", **k):
+        return (st or self.st).save_account(dict({"name": name, "type": typ, "opening_date": "2026-01-01"}, **k))
+
+    def named(self, full, st=None):
+        return next(c["id"] for c in (st or self.st).categories() if c["full_name"] == full)
+
+    def add(self, acc, amount, cat=None, payee="Shop", day="2026-12-10", st=None):
+        st = st or self.st
+        return st.save_transaction({"account_id": acc, "date": day, "payee": payee, "amount": amount,
+                                    "category_id": self.named(cat, st) if cat else None})
+
+    def stub(self, acc, st=None, day="2026-12-11", employer="Acme", extra=(), earn="Wages & Salary : Gross Pay"):
+        """Gross 3,000; 500 federal tax and 100 dental withheld: take-home 2,400 (before any addition)."""
+        from moneyapp import paystubs
+        st = st or self.st
+        return paystubs.save(st, {"account_id": acc, "date": day, "employer": employer, "lines": [
+            {"side": "earn", "label": "Gross pay", "amount": "3000", "category_id": self.named(earn, st)},
+            {"side": "deduct", "label": "Federal income tax", "amount": "500", "category_id": self.named("Taxes : Federal Income Tax", st)},
+            {"side": "deduct", "label": "Dental", "amount": "100", "category_id": self.named("Healthcare : Dental", st)}, *extra]})
+
+    def ordinary(self, acc, st=None):
+        self.add(acc, "-80", "Groceries", st=st)
+        self.add(acc, "15", "Investment Income : Interest", payee="Bank", st=st)
+
+    def totals(self, kind="expense", st=None, **k):
+        return {(r["name"], bool(r.get("uncategorized"))): r["total"]
+                for r in (st or self.st).spending_by_category(self.FROM, self.TO, kind, **k)}
+
+    def line(self, name, kind="income", loose=False):
+        return next(r for r in self.st.spending_by_category(self.FROM, self.TO, kind)
+                    if r["name"] == name and bool(r.get("uncategorized")) == loose)
+
+    def month(self, st=None, **k):
+        with self.on():
+            return (st or self.st).income_vs_spending(1, **k)[-1]
+
+    def rows(self, query, env=1):
+        return self.c.call("GET", f"/api/reports/entries?{query}&{self.Q}", env=env)
+
+    def check_drills(self, envs=None):
+        """Every line of both sides, in one environment and across them: its entries add up to it."""
+        for kind, sign in (("expense", -1), ("income", 1)):
+            for scope in ("", "&scope=all" + (f"&envs={envs}" if envs else "")):
+                for r in self.c.call("GET", f"/api/reports/spending?kind={kind}&{self.Q}{scope}", env=1):
+                    which = f"category={r['id']}" if r["id"] else "category=none" if r.get("uncategorized") \
+                        else "name=" + urllib.parse.quote(r["name"])
+                    got = self.rows(f"{which}&kind={kind}{scope}")
+                    with self.subTest(kind=kind, scope=scope, line=r["name"]):
+                        self.assertEqual(sign * sum(t["amount"] for t in got), r["total"])
+                        self.assertFalse([t for t in got if t["payee"] == "Acme" and t["amount"] in (300000, -50000, -10000)])
+
+    def test_the_totals_count_the_take_home_pay_once(self):
+        chk = self.acct()
+        self.ordinary(chk)
+        self.stub(chk)
+        self.assertEqual(self.totals(), {("Groceries", False): 8000})
+        self.assertEqual(self.totals("income"), {("Wages & Salary", False): 240000, ("Investment Income", False): 1500})
+        m = self.month()
+        self.assertEqual((m["month"], m["income"], m["spending"], m["net"]), ("2026-12", 241500, 8000, 240000 + 1500 - 8000))
+        with self.on():
+            self.assertEqual(sum(r["total"] for r in self.st.summary()["spending"]), 8000)
+            # Month by month: the stub is in its own month only.
+            self.assertEqual([r["income"] for r in self.st.income_vs_spending(2)], [0, 241500])
+        # The tax report still lists what was withheld, and the register still has every line.
+        tax = self.st.tax_report(2026)
+        self.assertIn(("Taxes : Federal Income Tax", 50000), [(g["name"], g["total"]) for g in tax["expense"]])
+        self.assertEqual((tax["pay"][0]["gross"], tax["pay"][0]["net"]), (300000, 240000))
+        got = self.st.transactions(start=self.FROM, end=self.TO, category_id=self.cat("Taxes"))
+        self.assertEqual([t["amount"] for t in got], [-50000])
+
+    def test_the_drill_down_in_both_scopes(self):
+        self.serve()
+        me = self.system.q1("SELECT id FROM users WHERE username='alex'")["id"]
+        home, third = self.system.create_env(me, "Household"), self.system.create_env(me, "Cabin")
+        chk, other = self.acct(), self.system.store(home)
+        self.ordinary(chk)
+        self.stub(chk)
+        joint = self.acct("Joint", other)
+        self.add(joint, "7", "Wages & Salary : Net Pay", payee="Side job", st=other)
+        cabin = self.system.store(third)
+        self.add(self.acct("Cabin cash", cabin), "-3", "Groceries", payee="Cabin shop", st=cabin)
+        r = self.line("Wages & Salary")
+        got = self.rows(f"category={r['id']}&kind=income")
+        self.assertEqual([(t["date"], t["account_name"], t["payee"], t["category_label"], t["amount"], t["currency"]) for t in got],
+                         [("2026-12-11", "Checking", "Acme", "Wages & Salary : Net Pay", 240000, "USD")])
+        self.assertEqual(r["total"], 240000)
+        both = self.rows("name=Wages%20%26%20Salary&kind=income&scope=all")
+        self.assertEqual([(t["account_name"], t["payee"], t["amount"]) for t in both],
+                         [("Checking (Personal)", "Acme", 240000), ("Joint (Household)", "Side job", 700)])
+        self.assertEqual(self.rows("name=Taxes&kind=expense&scope=all"), [])
+        self.assertEqual(self.rows(f"category={self.cat('Taxes')}&kind=expense"), [])
+        self.check_drills()
+        self.check_drills(f"1,{home}")   # (two of the three in view: the third's entries stay out)
+        self.assertEqual(self.c.status("GET", f"/api/reports/entries?kind=expense&{self.Q}", env=1), 400)
+
+    def test_a_line_only_the_take_home_pay_makes(self):
+        self.serve()
+        chk = self.acct()
+        top = self.st.save_category({"name": "Consulting", "kind": "income"})
+        net = self.st.save_category({"name": "Retainers", "parent_id": top})
+        g = self.stub(chk)["group_id"]
+        for cid, label in ((net, "Consulting : Retainers"), (top, "Consulting")):   # (a subcategory; a main one)
+            self.st.db.execute("UPDATE paystubs SET net_category_id=? WHERE group_id=?", (cid, g))
+            self.st.db.commit()
+            self.assertEqual(self.totals("income"), {("Consulting", False): 240000})
+            r = self.line("Consulting")
+            self.assertEqual(r["id"], top)
+            self.assertEqual([(t["category_label"], t["amount"]) for t in self.rows(f"category={top}&kind=income")], [(label, 240000)])
+            self.check_drills()
+
+    def test_a_split_paystub_counts_whole(self):
+        self.serve()
+        chk, sav = self.acct(), self.acct("Savings", typ="Savings")
+        self.stub(chk, extra=[{"side": "split", "label": "Savings", "amount": "250", "account_id": sav}])
+        self.assertEqual(self.st.account(chk)["balance"], 215000)
+        self.assertEqual((self.totals(), self.totals("income")), ({}, {("Wages & Salary", False): 240000}))
+        self.assertEqual(self.month()["income"], 240000)
+        self.assertEqual([t["amount"] for t in self.rows(f"category={self.line('Wages & Salary')['id']}&kind=income")], [240000])
+        self.check_drills()
+
+    def test_a_shared_account_counts_the_same(self):
+        self.serve()
+        me = self.system.q1("SELECT id FROM users WHERE username='alex'")["id"]
+        home = self.system.create_env(me, "Household")
+        other = self.system.store(home)
+        joint, apart = self.acct("Joint", other), self.acct("Not shared", other)
+        self.ordinary(joint, other)
+        self.stub(joint, other)
+        self.add(joint, "-9", st=other)
+        self.stub(apart, other)
+        mine = self.acct()
+        real = self.st.save_category({"name": "Uncategorized", "kind": "expense"})
+        self.st.save_transaction({"account_id": mine, "date": "2026-12-09", "payee": "Odd", "amount": "-4", "category_id": real})
+        self.system.approve_share(me, self.system.request_share(me, home, joint, "alex", "view"), 1)
+        get = lambda kind: {(r["name"], bool(r.get("uncategorized"))): (r["total"], bool(r["id"])) for r in   # noqa: E731
+                            self.c.call("GET", f"/api/reports/spending?kind={kind}&{self.Q}", env=1)}
+        self.assertEqual(get("income"), {("Wages & Salary", False): (240000, False), ("Investment Income", False): (1500, False)})
+        self.assertEqual(get("expense"), {("Groceries", False): (8000, False), ("Uncategorized", True): (900, False),
+                                          ("Uncategorized", False): (400, True)})
+        m = self.month(other, account_ids=[joint])
+        self.assertEqual((m["income"], m["spending"]), (241500, 8900))
+        back = (dt.date.today().year - 2026) * 12 + dt.date.today().month - 12 + 1
+        if back >= 1:   # (the server's own months, whenever this runs)
+            m = self.c.call("GET", f"/api/reports/monthly?months={back}", env=1)[0]
+            self.assertEqual((m["month"], m["income"], m["spending"]), ("2026-12", 241500, 9300))
+
+    def test_another_currency_matches_the_budget(self):
+        self.serve()
+        self.st.set_money_settings({"home": "USD", "rates": {"EUR": "1.1"}})
+        eur = self.acct("Euro account", currency="EUR")
+        self.stub(eur)
+        budget = {}
+        for c in self.st.category_totals(self.FROM, self.TO):
+            k = (c["kind"], c["parent_name"] or c["name"])
+            budget[k] = budget.get(k, 0) + c["total"]
+        got = {("income", n): v for (n, _), v in self.totals("income").items()}
+        got.update({("expense", n): -v for (n, _), v in self.totals().items()})
+        self.assertEqual(got, {k: v for k, v in budget.items() if v})
+        t = self.rows(f"category={self.cat('Wages & Salary')}&kind=income")
+        self.assertEqual([(x["amount"], x["currency"]) for x in t], [(240000, "EUR")])
+
+    def test_a_net_pay_category_deleted_since(self):
+        self.serve()
+        chk = self.acct()
+        self.ordinary(chk)
+        self.stub(chk)
+        self.st.delete_category(self.cat("Wages & Salary : Net Pay"))
+        # The budget takes the paystub's lines out and adds nothing back; so do the reports.
+        self.assertEqual({(c["name"], c["total"]) for c in self.st.category_totals(self.FROM, self.TO)},
+                         {("Groceries", -8000), ("Interest", 1500)})
+        self.assertEqual(self.totals(), {("Groceries", False): 8000})
+        self.assertEqual(self.totals("income"), {("Investment Income", False): 1500})
+        self.assertEqual((self.month()["income"], self.month()["spending"]), (1500, 8000))
+        self.assertEqual(self.rows(f"category={self.cat('Wages & Salary')}&kind=income"), [])
+        self.check_drills()
+
+    def test_without_paystubs_or_uncategorized_money_nothing_changes(self):
+        self.serve()
+        chk, sav = self.acct(), self.acct("Savings", typ="Savings")
+        self.ordinary(chk)
+        for n in (1, 2, 3):   # (one day's entries: their order too)
+            self.add(chk, f"-{n}", "Groceries", payee=f"Shop {n}")
+        self.add(chk, "2", "Groceries", payee="Refund", day="2026-12-20")
+        self.st.save_transaction({"account_id": chk, "date": "2026-12-12", "amount": "-50", "transfer_account_id": sav})
+        self.assertEqual(self.totals(), {("Groceries", False): 8400})
+        self.assertEqual(self.totals("income"), {("Investment Income", False): 1500})
+        self.assertEqual((self.month()["income"], self.month()["spending"]), (1500, 8400))
+        for name, kind in (("Groceries", "expense"), ("Investment Income", "income")):
+            cid = self.cat(name)
+            was = self.c.call("GET", f"/api/transactions?category={cid}&{self.Q}", env=1)
+            now = self.rows(f"category={cid}&kind={kind}")
+            keys = ("id", "date", "account_name", "payee", "category_label", "amount", "currency")
+            self.assertTrue(was)
+            self.assertEqual([[t[k] for k in keys] for t in now], [[t[k] for k in keys] for t in was])
+        self.check_drills()
+
+    def test_uncategorized_money_shows(self):
+        self.serve()
+        me = self.system.q1("SELECT id FROM users WHERE username='alex'")["id"]
+        home = self.system.create_env(me, "Household")
+        other = self.system.store(home)
+        chk = self.acct()
+        self.ordinary(chk)
+        self.stub(chk, extra=[{"side": "add", "label": "Reimbursement", "amount": "40"}])   # (an addition with no category)
+        self.add(chk, "-25", payee="Mystery")
+        self.add(chk, "6", payee="Found", day="2026-12-12")
+        real = self.st.save_category({"name": "Uncategorized", "kind": "expense"})
+        self.st.save_transaction({"account_id": chk, "date": "2026-12-09", "payee": "Odd", "amount": "-4", "category_id": real})
+        joint = self.acct("Joint", other)
+        self.add(joint, "-11", payee="Mystery 2", day="2026-12-15", st=other)
+        self.assertEqual(self.totals(), {("Groceries", False): 8000, ("Uncategorized", True): 2500, ("Uncategorized", False): 400})
+        self.assertEqual(self.totals("income"), {("Wages & Salary", False): 244000, ("Investment Income", False): 1500,
+                                                 ("Uncategorized", True): 600})
+        m = self.month()
+        self.assertEqual((m["income"], m["spending"]), (244000 + 1500 + 600, 8000 + 2500 + 400))
+        with self.on():
+            self.assertEqual(sum(r["total"] for r in self.st.summary()["spending"]), 10900)
+        names = lambda q: [(t["payee"], t["amount"]) for t in self.rows(q)]   # noqa: E731
+        self.assertEqual(names("category=none&kind=expense"), [("Mystery", -2500)])
+        self.assertEqual(names("category=none&kind=income"), [("Found", 600)])
+        self.assertEqual(names(f"category={real}&kind=expense"), [("Odd", -400)])
+        self.assertEqual(names("category=none&kind=expense&scope=all"), [("Mystery 2", -1100), ("Mystery", -2500)])
+        self.assertEqual(names("name=Uncategorized&kind=expense&scope=all"), [("Odd", -400)])
+        both = self.c.call("GET", f"/api/reports/spending?kind=expense&{self.Q}&scope=all", env=1)
+        self.assertEqual(sorted((bool(r.get("uncategorized")), r["total"]) for r in both if r["name"] == "Uncategorized"),
+                         [(False, 400), (True, 3600)])
+        self.check_drills()
+        # The budget's "Not in the budget": a group of its own, apart from the real category's.
+        self.c.call("PUT", "/api/budget", {"items": [{"category_id": self.cat("Groceries"), "amount": "100"}]}, env=1)
+        b = self.c.call("GET", "/api/budget?month=2026-12", env=1)
+        nib = b["not_in_budget"]
+        self.assertEqual([(g["name"], bool(g.get("uncategorized")), g["amount"], [(a["name"], a["amount"]) for a in g["accounts"]])
+                          for g in nib["categories"]],
+                         [("Uncategorized", True, 2500, [("Checking", 2500)]), ("Uncategorized", False, 400, [("Checking", 400)])])
+        self.assertEqual((nib["amount"], b["expense_actual"]), (2900, 8000))
+        nib = self.c.call("GET", "/api/budget?month=2026-12&scope=all", env=1)["not_in_budget"]
+        self.assertEqual([(bool(g.get("uncategorized")), g["amount"], len(g["accounts"])) for g in nib["categories"]],
+                         [(True, 3600, 2), (False, 400, 1)])
+
+    def test_home_across_environments_keeps_the_two_apart(self):
+        self.serve()
+        me = self.system.q1("SELECT id FROM users WHERE username='alex'")["id"]
+        other = self.system.store(self.system.create_env(me, "Household"))
+        t = dt.date.today().isoformat()
+        real = other.save_category({"name": "Uncategorized", "kind": "expense"})
+        self.add(self.acct(), "-5", day=t)
+        other.save_transaction({"account_id": self.acct("Joint", other), "date": t, "payee": "Odd", "amount": "-4", "category_id": real})
+        s = self.c.call("GET", "/api/summary?scope=all", env=1)["spending"]
+        self.assertEqual([(r["name"], bool(r.get("uncategorized")), r["total"]) for r in s],
+                         [("Uncategorized", True, 500), ("Uncategorized", False, 400)])
+
+    def test_transfers_with_no_other_half_arent_uncategorized(self):
+        st, chk = self.st, self.acct()
+        # To an account deleted since.
+        gone = self.acct("Old Savings", typ="Savings")
+        st.save_transaction({"account_id": chk, "date": "2026-12-05", "amount": "-70", "transfer_account_id": gone})
+        st.delete_account(gone)
+        # To another environment.
+        self.add(chk, "-60")
+        st.db.execute("UPDATE transactions SET xlink_id=1, xtx_id=1 WHERE amount=-6000")
+        # A payment marked paid with money from outside: in the card it pays, with no spending recorded.
+        old, card = self.acct("Old Checking"), self.acct("Visa", typ="Credit Card", opening_balance="-500")
+        b = st.save_bill({"kind": "transfer", "payee": "Card payment", "account_id": old, "to_account_id": card, "amount": "200",
+                          "frequency": "Monthly", "next_date": "2026-12-15"})
+        st.delete_account(old)
+        self.assertTrue(st.enter_bill(b, {"amount": "200", "date": "2026-12-15"}))
+        # An asset's sale.
+        boat = self.acct("Boat", typ="Asset", opening_balance="50", details={"asset_kind": "vehicle"})
+        from moneyapp import sales
+        sales.save(st, {"date": "2026-12-20", "price": "50", "legs": [{"to": chk, "amount": "50"}]}, aid=boat)
+        self.assertEqual(len([t for t in st.transactions(start=self.FROM, end=self.TO) if not t["category_id"]
+                              and not t["transfer_id"] and t["value_cents"] is None]), 4)   # (all four are there, with no partner)
+        self.assertEqual((self.totals(), self.totals("income")), ({}, {}))
+        self.assertEqual((self.month()["income"], self.month()["spending"]), (0, 0))
+        self.assertEqual(st.budget("2026-12")["not_in_budget"]["amount"], 0)
+        for kind in ("expense", "income"):
+            self.assertEqual(st.report_entries(self.FROM, self.TO, kind, "none"), [])
+
+    def test_the_counting_rule_and_the_pickers(self):
+        static = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "moneyapp", "static")
+        read = lambda *p: open(os.path.join(static, *p), encoding="utf-8").read()   # noqa: E731
+        js, help_js = read("app.js"), read("help.js")
+        rule = re.search(r'id="cardRule">([^<]*)</p>', js)[1]
+        cards = help_js[help_js.index('{ id: "cards"'):help_js.index('{ id: "receipts"')]
+        para = cards[cards.index("Which month card spending counts in"):]
+        for text in (rule, para[:para.index("</p>")]):
+            for words in ("each purchase", "statement", "details-only card"):
+                self.assertIn(words, text)
+            self.assertNotIn("\u2014", text)
+        for code, words in (("fr", "Le mois où comptent"), ("es", "En qué mes cuenta"), ("pt", "Em que mês conta")):
+            self.assertIn(words, read("lang", f"help.{code}.js"))
+            for en in ("Uncategorized", rule):
+                self.assertRegex(read("lang", f"{code}.js"), re.escape(json.dumps(en, ensure_ascii=False)) + ': "[^"]')
+        self.assertIn('sel.innerHTML = `<option value="">Uncategorized</option>` + catsFor', js)   # (quick entry's)
+        # Saved with the blank option: still no category.
+        tid = self.st.save_transaction({"account_id": self.acct(), "date": "2026-12-10", "amount": "-5", "payee": "Shop", "category_id": ""})
+        self.assertIsNone(self.st.q1("SELECT category_id FROM transactions WHERE id=?", (tid,))["category_id"])
+
+    def test_the_screen_draws_and_asks_for_the_right_lines(self):
+        """The report as app.js draws it, run in node with the page stood in for: its lines, what a click asks
+        for, the rule's line, and the pickers' blank options."""
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is needed")
+        js = self.app_js()
+        part = lambda a, b: js[js.index(a):js.index(b, js.index(a))]   # noqa: E731
+        code = "\n".join([part("function catOptions(", "// A category's full name"), part("function paystubTargets(", "\n}\n") + "\n}",
+                          part("async function renderReports(", "\n}\n") + "\n}"])
+        out = subprocess.run([node, "-e", """
+const asked = [], S = { cats: [{ id: 3, name: "Pay", kind: "income" }] }, reportState = {};
+let html = "", ROWS, ALL, clicks;
+const esc = s => String(s), tr = s => s, catName = c => c.name, catFull = c => c.name, accountsHere = () => [], fmt = String, niceDate = String;
+const drawing = () => () => true, reportKinds = () => ["spending", "income"], tabVisit = () => 0, REPORT_TABS = [], rangeDates = () => ["A", "B"];
+const reportScopeAll = () => ALL, scopeQS = () => ALL ? "&scope=all&envs=1,2" : "", topItems = () => [], donut = () => "", legend = () => "";
+const reportsHead = () => "", fitReportTabs = () => 0, helpLinkInTitle = () => 0, drill = {}, v = { set innerHTML(h) { html = h; } }, view = () => v, q = () => drill;
+const GET = async u => { asked.push(u); return u.includes("/entries") ? [] : ROWS; };
+const qa = sel => sel !== "[data-cat], [data-catname]" ? [] : clicks = [...html.matchAll(/<tr class="click" data-(cat|catname)="([^"]*)"/g)]
+  .map(m => ({ dataset: { [m[1]]: m[2] }, cells: [{ textContent: "x" }] }));
+""" + code + """
+(async () => {
+  const res = { blanks: [catOptions(""), paystubTargets("add", ""), paystubTargets("earn", ""), catOptions("", { blank: "(choose a category)" })]
+    .map(h => /<option value="">([^<]*)</.exec(h)[1]) };
+  for (const [key, kind, all, rows] of [["one", "spending", false, [{ id: 7, name: "Food", total: 5 }, { id: "none", name: "Uncategorized", total: 2, uncategorized: true }, { id: null, name: "Shared", total: 1 }]],
+    ["every", "income", true, [{ id: null, name: "A & B", total: 5 }, { id: null, name: "Uncategorized", total: 2, uncategorized: true }, { id: null, name: "Uncategorized", total: 1 }]]]) {
+    Object.assign(reportState, { kind, range: "x" }); ALL = all; ROWS = rows; asked.length = 0;
+    await renderReports();
+    const rule = html.includes('id="cardRule"');
+    for (const c of clicks) await c.onclick();
+    res[key] = { rule, asked: asked.slice(1) };
+  }
+  console.log(JSON.stringify(res));
+})();"""], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        r = json.loads(out.stdout)
+        self.assertEqual(r["blanks"], ["Uncategorized", "Uncategorized", "(choose)", "(choose a category)"])
+        e = "/api/reports/entries?"
+        self.assertEqual(r["one"], {"rule": True, "asked": [f"{e}category=7&kind=expense&from=A&to=B", f"{e}category=none&kind=expense&from=A&to=B"]})
+        tail = "&kind=income&from=A&to=B&scope=all&envs=1,2"
+        self.assertEqual(r["every"], {"rule": False, "asked": [f"{e}name=A%20%26%20B{tail}", f"{e}category=none{tail}", f"{e}name=Uncategorized{tail}"]})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -184,6 +184,20 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   Monthly amount per category; a main category's actual includes subcategories that have no budget
   line of their own (that roll-up is **estimated**).
 - Reports leave out transfers and "Not an Expense" (**estimated**).
+- Reports count money that entered or left an account (RULES ADDED, Mike's rulings 2027-01-01). Where the
+  money goes, Where the money comes from, Income vs. spending and Home's figure count a paystub once, at its
+  whole take-home pay (parts split to other accounts included), in its stored net pay category, by the
+  budget's own correction (`Store._paystub_shift`, with its edges: no net pay category, one deleted since,
+  or a net of zero adds nothing back). Gross pay and what was withheld aren't in them. Behind a line, a
+  paystub is one row at that amount, never its parts. The year-end tax report keeps every line.
+- Uncategorized money in the reports (RULES ADDED, same rulings): money with no category shows as an
+  "Uncategorized" line, its sign giving the side, and counts in the totals. It never merges with a category
+  somebody named "Uncategorized" (`uncategorized` on the line, id "none"). Not counted as uncategorized
+  (`Store._uncategorized`): a paystub's lines, and entries that read as transfers with no other half here
+  (to another environment, to an account deleted since, an asset's sale or purchase, a payment marked paid
+  with money from outside). An entry with no category still stores none; the pickers call it "Uncategorized".
+- Card spending counts when it's first recorded (by design, Mike's ruling 2027-01-01): a charge when it's
+  charged, a statement kept by statement balance when it closes, a payment to a details-only card when paid.
 - Paychecks (the person's design, not the original's): take-home pay alone is enough. With gross
   pay, Other deductions = gross + added after taxes − take-home − itemized deductions; it can't be
   below $0. An employer's usual level comes from its latest 6 paychecks (take-home only / gross and
@@ -1140,7 +1154,8 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   its own way) shows as "Not in the budget: $X", with what was spent in all. It opens to each such
   category with the accounts the money left and their amounts; an account opens its register filtered
   to that month (in its own environment when the budget covers several). Nothing is put into the
-  budget by it. A month with none shows no line (not $0). Uncategorized spending isn't in it.
+  budget by it. A month with none shows no line (not $0). Spending with no category is a group of its own
+  in it, "Uncategorized" (RULE CHANGED, Mike's ruling 2027-01-01); it still has no budget line.
 - Starting as root (RULE REVISED, finding 64, Duet Package 5): MoneyThistle gives up root (to PUID/PGID,
   99:100 by default, handing its data folders over first) only in a container or when PUID is set.
   Started as root anywhere else it keeps running as root and leaves the data folders' owners alone.

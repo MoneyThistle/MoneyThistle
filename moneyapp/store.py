@@ -4949,23 +4949,24 @@ class Store:
         skip_groups = {g for ln in loans for g in ln["group_ids"]}
         skip_groups |= {p["group_id"] for p in self.q("SELECT group_id FROM paystubs WHERE date>=? AND date<=?",
                                                       (start.isoformat(), end.isoformat())) if p["group_id"]}
+        # Spending with no category is in no budget line either: a group of its own.
         loose_ids = [c["id"] for c in cats if c["kind"] == "expense" and c["id"] not in counted]
         not_in = {}
-        if loose_ids:
-            marks = ",".join("?" * len(loose_ids))
-            extra, args = "", []
-            if skip_groups:
-                extra, args = f" AND COALESCE(t.group_id,0) NOT IN ({','.join('?' * len(skip_groups))})", list(skip_groups)
-            for r in self.q("SELECT t.category_id, t.account_id, a.name AS account_name, SUM(fx(t.amount, t.account_id)) AS s "
-                            "FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.transfer_id IS NULL "
-                            f"AND t.category_id IN ({marks}) AND t.date>=? AND t.date<=?{extra} GROUP BY 1, 2",
-                            loose_ids + [start.isoformat(), end.isoformat()] + args):
-                if not r["s"]:
-                    continue
-                g = not_in.setdefault(r["category_id"], {"category_id": r["category_id"], "name": by_id[r["category_id"]]["full_name"],
-                                                          "amount": 0, "accounts": []})
-                g["amount"] -= r["s"]
-                g["accounts"].append({"account_id": r["account_id"], "name": r["account_name"], "amount": -r["s"]})
+        extra, args = "", []
+        if skip_groups:
+            extra, args = f" AND COALESCE(t.group_id,0) NOT IN ({','.join('?' * len(skip_groups))})", list(skip_groups)
+        for r in self.q("SELECT t.category_id, t.account_id, a.name AS account_name, SUM(fx(t.amount, t.account_id)) AS s "
+                        "FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.transfer_id IS NULL "
+                        f"AND (t.category_id IN ({','.join('?' * len(loose_ids))}) OR ({self._uncategorized('expense')})) "
+                        f"AND t.date>=? AND t.date<=?{extra} GROUP BY 1, 2",
+                        loose_ids + [start.isoformat(), end.isoformat()] + args):
+            if not r["s"]:
+                continue
+            cid = r["category_id"]
+            g = not_in.setdefault(cid, {"category_id": cid, "name": by_id[cid]["full_name"] if cid else "Uncategorized",
+                                        "amount": 0, "accounts": [], **({} if cid else {"uncategorized": True})})
+            g["amount"] -= r["s"]
+            g["accounts"].append({"account_id": r["account_id"], "name": r["account_name"], "amount": -r["s"]})
         groups = sorted((g for g in not_in.values() if g["amount"]), key=lambda g: (-g["amount"], g["name"].lower()))
         for g in groups:
             g["accounts"].sort(key=lambda a: (-a["amount"], a["name"].lower()))
@@ -4992,12 +4993,66 @@ class Store:
         ids = [int(a) for a in account_ids] or [-1]
         return f" AND {col} IN ({','.join('?' * len(ids))})", ids
 
+    # Money with no category still shows in the reports, as a line of its own (Mike's ruling, 2027-01-01).
+    # Its id there; `uncategorized` on a line tells it from a real category somebody named the same.
+    UNCATEGORIZED = "none"
+
+    @staticmethod
+    def _uncategorized(kind=None):
+        """SQL for the entries (t) that count as uncategorized, their sign giving the side. Left out: every
+        paystub's lines (it counts at its take-home pay), and what reads as a transfer with no other half
+        here: one to another environment or to an account deleted since, an asset's sale or purchase, and a
+        payment marked paid with money from outside (no spending is recorded for it)."""
+        sign = {"expense": " AND t.amount<0", "income": " AND t.amount>0"}.get(kind, "")
+        return ("t.category_id IS NULL AND t.transfer_id IS NULL AND t.xlink_id IS NULL AND t.gone_transfer IS NULL "
+                "AND NOT (t.sale_id IS NOT NULL AND (COALESCE(t.part,'')='buy' OR COALESCE(t.part,'') LIKE 'leg:%')) "
+                "AND NOT EXISTS(SELECT 1 FROM paystubs ps WHERE ps.group_id=t.group_id) "
+                "AND t.id NOT IN (SELECT transaction_id FROM bill_history WHERE by_hand=1 AND transaction_id IS NOT NULL "
+                "UNION SELECT escrow_tx_id FROM bill_history WHERE by_hand=1 AND escrow_tx_id IS NOT NULL)" + sign)
+
+    def report_entries(self, start, end, kind="expense", category_id=None, name=None, limit=None):
+        """The entries behind one line of "Where the money goes" or "comes from", newest first: a main
+        category's, by its id or (matching across environments) its name, or the uncategorized ones
+        (category_id UNCATEGORIZED). They add up as the line does: a paystub is one row, its whole
+        take-home pay in its net pay category, and never its parts."""
+        stubs = []
+        if category_id == self.UNCATEGORIZED:
+            line, args = self._uncategorized(kind), []
+        else:
+            line, args = ("COALESCE(p.name, c.name)=? COLLATE NOCASE", [name]) if name else ("COALESCE(p.id, c.id)=?", [int(category_id or 0)])
+            line, args = "c.kind=? AND " + line, [kind] + args
+            stubs = self.q("SELECT MIN(t.id) AS id, COALESCE(t.seq,0) AS seq, ps.group_id, ps.account_id, ps.date, ps.employer AS payee, "
+                           "ps.net AS amount, 1 AS paystub, COALESCE(a.name,'') AS account_name, a.currency, c.id AS category_id, "
+                           "c.name AS category_name, c.kind AS category_kind, p.name AS parent_category_name, NULL AS transfer_account_name "
+                           "FROM paystubs ps JOIN categories c ON c.id=ps.net_category_id LEFT JOIN categories p ON p.id=c.parent_id "
+                           "LEFT JOIN accounts a ON a.id=ps.account_id LEFT JOIN transactions t ON t.group_id=ps.group_id "
+                           f"WHERE ps.net<>0 AND {line} AND ps.date>=? AND ps.date<=? GROUP BY ps.group_id", args + [start, end])
+            line += " AND NOT EXISTS(SELECT 1 FROM paystubs ps WHERE ps.group_id=t.group_id)"
+        rows = self._decorate(self.q(self.TX_SELECT + f"WHERE t.transfer_id IS NULL AND {line} AND t.date>=? AND t.date<=?",
+                                     args + [start, end]) + stubs)
+        rows.sort(key=lambda r: (r["date"], r["seq"], r["id"] or 0), reverse=True)
+        return rows[:limit]
+
     def spending_by_category(self, start, end, kind="expense", account_ids=None):
+        """Totals per main category, as money that entered or left an account: a paystub counts once, at its
+        take-home pay, and money with no category has a line of its own."""
         extra, ids = self._acct_filter(account_ids)
         rows = self.q("SELECT COALESCE(p.id, c.id) AS id, COALESCE(p.name, c.name) AS name, "
                       "COALESCE(SUM(fx(t.amount, t.account_id)),0) AS total FROM transactions t JOIN categories c ON c.id=t.category_id "
                       "LEFT JOIN categories p ON p.id=c.parent_id WHERE t.transfer_id IS NULL "
                       "AND c.kind=? AND t.date>=? AND t.date<=?" + extra + " GROUP BY 1,2", [kind, start, end] + ids)
+        # Paystubs count at their take-home pay, as in the budget: each category's change goes to the line
+        # it's in (a main category's), which the shift alone can be the reason for.
+        lines = {r["id"]: r for r in rows}
+        cats = {c["id"]: c for c in self.q("SELECT c.id, c.kind, COALESCE(p.id, c.id) AS line, COALESCE(p.name, c.name) AS name "
+                                           "FROM categories c LEFT JOIN categories p ON p.id=c.parent_id")}
+        for cid, v in self._paystub_shift(start, end, account_ids).items():
+            c = cats.get(cid)   # (none: a category deleted since, which the budget leaves out too)
+            if c and c["kind"] == kind:
+                lines.setdefault(c["line"], {"id": c["line"], "name": c["name"], "total": 0})["total"] += v
+        loose = self.q1("SELECT COALESCE(SUM(fx(t.amount, t.account_id)),0) AS s FROM transactions t WHERE "
+                        f"{self._uncategorized(kind)} AND t.date>=? AND t.date<=?" + extra, [start, end] + ids)["s"]
+        rows = list(lines.values()) + [{"id": self.UNCATEGORIZED, "name": "Uncategorized", "total": loose, "uncategorized": True}]
         for r in rows:
             r["total"] = -r["total"] if kind == "expense" else r["total"]
         rows = [r for r in rows if r["total"] != 0]
@@ -5173,11 +5228,20 @@ class Store:
                       "FROM transactions t JOIN categories c ON c.id=t.category_id "
                       "WHERE t.transfer_id IS NULL AND c.kind IN ('income','expense') AND t.date>=?" + extra +
                       " GROUP BY 1,2", [first.isoformat()] + ids)
+        # Uncategorized money counts too, on the side its sign gives.
+        rows += self.q("SELECT substr(t.date,1,7) AS month, CASE WHEN t.amount<0 THEN 'expense' ELSE 'income' END AS kind, "
+                       "COALESCE(SUM(fx(t.amount, t.account_id)),0) AS total FROM transactions t "
+                       f"WHERE {self._uncategorized()} AND t.date>=?" + extra + " GROUP BY 1,2", [first.isoformat()] + ids)
+        kinds = {c["id"]: c["kind"] for c in self.q("SELECT id, kind FROM categories")}
         out = []
         for i in range(months):
-            m = add_months(first, i, 1).strftime("%Y-%m")
-            inc = sum(r["total"] for r in rows if r["month"] == m and r["kind"] == "income")
-            exp = -sum(r["total"] for r in rows if r["month"] == m and r["kind"] == "expense")
+            m, start, end = self.month_range(add_months(first, i, 1).strftime("%Y-%m"))
+            shift = {"income": 0, "expense": 0}   # (paystubs count at their take-home pay)
+            for cid, v in self._paystub_shift(start.isoformat(), end.isoformat(), account_ids).items():
+                if kinds.get(cid) in shift:
+                    shift[kinds[cid]] += v
+            inc = sum(r["total"] for r in rows if r["month"] == m and r["kind"] == "income") + shift["income"]
+            exp = -sum(r["total"] for r in rows if r["month"] == m and r["kind"] == "expense") - shift["expense"]
             out.append({"month": m, "income": inc, "spending": exp, "net": inc - exp})
         return out
 

@@ -166,6 +166,9 @@ I18N.helpText({
       de cuenta (menos lo pagado desde entonces). Marca <i>Mantener el pago de la tarjeta en mi calendario</i> para tener el pago en
       Facturas y depósitos cada mes en el día de pago. Registrar un pago programado a una tarjeta llevada por saldo del estado
       (su propio pago, una transferencia a ella o uno desde otro de tus entornos) puede incluir el estado de cuenta.</p>
+      <p><b>En qué mes cuenta el gasto con tarjeta:</b> en el que se registra por primera vez. En una tarjeta donde ingresas cada
+      compra, un cargo cuenta cuando se hace. En una tarjeta llevada por saldo del estado de cuenta, el estado cuenta cuando cierra.
+      Un pago a una tarjeta de solo datos cuenta cuando se paga, porque el pago es el primer registro de ese gasto.</p>
       <p><b>Una tarjeta para un solo tipo de gasto</b> (gastos elegibles de HSA, donativos, un negocio): elígelo en
       <i>¿Para qué se usa esta tarjeta?</i>. Sus cargos y estados de cuenta van solos a esa categoría.</p>
       <p><b>Último día del mes:</b> ingresa 31 como día de corte o de pago. Los meses más cortos usan su último día;

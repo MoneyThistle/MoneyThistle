@@ -166,6 +166,9 @@ I18N.helpText({
       (menos o que já foi pago desde então). Marque <i>Manter o pagamento do cartão na minha agenda</i> para ter o pagamento em
       Contas e depósitos todo mês no dia do vencimento. Lançar um pagamento agendado para um cartão controlado pelo saldo da
       fatura (o dele, uma transferência para ele ou um pago de outro dos seus ambientes) pode incluir a fatura.</p>
+      <p><b>Em que mês conta o gasto no cartão:</b> no mês em que é registrado pela primeira vez. Num cartão em que você lança cada
+      compra, a compra conta quando é feita. Num cartão controlado pelo saldo da fatura, a fatura conta quando fecha. O pagamento de
+      um cartão só com os dados conta quando é pago, porque é o primeiro registro desse gasto.</p>
       <p><b>Um cartão para um só tipo de gasto</b> (despesas elegíveis à HSA, doações, uma empresa): escolha em
       <i>Para que serve este cartão?</i>. As compras e faturas dele vão sozinhas para essa categoria.</p>
       <p><b>Último dia do mês:</b> digite 31 no dia de fechamento ou de vencimento. Meses mais curtos usam o último dia;
