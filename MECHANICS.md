@@ -1204,6 +1204,13 @@ split) are used when there are at least two. Worked out by the server (`store.gu
   sends the version it was loaded with; if another tab or window changed the settings since, nothing in it is
   saved and it says to reload. A save of one setting sends no version and always applies. The form's own tab
   doesn't make it stale: each answer says which version it made, and the form moves past those.
+- A lost request (NEW, Mike's decision 2027-01-02). A read (GET) whose connection fails before any answer comes is
+  asked once more, at once, and only once; if that fails too, it fails as it always has. A change (POST, PUT, DELETE)
+  is never sent again: the first one may have arrived. Nor is a read that went 30 seconds without an answer, or one
+  the server answered with an error.
+- A settings reload that fails (NEW, Mike's decision 2027-01-02), or whose answer can't be read, keeps the settings
+  the page already has, language and theme included, as long as they're those of the person signed in now. With none
+  of theirs to keep, the page starts from the defaults.
 - Restoring a backup (audit cards 15, 16 and 20, one path for the web, the Backups page, setting up
   from a backup and main.py --restore). An upload is first checked for who sent it (an administrator
   on the Backups page; before setup, only while nobody can sign in), before any of it is read; then

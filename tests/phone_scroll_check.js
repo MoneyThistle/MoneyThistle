@@ -45,7 +45,7 @@ async function place(hash, sel, y) {
   try {
     ws = new WebSocket((await browserPage(PORT)).webSocketDebuggerUrl);
     await new Promise(r => ws.onopen = r);
-    ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
+    ws.onmessage = m => { const d = JSON.parse(m.data); pageWaits.heard(ws, d); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
     await send("Page.enable"); await send("Runtime.enable"); await watch();
     await size(390, 844);
     await send("Page.navigate", { url: BASE + "/" }); await signInForm();
@@ -58,6 +58,7 @@ async function place(hash, sel, y) {
     await size(1400, 844); await resized(1400); res.menu.wide = await menu();
     await size(390, 844); await resized(390); res.menu.phoneAgain = await menu();
   } catch (e) { res.error = await failed(e); }
+  res.lost_requests = pageWaits.lost();
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

@@ -37,7 +37,7 @@ const said = async text => { await poll(async () => (await toastText()).includes
   try {
     ws = new WebSocket((await browserPage(PORT)).webSocketDebuggerUrl);
     await new Promise(r => ws.onopen = r);
-    ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
+    ws.onmessage = m => { const d = JSON.parse(m.data); pageWaits.heard(ws, d); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
     await send("Page.enable"); await send("Runtime.enable"); await watch();
     await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 1200, deviceScaleFactor: 1, mobile: false });
     await send("Page.navigate", { url: BASE + "/" }); await signInForm();
@@ -81,6 +81,7 @@ const said = async text => { await poll(async () => (await toastText()).includes
     await go("#/tools"); await shown(".promo-sec", "the tracker");
     res.viewOnly = { heads: await heads(), inputs: await ev(`document.querySelector(".promo-sec").querySelectorAll("input, [data-pedit]").length`) };
   } catch (e) { res.error = await failed(e); }
+  res.lost_requests = pageWaits.lost();
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

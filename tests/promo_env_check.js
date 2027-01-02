@@ -29,7 +29,7 @@ const options = () => ev(`[...document.querySelectorAll("#dlgBody [name=where] o
   try {
     ws = new WebSocket((await browserPage(PORT)).webSocketDebuggerUrl);
     await new Promise(r => ws.onopen = r);
-    ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
+    ws.onmessage = m => { const d = JSON.parse(m.data); pageWaits.heard(ws, d); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
     await send("Page.enable"); await send("Runtime.enable"); await watch();
     await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
     await send("Page.navigate", { url: BASE + "/" }); await signInForm();
@@ -56,6 +56,7 @@ const options = () => ev(`[...document.querySelectorAll("#dlgBody [name=where] o
     res.moveToast = await toastText();
     res.leftHere = await ev(`GET("/api/promos").then(d => d.sections.flatMap(s => s.promos).map(p => p.name))`);
   } catch (e) { res.error = await failed(e); }
+  res.lost_requests = pageWaits.lost();
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

@@ -38,7 +38,7 @@ const stars = area => ev(`Object.fromEntries([...document.querySelectorAll('nav.
   try {
     ws = new WebSocket((await browserPage(PORT)).webSocketDebuggerUrl);
     await new Promise(r => ws.onopen = r);
-    ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
+    ws.onmessage = m => { const d = JSON.parse(m.data); pageWaits.heard(ws, d); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
     await send("Page.enable"); await send("Runtime.enable"); await watch();
     await send("Page.navigate", { url: BASE + "/" }); await signInForm();
     await signIn(USER, PASS);
@@ -99,7 +99,7 @@ const stars = area => ev(`Object.fromEntries([...document.querySelectorAll('nav.
       const t = await (await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method: "PUT" })).json();
       const w = new WebSocket(t.webSocketDebuggerUrl); await new Promise(r => w.onopen = r);
       let n = 0; const waiting = new Map();
-      w.onmessage = m => { const d = JSON.parse(m.data); if (d.id && waiting.has(d.id)) { const p = waiting.get(d.id); waiting.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
+      w.onmessage = m => { const d = JSON.parse(m.data); pageWaits.heard(w, d); if (d.id && waiting.has(d.id)) { const p = waiting.get(d.id); waiting.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
       const s2 = (method, params = {}) => new Promise((res, rej) => { const i = ++n; waiting.set(i, { res, rej }); w.send(JSON.stringify({ id: i, method, params })); });
       const e2 = async expr => { const r = await s2("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
         if (r.exceptionDetails) throw new Error(expr.slice(0, 120) + " :: " + JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
@@ -148,6 +148,7 @@ const stars = area => ev(`Object.fromEntries([...document.querySelectorAll('nav.
     res.other = { tools: await tools(), stars: await stars("tools") };
     await topTab("reports"); res.other.reports = await ev("location.hash");
   } catch (e) { res.error = await failed(e); }
+  res.lost_requests = pageWaits.lost();
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

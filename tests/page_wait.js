@@ -4,6 +4,7 @@
 //                       longer, up to 120 s, while the page is still working on it: see until)
 //   pageWaits(send, ev) for a page: until(expression, what), rest() and the few built on them
 //   failed(e)           what a check prints when it ends in an error
+//   pageWaits.heard(socket, message), pageWaits.lost()   the requests the browser lost (see LOST)
 // A wait that gives up, and any other error a check ends in, also says what the page showed at that moment: the
 // error notices showing, the last error toasts (gone from the page after 4.5 s) and the start of its text.
 // Not a check itself: nothing here asserts on the app.
@@ -31,8 +32,28 @@ async function showing(seen) {
   finally { clearTimeout(timer); }
 }
 // A check's error, in full: a wait that gave up already says what the page showed; any other is told it here.
+// The requests lost on the way come last.
 async function failed(e) {
-  return String(e && e.stack || e) + (e && e.told ? "" : await showing(first));
+  const said = String(e && e.stack || e) + (e && e.told ? "" : await showing(first));
+  return said + (LOST.length ? ` (lost requests: ${LOST.map(x => `${x.method} ${x.url} ${x.error}`).join(" / ")})` : "");
+}
+
+// The requests whose connection failed, as the browser itself says it (net::ERR_...), for the whole run of a check.
+// Kept here, not in the page: a reload would lose it, and the page never learns the reason. Every check hands on
+// what its sockets hear. Not counted: net::ERR_ABORTED, a request the page itself dropped (by moving on, say).
+const LOST = [], ASKED = new WeakMap();   // (ASKED: each socket's requests under way, by the browser's id for them)
+function heard(socket, { method, params }) {
+  if (!ASKED.has(socket)) ASKED.set(socket, new Map());
+  const asked = ASKED.get(socket);
+  if (method === "Network.requestWillBeSent") asked.set(params.requestId, { url: params.request.url, method: params.request.method });
+  else if (method === "Network.loadingFinished") asked.delete(params.requestId);
+  else if (method === "Network.loadingFailed" && asked.has(params.requestId)) {
+    const one = { ...asked.get(params.requestId), error: params.errorText || "(no reason given)" };
+    asked.delete(params.requestId);
+    if (one.error === "net::ERR_ABORTED") return;
+    LOST.push(one);
+    try { fs.writeSync(2, `lost request: ${one.method} ${one.url} ${one.error}\n`); } catch (e) { }   // (there even if the check never ends)
+  }
 }
 
 // what: the state awaited, in words (or a function giving them, asked for only when it never came).
@@ -173,7 +194,7 @@ function pageWaits(send, ev) {
   };
   return {
     until, rest,
-    watch: () => send("Page.addScriptToEvaluateOnNewDocument", { source: WATCH }),   // (before the page is opened)
+    watch: async () => { await send("Network.enable"); await send("Page.addScriptToEvaluateOnNewDocument", { source: WATCH }); },   // (before the page is opened)
     shown: (sel, what) => and(`!!document.querySelector(${JSON.stringify(sel)})`, `${what || "something"} on the page (${sel})`),
     settled: and,
     // (back to this tab: Chrome doesn't draw one behind another, and rest() waits for it to be drawn)
@@ -195,6 +216,10 @@ function pageWaits(send, ev) {
     signedIn: () => reached(`!document.querySelector("#signForm") && !!document.querySelector("#signOut")`, "signed in (the bar with Sign out)"),
   };
 }
+
+// (on a name every check already has)
+pageWaits.heard = heard;
+pageWaits.lost = () => LOST.map(x => ({ ...x }));
 
 // Chrome's own first tab, once it's listening.
 const browserPage = port => poll(async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === "page"), "Chrome's first tab");

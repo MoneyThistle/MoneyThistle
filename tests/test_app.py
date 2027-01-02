@@ -8885,9 +8885,10 @@ def _answering(base, limit=120):
         time.sleep(0.2)
 
 
-def _run_check(test, name, *args):
+def _run_check(test, name, *args, drops=False):
     """A browser check (tests/<name>) against the test's own server, once that answers: what it observed. One that
-    fails, or prints nothing that can be read, fails the test with its error and the end of what it wrote to stderr."""
+    fails, or prints nothing that can be read, fails the test with its error and the end of what it wrote to stderr.
+    One that passes still says which requests the browser lost, if any (not one that drops them on purpose: drops)."""
     node, chrome = _node_and_chrome(test)
     _answering(test.c.base)
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
@@ -8904,6 +8905,8 @@ def _run_check(test, name, *args):
         test.fail(f"{name} printed no answer to read (exit {out.returncode}): {text(out.stdout)[-300:] or '(nothing)'}{said}")
     if "error" in r:
         test.fail(f"{name}: {r['error']}{said}")
+    for x in [] if drops else r.get("lost_requests", []):
+        print(f"\nlost request in {name}: {x['method']} {x['url']}, {x['error']}", file=sys.stderr, flush=True)
     return r
 
 
@@ -14839,6 +14842,164 @@ class ConnectionQueueTests(unittest.TestCase):
         except OSError:
             self.skipTest("no IPv6 on this computer")
         self.burst("::1")
+
+
+class LostRequestTests(unittest.TestCase):
+    """One request lost at the connection (Mike's decision, 2027-01-02): a read is asked once more, a change never; a
+    settings reload that fails keeps the settings the page has; and the browser checks say which request was lost."""
+    setUp, tearDown, day, acct = OvernightFixTests.setUp, OvernightFixTests.tearDown, OvernightFixTests.day, OvernightFixTests.acct
+    serve = RegisterActionTests.serve
+    app_js = RegisterFilterTests.app_js
+
+    def node(self, script, *args):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        out = subprocess.run([node, "-e", script, *args], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout.strip().splitlines()[-1]), out.stderr
+
+    def test_a_read_is_asked_once_more_and_a_change_never(self):
+        js = self.app_js()
+        part = js[js.index("class NeedSignIn"):js.index("// The settings versions this tab's own saves made")]
+        r, _ = self.node("""
+          const window = { AbortController }, S = {}, NOT_ANSWERING = "not answering", keepFromAnswer = () => {};
+          const real = setTimeout, stop = clearTimeout, live = new Set(); let waits = [];
+          setTimeout = (fn, ms) => { waits.push(ms); const t = real(fn, 5); live.add(t); return t; };   // (30 s pass in 5 ms)
+          clearTimeout = t => { live.delete(t); stop(t); };
+          let plan, calls;
+          fetch = (url, opt) => {
+            calls.push({ opt, headers: JSON.stringify(opt.headers), signal: opt.signal, fresh: !opt.signal || !opt.signal.aborted });
+            S.env = 2;   // (another environment picked while it's under way)
+            const how = plan[calls.length - 1];
+            if (how === "lost") return Promise.reject(new TypeError("Failed to fetch"));
+            if (how === "silent") return new Promise((_, rej) => opt.signal.addEventListener("abort", () => rej(opt.signal.reason)));
+            return Promise.resolve({ ok: how === "ok", status: how === "ok" ? 200 : 500, headers: { get: () => null }, json: async () => how === "ok" ? { a: 1 } : { error: "broke" } });
+          };
+        """ + part + """
+          (async () => {
+            const out = {};
+            const go = async (name, method, ...how) => {
+              plan = how; calls = []; waits = []; S.env = 1;
+              const said = await api(method, "/api/x", method === "GET" ? undefined : {}).then(v => JSON.stringify(v), e => e.message);
+              out[name] = { said, sent: calls.length, same: calls.every(c => c.opt === calls[0].opt && c.headers === calls[0].headers),
+                signals: new Set(calls.map(c => c.signal)).size, fresh: calls.every(c => c.fresh), waits, left: live.size };
+            };
+            await go("once", "GET", "lost", "ok"); await go("twice", "GET", "lost", "lost", "ok");
+            await go("silent", "GET", "silent", "ok"); await go("lostThenSilent", "GET", "lost", "silent", "ok"); await go("refused", "GET", "500", "ok");
+            for (const m of ["POST", "PUT", "DELETE"]) await go(m, m, "lost", "ok");
+            delete window.AbortController; await go("old", "GET", "lost", "ok");
+            console.log(JSON.stringify(out));
+          })();
+        """)
+        lost = "Can't reach MoneyThistle. Is it running, and is this device on the same network?"
+        self.assertEqual({k: (v["said"], v["sent"]) for k, v in r.items()}, {
+            "once": ('{"a":1}', 2), "twice": (lost, 2), "silent": ("not answering", 1), "lostThenSilent": ("not answering", 2),
+            "refused": ("broke", 1), "POST": (lost, 1), "PUT": (lost, 1), "DELETE": (lost, 1), "old": ('{"a":1}', 2)})
+        for k, v in r.items():   # (the very same request again, and no timer left running)
+            self.assertEqual((v["same"], v["fresh"], v["left"]), (True, True, 0), k)
+        self.assertEqual((r["once"]["signals"], r["once"]["waits"]), (2, [30000, 30000]))   # (each time 30 s of its own)
+        self.assertEqual((r["PUT"]["waits"], r["old"]["waits"]), ([], []))
+
+    def test_whose_settings_are_kept(self):
+        js = self.app_js()
+        part = js[js.index("let UI_OWNER = null;"):js.index("// What every page starts from")]
+        r, _ = self.node("const S = {};\n" + part + """
+          const me = id => { S.me = id && { user: { id } }; }, fr = { lang: "fr", accent: "#123456" }, out = {};
+          const load = (owner, ui) => { loadedUi(owner, ui); return { ...S.ui }; };
+          me(1); out.first = load(1, null); const one = S.ui; S.ui = undefined; load(1, null); out.copy = S.ui !== one;
+          out.fresh = load(1, { ...fr }); out.failed = load(1, null); out.list = load(1, []); out.text = load(1, "x");
+          S.ui.coffee = true; out.changed = load(1, null);   // (changed in place meanwhile: still theirs)
+          me(2); out.other = load(2, null);
+          me(1); load(1, { ...fr }); me(null); out.nobody = load(1, null);
+          me(1); load(1, { ...fr }); setUi(1, null); out.emptied = load(1, null);   // (a save whose answer couldn't be read)
+          me(1); load(1, { ...fr }); me(2); setUi(1, { ...fr }); out.late = load(2, null);   // (the first person's save answered late)
+          console.log(JSON.stringify(out));
+        """)
+        default = {"theme": "light", "accent": "#1c4b8a", "currency": "", "date_style": "system", "due_days": 14}
+        fr = {"lang": "fr", "accent": "#123456"}
+        self.assertTrue(r.pop("copy"))
+        self.assertEqual(r, {"first": default, "fresh": fr, "failed": fr, "list": fr, "text": fr, "changed": dict(fr, coffee=True),
+                             "other": default, "nobody": default, "emptied": default, "late": default})
+        # Every save goes the same way, whose it is read before its request.
+        self.assertEqual((js.count("S.ui = "), js.count('setUi(myId(), await api("PUT", "/api/settings", ')), (1, 12))
+
+    def test_the_checks_record_what_was_lost(self):
+        helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "page_wait.js")
+        r, err = self.node("""
+          const { pageWaits, failed } = require(process.argv[1]), a = {}, b = {};
+          const asks = (s, requestId, url, method = "GET") => pageWaits.heard(s, { method: "Network.requestWillBeSent", params: { requestId, request: { url, method } } });
+          const fails = (s, requestId, errorText) => pageWaits.heard(s, { method: "Network.loadingFailed", params: { requestId, errorText } });
+          (async () => {
+            pageWaits.heard(a, { id: 1, result: {} });   // (an answer, not an event)
+            const told = Object.assign(new Error("x"), { told: true, stack: "x" }), quiet = await failed(told);
+            asks(a, "1", "/one"); asks(b, "1", "/two", "PUT");   // (two tabs, the same id)
+            fails(a, "1", "net::ERR_CONNECTION_RESET"); fails(a, "1", "net::ERR_CONNECTION_RESET"); fails(b, "1", "net::ERR_EMPTY_RESPONSE");
+            asks(a, "2", "/left"); fails(a, "2", "net::ERR_ABORTED");
+            console.log(JSON.stringify({ quiet, lost: pageWaits.lost(), said: await failed(told) }));
+          })();
+        """, helper)
+        one, two = {"url": "/one", "method": "GET", "error": "net::ERR_CONNECTION_RESET"}, {"url": "/two", "method": "PUT", "error": "net::ERR_EMPTY_RESPONSE"}
+        self.assertEqual(r, {"quiet": "x", "lost": [one, two],
+                             "said": "x (lost requests: GET /one net::ERR_CONNECTION_RESET / PUT /two net::ERR_EMPTY_RESPONSE)"})
+        self.assertEqual(err.splitlines(), ["lost request: GET /one net::ERR_CONNECTION_RESET", "lost request: PUT /two net::ERR_EMPTY_RESPONSE"])
+        # Every check hands on what each of its sockets hears, and prints the record; the one that blocks requests doesn't.
+        here = os.path.dirname(helper)
+        for f in sorted(os.listdir(here)):
+            if not f.endswith("_check.js") or f in ("i18n_check.js", "failure_notice_check.js"):
+                continue
+            with open(os.path.join(here, f), encoding="utf-8") as fh:
+                js = fh.read()
+            self.assertEqual(js.count("JSON.parse(m.data); pageWaits.heard("), js.count("JSON.parse(m.data);"), f)
+            self.assertRegex(js, r"res\.lost_requests = pageWaits\.lost\(\);\s+console\.log\(JSON\.stringify\(res\)\);", f)
+
+    def test_a_check_that_passes_still_says_what_was_lost(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from unittest import mock
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node isn't installed")
+        self.serve()
+        script = os.path.join(self.dir, "it.js")
+        def said(lost, **k):
+            with open(script, "w", encoding="utf-8") as f:
+                f.write(f"console.log({json.dumps(json.dumps({'lost_requests': lost}))});")
+            with mock.patch(f"{__name__}._node_and_chrome", lambda test: (node, "no browser")), redirect_stderr(StringIO()) as err:
+                _run_check(self, script, **k)
+            return err.getvalue()
+        lost = [{"method": "GET", "url": "/one", "error": "net::ERR_CONNECTION_RESET"}]
+        self.assertEqual(said(lost), f"\nlost request in {script}: GET /one, net::ERR_CONNECTION_RESET\n")
+        self.assertEqual((said([]), said(lost, drops=True)), ("", ""))
+
+    def refused(self, r, method, path):
+        self.assertIn({"method": method, "url": self.c.base + path, "error": "net::ERR_CONNECTION_REFUSED"},
+                      [dict(x, url=x["url"].split("?")[0]) for x in r["lost_requests"]])
+
+    def test_a_lost_read_in_a_browser(self):
+        _node_and_chrome(self)
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True})
+        self.acct("Checking")
+        r = _run_check(self, "lost_request_check.js", "alex", "correct-horse", "requests", drops=True)
+        self.assertEqual(r["read"], {"asked": 2})
+        self.assertEqual(r["save"]["asked"], 1)
+        self.assertIn("Can't reach MoneyThistle", r["save"]["said"])
+        self.assertEqual([a["name"] for a in self.st.q("SELECT name FROM accounts")], ["Checking"])
+        self.refused(r, "GET", "/api/forecast")
+        self.refused(r, "POST", "/api/accounts")
+
+    def test_a_lost_settings_reload_in_a_browser(self):
+        _node_and_chrome(self)
+        self.serve()
+        self.c.call("PUT", "/api/settings", {"tour_done": True, "lang": "fr", "accent": "#7a1f5c"})
+        r = _run_check(self, "lost_request_check.js", "alex", "correct-horse", "settings", drops=True)
+        want = {"home": "Accueil", "lang": "fr", "accent": "#7a1f5c"}
+        for k in ("before", "lost", "unreadable"):
+            self.assertEqual({x: r[k].get(x) for x in want}, want, k)
+        self.assertGreaterEqual(r["lost"]["asked"], 2)   # (asked again, and lost again)
+        self.assertGreaterEqual(r["unreadable"]["asked"], 1)
+        self.refused(r, "GET", "/api/settings")
 
 
 class TransferReminderPaysCardTests(unittest.TestCase):

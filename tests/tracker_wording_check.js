@@ -46,7 +46,7 @@ const foot = label => ev(`(() => { [...document.querySelectorAll("#dlgFoot butto
   try {
     ws = new WebSocket((await browserPage(PORT)).webSocketDebuggerUrl);
     await new Promise(r => ws.onopen = r);
-    ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
+    ws.onmessage = m => { const d = JSON.parse(m.data); pageWaits.heard(ws, d); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); } };
     await send("Page.enable"); await send("Runtime.enable"); await send("Accessibility.enable"); await watch();
     await send("Page.navigate", { url: BASE + "/" }); await signInForm();
     await ev(`(() => { const f = document.querySelector("#signForm"); f.querySelector("[name=username]").value = ${JSON.stringify(USER)}; f.querySelector("[name=password]").value = ${JSON.stringify(PASS)}; f.querySelector("button.primary").click(); return 1; })()`);
@@ -110,6 +110,7 @@ const foot = label => ev(`(() => { [...document.querySelectorAll("#dlgFoot butto
     await settled(`!curEnv().sample_data`, "the environment started over");
     res.fresh.left = await ev(`GET("/api/accounts").then(a => a.length)`);
   } catch (e) { res.error = await failed(e); }
+  res.lost_requests = pageWaits.lost();
   console.log(JSON.stringify(res));
   try { ws.close(); } catch (e) { }
   await closeBrowser(chrome, prof);

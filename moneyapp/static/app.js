@@ -33,17 +33,24 @@ async function api(method, url, body, share) {
   if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json"; }
   // A server that stops answering says so, instead of leaving the page on "Loading…".
   // (Only for reading: sending a big photo on a slow connection may take longer.)
-  let timer = null;
-  if (method === "GET" && window.AbortController) {
-    const ac = new AbortController(); opt.signal = ac.signal;
-    timer = setTimeout(() => ac.abort(), 30000);
-  }
+  const attempt = async () => {
+    let timer = null;
+    if (method === "GET" && window.AbortController) {
+      const ac = new AbortController(); opt.signal = ac.signal;
+      timer = setTimeout(() => ac.abort(), 30000);
+    }
+    try { return await fetch(url, opt); } finally { clearTimeout(timer); }
+  };
+  const gaveUp = e => !!e && e.name === "AbortError";
   let r;
-  try { r = await fetch(url, opt); }
-  catch (e) {
-    if (e && e.name === "AbortError") throw new Error(NOT_ANSWERING);
+  try {
+    // One lost connection doesn't fail a read: it's asked once more, at once. Never a change (the first
+    // one may have arrived), and never after the 30 seconds.
+    r = await attempt().catch(e => { if (method !== "GET" || gaveUp(e)) throw e; return attempt(); });
+  } catch (e) {
+    if (gaveUp(e)) throw new Error(NOT_ANSWERING);
     throw new Error("Can't reach MoneyThistle. Is it running, and is this device on the same network?");
-  } finally { clearTimeout(timer); }
+  }
   let data = null;
   try { data = await r.json(); } catch (e) { data = null; }
   if (r.ok && data && typeof data === "object" && url !== "/api/meta") keepFromAnswer(data);   // never translated
@@ -390,6 +397,19 @@ function drawing(tab, id) {
   };
   return () => page === LOADS.page && draw === LOADS.draw && here();
 }
+// The person's settings (S.ui), and whose they are. Every place that takes them from the server goes through
+// setUi; a save passes myId() ahead of its request, so it's read before the answer is waited for.
+let UI_OWNER = null;
+const myId = () => S.me && S.me.user.id;
+const isSettings = ui => !!ui && typeof ui === "object" && !Array.isArray(ui);
+function setUi(owner, ui) { S.ui = ui; if (isSettings(ui)) UI_OWNER = owner; }
+// The settings a page load got, for the person it found signed in. When they didn't arrive, or can't be read,
+// the ones here stay, if they're this person's; otherwise the page starts from the defaults.
+function loadedUi(owner, ui) {
+  if (isSettings(ui)) return setUi(owner, ui);
+  if (isSettings(S.ui) && S.me && UI_OWNER === myId()) return;
+  setUi(owner, { theme: "light", accent: "#1c4b8a", currency: "", date_style: "system", due_days: 14 });
+}
 // What every page starts from (who, what's in view, the accounts...): the same, the newest load counts,
 // and an older one still under way waits for it instead of putting back what it was told earlier.
 async function loadBasics() {
@@ -439,17 +459,19 @@ async function loadBasicsNow(latest) {
   if (S.bar && !vis.length) vis = barShareList().filter(s => barRes().shares.includes(s.share_id)).map(s => s.env_b).filter(id => ids.includes(id));
   const keep = id => ids.includes(id) && (!vis.length || vis.includes(id) || id === S.navEnv);
   S.env = keep(S.env) ? S.env : (vis.includes(saved) ? saved : (vis[0] || (ids.includes(saved) ? saved : ids[0]) || null));
-  const ui = GET("/api/settings").catch(() => ({ theme: "light", accent: "#1c4b8a", currency: "", date_style: "system", due_days: 14 }));
+  const ui = GET("/api/settings").catch(() => null);   // (null: none arrived; see loadedUi)
   if (S.env) {
     const got = await Promise.all([GET("/api/categories"), GET(S.shareCtx && S.shareCtx.forBills ? "/api/accounts?scope=bills" : "/api/accounts"), GET("/api/payees"), ui,
       GET("/api/money").catch(() => ({ home: "USD", rates: {}, codes: ["USD"] }))]);
     if (!latest()) return;
-    [S.cats, S.accounts, S.payees, S.ui, S.money] = got;
+    let u;
+    [S.cats, S.accounts, S.payees, u, S.money] = got;
+    loadedUi(me.user.id, u);
     S.accounts = apartCards(S.accounts);
   } else {
     const u = await ui;
     if (!latest()) return;
-    S.cats = []; S.accounts = []; S.detailCards = []; S.payees = []; S.ui = u; S.money = { home: "USD", rates: {}, codes: ["USD"] };
+    S.cats = []; S.accounts = []; S.detailCards = []; S.payees = []; loadedUi(me.user.id, u); S.money = { home: "USD", rates: {}, codes: ["USD"] };
   }
   // Names people gave things stay as they are in every language.
   keepAsTyped([...(S.me.envs || []).map(e => e.name), ...barShareList().flatMap(s => [s.name, s.shared_by]), ...barViews().map(v => v.name),
@@ -1823,7 +1845,7 @@ function homeLayout() {
   return out;
 }
 async function saveHome(home, extra) {
-  S.ui = await api("PUT", "/api/settings", Object.assign({ home }, extra || {}));
+  setUi(myId(), await api("PUT", "/api/settings", Object.assign({ home }, extra || {})));
 }
 
 function homeForecast(f, H) {
@@ -2049,7 +2071,7 @@ async function customizeHome() {
   };
   const p = dialog("Customize Home", body, [
     { label: "Standard layout", action: async () => {
-      S.ui = await api("PUT", "/api/settings", { home: null });
+      setUi(myId(), await api("PUT", "/api/settings", { home: null }));
       toast("Home page back to the standard layout"); renderHome(); return true;
     } },
     { label: "Cancel" },
@@ -3513,7 +3535,7 @@ document.addEventListener("click", async e => {
       const again = q(`[data-move="${mv.dataset.move}"]`); if (again) again.focus();   // (keep going with the keyboard)
       return;
     } else {
-      S.ui = await api("PUT", "/api/settings", { register_order: S.ui.register_order === "oldest" ? "newest" : "oldest" });
+      setUi(myId(), await api("PUT", "/api/settings", { register_order: S.ui.register_order === "oldest" ? "newest" : "oldest" }));
     }
     render();
   } catch (err) { toast(err.message, true); }
@@ -4605,7 +4627,7 @@ async function acctPrefsSave(fav, order, env) {
   const k = String(env || S.env);
   const accts = Object.assign({}, (S.ui && S.ui.accts) || {}, { [k]: { fav: [...fav], order } });
   if (S.ui) S.ui.accts = accts;
-  try { S.ui = await api("PUT", "/api/settings", { accts: { [k]: accts[k] } }); }
+  try { setUi(myId(), await api("PUT", "/api/settings", { accts: { [k]: accts[k] } })); }
   catch (e) { toast(e.message, true); }
 }
 // Reordering is locked until the lock is opened (and locks again when you leave Accounts):
@@ -4690,7 +4712,7 @@ function rememberAcctFold(key, open) {
   const n = ++acctFoldN;
   acctFoldsUnsaved[key] = open;
   acctFoldSave = acctFoldSave.then(async () => {
-    try { S.ui = await api("PUT", "/api/settings", { acct_folds: { [key]: open } }); }
+    try { setUi(myId(), await api("PUT", "/api/settings", { acct_folds: { [key]: open } })); }
     catch (e) { toast(e.message, true); }
     if (n === acctFoldN) acctFoldsUnsaved = {};
   });
@@ -8049,7 +8071,7 @@ function budgetStyleToggle(mode) {
 function wireBudgetStyle() {
   qa("[data-bstyle]").forEach(btn => btn.onclick = async () => {
     try {
-      S.ui = await api("PUT", "/api/settings", { budget_mode: btn.dataset.bstyle });
+      setUi(myId(), await api("PUT", "/api/settings", { budget_mode: btn.dataset.bstyle }));
       renderBudget();
     } catch (e) { toast(e.message, true); }
   });
@@ -9030,7 +9052,7 @@ function renderLookTab() {
     catch (err) { toast(err.message, true); }
   };
   q("#coffeeMine").onchange = async e => {
-    try { S.ui = await api("PUT", "/api/settings", { coffee: e.target.checked }); drawTopBar(); toast(e.target.checked ? "Coffee cup shown" : "Coffee cup hidden"); }
+    try { setUi(myId(), await api("PUT", "/api/settings", { coffee: e.target.checked })); drawTopBar(); toast(e.target.checked ? "Coffee cup shown" : "Coffee cup hidden"); }
     catch (err) { toast(err.message, true); }
   };
   if (q("#coffeeAll")) q("#coffeeAll").onchange = async e => {
@@ -9042,7 +9064,7 @@ function renderLookTab() {
   };
   qa("#detailChoice input").forEach(r => r.onchange = async () => {
     try {
-      S.ui = await api("PUT", "/api/settings", { detail: r.value });
+      setUi(myId(), await api("PUT", "/api/settings", { detail: r.value }));
       toast(r.value === "full" ? "Showing everything" : "Simple: extras folded away");
       drawTopBar(); renderSettings();
     } catch (e) { toast(e.message, true); }
@@ -9050,8 +9072,8 @@ function renderLookTab() {
   q("#saveUi").onclick = async () => {
     try {
       const before = S.ui.lang || "";
-      S.ui = await api("PUT", "/api/settings", { theme: ui.theme, accent: ui.accent, currency: q("#currency").value.trim(),
-        date_style: q("#date_style").value, due_days: q("#due_days").value, lang: q("#lang").value, timezone: q("#timezone").value, version: settingsVersion(ui.version) });
+      setUi(myId(), await api("PUT", "/api/settings", { theme: ui.theme, accent: ui.accent, currency: q("#currency").value.trim(),
+        date_style: q("#date_style").value, due_days: q("#due_days").value, lang: q("#lang").value, timezone: q("#timezone").value, version: settingsVersion(ui.version) }));
       // Another language: the page starts again in it (English text already shown can't be
       // put back otherwise).
       if ((S.ui.lang || "") !== before) { try { localStorage.setItem("hl-lang", S.ui.lang || ""); } catch (e) { } location.reload(); return; }
@@ -9060,8 +9082,8 @@ function renderLookTab() {
   };
   q("#resetUi").onclick = async () => {
     try {
-      S.ui = await api("PUT", "/api/settings", { theme: "light", accent: "#1c4b8a", currency: "", date_style: "system", due_days: 14,
-        version: settingsVersion(ui.version) });
+      setUi(myId(), await api("PUT", "/api/settings", { theme: "light", accent: "#1c4b8a", currency: "", date_style: "system", due_days: 14,
+        version: settingsVersion(ui.version) }));
       UNSAVED.delete("#saveUi");
       applyTheme(S.ui); toast("Back to the default look"); renderSettings();
     } catch (e) { toast(e.message, true); }
@@ -10298,7 +10320,7 @@ function startTour(replay) {
     if ((location.hash || "#/") !== startHash) location.hash = startHash;
     if (narrow && !menuWasOpen) top.classList.remove("open");
     if (!S.ui || !S.ui.tour_done) {
-      try { S.ui = await api("PUT", "/api/settings", { tour_done: true }); } catch (e) { /* asked again next time */ }
+      try { setUi(myId(), await api("PUT", "/api/settings", { tour_done: true })); } catch (e) { /* asked again next time */ }
     }
   };
   // A short screen (a phone on its side): a step about a page leaves the phone menu closed and
@@ -10355,7 +10377,7 @@ function startTour(replay) {
     // your language, like Settings → Look, and the tour starts again in it.
     if (q("#tourLang", box)) q("#tourLang", box).onchange = async e => {
       const v = e.target.value;
-      try { S.ui = await api("PUT", "/api/settings", { lang: v }); } catch (err) { toast(err.message, true); return; }
+      try { setUi(myId(), await api("PUT", "/api/settings", { lang: v })); } catch (err) { toast(err.message, true); return; }
       try { localStorage.setItem("hl-lang", v); sessionStorage.setItem("hl-tour-again", "1"); } catch (x) { }
       location.reload();
     };
